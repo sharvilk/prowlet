@@ -4,11 +4,13 @@
 //
 //   appletSource ──► osacompile -s ──► PRowlet.app ──► plutil (agent app, name) ──► codesign -s - ──► launchctl
 //
-// The source holds no data from outside: two absolute paths PRowlet checked (node and the `prowlet` command), a
-// fixed fallback menu and the poll interval. Every program the applet starts is a file and an argument vector
-// (NSTask), never a shell string, so nothing it reads can be taken for shell syntax.
+// The source holds no data from outside: two absolute paths PRowlet checked (node and the `prowlet` command; a path with
+// a control or separator character is refused here), a fixed fallback menu, the 15 icon names and the poll interval.
+// Every program the applet starts is a file and an argument vector (NSTask), never a shell string, so nothing it reads
+// can be taken for shell syntax.
 
-import { MENU_MODEL_VERSION, unreachableModel } from './menubar-model.js'
+import { ICON_STATES, MENU_MODEL_VERSION, unreachableModel } from './menubar-model.js'
+import { xml } from './service.js'
 
 export const AGENT_LABEL = 'dev.prowlet.menubar'
 export const BUNDLE_NAME = 'PRowlet.app'
@@ -17,12 +19,16 @@ export const BUNDLE_ID = 'dev.prowlet.menubar'
 export const MENUBAR_FOLDER = 'menubar'
 /** The file inside the applet that says PRowlet built it; `remove` deletes only a bundle that has it. */
 export const BUNDLE_MARKER = 'written-by-prowlet'
+/** The folder, inside the menubar folder, where install builds the new bundle before it is swapped in. */
+export const BUILD_FOLDER = 'build'
 /** The folder, in the applet's resources, that holds the tile pictures. */
 export const TILES_FOLDER = 'tiles'
+/** The priority of the VoiceOver announcement: medium. */
+export const ANNOUNCE_PRIORITY = 50
 /** How often the applet asks for the menu, in seconds. */
 export const POLL_SECONDS = 30
 /** The longest the applet waits for one `prowlet` command before it ends it, in seconds. */
-export const COMMAND_SECONDS = 20
+export const COMMAND_SECONDS = 10
 
 export const WRITTEN_BY_MENUBAR = 'Written by prowlet menubar install'
 export const AGENT_MARKER = `<!-- ${WRITTEN_BY_MENUBAR}; prowlet menubar remove deletes it. -->`
@@ -43,11 +49,18 @@ export function appleScriptString(text: string): string {
   return `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
 }
 
-/** True when the text holds a control character, which a path or a literal in the source must never. */
-export const hasControl = (text: string): boolean => /\p{Cc}/u.test(text)
+/**
+ * True when the text holds a control, format, unassigned or private-use character or a line or paragraph separator:
+ * none belongs in a path or in a literal of the source.
+ */
+export const hasControl = (text: string): boolean => /[\p{C}\p{Zl}\p{Zp}]/u.test(text)
 
 export function appletSource(input: AppletInput): string {
+  if (hasControl(input.nodePath) || hasControl(input.cliPath)) {
+    throw new Error('a path holds a control or separator character')
+  }
   const fallback = JSON.stringify(unreachableModel())
+  const icons = ICON_STATES.map((name) => appleScriptString(name)).join(', ')
   return `${SOURCE_MARKER}
 use AppleScript version "2.4"
 use framework "Foundation"
@@ -57,39 +70,155 @@ use scripting additions
 property prowletNode : ${appleScriptString(input.nodePath)}
 property prowletCli : ${appleScriptString(input.cliPath)}
 property fallbackModel : ${appleScriptString(fallback)}
+property iconNames : {${icons}}
 property modelVersion : ${MENU_MODEL_VERSION}
 property pollSeconds : ${POLL_SECONDS}
 property commandSeconds : ${COMMAND_SECONDS}
+property announcePriority : ${ANNOUNCE_PRIORITY}
 
-global statusItem
+global statusItem, theMenu, currentModel, lastAttention
+global pollTask, pollDone, pollData, pollDeadline, pollAgain, clickTasks, clickDeadlines, timerArmed
 
 on run
 	set theApp to current application's NSApplication's sharedApplication()
 	theApp's setActivationPolicy:(current application's NSApplicationActivationPolicyAccessory)
+	set currentModel to missing value
+	set lastAttention to missing value
+	set pollTask to missing value
+	set pollDone to false
+	set pollData to missing value
+	set pollAgain to false
+	set timerArmed to false
+	set clickTasks to current application's NSMutableArray's array()
+	set clickDeadlines to current application's NSMutableArray's array()
 	set statusItem to current application's NSStatusBar's systemStatusBar()'s statusItemWithLength:(current application's NSVariableStatusItemLength)
 	statusItem's setAutosaveName:"prowlet-owl"
-	my refresh()
+	set theMenu to current application's NSMenu's alloc()'s initWithTitle:"PRowlet"
+	theMenu's setAutoenablesItems:false
+	theMenu's setDelegate:me
+	statusItem's setMenu:theMenu
+	my startPoll()
 end run
 
 on idle
-	my refresh()
+	if pollTask is missing value then my startPoll()
 	return pollSeconds
 end idle
 
 on reopen
-	my runProwlet({"open"})
+	my startCommand({"open"})
 end reopen
 
-on refresh()
-	set theModel to missing value
-	set rawData to my runProwlet({"menubar", "model", "--json"})
-	if rawData is not missing value then set theModel to my parseModel(rawData)
-	if theModel is missing value then
-		set fallbackData to (current application's NSString's stringWithString:fallbackModel)'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
-		set theModel to my parseModel(fallbackData)
+-- Nothing here waits for a command. A poll or a click starts its program and returns; a short timer (only while
+-- something is running) looks at what has finished, and ends a program that has not finished in commandSeconds. So a
+-- hung prowlet cannot hold the interface, and an open menu is never touched by a poll: the poll updates the icon, the
+-- count and the spoken name and stores the model, and the menu is filled from the stored model each time it is
+-- about to open (menuNeedsUpdate:), because rebuilding an open menu drops VoiceOver's place in it.
+on newTask(arguments)
+	set theTask to current application's NSTask's alloc()'s init()
+	theTask's setLaunchPath:prowletNode
+	theTask's setArguments:({prowletCli} & arguments)
+	set nothing to current application's NSFileHandle's fileHandleWithNullDevice()
+	theTask's setStandardError:nothing
+	theTask's setStandardInput:nothing
+	return theTask
+end newTask
+
+on armTimer()
+	if timerArmed then return
+	set timerArmed to true
+	current application's NSTimer's scheduledTimerWithTimeInterval:0.25 target:me selector:"timerFired:" userInfo:(missing value) repeats:false
+end armTimer
+
+on timerFired:aTimer
+	set timerArmed to false
+	my reapClicks()
+	if pollTask is not missing value then my checkPoll()
+	if pollTask is not missing value or ((clickTasks's |count|()) as integer) is greater than 0 then my armTimer()
+end timerFired:
+
+-- The model's JSON. The pipe is read to its end in the background while the command runs (told back through a
+-- notification), so output of any size cannot fill the pipe and block the command.
+on startPoll()
+	set pollAgain to false
+	set theTask to my newTask({"menubar", "model", "--json"})
+	set outPipe to current application's NSPipe's pipe()
+	set outHandle to outPipe's fileHandleForReading()
+	theTask's setStandardOutput:outPipe
+	set pollData to missing value
+	set pollDone to false
+	current application's NSNotificationCenter's defaultCenter()'s addObserver:me selector:"outputRead:" |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:outHandle
+	outHandle's readToEndOfFileInBackgroundAndNotify()
+	if ((theTask's launchAndReturnError:(missing value)) as boolean) then
+		set pollTask to theTask
+		set pollDeadline to current application's NSDate's dateWithTimeIntervalSinceNow:commandSeconds
+		my armTimer()
+	else
+		current application's NSNotificationCenter's defaultCenter()'s removeObserver:me
+		my showFallback()
 	end if
+end startPoll
+
+on outputRead:aNote
+	set pollData to aNote's userInfo()'s objectForKey:(current application's NSFileHandleNotificationDataItem)
+	set pollDone to true
+end outputRead:
+
+on checkPoll()
+	set finished to pollDone and (not ((pollTask's isRunning()) as boolean))
+	set expired to ((pollDeadline's timeIntervalSinceNow()) as real) is less than 0
+	if (not finished) and (not expired) then return
+	if not finished then pollTask's terminate()
+	current application's NSNotificationCenter's defaultCenter()'s removeObserver:me
+	set theModel to missing value
+	if finished and pollData is not missing value then
+		if ((pollTask's terminationStatus()) as integer) is 0 then set theModel to my parseModel(pollData)
+	end if
+	set pollTask to missing value
+	set pollData to missing value
+	if theModel is missing value then
+		my showFallback()
+	else
+		my render(theModel)
+	end if
+	if pollAgain then my startPoll()
+end checkPoll
+
+on showFallback()
+	set fallbackData to (current application's NSString's stringWithString:fallbackModel)'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
+	set theModel to my parseModel(fallbackData)
 	if theModel is not missing value then my render(theModel)
-end refresh
+end showFallback
+
+-- A click's command: its output goes nowhere. When it has finished the menu is asked for again.
+on startCommand(arguments)
+	set theTask to my newTask(arguments)
+	theTask's setStandardOutput:(current application's NSFileHandle's fileHandleWithNullDevice())
+	if ((theTask's launchAndReturnError:(missing value)) as boolean) then
+		clickTasks's addObject:theTask
+		clickDeadlines's addObject:(current application's NSDate's dateWithTimeIntervalSinceNow:commandSeconds)
+		my armTimer()
+	end if
+end startCommand
+
+on reapClicks()
+	set total to (clickTasks's |count|()) as integer
+	repeat with i from (total - 1) to 0 by -1
+		set theTask to clickTasks's objectAtIndex:i
+		set deadline to clickDeadlines's objectAtIndex:i
+		if not ((theTask's isRunning()) as boolean) then
+			clickTasks's removeObjectAtIndex:i
+			clickDeadlines's removeObjectAtIndex:i
+			if pollTask is missing value then
+				my startPoll()
+			else
+				set pollAgain to true
+			end if
+		else if ((deadline's timeIntervalSinceNow()) as real) is less than 0 then
+			theTask's terminate()
+		end if
+	end repeat
+end reapClicks
 
 on parseModel(rawData)
 	set parsed to current application's NSJSONSerialization's JSONObjectWithData:rawData options:0 |error|:(missing value)
@@ -100,30 +229,61 @@ on parseModel(rawData)
 end parseModel
 
 on render(theModel)
+	set currentModel to theModel
 	set iconName to (theModel's objectForKey:"icon") as text
+	if iconNames does not contain iconName then set iconName to "problem"
+	set spoken to (theModel's objectForKey:"spoken") as text
 	set button to statusItem's button()
 	set tilePath to ((current application's NSBundle's mainBundle()'s resourcePath()) as text) & "/${TILES_FOLDER}/" & iconName & "-36.png"
 	set tile to (current application's NSImage's alloc()'s initWithContentsOfFile:tilePath)
 	if tile is not missing value then
 		tile's setSize:{18, 18}
 		tile's setTemplate:false
-		tile's setAccessibilityDescription:((theModel's objectForKey:"spoken") as text)
+		tile's setAccessibilityDescription:spoken
 		button's setImage:tile
 	end if
 	button's setTitle:((theModel's objectForKey:"countText") as text)
-	button's setAccessibilityLabel:((theModel's objectForKey:"spoken") as text)
+	button's setAccessibilityLabel:spoken
 	button's setAccessibilityHelp:"Opens the PRowlet menu"
-	statusItem's setMenu:(my buildMenu(theModel's objectForKey:"rows"))
+	my announceChange(theModel, spoken)
 end render
 
-on buildMenu(rows)
-	set theMenu to current application's NSMenu's alloc()'s initWithTitle:"PRowlet"
-	theMenu's setAutoenablesItems:false
+-- VoiceOver does not speak a status item's name changing, so a move into needs-you or into a problem is announced,
+-- once, on the poll that first sees it. The first poll after launch only records where things stand.
+on announceChange(theModel, spoken)
+	set attention to "none"
+	set rawAttention to theModel's objectForKey:"attention"
+	if rawAttention is not missing value then set attention to rawAttention as text
+	if lastAttention is not missing value then
+		if attention is not lastAttention and attention is not "none" then my announce(spoken)
+	end if
+	set lastAttention to attention
+end announceChange
+
+on announce(spoken)
+	try
+		set theInfo to current application's NSDictionary's dictionaryWithObjects:{spoken, announcePriority} forKeys:{current application's NSAccessibilityAnnouncementKey, current application's NSAccessibilityPriorityKey}
+		current application's NSAccessibilityPostNotificationWithUserInfo(statusItem's button(), current application's NSAccessibilityAnnouncementRequestedNotification, theInfo)
+	end try
+end announce
+
+on menuNeedsUpdate:aMenu
+	aMenu's removeAllItems()
+	set theModel to currentModel
+	if theModel is missing value then
+		set fallbackData to (current application's NSString's stringWithString:fallbackModel)'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
+		set theModel to my parseModel(fallbackData)
+	end if
+	if theModel is missing value then return
+	my fillMenu(aMenu, theModel's objectForKey:"rows")
+end menuNeedsUpdate:
+
+on fillMenu(aMenu, rows)
 	repeat with i from 0 to ((rows's |count|()) - 1)
 		set theRow to rows's objectAtIndex:i
 		set rowKind to (theRow's objectForKey:"kind") as text
 		if rowKind is "separator" then
-			theMenu's addItem:(current application's NSMenuItem's separatorItem())
+			aMenu's addItem:(current application's NSMenuItem's separatorItem())
 		else
 			set keyText to ""
 			set theKey to theRow's objectForKey:"key"
@@ -140,52 +300,26 @@ on buildMenu(rows)
 			try
 				theItem's setAccessibilityLabel:((theRow's objectForKey:"spoken") as text)
 			end try
-			theMenu's addItem:theItem
+			aMenu's addItem:theItem
 		end if
 	end repeat
-	return theMenu
-end buildMenu
+end fillMenu
 
 on menuClicked:sender
 	set theAction to sender's representedObject()
 	set actionType to (theAction's objectForKey:"type") as text
 	if actionType is "open" then
-		my runProwlet({"open"})
+		my startCommand({"open"})
 	else if actionType is "pause" then
-		my runProwlet({"pause"})
+		my startCommand({"pause"})
 	else if actionType is "resume" then
-		my runProwlet({"resume"})
+		my startCommand({"resume"})
 	else if actionType is "link" then
-		my runProwlet({"menubar", "link", (theAction's objectForKey:"url") as text})
+		my startCommand({"menubar", "link", (theAction's objectForKey:"url") as text})
 	else if actionType is "quit" then
 		current application's NSApplication's sharedApplication()'s terminate:me
-		return
 	end if
-	my refresh()
 end menuClicked:
-
-on runProwlet(arguments)
-	set theTask to current application's NSTask's alloc()'s init()
-	theTask's setLaunchPath:prowletNode
-	theTask's setArguments:({prowletCli} & arguments)
-	set outPipe to current application's NSPipe's pipe()
-	set nothing to current application's NSFileHandle's fileHandleWithNullDevice()
-	theTask's setStandardOutput:outPipe
-	theTask's setStandardError:nothing
-	theTask's setStandardInput:nothing
-	if not ((theTask's launchAndReturnError:(missing value)) as boolean) then return missing value
-	set waited to 0
-	repeat while (theTask's isRunning()) as boolean
-		if waited is greater than (commandSeconds * 20) then
-			theTask's terminate()
-			return missing value
-		end if
-		delay 0.05
-		set waited to waited + 1
-	end repeat
-	if (theTask's terminationStatus()) as integer is not 0 then return missing value
-	return outPipe's fileHandleForReading()'s readDataToEndOfFile()
-end runProwlet
 `
 }
 
@@ -198,14 +332,6 @@ export function plistEdits(): string[][] {
     ['-replace', 'CFBundleName', '-string', 'PRowlet'],
     ['-replace', 'CFBundleDisplayName', '-string', 'PRowlet'],
   ]
-}
-
-function xml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }
 
 export type AgentInput = {

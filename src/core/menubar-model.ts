@@ -7,7 +7,8 @@
 //   icon      one of the 15 tile states; the count is drawn in only where `drawCount` says so (macOS writes the
 //             count as text beside the icon, so it asks for the plain `needs` tile)
 //   rows      a status line, "Needs you" rows (at most five, then "See all"), "Recent" (at most three), then the
-//             fixed actions; an action is one of open, link, pause, resume, quit
+//             fixed actions; an action is one of open, link, pause, resume, quit; a row is at most 50 characters
+//   attention what the applet announces to VoiceOver when it changes: none, needs (something waits) or problem
 //   link      only `https://github.com/<owner>/<repo>/pull/<n>`; any other address makes the row open the window
 
 import type { InboxDocument } from './views.js'
@@ -16,6 +17,7 @@ import type { NeedsYouReason } from './publication-types.js'
 import { headline, cleanLine } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
+import type { FailureKind } from './watch-types.js'
 
 export const MENU_MODEL_VERSION = 1
 
@@ -60,9 +62,14 @@ export type MenuRow =
       key?: string
     }
 
+/** What a change of should be spoken aloud: something waits for the owner, or PRowlet has a problem. */
+export type Attention = 'none' | 'needs' | 'problem'
+
 export type MenuModel = {
   version: typeof MENU_MODEL_VERSION
   icon: IconState
+  /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause hides the count's tile, not the need). */
+  attention: Attention
   /** The count shown beside the icon; empty when nothing needs the owner. */
   countText: string
   /** The icon's spoken name, which also says the count. */
@@ -78,13 +85,22 @@ export type MenuInput = {
   dailyCap: number | null
   /** True where the count is drawn into the tile (not macOS, which writes it as text). */
   drawCount: boolean
+  /** The pull requests being reviewed right now; the inbox document does not name them. */
+  reviewing?: readonly { repo: string; number: number }[]
+  /** Why the last watch pass failed, when it did (the inbox document does not carry it). */
+  githubFailure?: FailureKind | null
 }
 
 /** At most this many "Needs you" rows; the rest are one row that opens the window. */
 export const NEEDS_ROWS_MAX = 5
 /** At most this many "Recent" rows. */
 export const RECENT_ROWS_MAX = 3
-const ROW_MAX = 60
+/** The length a row aims for, and the longest it may be: a reason is shortened only to reach the first, never past the second. */
+export const ROW_TARGET = 44
+export const ROW_HARD_MAX = 50
+/** A reason shorter than this is never cut to reach ROW_TARGET; it may run on to ROW_HARD_MAX instead. */
+const REASON_FLOOR = 25
+const DRAFT_MARKER = ' · draft ready'
 const REASON_MAX = 36
 const COUNT_TEXT_MAX = 99
 
@@ -116,6 +132,20 @@ export const SHORT_REASONS: Record<NeedsYouReason, string> = {
   sensitive_files: 'Touches sensitive files',
   files_not_ordinary: 'Touches unusual files',
 }
+
+/** The reasons that can come with a private draft, in the shorter words a row with " · draft ready" needs. */
+const DRAFT_REASONS: Partial<Record<NeedsYouReason, string>> = {
+  gate_reasons: 'Partial review',
+  gate_stop: 'Serious concern',
+  sensitive_files: 'Sensitive files',
+}
+
+const DRAFT_BY_SENTENCE = new Map<string, string>(
+  (Object.keys(DRAFT_REASONS) as NeedsYouReason[]).map((reason) => [
+    NEEDS_YOU_SUMMARIES[reason],
+    DRAFT_REASONS[reason] as string,
+  ]),
+)
 
 const SHORT_BY_SENTENCE = new Map<string, string>(
   (Object.keys(NEEDS_YOU_SUMMARIES) as NeedsYouReason[]).map((reason) => [
@@ -169,15 +199,39 @@ const findingTotal = (item: Item): number =>
     0,
   )
 
-/** Why an item waits, in a few words. */
-function reasonOf(item: Item): string {
-  if (item.kind === 'draft_ready') {
-    const total = findingTotal(item)
-    return total > 0 ? `${plural(total, 'finding', 'findings')} · draft ready` : 'Draft ready'
-  }
+/** Why an item waits, in a few words, and the marker that says a private draft is ready (empty when none is). */
+function reasonOf(item: Item): { reason: string; marker: string } {
   const sentence = item.why ?? ''
-  if (sentence !== '') return shortReason(sentence)
-  return item.kind === 'failed' ? 'Review failed' : headline(item.kind)
+  if (item.kind === 'draft_ready') {
+    if (sentence !== '') {
+      return {
+        reason: DRAFT_BY_SENTENCE.get(sentence) ?? shortReason(sentence),
+        marker: DRAFT_MARKER,
+      }
+    }
+    const total = findingTotal(item)
+    return total > 0
+      ? { reason: plural(total, 'finding', 'findings'), marker: DRAFT_MARKER }
+      : { reason: 'Draft ready', marker: '' }
+  }
+  if (sentence !== '') return { reason: shortReason(sentence), marker: '' }
+  return { reason: item.kind === 'failed' ? 'Review failed' : headline(item.kind), marker: '' }
+}
+
+/**
+ * A row as one line: the pull request, the reason, the draft marker if any, the wait. The row aims for ROW_TARGET and
+ * may not pass ROW_HARD_MAX. Only the reason gives way: it is cut to reach ROW_TARGET when that leaves it at least
+ * REASON_FLOOR characters (or all of it, if it is shorter), else it may run on to ROW_HARD_MAX, and when even that
+ * leaves it no room it is left out, so the name, the draft marker and the wait always show.
+ */
+function needsLine(name: string, reason: string, marker: string, age: string): string {
+  const fixed = name.length + ' · '.length + marker.length + ' · '.length + age.length
+  const length = Array.from(reason).length
+  let room = ROW_TARGET - fixed
+  if (room < Math.min(REASON_FLOOR, length)) room = ROW_HARD_MAX - fixed
+  const shown = length <= room ? reason : room >= 4 ? cleanLine(reason, room) : ''
+  const middle = shown === '' ? '' : ` · ${shown}`
+  return cleanLine(`${name}${middle}${marker} · ${age}`, ROW_HARD_MAX)
 }
 
 const RECENT_WORDS: Record<NotifyKind, string> = {
@@ -208,14 +262,14 @@ function pullAction(item: Item, windowEnabled: boolean): MenuAction | undefined 
 }
 
 function needsRow(item: Item, windowEnabled: boolean): MenuRow {
-  const reason = reasonOf(item)
+  const { reason, marker } = reasonOf(item)
   const name = pullName(item) ?? cleanLine(item.title, 40)
   const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)
   const action = pullAction(item, windowEnabled)
   return {
     kind: 'item',
-    title: cleanLine(`${name} · ${reason} · ${ageShort(item.ageMs)}`, ROW_MAX),
-    spoken: `Needs you: ${spokenName}, ${reason}, waiting ${ageSpoken(item.ageMs)}`,
+    title: needsLine(name, reason, marker, ageShort(item.ageMs)),
+    spoken: `Needs you: ${spokenName}, ${reason}${marker === '' ? '' : ', draft ready'}, waiting ${ageSpoken(item.ageMs)}`,
     ...(action === undefined ? {} : { action }),
   }
 }
@@ -227,22 +281,69 @@ function recentRow(item: Item, windowEnabled: boolean): MenuRow {
   const action = pullAction(item, windowEnabled)
   return {
     kind: 'item',
-    title: cleanLine(`${word} · ${name} · ${ageShort(item.ageMs)}`, ROW_MAX),
+    title: cleanLine(`${word} · ${name} · ${ageShort(item.ageMs)}`, ROW_HARD_MAX),
     spoken: `${word}: ${spokenName}, ${ageSpoken(item.ageMs)} ago`,
     ...(action === undefined ? {} : { action }),
   }
 }
 
-/** Why PRowlet shows a problem (or a pause), as a short phrase and the same for speech. */
+/**
+ * Why PRowlet shows a problem, a pause or a passing notice, as a short phrase and the same for speech. A notice is
+ * only a status line (GitHub slow to answer, which clears by itself): the icon and the spoken name stay as they were.
+ */
 type Condition = {
-  kind: 'problem' | 'paused'
+  kind: 'problem' | 'paused' | 'notice'
   line: string
   spoken: string
   /** The label of the row that opens the window while this stands. */
   open: string
 }
 
-function conditionOf(inbox: InboxDocument): Condition | null {
+const SIGN_IN_OPEN = 'Open PRowlet to sign in'
+
+/** What the last watch pass's failure says about GitHub; null for a failure that is not about the account or the connection. */
+function githubCondition(failure: FailureKind | null | undefined): Condition | null {
+  switch (failure) {
+    case 'token_unavailable':
+    case 'account_unavailable':
+    case 'auth':
+      return {
+        kind: 'problem',
+        line: 'GitHub sign-in expired',
+        spoken: 'problem: GitHub sign-in expired',
+        open: SIGN_IN_OPEN,
+      }
+    case 'account_mismatch':
+      return {
+        kind: 'problem',
+        line: 'GitHub is another account',
+        spoken: 'problem: GitHub is answering as another account',
+        open: 'Open PRowlet to see why',
+      }
+    case 'network':
+    case 'server':
+      return {
+        kind: 'notice',
+        line: 'GitHub unreachable · retrying',
+        spoken: 'GitHub unreachable, retrying',
+        open: OPEN_LABEL,
+      }
+    case 'rate_limited':
+      return {
+        kind: 'notice',
+        line: 'GitHub is rate-limiting · retrying',
+        spoken: 'GitHub is rate-limiting, retrying',
+        open: OPEN_LABEL,
+      }
+    default:
+      return null
+  }
+}
+
+function conditionOf(
+  inbox: InboxDocument,
+  failure: FailureKind | null | undefined,
+): Condition | null {
   const { health } = inbox
   if (!health.service.running) {
     return {
@@ -268,6 +369,8 @@ function conditionOf(inbox: InboxDocument): Condition | null {
       open: 'Open PRowlet to see why',
     }
   }
+  const github = githubCondition(failure)
+  if (github !== null && github.kind === 'problem') return github
   if (health.paused !== null) {
     return health.paused.by === 'you'
       ? { kind: 'paused', line: 'Paused by you', spoken: 'paused by you', open: OPEN_LABEL }
@@ -286,12 +389,21 @@ function conditionOf(inbox: InboxDocument): Condition | null {
       open: OPEN_LABEL,
     }
   }
+  if (github !== null) return github
+  if (health.reserve !== null) {
+    return {
+      kind: 'notice',
+      line: 'GitHub is rate-limiting · retrying',
+      spoken: 'GitHub is rate-limiting, retrying',
+      open: OPEN_LABEL,
+    }
+  }
   return null
 }
 
-/** The icon for a condition and a count: a problem wins, then a pause, then what needs the owner, then a review in progress. */
+/** The icon for a condition and a count: a problem wins, then a pause, then what needs the owner, then a review in progress (a notice changes none of it). */
 export function iconFor(
-  condition: 'problem' | 'paused' | null,
+  condition: 'problem' | 'paused' | 'notice' | null,
   needs: number,
   reviewing: boolean,
   drawCount: boolean,
@@ -322,32 +434,77 @@ export function spokenName(condition: Condition | null, needs: number, reviewing
   return reviewing ? 'PRowlet, reviewing a pull request' : 'PRowlet, all clear'
 }
 
-function statusLine(
-  inbox: InboxDocument,
-  condition: Condition | null,
-  reviewing: boolean,
-  windowEnabled: boolean,
-  dailyCap: number | null,
-): string {
+/** What the applet announces: a problem first, then something waiting; a pause or a quiet notice announces nothing. */
+function attentionOf(condition: Condition | null, needs: number): Attention {
+  if (condition?.kind === 'problem') return 'problem'
+  return needs > 0 ? 'needs' : 'none'
+}
+
+type StatusFacts = {
+  inbox: InboxDocument
+  condition: Condition | null
+  windowEnabled: boolean
+  dailyCap: number | null
+  reviewing: readonly { repo: string; number: number }[]
+  reviewingNow: boolean
+  firstRun: boolean
+}
+
+/** The line at the top of the menu, in the copy deck's words; at most 40 characters for any real repository name. */
+function statusLine(facts: StatusFacts): string {
+  const { inbox, condition, windowEnabled, dailyCap } = facts
   if (condition !== null) return condition.line
   const done = inbox.health.today.reviews
-  const today =
-    dailyCap === null
-      ? `${plural(done, 'review', 'reviews')} today`
-      : `${done} of ${dailyCap} reviews today`
-  const lead = !windowEnabled ? 'Window is off' : reviewing ? 'Reviewing' : 'Running'
-  return `${lead} · ${today}`
+  if (!windowEnabled) {
+    const today =
+      dailyCap === null
+        ? `${plural(done, 'review', 'reviews')} today`
+        : `${done} of ${dailyCap} reviews today`
+    return `Window is off · ${today}`
+  }
+  if (dailyCap !== null && done >= dailyCap) return `Daily limit reached (${done} of ${dailyCap})`
+  if (facts.reviewingNow) {
+    const [first] = facts.reviewing
+    if (facts.reviewing.length === 1 && first !== undefined) {
+      return `Reviewing ${cleanLine(first.repo, 60)} #${first.number}`
+    }
+    return facts.reviewing.length > 1
+      ? `Reviewing ${facts.reviewing.length} pull requests`
+      : 'Reviewing'
+  }
+  if (facts.firstRun) return 'Running · no reviews yet'
+  return dailyCap === null
+    ? `Running · ${plural(done, 'review', 'reviews')} today`
+    : `Running · ${done} of ${dailyCap} reviews today`
 }
+
+export const FIRST_RUN_ROW = 'Reviews start with new pull requests'
 
 export function buildMenuModel(input: MenuInput): MenuModel {
   const { inbox, windowEnabled, dailyCap } = input
   const needs = inbox.needsYou
   const total = Math.max(inbox.counts.needsYou, needs.length)
   const reviewing = inbox.health.queue.reviewing > 0
-  const condition = conditionOf(inbox)
+  const condition = conditionOf(inbox, input.githubFailure)
+  // A passing notice changes the status line only; the icon and the spoken name stay as they were.
+  const standing = condition?.kind === 'notice' ? null : condition
   const icon = iconFor(condition?.kind ?? null, total, reviewing, input.drawCount)
+  const recent = inbox.recent.slice(0, RECENT_ROWS_MAX)
+  const firstRun =
+    inbox.health.today.reviews === 0 &&
+    inbox.health.today.attempts === 0 &&
+    total === 0 &&
+    recent.length === 0
 
-  const status = statusLine(inbox, condition, reviewing, windowEnabled, dailyCap)
+  const status = statusLine({
+    inbox,
+    condition,
+    windowEnabled,
+    dailyCap,
+    reviewing: input.reviewing ?? [],
+    reviewingNow: reviewing,
+    firstRun,
+  })
   const rows: MenuRow[] = [
     {
       kind: 'item',
@@ -360,6 +517,7 @@ export function buildMenuModel(input: MenuInput): MenuModel {
 
   if (total === 0) {
     rows.push({ kind: 'item', title: 'Nothing needs you', spoken: 'Nothing needs you' })
+    if (firstRun) rows.push({ kind: 'item', title: FIRST_RUN_ROW, spoken: FIRST_RUN_ROW })
   } else {
     rows.push({ kind: 'heading', title: `Needs you (${total})`, spoken: `Needs you, ${total}` })
     for (const item of needs.slice(0, NEEDS_ROWS_MAX)) rows.push(needsRow(item, windowEnabled))
@@ -373,7 +531,6 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     }
   }
 
-  const recent = inbox.recent.slice(0, RECENT_ROWS_MAX)
   if (recent.length > 0) {
     rows.push({ kind: 'heading', title: 'Recent', spoken: 'Recent' })
     for (const item of recent) rows.push(recentRow(item, windowEnabled))
@@ -400,8 +557,9 @@ export function buildMenuModel(input: MenuInput): MenuModel {
   return {
     version: MENU_MODEL_VERSION,
     icon,
+    attention: attentionOf(standing, total),
     countText: countText(total),
-    spoken: spokenName(condition, total, reviewing),
+    spoken: spokenName(standing, total, reviewing),
     rows,
   }
 }
@@ -412,6 +570,7 @@ export function unreachableModel(): MenuModel {
   return {
     version: MENU_MODEL_VERSION,
     icon: 'problem',
+    attention: 'problem',
     countText: '',
     spoken: `PRowlet, problem: ${line.toLowerCase()}`,
     rows: [

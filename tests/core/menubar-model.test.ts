@@ -8,8 +8,11 @@ import { describe, it } from 'node:test'
 
 import {
   ICON_STATES,
+  FIRST_RUN_ROW,
   NEEDS_ROWS_MAX,
   RECENT_ROWS_MAX,
+  ROW_HARD_MAX,
+  ROW_TARGET,
   SHORT_REASONS,
   ageShort,
   ageSpoken,
@@ -277,7 +280,7 @@ describe('the rows', () => {
       recent: [item({ number: 9, repo: 'a'.repeat(39) + '/' + 'b'.repeat(100) })],
     })
     for (const row of m.rows) {
-      if (row.kind !== 'separator') assert.ok([...row.title].length <= 60, row.title)
+      if (row.kind !== 'separator') assert.ok([...row.title].length <= ROW_HARD_MAX, row.title)
     }
   })
 })
@@ -295,11 +298,132 @@ describe('the status line', () => {
     )
   })
 
-  it('says reviewing while a review runs', () => {
+  it('names the pull request while a review runs', () => {
+    const running = { health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } }
     assert.equal(
-      status({ health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } }),
-      'Reviewing · 7 of 10 reviews today',
+      status(running, { reviewing: [{ repo: 'acme/api', number: 412 }] }),
+      'Reviewing acme/api #412',
     )
+    assert.equal(status(running), 'Reviewing', 'no name known: the plain word')
+    assert.equal(
+      status(
+        { health: { queue: { reviewing: 2, queued: 0, backlog: 0, failed: 0 } } },
+        {
+          reviewing: [
+            { repo: 'acme/api', number: 412 },
+            { repo: 'acme/web', number: 58 },
+          ],
+        },
+      ),
+      'Reviewing 2 pull requests',
+    )
+  })
+
+  it('says the daily limit is reached, as the deck does, and it is not a problem', () => {
+    const spent = { health: { today: { ...health().today, reviews: 10 } } }
+    assert.equal(status(spent), 'Daily limit reached (10 of 10)')
+    assert.equal(
+      status({ health: { today: { ...health().today, reviews: 9 } } }),
+      'Running · 9 of 10 reviews today',
+    )
+    const m = model(spent)
+    assert.equal(m.icon, 'idle')
+    assert.equal(m.attention, 'none')
+    assert.equal(status(spent, { dailyCap: null }), 'Running · 10 reviews today')
+  })
+
+  it('says nothing has run yet on a first run, with the row that explains it', () => {
+    const fresh = {
+      health: {
+        today: { reviews: 0, attempts: 0, outputTokens: null, costUsd: null, partial: false },
+      },
+    }
+    const m = model(fresh)
+    assert.equal(titles(m)[0], 'Running · no reviews yet')
+    assert.equal(FIRST_RUN_ROW, 'Reviews start with new pull requests')
+    assert.ok(titles(m).includes('Nothing needs you'))
+    assert.ok(titles(m).includes(FIRST_RUN_ROW))
+    assert.ok(!titles(m).includes('Recent'))
+    const row = itemRow(m, FIRST_RUN_ROW)
+    assert.equal(row.action, undefined)
+    for (const other of [
+      model({ ...fresh, recent: [item({ number: 3, kind: 'approved' })] }),
+      model({ ...fresh, needsYou: waiting(1) }),
+      model({ health: { today: { ...fresh.health.today, attempts: 1 } } }),
+      model(),
+    ]) {
+      assert.ok(!titles(other).includes(FIRST_RUN_ROW))
+      assert.notEqual(titles(other)[0], 'Running · no reviews yet')
+    }
+  })
+
+  it('says what is wrong with GitHub: a sign-in that is gone or another account is a problem', () => {
+    for (const kind of ['token_unavailable', 'account_unavailable', 'auth'] as const) {
+      const m = model({}, { githubFailure: kind })
+      assert.equal(titles(m)[0], 'GitHub sign-in expired', kind)
+      assert.equal(m.icon, 'problem')
+      assert.equal(m.attention, 'problem')
+      assert.equal(m.spoken, 'PRowlet, problem: GitHub sign-in expired')
+      assert.ok(titles(m).includes('Open PRowlet to sign in'))
+    }
+    const other = model({}, { githubFailure: 'account_mismatch' })
+    assert.equal(titles(other)[0], 'GitHub is another account')
+    assert.equal(other.icon, 'problem')
+    assert.equal(other.spoken, 'PRowlet, problem: GitHub is answering as another account')
+    assert.ok(titles(other).includes('Open PRowlet to see why'))
+  })
+
+  it('says GitHub is unreachable or rate-limiting and retrying, without a problem icon', () => {
+    const cases: [Partial<MenuInput>, string][] = [
+      [{ githubFailure: 'network' }, 'GitHub unreachable · retrying'],
+      [{ githubFailure: 'server' }, 'GitHub unreachable · retrying'],
+      [{ githubFailure: 'rate_limited' }, 'GitHub is rate-limiting · retrying'],
+    ]
+    for (const [rest, line] of cases) {
+      const m = model({}, rest)
+      assert.equal(titles(m)[0], line)
+      assert.equal(m.icon, 'idle', 'a quiet notice does not change the icon')
+      assert.equal(m.spoken, 'PRowlet, all clear')
+      assert.equal(m.attention, 'none')
+      assert.ok(titles(m).includes('Open PRowlet'))
+    }
+    const held = model({
+      health: {
+        reserve: {
+          until: '2026-12-09T11:00:00.000Z',
+          remaining: 1,
+          limit: 5000,
+          budget: null,
+          dry: false,
+        },
+      },
+    })
+    assert.equal(titles(held)[0], 'GitHub is rate-limiting · retrying')
+    assert.equal(held.icon, 'idle')
+  })
+
+  it('leaves a failure that is not about the account or the connection out of it', () => {
+    for (const kind of ['forbidden', 'bad_response', 'bad_request', null] as const) {
+      assert.equal(titles(model({}, { githubFailure: kind }))[0], 'Running · 7 of 10 reviews today')
+    }
+  })
+
+  it('lets a harder condition win over a GitHub one, and a GitHub problem over a pause', () => {
+    const down = model(
+      { health: { service: { running: false, pid: null } } },
+      { githubFailure: 'auth' },
+    )
+    assert.equal(titles(down)[0], "PRowlet isn't running")
+    const paused = model(
+      { health: { paused: { by: 'you', since: null } } },
+      { githubFailure: 'auth' },
+    )
+    assert.equal(titles(paused)[0], 'GitHub sign-in expired')
+    const quiet = model(
+      { health: { paused: { by: 'you', since: null } } },
+      { githubFailure: 'network' },
+    )
+    assert.equal(titles(quiet)[0], 'Paused by you')
   })
 
   it('says what holds reviews, in the deck words', () => {
@@ -472,5 +596,172 @@ describe('the words', () => {
     assert.equal(m.icon, 'problem')
     assert.deepEqual(titles(m), ["Can't reach PRowlet", '---', 'Quit (reviews keep running)'])
     assert.ok((ICON_STATES as readonly IconState[]).includes(m.icon))
+  })
+})
+
+describe('a draft-ready row', () => {
+  const rowOf = (over: Parameters<typeof item>[0]): string =>
+    (
+      model({ needsYou: [item(over)] }).rows.find(
+        (r) => r.kind === 'item' && r.title.startsWith('acme/'),
+      ) as { title: string }
+    ).title
+
+  it('keeps its reason and says the draft is ready', () => {
+    assert.equal(
+      rowOf({
+        number: 58,
+        repo: 'acme/web',
+        kind: 'draft_ready',
+        why: NEEDS_YOU_SUMMARIES.sensitive_files,
+        ageMs: 7_200_000,
+      }),
+      'acme/web #58 · Sensitive files · draft ready · 2 h',
+    )
+    assert.equal(
+      rowOf({ number: 9, kind: 'draft_ready', why: NEEDS_YOU_SUMMARIES.gate_reasons }),
+      'acme/api #9 · Partial review · draft ready · 2 h',
+    )
+    assert.equal(
+      rowOf({ number: 9, kind: 'draft_ready', why: NEEDS_YOU_SUMMARIES.gate_stop }),
+      'acme/api #9 · Serious concern · draft ready · 2 h',
+    )
+  })
+
+  it('keeps the reason when the count of findings is known too, and shows the count only without one', () => {
+    assert.equal(
+      rowOf({
+        number: 9,
+        kind: 'draft_ready',
+        why: NEEDS_YOU_SUMMARIES.fork,
+        counts: { minor: 2 },
+      }),
+      'acme/api #9 · From a fork · draft ready · 2 h',
+    )
+    assert.equal(
+      rowOf({ number: 9, kind: 'draft_ready', counts: { minor: 2, nit: 1 } }),
+      'acme/api #9 · 3 findings · draft ready · 2 h',
+    )
+    assert.equal(rowOf({ number: 9, kind: 'draft_ready' }), 'acme/api #9 · Draft ready · 2 h')
+  })
+
+  it('says it in the spoken row too', () => {
+    const m = model({
+      needsYou: [item({ number: 9, kind: 'draft_ready', why: NEEDS_YOU_SUMMARIES.fork })],
+    })
+    const row = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('acme/api #9'))
+    assert.ok(row?.kind === 'item')
+    assert.equal(
+      row.spoken,
+      'Needs you: acme/api, pull request 9, From a fork, draft ready, waiting 2 hours',
+    )
+  })
+
+  it('cuts the reason, never the draft marker or the wait, when the row would be too long', () => {
+    const cut = rowOf({
+      number: 4821,
+      repo: 'acme/web',
+      kind: 'draft_ready',
+      why: NEEDS_YOU_SUMMARIES.teams_not_listable,
+      ageMs: 25 * 3_600_000,
+    })
+    assert.match(cut, /^acme\/web #4821 · .+… · draft ready · yesterday$/)
+    assert.ok([...cut].length <= ROW_HARD_MAX, cut)
+    const none = rowOf({
+      number: 4821,
+      repo: 'acme/web-app',
+      kind: 'draft_ready',
+      why: NEEDS_YOU_SUMMARIES.repository_mismatch,
+      ageMs: 25 * 3_600_000,
+    })
+    assert.equal(none, 'acme/web-app #4821 · draft ready · yesterday')
+  })
+})
+
+describe('the length of a row', () => {
+  it('is at most the hard cap for every reason PRowlet has, with or without a draft', () => {
+    assert.equal(ROW_TARGET, 44)
+    assert.equal(ROW_HARD_MAX, 50)
+    const reasons = Object.keys(NEEDS_YOU_SUMMARIES) as (keyof typeof NEEDS_YOU_SUMMARIES)[]
+    for (const reason of reasons) {
+      for (const kind of ['needs_you', 'draft_ready'] as const) {
+        const m = model({
+          needsYou: [
+            item({ number: 1000, kind, why: NEEDS_YOU_SUMMARIES[reason], ageMs: 13 * 60_000 }),
+          ],
+        })
+        const row = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('acme/api #1000'))
+        assert.ok(row?.kind === 'item', `${reason} ${kind}`)
+        assert.ok([...row.title].length <= ROW_HARD_MAX, row.title)
+      }
+    }
+  })
+
+  it('reaches the deck length by cutting the reason when the reason can spare it', () => {
+    const m = model({
+      needsYou: [item({ number: 1, repo: 'a/b', why: 'y'.repeat(200) })],
+    })
+    const title = (
+      m.rows.find((r) => r.kind === 'item' && r.title.startsWith('a/b #1')) as { title: string }
+    ).title
+    assert.equal([...title].length, ROW_TARGET, title)
+    assert.ok(title.endsWith('… · 2 h'), title)
+  })
+
+  it('keeps the approved example rows whole, and never passes the hard cap, whatever the names', () => {
+    const rows = model({
+      needsYou: [
+        item({ number: 412, why: NEEDS_YOU_SUMMARIES.too_big }),
+        item({
+          number: 58,
+          repo: 'acme/web',
+          kind: 'draft_ready',
+          why: NEEDS_YOU_SUMMARIES.sensitive_files,
+        }),
+      ],
+      recent: [item({ number: 31, repo: 'acme/auth', kind: 'approved', ageMs: 720_000 })],
+    }).rows.flatMap((r) => (r.kind === 'item' ? [r.title] : []))
+    assert.ok(rows.includes('acme/api #412 · Too big to review in full · 2 h'))
+    assert.ok(rows.includes('acme/web #58 · Sensitive files · draft ready · 2 h'))
+    assert.ok(rows.includes('Approved · acme/auth #31 · 12 min'))
+    assert.ok([...(rows.find((t) => t.startsWith('Approved')) as string)].length <= ROW_TARGET)
+    const long = model({
+      needsYou: [item({ number: 1, why: 'x'.repeat(300) })],
+      recent: [item({ number: 9, repo: 'a'.repeat(39) + '/' + 'b'.repeat(100), kind: 'approved' })],
+    })
+    for (const row of long.rows) {
+      if (row.kind === 'item') assert.ok([...row.title].length <= ROW_HARD_MAX, row.title)
+    }
+  })
+})
+
+describe('what the applet announces', () => {
+  it('is a problem, or something waiting, whatever the icon shows', () => {
+    assert.equal(model().attention, 'none')
+    assert.equal(model({ needsYou: waiting(2) }).attention, 'needs')
+    assert.equal(
+      model({ needsYou: waiting(2), health: { paused: { by: 'you', since: null } } }).attention,
+      'needs',
+      'a pause hides the count tile, not the need',
+    )
+    assert.equal(model({ health: { paused: { by: 'you', since: null } } }).attention, 'none')
+    assert.equal(model({ health: { service: { running: false, pid: null } } }).attention, 'problem')
+    assert.equal(
+      model({ needsYou: waiting(2), health: { breaker: { until: null } } }).attention,
+      'problem',
+      'a problem comes before the count',
+    )
+    assert.equal(unreachableModel().attention, 'problem')
+  })
+})
+
+describe('the spoken name of a recent row', () => {
+  it('says how long ago, in words', () => {
+    const m = model({
+      recent: [item({ number: 31, repo: 'acme/auth', kind: 'approved', ageMs: 720_000 })],
+    })
+    const row = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('Approved'))
+    assert.ok(row?.kind === 'item')
+    assert.equal(row.spoken, 'Approved: acme/auth, pull request 31, 12 minutes ago')
   })
 })

@@ -113,7 +113,8 @@ export type Outcome = { ok: true; message: string } | Failure
 
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
 
-function xml(text: string): string {
+/** Text as the content of an XML element or attribute value. */
+export function xml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

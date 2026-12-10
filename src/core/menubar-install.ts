@@ -1,13 +1,17 @@
 // `prowlet menubar install|remove|status`: build the menu bar's applet on this Mac, start it at login, take it out,
 // and say where it stands. macOS only; everywhere else it says it is not built yet and nothing is done.
 //
-//   install ─► refuse an agent file PRowlet did not write ─► stop a loaded agent ─► write the source (private folder)
-//     ─► osacompile -s ─► copy the tiles ─► plutil (agent app, name) ─► codesign -s - ─► write the launchd agent ─► load it
+//   install ─► refuse an agent file PRowlet did not write ─► clear any old build folder
+//     ─► write the source into menubar/build ─► osacompile -s ─► copy the tiles ─► plutil (agent app, name) ─► codesign -s -
+//     ─► stop a loaded agent ─► swap the finished app into place (the old one is kept until the move worked)
+//     ─► write the source beside it ─► write the launchd agent ─► load it
+//   A failure before the swap leaves the old app, its source and a running agent as they were.
 //   remove  ─► stop the agent ─► delete the agent file (only PRowlet's own) ─► delete the applet (only one PRowlet built)
 //   status  ─► what is on disk, whether launchd has it loaded, whether it was built by this PRowlet
 //
 //   <state folder>/menubar/PRowlet.applescript   the source
 //   <state folder>/menubar/PRowlet.app           the applet (the tiles are inside it)
+//   <state folder>/menubar/build/                where a new one is built; gone again when install ends
 //   ~/Library/LaunchAgents/dev.prowlet.menubar.plist
 //
 // Every program is started through the process port as a file and an argument vector. The service and the reviews never
@@ -27,6 +31,7 @@ import {
 import type { ServicePorts } from './service.js'
 import {
   AGENT_LABEL,
+  BUILD_FOLDER,
   BUNDLE_MARKER,
   BUNDLE_NAME,
   MENUBAR_FOLDER,
@@ -47,7 +52,7 @@ const COMPILE_TIMEOUT_MS = 120_000
 /** What a command says on a system that has no menu bar yet. */
 export const NOT_BUILT_HERE = 'the menu bar is not built yet on this system'
 
-export type Outcome =
+export type MenubarOutcome =
   | { ok: true; message: string }
   | { ok: 'unsupported'; message: string }
   | { ok: false; reason: string }
@@ -59,11 +64,17 @@ export type Paths = {
   executable: string
   infoPlist: string
   agent: string
+  /** Where a new app is built before it is swapped in. */
+  build: string
+  builtSource: string
+  builtBundle: string
+  builtInfoPlist: string
 }
 
 export function menubarPaths(setup: SetupPorts, stateFolder: string): Paths {
   const folder = `${stateFolder}/${MENUBAR_FOLDER}`
   const bundle = `${folder}/${BUNDLE_NAME}`
+  const build = `${folder}/${BUILD_FOLDER}`
   return {
     folder,
     source: `${folder}/PRowlet.applescript`,
@@ -71,6 +82,10 @@ export function menubarPaths(setup: SetupPorts, stateFolder: string): Paths {
     executable: `${bundle}/Contents/MacOS/applet`,
     infoPlist: `${bundle}/Contents/Info.plist`,
     agent: `${setup.home}/Library/LaunchAgents/${AGENT_LABEL}.plist`,
+    build,
+    builtSource: `${build}/PRowlet.applescript`,
+    builtBundle: `${build}/${BUNDLE_NAME}`,
+    builtInfoPlist: `${build}/${BUNDLE_NAME}/Contents/Info.plist`,
   }
 }
 
@@ -131,7 +146,7 @@ async function agentFile(setup: SetupPorts, paths: Paths): Promise<'ours' | 'for
   return isOurAgent(text) ? 'ours' : 'foreign'
 }
 
-const foreignFile = (file: string): Outcome => ({
+const foreignFile = (file: string): MenubarOutcome => ({
   ok: false,
   reason: `${file} exists and PRowlet did not write it; move it aside, then run again`,
 })
@@ -143,16 +158,20 @@ async function agentLoaded(ports: ServicePorts): Promise<{ loaded: boolean; pid:
   return { loaded: true, pid: pid === undefined ? null : Number(pid) }
 }
 
-async function unload(ports: ServicePorts): Promise<string | null> {
-  if (!(await agentLoaded(ports)).loaded) return null
+/** Stops the agent when launchd has it loaded; `loaded` says whether it was, `error` why it would not stop. */
+async function unload(ports: ServicePorts): Promise<{ loaded: boolean; error: string | null }> {
+  if (!(await agentLoaded(ports)).loaded) return { loaded: false, error: null }
   const stopped = await runTool(ports, LAUNCHCTL, [
     'bootout',
     `${domain(ports.setup)}/${AGENT_LABEL}`,
   ])
-  return stopped.ok ? null : `launchctl could not stop the menu bar (${stopped.why})`
+  return {
+    loaded: true,
+    error: stopped.ok ? null : `launchctl could not stop the menu bar (${stopped.why})`,
+  }
 }
 
-export async function installMenubar(ports: MenubarPorts): Promise<Outcome> {
+export async function installMenubar(ports: MenubarPorts): Promise<MenubarOutcome> {
   const { setup, app, appletFiles } = ports
   if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
   const made = await inputs(ports)
@@ -161,38 +180,72 @@ export async function installMenubar(ports: MenubarPorts): Promise<Outcome> {
 
   if ((await agentFile(setup, paths)) === 'foreign') return foreignFile(paths.agent)
   if ((await bundleThere(setup, paths)) === 'foreign') return foreignFile(paths.bundle)
-  const failed = (step: string, why: string): Outcome => ({
+  const failed = (step: string, why: string): MenubarOutcome => ({
     ok: false,
     reason: `${step} failed: ${why}`,
   })
-
-  const stopped = await unload(ports)
-  if (stopped !== null) return { ok: false, reason: stopped }
-  try {
-    await appletFiles.removeBundle(paths.bundle)
-    await setup.files.writeAtomic(paths.source, appletSource({ nodePath, cliPath }), 0o600, true)
-  } catch {
-    return { ok: false, reason: `the menu bar's folder ${paths.folder} could not be written` }
+  const folderFailed: MenubarOutcome = {
+    ok: false,
+    reason: `the menu bar's folder ${paths.folder} could not be written`,
   }
+  const clearBuild = (): Promise<void> =>
+    appletFiles.clearBuild(app.paths.folder).catch(() => undefined)
+  const source = appletSource({ nodePath, cliPath })
 
+  // The new app is built beside the old one; nothing of the old install is touched until it is whole and signed.
+  try {
+    await appletFiles.clearBuild(app.paths.folder)
+    await setup.files.writeAtomic(paths.builtSource, source, 0o600, true)
+  } catch {
+    return folderFailed
+  }
   const compiled = await runTool(
     ports,
     OSACOMPILE,
-    ['-s', '-o', paths.bundle, paths.source],
+    ['-s', '-o', paths.builtBundle, paths.builtSource],
     COMPILE_TIMEOUT_MS,
   )
-  if (!compiled.ok) return failed('osacompile', compiled.why)
+  if (!compiled.ok) {
+    await clearBuild()
+    return failed('osacompile', compiled.why)
+  }
   try {
-    await appletFiles.addResources(paths.bundle)
+    await appletFiles.addResources(paths.builtBundle)
   } catch {
+    await clearBuild()
     return { ok: false, reason: 'the owl pictures could not be added to the menu bar app' }
   }
   for (const edit of plistEdits()) {
-    const edited = await runTool(ports, PLUTIL, [...edit, paths.infoPlist])
-    if (!edited.ok) return failed('plutil', edited.why)
+    const edited = await runTool(ports, PLUTIL, [...edit, paths.builtInfoPlist])
+    if (!edited.ok) {
+      await clearBuild()
+      return failed('plutil', edited.why)
+    }
   }
-  const signed = await runTool(ports, CODESIGN, ['--force', '--deep', '-s', '-', paths.bundle])
-  if (!signed.ok) return failed('codesign', signed.why)
+  const signed = await runTool(ports, CODESIGN, ['--force', '--deep', '-s', '-', paths.builtBundle])
+  if (!signed.ok) {
+    await clearBuild()
+    return failed('codesign', signed.why)
+  }
+
+  const { loaded: wasLoaded, error: stopFailed } = await unload(ports)
+  if (stopFailed !== null) {
+    await clearBuild()
+    return { ok: false, reason: stopFailed }
+  }
+  try {
+    await appletFiles.swapIn(app.paths.folder)
+  } catch {
+    await clearBuild()
+    // The old app is where it was; the agent that ran it goes back to running it.
+    if (wasLoaded) await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), paths.agent])
+    return { ok: false, reason: `the new menu bar app could not be moved into ${paths.folder}` }
+  }
+  try {
+    await setup.files.writeAtomic(paths.source, source, 0o600, true)
+  } catch {
+    return folderFailed
+  }
 
   try {
     await setup.files.writeAtomic(
@@ -222,8 +275,8 @@ export async function installMenubar(ports: MenubarPorts): Promise<Outcome> {
   }
 }
 
-export async function removeMenubar(ports: MenubarPorts): Promise<Outcome> {
-  const { setup, appletFiles } = ports
+export async function removeMenubar(ports: MenubarPorts): Promise<MenubarOutcome> {
+  const { setup, app, appletFiles } = ports
   if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
   const made = await inputs(ports)
   if ('reason' in made) return { ok: false, reason: made.reason }
@@ -233,11 +286,11 @@ export async function removeMenubar(ports: MenubarPorts): Promise<Outcome> {
   if (agent === 'foreign') return foreignFile(paths.agent)
   if (bundle === 'foreign') return foreignFile(paths.bundle)
 
-  const stopped = await unload(ports)
-  if (stopped !== null) return { ok: false, reason: stopped }
+  const { error: stopFailed } = await unload(ports)
+  if (stopFailed !== null) return { ok: false, reason: stopFailed }
   try {
     if (agent === 'ours') await setup.files.remove(paths.agent)
-    if (bundle === 'ours') await appletFiles.removeBundle(paths.bundle)
+    if (bundle === 'ours') await appletFiles.removeBundle(paths.bundle, app.paths.folder)
     await setup.files.remove(paths.source)
   } catch {
     return { ok: false, reason: 'the menu bar app could not be removed' }
@@ -254,6 +307,8 @@ export async function removeMenubar(ports: MenubarPorts): Promise<Outcome> {
 export type MenubarStatus =
   | { kind: 'unsupported' }
   | { kind: 'not-installed' }
+  /** A file is where PRowlet's agent or app goes, and PRowlet did not write it. */
+  | { kind: 'foreign'; file: string }
   | {
       kind: 'installed'
       /** The applet and the agent file are both there and are PRowlet's. */
@@ -272,6 +327,8 @@ export async function menubarStatus(ports: ServicePorts): Promise<MenubarStatus>
   const { paths } = made
   const agent = await agentFile(setup, paths)
   const bundle = await bundleThere(setup, paths)
+  if (agent === 'foreign') return { kind: 'foreign', file: paths.agent }
+  if (bundle === 'foreign') return { kind: 'foreign', file: paths.bundle }
   if (agent === 'none' && bundle === 'none') return { kind: 'not-installed' }
   const { loaded, pid } = await agentLoaded(ports)
   const wanted = await currentSource(ports)
@@ -300,6 +357,12 @@ export function describeStatus(status: MenubarStatus): {
         ok: true,
         line: 'Menu bar: not installed. It is optional; `prowlet menubar install` adds it.',
         fix: null,
+      }
+    case 'foreign':
+      return {
+        ok: false,
+        line: `Menu bar: ${status.file} is there and PRowlet did not write it.`,
+        fix: `Move ${status.file} aside, then run \`prowlet menubar install\`.`,
       }
     case 'installed': {
       if (!status.complete) {

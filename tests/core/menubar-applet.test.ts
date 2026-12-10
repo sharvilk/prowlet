@@ -16,10 +16,11 @@ import {
   agentPlist,
   appleScriptString,
   appletSource,
+  hasControl,
   isOurAgent,
   plistEdits,
 } from '../../src/core/menubar-applet.js'
-import { MENU_MODEL_VERSION, unreachableModel } from '../../src/core/menubar-model.js'
+import { ICON_STATES, MENU_MODEL_VERSION, unreachableModel } from '../../src/core/menubar-model.js'
 import { nodeAppletFiles } from '../../src/ports/menubar.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 
@@ -35,6 +36,103 @@ describe('the applet source', () => {
     assert.ok(source.includes('return pollSeconds'))
     assert.ok(source.includes(`property commandSeconds : ${COMMAND_SECONDS}`))
     assert.ok(source.includes(`property modelVersion : ${MENU_MODEL_VERSION}`))
+  })
+
+  it('gives each command ten seconds, not twenty', () => {
+    assert.equal(COMMAND_SECONDS, 10)
+  })
+
+  it('rebuilds the menu only when it is about to open, from the model the last poll stored', () => {
+    assert.ok(source.includes("theMenu's setDelegate:me"))
+    assert.ok(source.includes("statusItem's setMenu:theMenu"))
+    assert.ok(source.includes('on menuNeedsUpdate:aMenu'))
+    assert.ok(source.includes("aMenu's removeAllItems()"))
+    assert.equal(source.match(/setMenu:/g)?.length, 1, 'the menu is set once, at start')
+    const poll = source.slice(source.indexOf('on startPoll()'), source.indexOf('on startCommand'))
+    assert.ok(
+      !poll.includes('setMenu') && !poll.includes('fillMenu') && !poll.includes('addItem'),
+      'the poll does not touch the menu',
+    )
+    const render = source.slice(
+      source.indexOf('on render(theModel)'),
+      source.indexOf('on announceChange'),
+    )
+    assert.ok(!render.includes('setMenu') && !render.includes('fillMenu'))
+    assert.ok(render.includes('set currentModel to theModel'))
+    const opening = source.slice(
+      source.indexOf('on menuNeedsUpdate:aMenu'),
+      source.indexOf('on fillMenu'),
+    )
+    assert.ok(opening.includes('set theModel to currentModel'))
+    assert.equal(source.match(/NSMenu's alloc\(\)/g)?.length, 1, 'one menu, made once')
+  })
+
+  it('announces a move into needs-you or a problem to VoiceOver, once, and not on the first poll', () => {
+    assert.ok(source.includes('NSAccessibilityPostNotificationWithUserInfo('))
+    assert.ok(source.includes('NSAccessibilityAnnouncementRequestedNotification'))
+    assert.ok(source.includes('NSAccessibilityAnnouncementKey'))
+    assert.ok(source.includes('property announcePriority : 50'))
+    const change = source.slice(
+      source.indexOf('on announceChange'),
+      source.indexOf('on announce(spoken)'),
+    )
+    assert.ok(change.includes('if lastAttention is not missing value then'))
+    assert.ok(change.includes('attention is not lastAttention and attention is not "none"'))
+    assert.ok(change.includes('my announce(spoken)'))
+    assert.ok(change.includes('set lastAttention to attention'))
+    assert.ok(source.includes('my announceChange(theModel, spoken)'))
+    const announce = source.slice(
+      source.indexOf('on announce(spoken)'),
+      source.indexOf('on menuNeedsUpdate'),
+    )
+    assert.ok(/try[\s\S]*end try/.test(announce), 'a refusal by VoiceOver is not an error')
+  })
+
+  it('drains the pipe to its end while the command runs, and never waits on the interface thread', () => {
+    const poll = source.slice(
+      source.indexOf('on startPoll()'),
+      source.indexOf('on outputRead:aNote'),
+    )
+    assert.ok(poll.includes('readToEndOfFileInBackgroundAndNotify()'))
+    assert.ok(poll.includes('NSFileHandleReadToEndOfFileCompletionNotification'))
+    assert.ok(source.includes('on outputRead:aNote'))
+    assert.ok(!source.includes('readDataToEndOfFile'), 'no blocking read of the pipe')
+    assert.ok(!/\bdelay\b/.test(source.replace(/--.*$/gm, '')), 'no sleeping')
+    assert.ok(
+      !source.includes('NSRunLoop'),
+      'no nested run loop: a nested handler gets a fresh set of variables',
+    )
+    assert.ok(!source.includes('waitUntilExit'))
+  })
+
+  it('looks at a running command from a short timer, and ends one that is past its limit', () => {
+    assert.ok(source.includes('scheduledTimerWithTimeInterval:0.25'))
+    assert.ok(source.includes('selector:"timerFired:"'))
+    const check = source.slice(
+      source.indexOf('on checkPoll()'),
+      source.indexOf('on showFallback()'),
+    )
+    assert.ok(check.includes("pollDeadline's timeIntervalSinceNow()"))
+    assert.ok(check.includes("pollTask's terminate()"))
+    assert.ok(source.includes('dateWithTimeIntervalSinceNow:commandSeconds'))
+    const reap = source.slice(source.indexOf('on reapClicks()'), source.indexOf('on parseModel'))
+    assert.ok(reap.includes("deadline's timeIntervalSinceNow()"))
+    assert.ok(reap.includes("theTask's terminate()"))
+    assert.ok(source.includes('if timerArmed then return'), 'one timer at a time')
+    assert.ok(
+      source.includes('if pollTask is missing value then my startPoll()'),
+      'one poll at a time',
+    )
+  })
+
+  it('shows the fixed fallback when the command fails, is too slow or says something that is not the model', () => {
+    const check = source.slice(
+      source.indexOf('on checkPoll()'),
+      source.indexOf('on showFallback()'),
+    )
+    assert.ok(check.includes('terminationStatus()'))
+    assert.ok(check.includes('my showFallback()'))
+    assert.ok(source.includes('property fallbackModel : "'))
   })
 
   it('sets the accessory activation policy from inside the applet', () => {
@@ -78,6 +176,83 @@ describe('the applet source', () => {
     assert.ok(literal.startsWith('"') && literal.endsWith('"'))
     const text = literal.slice(1, -1).replace(/\\(["\\])/g, '$1')
     assert.deepEqual(JSON.parse(text), unreachableModel())
+  })
+
+  it('names the image for the tile, the 2x file at 18 points, and the label, help and description VoiceOver reads', () => {
+    assert.ok(source.includes('/tiles/" & iconName & "-36.png"'))
+    assert.ok(source.includes("tile's setSize:{18, 18}"))
+    assert.ok(source.includes("tile's setTemplate:false"))
+    assert.ok(source.includes("tile's setAccessibilityDescription:spoken"))
+    assert.ok(source.includes("button's setAccessibilityLabel:spoken"))
+    assert.ok(source.includes('setAccessibilityHelp:"Opens the PRowlet menu"'))
+    assert.ok(source.includes("theItem's setAccessibilityLabel:"))
+  })
+
+  it('handles every click by what the model said: open, pause, resume, a pull request link and quit', () => {
+    const click = source.slice(
+      source.indexOf('on menuClicked:sender'),
+      source.indexOf('end menuClicked:'),
+    )
+    assert.ok(click.includes('else if actionType is "link" then'))
+    assert.ok(
+      click.includes(
+        'my startCommand({"menubar", "link", (theAction\'s objectForKey:"url") as text})',
+      ),
+    )
+    assert.ok(click.includes('else if actionType is "quit" then'))
+    assert.ok(click.includes("NSApplication's sharedApplication()'s terminate:me"))
+    assert.ok(click.includes('if actionType is "open" then'))
+    assert.ok(click.includes('else if actionType is "pause" then'))
+    assert.ok(click.includes('else if actionType is "resume" then'))
+  })
+
+  it('draws only one of the fifteen icon names, and the names are the states', () => {
+    const line = source.split('\n').find((l) => l.startsWith('property iconNames : '))
+    assert.ok(line !== undefined)
+    const names = [...line.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1])
+    assert.deepEqual(names, [...ICON_STATES])
+    assert.equal(names.length, 15)
+    assert.ok(
+      source.includes('if iconNames does not contain iconName then set iconName to "problem"'),
+    )
+    const tilePath = source.indexOf('set tilePath to')
+    const check = source.indexOf('if iconNames does not contain iconName')
+    assert.ok(check > 0 && check < tilePath, 'the name is checked before it joins a path')
+  })
+
+  it('refuses a path with a control or separator character, and writes nothing', () => {
+    for (const bad of [
+      '/opt/no\nde',
+      '/opt/no\rde',
+      '/opt/no\u0000de',
+      '/opt/no\u2028de',
+      '/opt/no\u2029de',
+      '/opt/no\u200ede',
+      '/opt/no\u202ede',
+      '/opt/no\u007fde',
+      '/opt/no\ue000de',
+    ]) {
+      assert.equal(hasControl(bad), true, JSON.stringify(bad))
+      assert.throws(
+        () => appletSource({ nodePath: bad, cliPath: INPUT.cliPath }),
+        /control or separator/,
+      )
+      assert.throws(
+        () => appletSource({ nodePath: INPUT.nodePath, cliPath: bad }),
+        /control or separator/,
+      )
+    }
+  })
+
+  it('accepts an ordinary path, a space and a non-ASCII letter included', () => {
+    for (const fine of [
+      '/opt/node/bin/node',
+      '/Users/me/My Files/node',
+      '/Users/jos\u00e9/bin/node',
+    ]) {
+      assert.equal(hasControl(fine), false, fine)
+      assert.doesNotThrow(() => appletSource({ nodePath: fine, cliPath: INPUT.cliPath }))
+    }
   })
 
   it('puts a path that tries to leave its string literal inside the literal, escaped', () => {

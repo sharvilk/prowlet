@@ -130,18 +130,72 @@ describe('prowlet menubar model --json', () => {
     assert.ok(!titles.includes('Open PRowlet'))
   })
 
-  it('counts against the daily cap the owner set', async () => {
-    const model = asModel(
-      (
-        await machine(`${PIN}\n[schedule]\nmax_reviews_per_day = 25\n`).prowlet(
-          'menubar',
-          'model',
-          '--json',
-        )
-      ).out,
-    )
+  const UTC = `${PIN}\n[schedule]\ntime_zone = "UTC"\nmax_reviews_per_day = 25\n`
+  const firstRow = async (config: string): Promise<string> => {
+    const model = asModel((await machine(config).prowlet('menubar', 'model', '--json')).out)
     const first = model.rows[0]
-    assert.ok(first?.kind === 'item' && first.title === 'Running · 0 of 25 reviews today')
+    assert.ok(first?.kind === 'item')
+    return first.title
+  }
+
+  it('says nothing has run yet on a fresh state', async () => {
+    assert.equal(await firstRow(UTC), 'Running · no reviews yet')
+  })
+
+  it('counts against the daily cap the owner set', async () => {
+    store.addReviews('2026-11-25', 7)
+    assert.equal(await firstRow(UTC), 'Running · 7 of 25 reviews today')
+    store.addReviews('2026-11-25', 18)
+    assert.equal(await firstRow(UTC), 'Daily limit reached (25 of 25)')
+  })
+
+  it('names the pull request that is being reviewed', async () => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: 412,
+        headSha: 'a'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        baseRef: 'main',
+        title: 'Add retry to the uploader',
+        author: 'sam',
+        via: 'user',
+        state: 'queued',
+        source: 'notification',
+      },
+    )
+    assert.equal(store.claimNext(T0)?.number, 412)
+    const model = asModel((await machine(UTC).prowlet('menubar', 'model', '--json')).out)
+    assert.equal(model.icon, 'reviewing')
+    assert.equal(model.rows[0]?.kind === 'item' && model.rows[0].title, 'Reviewing acme/api #412')
+    assert.equal(model.spoken, 'PRowlet, reviewing a pull request')
+  })
+
+  it('says what the last watch pass could not do with GitHub', async () => {
+    store.patchState({ lastFailure: { kind: 'auth', message: 'bad token', at: T0 } })
+    const down = asModel((await machine(UTC).prowlet('menubar', 'model', '--json')).out)
+    assert.equal(down.icon, 'problem')
+    assert.equal(down.rows[0]?.kind === 'item' && down.rows[0].title, 'GitHub sign-in expired')
+    store.patchState({ lastFailure: { kind: 'network', message: 'offline', at: T0 } })
+    const slow = asModel((await machine(UTC).prowlet('menubar', 'model', '--json')).out)
+    assert.equal(slow.icon, 'idle')
+    assert.equal(
+      slow.rows[0]?.kind === 'item' && slow.rows[0].title,
+      'GitHub unreachable · retrying',
+    )
+    store.patchState({ lastFailure: null })
+    assert.equal(await firstRow(UTC), 'Running · no reviews yet')
   })
 
   it('stops with the usual line when the settings are unusable, and prints no model', async () => {

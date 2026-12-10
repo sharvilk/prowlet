@@ -300,16 +300,43 @@ export function fakeLinks(): LinkPort & {
 export const noAppletFiles: AppletFiles = {
   addResources: () => Promise.reject(new Error('no applet files may be written in this test')),
   removeBundle: () => Promise.reject(new Error('no applet files may be removed in this test')),
+  swapIn: () => Promise.reject(new Error('no applet files may be moved in this test')),
+  clearBuild: () => Promise.reject(new Error('no applet files may be removed in this test')),
 }
 
-/** Applet files in memory: the bundle becomes a folder holding the marker and a few tiles, and removing it clears everything under it. */
+export type AppletFileFailures = Partial<
+  Record<'addResources' | 'removeBundle' | 'swapIn' | 'clearBuild', true>
+>
+
+/**
+ * Applet files in memory: the bundle becomes a folder holding the marker and a few tiles, a swap moves the built
+ * bundle into place, and removing one clears everything under it. `log` receives the name of each call, so a test can
+ * order them against the tools that were started; `fail` makes the named methods reject.
+ */
 export function memoryAppletFiles(
   files: MemoryFiles,
-): AppletFiles & { added: string[]; removed: string[] } {
+  options: { log?: string[]; fail?: AppletFileFailures } = {},
+): AppletFiles & { added: string[]; removed: string[]; swapped: number; cleared: number } {
+  const fail = options.fail ?? {}
+  const note = (name: string): void => {
+    options.log?.push(name)
+  }
+  const dropUnder = (prefix: string): void => {
+    for (const name of [...files.dirs.keys()]) {
+      if (name === prefix || name.startsWith(`${prefix}/`)) files.dirs.delete(name)
+    }
+    for (const name of [...files.files.keys()]) {
+      if (name.startsWith(`${prefix}/`)) files.files.delete(name)
+    }
+  }
   const fake = {
     added: [] as string[],
     removed: [] as string[],
+    swapped: 0,
+    cleared: 0,
     addResources(bundle: string) {
+      note('addResources')
+      if (fail.addResources) return Promise.reject(new Error('no pictures'))
       fake.added.push(bundle)
       files.dirs.set(bundle, 0o755)
       const resources = `${bundle}/Contents/Resources`
@@ -317,12 +344,35 @@ export function memoryAppletFiles(
       files.files.set(`${resources}/tiles/idle-36.png`, { text: 'png', mode: 0o644 })
       return Promise.resolve()
     },
-    removeBundle(bundle: string) {
+    removeBundle(bundle: string, _stateFolder: string) {
+      note('removeBundle')
+      if (fail.removeBundle) return Promise.reject(new Error('cannot remove'))
       fake.removed.push(bundle)
-      files.dirs.delete(bundle)
-      for (const name of [...files.files.keys()]) {
-        if (name.startsWith(`${bundle}/`)) files.files.delete(name)
+      dropUnder(bundle)
+      return Promise.resolve()
+    },
+    swapIn(stateFolder: string) {
+      note('swapIn')
+      if (fail.swapIn) return Promise.reject(new Error('cannot swap'))
+      const build = `${stateFolder}/menubar/build`
+      const staged = `${build}/PRowlet.app`
+      const bundle = `${stateFolder}/menubar/PRowlet.app`
+      dropUnder(bundle)
+      files.dirs.set(bundle, files.dirs.get(staged) ?? 0o755)
+      for (const [name, file] of [...files.files]) {
+        if (name.startsWith(`${staged}/`)) {
+          files.files.set(`${bundle}${name.slice(staged.length)}`, file)
+        }
       }
+      dropUnder(build)
+      fake.swapped++
+      return Promise.resolve()
+    },
+    clearBuild(stateFolder: string) {
+      note('clearBuild')
+      if (fail.clearBuild) return Promise.reject(new Error('cannot clear'))
+      dropUnder(`${stateFolder}/menubar/build`)
+      fake.cleared++
       return Promise.resolve()
     },
   }

@@ -802,18 +802,18 @@ reach any pull request that does. It is a bonus: `prowlet status`, the window an
 and quitting it never stops a review.
 
 ```text
- menu bar:  [PRowlet owl] 2                           ← the icon and its count: is anything waiting?
- ┌─────────────────────────────────────────────────┐
- │ Running · 7 of 10 reviews today                 │ ← click: opens the window
- │ Needs you (2)                                   │
- │  acme/api #412 · Too big to review in full · 2 h │ ← click: opens that pull request in your browser
- │  acme/web #58 · 1 finding · draft ready · 20 min │
- │ Recent                                          │
- │  Approved · acme/auth #31 · 12 min              │
- │ Open PRowlet                               ⌘O   │ ← the window
- │ Pause reviewing        (Resume reviewing when paused) │
- │ Quit (reviews keep running)                     │
- └─────────────────────────────────────────────────┘
+ menu bar:  [PRowlet owl] 2                              ← the icon and its count: is anything waiting?
+ ┌──────────────────────────────────────────────────────┐
+ │ Running · 7 of 10 reviews today                      │ ← click: opens the window
+ │ Needs you (2)                                        │
+ │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
+ │  acme/web #58 · Sensitive files · draft ready · 2 h  │
+ │ Recent                                               │
+ │  Approved · acme/auth #31 · 12 min                   │
+ │ Open PRowlet                                      ⌘O │ ← the window
+ │ Pause reviewing                                      │ ← "Resume reviewing" while paused
+ │ Quit (reviews keep running)                          │
+ └──────────────────────────────────────────────────────┘
 ```
 
 The example uses invented repositories. The owl has a picture per state, and each is a different shape, never a colour
@@ -835,7 +835,10 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
   `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
 - **It stores nothing and computes nothing.** Every 30 seconds it asks `prowlet` for the menu, which reads the same
-  state `prowlet inbox` reads, and draws what comes back. A click runs the same commands you would: `prowlet open`,
+  state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
+  each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
+  answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something new needs
+  you, or a problem starts, it also announces it to VoiceOver once. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
 - **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
@@ -847,6 +850,8 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
 - **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
   signal.
+- **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
+  resume, review again and dismiss are already there). Settings stay in the terminal.
 
 ## Coming next: a published comparison
 

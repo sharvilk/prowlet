@@ -13,7 +13,7 @@ import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, loadConfig, usage, withState } from './command-common.js'
 import { buildMenuModel } from './menubar-model.js'
 import { describeStatus, installMenubar, menubarStatus, removeMenubar } from './menubar-install.js'
-import type { Outcome } from './menubar-install.js'
+import type { MenubarOutcome } from './menubar-install.js'
 import { isPullPageUrl } from './openLinks.js'
 import { inboxDocument, readInbox } from './views.js'
 
@@ -40,7 +40,7 @@ export async function menubarCommand(context: CommandContext): Promise<number> {
   }
 }
 
-function report(context: CommandContext, outcome: Outcome): number {
+function report(context: CommandContext, outcome: MenubarOutcome): number {
   if (outcome.ok === false) {
     context.io.err(`prowlet: ${outcome.reason}\n`)
     return EXIT_FAILED
@@ -71,6 +71,10 @@ async function model(context: CommandContext): Promise<number> {
       windowEnabled: config.window.enabled,
       dailyCap: config.schedule.dailyCap,
       drawCount: false,
+      reviewing: store
+        .listJobs(['reviewing'])
+        .map((job) => ({ repo: job.repo, number: job.number })),
+      githubFailure: store.getState().lastFailure?.kind ?? null,
     })
     context.io.out(`${JSON.stringify(menu)}\n`)
     return EXIT_OK

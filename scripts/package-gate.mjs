@@ -14,8 +14,12 @@
 // What it enforces, one rule per problem name:
 //   path        a packed path outside bin/, dist/, README.md, LICENSE, NOTICE and package.json
 //   dist        a source map, type declaration, .ts or .md file inside dist/
-//   binary      a binary file other than the menu bar's pictures (dist/menubar-tiles/*.png), or a picture that is not a
-//               plain PNG: only the image chunks are allowed, so no text chunk can carry metadata or a private string
+//   binary      a file with a NUL byte that is not one of the exact files BINARY_FILES allows (today the menu bar's 90
+//               owl pictures, by exact name); any other file under dist/menubar-tiles; or an allowed picture that is not
+//               a plain PNG: IHDR first, at least one IDAT, IEND last with length 0, only the image chunks, each chunk
+//               of bounded size, so no text chunk can carry metadata or a private string. The private needles are also
+//               searched in each picture's raw bytes. Known limit: the picture's compressed image data is not
+//               decompressed, so text hidden inside it would not be found by the needle scan
 //   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
@@ -39,11 +43,35 @@ const REPOSITORY_FIELDS = {
   bugs: { url: 'https://github.com/sharvilk/prowlet/issues' },
 }
 
-/** The only binary files a package may hold: the menu bar's owl pictures. */
-const PICTURE = /^dist\/menubar-tiles\/[a-z0-9-]+\.png$/
+/** The owl's states and the pixel sizes of each one's picture; a test pins the states to the source's own list. */
+export const TILE_STATES = [
+  'idle',
+  'needs',
+  'needs-1',
+  'needs-2',
+  'needs-3',
+  'needs-4',
+  'needs-5',
+  'needs-6',
+  'needs-7',
+  'needs-8',
+  'needs-9',
+  'needs-9plus',
+  'reviewing',
+  'paused',
+  'problem',
+]
+export const TILE_SIZES = [16, 18, 22, 32, 36, 44]
+const TILES_FOLDER = 'dist/menubar-tiles/'
+const TILE_PATHS = new Set(
+  TILE_STATES.flatMap((state) => TILE_SIZES.map((size) => `${TILES_FOLDER}${state}-${size}.png`)),
+)
+
 /** The chunks of a plain picture. A text chunk (tEXt, iTXt, zTXt) or an unknown one could carry anything, so it is refused. */
 const PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'sRGB', 'gAMA', 'pHYs'])
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+/** No chunk of a tile may be bigger than this (the biggest tile is a few KiB in all). */
+const PNG_CHUNK_MAX = 65536
 
 /** A file is binary when a NUL byte shows in its first 8000 bytes: the rule `leak-scan.mjs` uses to skip one. */
 const isBinary = (text) => text.slice(0, 8000).includes('\0')
@@ -52,17 +80,39 @@ const isBinary = (text) => text.slice(0, 8000).includes('\0')
 export function pictureProblem(bytes) {
   if (bytes.length < 20 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'is not a PNG'
   let at = 8
+  let first = true
+  let images = 0
   let last = ''
   while (at + 12 <= bytes.length) {
     const size = bytes.readUInt32BE(at)
     last = bytes.toString('latin1', at + 4, at + 8)
     if (!PNG_CHUNKS.has(last)) return `has a ${JSON.stringify(last)} chunk, which could carry text`
+    if (first && last !== 'IHDR') return 'does not start with its IHDR chunk'
+    first = false
+    if (size > PNG_CHUNK_MAX || at + 12 + size > bytes.length)
+      return `has a ${last} chunk that is too big or runs past the end`
+    if (last === 'IDAT') images += 1
+    if (last === 'IEND' && size !== 0) return 'has an IEND chunk that is not empty'
     at += 12 + size
     if (last === 'IEND') break
   }
   if (last !== 'IEND' || at !== bytes.length) return 'does not end with its IEND chunk'
+  if (images === 0) return 'has no image data'
   return null
 }
+
+/**
+ * The files with a NUL byte a package may hold, as one table: a name test and what each such file must satisfy. A
+ * file that is binary and matches no entry fails `binary`. A second kind (for example fonts: exact file names, each
+ * with the woff2 signature) is one more entry here, with its own `allows` and `problem`.
+ */
+const BINARY_FILES = [
+  {
+    kind: "the menu bar's owl pictures",
+    allows: (path) => TILE_PATHS.has(path),
+    problem: pictureProblem,
+  },
+]
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
 const ALLOWED_DIRS = ['bin/', 'dist/']
@@ -352,21 +402,25 @@ export function checkPackage({ files, read, readBytes, manifest, needles = [] })
     for (let i = 0; i < hits.pathHits; i++) {
       add('needle', `packed path ${path} matches a private needle`)
     }
-    if (isBinary(raw)) {
-      // A picture's bytes are not text, so the text rules (which would read them as random lines) do not apply;
-      // its structure is judged instead, and nothing else may be binary.
-      if (!PICTURE.test(path)) {
-        add(
-          'binary',
-          `${path} is a binary file; only the menu bar's pictures in dist/menubar-tiles may be`,
-        )
-      } else {
-        const problem = pictureProblem(
-          readBytes === undefined ? Buffer.from(raw, 'latin1') : readBytes(path),
-        )
-        if (problem !== null) add('binary', `${path} ${problem}`)
-      }
+    const entry = BINARY_FILES.find((candidate) => candidate.allows(path))
+    if (entry !== undefined) {
+      // The bytes are judged, not the text: they would read as random lines. Only a test that gives no byte reader
+      // gets the latin1 reading of the text, which keeps every byte.
+      const bytes = readBytes === undefined ? Buffer.from(raw, 'latin1') : readBytes(path)
+      const problem = entry.problem(bytes)
+      if (problem !== null) add('binary', `${path} ${problem}`)
+      if (matcher(path, bytes.toString('latin1')).lines.length > 0)
+        add('needle', `${path} holds a private needle in its bytes`)
       continue
+    }
+    if (isBinary(raw) || path.startsWith(TILES_FOLDER)) {
+      add(
+        'binary',
+        isBinary(raw)
+          ? `${path} is a binary file; only ${BINARY_FILES.map((e) => e.kind).join(' and ')} may be`
+          : `${path} is not one of the menu bar's owl pictures`,
+      )
+      if (isBinary(raw)) continue
     }
     for (const line of hits.lines) add('needle', `${path}:${line} matches a private needle`)
     for (const message of leakFindings(path, text)) add('leak', message)

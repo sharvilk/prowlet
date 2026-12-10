@@ -332,17 +332,29 @@ export type LinkPort = {
 }
 
 /**
- * The menu bar's applet bundle, which PRowlet builds in its own state folder (`<state folder>/menubar/PRowlet.app`).
- * The two things a compiler cannot do for it: put the packaged owl pictures inside, and delete the bundle.
+ * The menu bar's applet bundle, which PRowlet builds in its own state folder (`<state folder>/menubar/PRowlet.app`),
+ * first inside `<state folder>/menubar/build/` and swapped into place only once it is whole. What a compiler cannot do
+ * for it: put the packaged owl pictures inside, move the finished bundle in, and delete bundles. Every method that
+ * deletes or moves takes the state folder and judges the paths against it (real paths, so a link anywhere in them is
+ * refused).
  */
 export type AppletFiles = {
   /** Copies the packaged tile pictures into the bundle's resources and marks the bundle as PRowlet's; rejects when they are missing or cannot be written. */
   addResources(bundle: string): Promise<void>
   /**
-   * Deletes a bundle PRowlet built, and only that: the path must be `PRowlet.app` directly inside a folder named
-   * `menubar`, a real folder (not a link) that holds PRowlet's marker. Nothing there is not an error; anything else rejects.
+   * Deletes a bundle PRowlet built, and only that: the path must be `PRowlet.app` directly inside the real folder
+   * `<state folder>/menubar`, a real folder (not a link) that holds PRowlet's marker. Nothing there is not an error;
+   * anything else rejects.
    */
-  removeBundle(bundle: string): Promise<void>
+  removeBundle(bundle: string, stateFolder: string): Promise<void>
+  /**
+   * Puts the finished bundle in `<state folder>/menubar/build/PRowlet.app` (which must hold PRowlet's marker) in the
+   * place of the one at `<state folder>/menubar/PRowlet.app` (absent, or one PRowlet built), then clears the build
+   * folder. When the second move fails the first is undone and the old bundle is as it was.
+   */
+  swapIn(stateFolder: string): Promise<void>
+  /** Deletes the build folder `<state folder>/menubar/build`, which only PRowlet writes; nothing there is not an error. */
+  clearBuild(stateFolder: string): Promise<void>
 }
 
 /** Everything a command may use from outside the process. */

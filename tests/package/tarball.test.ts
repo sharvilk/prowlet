@@ -22,6 +22,7 @@ import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { ICON_STATES } from '../../src/core/menubar-model.js'
 import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 
@@ -43,6 +44,9 @@ type Gate = {
   checkFolder(folder: string, env?: NodeJS.ProcessEnv, options?: FolderOptions): string[]
   packedFiles(folder: string, env?: NodeJS.ProcessEnv, needles?: string[]): string[]
   loadNeedles(env: NodeJS.ProcessEnv, root: string): string[]
+  pictureProblem(bytes: Buffer): string | null
+  TILE_STATES: string[]
+  TILE_SIZES: number[]
 }
 type Stager = {
   stage(options: {
@@ -156,6 +160,102 @@ describe('the tarball gate rules for binary files', () => {
         `${name}: ${problems.join(' | ')}`,
       )
     }
+  })
+
+  /** A picture made of the given chunks (type and data), with the PNG signature; the gate does not read a checksum. */
+  function png(chunks: [string, Buffer][]): Buffer {
+    const parts: Buffer[] = [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])]
+    for (const [type, data] of chunks) {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(data.length, 0)
+      head.write(type, 4, 'latin1')
+      parts.push(head, data, Buffer.alloc(4))
+    }
+    return Buffer.concat(parts)
+  }
+  const IHDR: [string, Buffer] = ['IHDR', Buffer.alloc(13, 1)]
+  const IDAT: [string, Buffer] = ['IDAT', Buffer.from([1, 2, 3, 0])]
+  const IEND: [string, Buffer] = ['IEND', Buffer.alloc(0)]
+
+  it('judges the structure of a picture: IHDR first, some IDAT, an empty IEND last, no chunk too big', () => {
+    assert.equal(gate.pictureProblem(png([IHDR, IDAT, IEND])), null)
+    assert.equal(gate.pictureProblem(png([IHDR, IDAT, IDAT, IEND])), null)
+    const cases: [string, Buffer, RegExp][] = [
+      ['IDAT before IHDR', png([IDAT, IHDR, IEND]), /IHDR/],
+      ['no image data', png([IHDR, IEND]), /no image data/],
+      [
+        'IEND with a body',
+        png([IHDR, IDAT, ['IEND', Buffer.from('xxxx')]]),
+        /IEND chunk that is not empty/,
+      ],
+      ['a chunk over the cap', png([IHDR, ['IDAT', Buffer.alloc(70_000)], IEND]), /too big/],
+      [
+        'a chunk longer than the file',
+        Buffer.concat([
+          png([IHDR]),
+          Buffer.from([0, 0xff, 0xff, 0xff, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0]),
+        ]),
+        /too big|IEND/,
+      ],
+    ]
+    for (const [name, bytes, why] of cases) {
+      const problem = gate.pictureProblem(bytes)
+      assert.ok(problem !== null && why.test(problem), `${name}: ${String(problem)}`)
+    }
+  })
+
+  it('refuses a picture with a bad structure under a tile name', () => {
+    const problems = gate.checkPackage(
+      withBytes({ 'dist/menubar-tiles/idle-16.png': png([IHDR, IEND]) }),
+    )
+    assert.ok(
+      problems.some((p) => p.startsWith('binary:') && /no image data/.test(p)),
+      problems.join(' | '),
+    )
+  })
+
+  it("searches a picture's bytes for the private needles, and never repeats one", () => {
+    const hidden = png([IHDR, ['IDAT', Buffer.from(`xx ${NEEDLE} xx`, 'latin1')], IEND])
+    const problems = gate.checkPackage({
+      ...withBytes({ 'dist/menubar-tiles/idle-16.png': hidden }),
+      needles: [NEEDLE],
+    })
+    assert.ok(
+      problems.some((p) => p.startsWith('needle:') && p.includes('idle-16.png')),
+      problems.join(' | '),
+    )
+    assert.ok(problems.every((p) => !p.includes(NEEDLE)))
+    const clean = gate.checkPackage({
+      ...withBytes({ 'dist/menubar-tiles/idle-16.png': TILE }),
+      needles: [NEEDLE],
+    })
+    assert.deepEqual(clean, [], 'control: a real picture with the needle configured is clean')
+  })
+
+  it('refuses a file under the pictures folder that is not an owl picture, even a text one', () => {
+    for (const [path, text] of [
+      ['dist/menubar-tiles/idle-16.png', 'plain text named like a picture'],
+      ['dist/menubar-tiles/notes.txt', 'hello'],
+      ['dist/menubar-tiles/idle-17.png', 'x'],
+      ['dist/menubar-tiles/sub/idle-16.png', 'x'],
+    ] as const) {
+      const problems = gate.checkPackage(withBytes({ [path]: Buffer.from(text) }))
+      assert.ok(
+        problems.some((p) => p.startsWith('binary:') && p.includes(path)),
+        `${path}: ${problems.join(' | ')}`,
+      )
+    }
+  })
+
+  it('allows exactly the ninety owl pictures by name: fifteen states at six sizes, as the source lists them', () => {
+    assert.deepEqual(gate.TILE_STATES, [...ICON_STATES])
+    assert.deepEqual(gate.TILE_SIZES, [16, 18, 22, 32, 36, 44])
+    const files: Record<string, Buffer> = {}
+    for (const state of gate.TILE_STATES) {
+      for (const size of gate.TILE_SIZES) files[`dist/menubar-tiles/${state}-${size}.png`] = TILE
+    }
+    assert.equal(Object.keys(files).length, 90)
+    assert.deepEqual(gate.checkPackage(withBytes(files)), [])
   })
 
   it('refuses a binary file anywhere but the pictures folder', () => {
