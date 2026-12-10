@@ -13,6 +13,8 @@
 //
 // What it enforces, one rule per problem name:
 //   path        a packed path outside bin/, dist/, README.md, LICENSE, NOTICE and package.json
+//   font        a bundled font file (one of the seven named in FONT_FILES) that is not a woff2 file; a woff2 file under
+//               any other name is scanned like any other file
 //   dist        a source map, type declaration, .ts or .md file inside dist/
 //   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
@@ -38,6 +40,23 @@ const REPOSITORY_FIELDS = {
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
 const ALLOWED_DIRS = ['bin/', 'dist/']
+/**
+ * The window's bundled fonts, by their path under dist/window/: binary files, so the text rules (ids, pointers,
+ * needles) cannot read them; their licences are text and are scanned. Only these exact names are exempt, and only
+ * while the file starts with the woff2 signature; the same list is `FONT_FILES` in src/core/localApi.ts, and a test
+ * keeps the two equal.
+ */
+export const FONT_FILES = [
+  'fonts/inter-latin-400-normal.woff2',
+  'fonts/inter-latin-500-normal.woff2',
+  'fonts/inter-latin-600-normal.woff2',
+  'fonts/inter-latin-700-normal.woff2',
+  'fonts/JetBrainsMono-Regular.woff2',
+  'fonts/JetBrainsMono-Medium.woff2',
+  'fonts/JetBrainsMono-Bold.woff2',
+]
+const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
+const WOFF2_MAGIC = 'wOF2'
 
 /**
  * Planning ids and private pointers. `skip` lists files where the pattern is expected: the owner's
@@ -318,7 +337,12 @@ export function checkPackage({ files, read, manifest, needles = [] }) {
     if (path.startsWith('dist/') && /\.map$|\.d\.[cm]?ts$|\.ts$|\.md$/.test(path)) {
       add('dist', `${path} is a source map, a declaration or a source file`)
     }
-    const raw = read(path)
+    let raw
+    if (FONT_PATHS.has(path) && read(path).startsWith(WOFF2_MAGIC)) raw = ''
+    else {
+      if (FONT_PATHS.has(path)) add('font', `${path} does not start with the woff2 signature`)
+      raw = read(path)
+    }
     const text = path === 'package.json' ? withoutRepositoryFields(raw) : raw
     const hits = matcher(path, text)
     for (let i = 0; i < hits.pathHits; i++) {
