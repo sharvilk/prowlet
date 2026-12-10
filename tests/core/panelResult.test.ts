@@ -32,12 +32,18 @@ describe('decideGate', () => {
     ['nothing to read', { nothingToRead: true }, 'STOP', ['nothing_to_read']],
     ['a refused forbidden-tool call', { forbiddenRefused: 1 }, 'STOP', ['forbidden_tool_attempt']],
     [
-      'a split on a kept finding',
+      'a split on a kept finding counts at its higher severity and does not stop',
       { blocking: [{ split: true }] },
-      'STOP',
+      'REVISE',
       ['severity_split', 'surviving_finding'],
     ],
-    ['two lenses split on a group', { splitGroup: true }, 'STOP', ['severity_split']],
+    [
+      'two lenses split on a group with a surviving member',
+      { splitGroup: true, blocking: [{ split: false }] },
+      'REVISE',
+      ['severity_split', 'surviving_finding'],
+    ],
+    ['a split group with nothing above a nit left lists nothing', { splitGroup: true }, 'PASS', []],
     ['a surviving finding', { blocking: [{ split: false }] }, 'REVISE', ['surviving_finding']],
     [
       'everything at once: only the checks before any pass count',
@@ -57,7 +63,7 @@ describe('decideGate', () => {
         blocking: [{ split: true }],
       },
       'STOP',
-      ['severity_split', 'forbidden_tool_attempt', 'surviving_finding'],
+      ['forbidden_tool_attempt', 'severity_split', 'surviving_finding'],
     ],
   ]
   for (const [name, over, gate, reasons] of table) {
@@ -129,6 +135,27 @@ describe('makePanelResult', () => {
     const good = makePanelResult(parts([read('src/a.ts'), read('src/b.ts')]))
     assert.deepEqual(inconsistencies(good), [])
     assert.ok(inconsistencies({ ...good, reasons: ['severity_split'] }).length > 0)
+    const splitBlocking = {
+      ...good,
+      groups: [
+        {
+          id: 'G1',
+          path: 'src/a.ts',
+          members: ['F1', 'F2'],
+          status: 'blocking' as const,
+          split: true,
+        },
+      ],
+    }
+    assert.ok(inconsistencies(splitBlocking).includes('PASS with a severity split'))
+    assert.deepEqual(
+      inconsistencies({
+        ...splitBlocking,
+        groups: [{ ...splitBlocking.groups[0]!, status: 'clear' }],
+      }),
+      [],
+      'a split with nothing above a nit is no reason',
+    )
     assert.ok(inconsistencies({ ...good, gate: 'STOP' }).length > 0)
     assert.ok(inconsistencies({ ...good, passes: 1 }).length > 0)
     assert.ok(inconsistencies({ ...good, forbiddenRefused: 1 }).length > 0)

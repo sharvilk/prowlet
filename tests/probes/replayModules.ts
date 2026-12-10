@@ -11,7 +11,7 @@ import { panelVerdict } from '../../src/core/panelVerdict.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import type { PreTrustResult } from '../../src/core/pretrust.js'
-import { decidePublication } from '../../src/core/publication-policy.js'
+import { approvesWithMinors, decidePublication } from '../../src/core/publication-policy.js'
 import { firstNotOrdinary, firstSensitiveKind } from '../../src/core/publication-files.js'
 import type { ChangedFile, Decision } from '../../src/core/publication-types.js'
 import type { ProcessPort, ProgramFinder } from '../../src/core/ports.js'
@@ -28,6 +28,7 @@ export async function loadReplay<T>(file: string): Promise<T> {
 /** The product functions the scripts are given, from source. */
 export const CORE = {
   decidePublication,
+  approvesWithMinors,
   panelVerdict,
   scanPreTrust,
   changedFilesOf,
@@ -41,11 +42,16 @@ export type WouldApproveModule = {
   ORDINARY_STUB: ChangedFile[]
   isApprovalRow(decision: Decision): boolean
   wouldApproveOf(
-    core: Pick<typeof CORE, 'decidePublication' | 'panelVerdict'>,
-    run: { panel: PanelResult; preTrust: PreTrustResult; files?: ChangedFile[] },
+    core: Pick<typeof CORE, 'approvesWithMinors' | 'decidePublication' | 'panelVerdict'>,
+    run: {
+      panel: PanelResult
+      preTrust: PreTrustResult
+      files?: ChangedFile[]
+      approvalMode?: string
+    },
   ): { wouldApprove: boolean; decision: Decision | null; why: string }
   approvalCount(
-    core: Pick<typeof CORE, 'decidePublication' | 'panelVerdict'>,
+    core: Pick<typeof CORE, 'approvesWithMinors' | 'decidePublication' | 'panelVerdict'>,
     runs: { panel: PanelResult; preTrust: PreTrustResult; files?: ChangedFile[] }[],
   ): number
 }

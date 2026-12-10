@@ -19,6 +19,7 @@ import {
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
+import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
@@ -26,12 +27,21 @@ import { clearState, openApproval } from '../approvalFixtures.js'
 const HEAD = 'a'.repeat(40)
 const CLEAN_SCAN = { hit: false, signals: [] }
 
+/** The parts of `blocking` for a verdict that does not care which kind they are: all of them majors. */
+const asMajors = (blocking: number) => ({
+  blocking,
+  blockingMinors: 0,
+  blockingMajors: blocking,
+  blockingSecurity: 0,
+  blockingIntent: 0,
+})
+
 const base = (): PolicyInput => ({
   verdict: {
     gate: 'PASS',
     reasons: [],
     reviewedHead: HEAD,
-    blocking: 0,
+    ...asMajors(0),
     dropped: 0,
     refutedTrace: 0,
     questions: 0,
@@ -43,6 +53,7 @@ const base = (): PolicyInput => ({
     redactions: 0,
     tooBig: false,
     unreadFiles: 0,
+    deletionsUnsearched: false,
   },
   currentHead: HEAD,
   facts: {
@@ -68,7 +79,14 @@ const withVerdict = (
   rest: Partial<PolicyInput> = {},
 ): PolicyInput => {
   const b = base()
-  return { ...b, ...rest, verdict: { ...b.verdict, ...over } }
+  // a count of blocking findings given alone is a count of majors
+  const parts =
+    over.blocking !== undefined &&
+    over.blockingMajors === undefined &&
+    over.blockingMinors === undefined
+      ? asMajors(over.blocking)
+      : {}
+  return { ...b, ...rest, verdict: { ...b.verdict, ...over, ...parts } }
 }
 const withFacts = (
   over: Partial<PolicyInput['facts']>,
@@ -239,6 +257,104 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       reasonOf(on(withVerdict({ gate: 'REVISE', reasons: ['coverage'] }))),
       'gate_reasons',
     )
+  })
+
+  it('a stop for nothing to read says there was no text file to read; other reasons keep the general sentence', () => {
+    const only = on(withVerdict({ gate: 'STOP', reasons: ['nothing_to_read'] }))
+    assert.equal(reasonOf(only), 'gate_reasons')
+    assert.equal(
+      only.kind === 'needs-you' && only.summary,
+      'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.',
+    )
+    const mixed = on(withVerdict({ gate: 'STOP', reasons: ['nothing_to_read', 'severity_split'] }))
+    assert.equal(mixed.kind === 'needs-you' && mixed.summary, NEEDS_YOU_SUMMARIES.gate_reasons)
+  })
+
+  it('a deletion-only review is decided like any other: posted under post, approved when clean, never a stop', () => {
+    const deletionOnly = (over: Partial<PolicyInput['verdict']>, rest: Partial<PolicyInput> = {}) =>
+      withVerdict(
+        { notOpened: ['old.ts'], unreadFiles: 0, ...over },
+        { files: [file('old.ts', { changedLines: ['-x'] })], ...rest },
+      )
+    assert.deepEqual(approving(deletionOnly({})), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
+    const finding = approving(deletionOnly({ gate: 'REVISE', blocking: 1 }))
+    assert.equal(finding.kind, 'comment')
+    assert.notEqual(finding.kind, 'approve')
+  })
+
+  describe('a deletion-only change nobody searched', () => {
+    const deletionOnly = (over: Partial<PolicyInput['verdict']>, rest: Partial<PolicyInput> = {}) =>
+      withVerdict(
+        { notOpened: ['old.ts'], unreadFiles: 0, ...over },
+        { files: [file('old.ts', { changedLines: ['-x'] })], ...rest },
+      )
+
+    it('is posted but not approved, and the gate is named', () => {
+      assert.deepEqual(approving(deletionOnly({ deletionsUnsearched: true })), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'deletions_unsearched',
+      })
+    })
+
+    it('says so to its owner and stays neutral to the author', () => {
+      assert.equal(
+        NOT_APPROVED_SENTENCES.deletions_unsearched,
+        'no check searched for remaining uses of the deleted files',
+      )
+      assert.equal(
+        publicNotApprovedSentence('deletions_unsearched', []),
+        'approving is left to the reviewer',
+      )
+    })
+
+    it('with a search it may approve', () => {
+      assert.equal(approving(deletionOnly({ deletionsUnsearched: false })).kind, 'approve')
+    })
+
+    it('a verdict without the fact is malformed, whatever else it says', () => {
+      const verdict = { ...deletionOnly({}).verdict } as Partial<PolicyInput['verdict']>
+      delete verdict.deletionsUnsearched
+      const input = { ...deletionOnly({}), verdict } as PolicyInput
+      assert.equal(reasonOf(approving(input)), 'malformed_verdict')
+    })
+
+    it('a mixed change with an edited file is not held by the gate', () => {
+      const mixed = withVerdict(
+        { notOpened: ['old.ts'], deletionsUnsearched: false },
+        { files: [file('old.ts', { changedLines: ['-x'] }), file('src/a.ts')] },
+      )
+      assert.equal(approving(mixed).kind, 'approve')
+    })
+
+    it('a deleted workflow is posted with the sensitive-files reason, not a stop', () => {
+      const workflow = deletionOnly(
+        { deletionsUnsearched: false },
+        { files: [file('.github/workflows/x.yml', { changedLines: ['-x'] })] },
+      )
+      assert.deepEqual(approving(workflow), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'sensitive_files',
+      })
+    })
+
+    it('a deletion beside files nobody read in full is not approved', () => {
+      for (const path of ['lib/x.wasm', 'img/b.png']) {
+        const beside = withVerdict(
+          { notOpened: ['old.ts', path], unreadFiles: 1, deletionsUnsearched: false },
+          { files: [file('old.ts', { changedLines: ['-x'] }), file(path, { changedLines: null })] },
+        )
+        assert.deepEqual(approving(beside), {
+          kind: 'comment',
+          reason: 'no_blocking',
+          notApproved: 'unread',
+        })
+      }
+    })
   })
 
   it('a pass with blocking findings is inconsistent: needs-you', () => {
@@ -1143,7 +1259,7 @@ describe('property: approve only when every precondition holds', () => {
         gate: pick(['PASS', 'PASS', 'PASS', 'REVISE', 'STOP', 'pass', '']),
         reasons: pick([[], [], [], ['x']]),
         reviewedHead: pick([HEAD, HEAD, HEAD, 'z']),
-        blocking: pick([0, 0, 0, 1, -1]),
+        ...asMajors(pick([0, 0, 0, 1, -1])),
         dropped: pick([0, 0, 0, 2]),
         refutedTrace: pick([0, 0, 0, 1, 2, 3]),
         questions: pick([0, 0, 0, 1]),
@@ -1240,7 +1356,7 @@ describe('property: approve only when every precondition holds', () => {
         gate: m(g.verdict.gate, r.verdict.gate),
         reasons: m(g.verdict.reasons, r.verdict.reasons),
         reviewedHead: m(g.verdict.reviewedHead, r.verdict.reviewedHead),
-        blocking: m(g.verdict.blocking, r.verdict.blocking),
+        ...asMajors(m(g.verdict.blocking, r.verdict.blocking)),
         dropped: m(g.verdict.dropped, r.verdict.dropped),
         refutedTrace: m(g.verdict.refutedTrace, r.verdict.refutedTrace, 6),
         questions: m(g.verdict.questions, r.verdict.questions),

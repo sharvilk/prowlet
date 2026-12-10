@@ -11,6 +11,12 @@ export type PublishMode = 'post' | 'draft'
 /** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
 export type RefutedHolds = 'lens' | 'all'
 
+/**
+ * How much a review may still carry and be approved: `strict` approves only when nothing above a nit survives,
+ * `balanced` (the default) also approves with comments when only a few minors remain, `lenient` with any number of them.
+ */
+export type ApprovalMode = 'strict' | 'balanced' | 'lenient'
+
 /** What a pull request that changes sensitive files, or files that are neither source nor docs, gets: a posted review (the default) or a hand-over to the owner. */
 export type FilesHandling = 'post' | 'hold'
 
@@ -46,6 +52,11 @@ export type RepoSettings = {
    * `all` also the trace pass's candidates. A finding the verifier was unsure of always holds.
    */
   refutedHoldsApproval: RefutedHolds
+  /**
+   * What an approval allows beside the review's findings: `strict` only nits, `balanced` (the default) up to five
+   * minors (and nothing more serious), `lenient` any number of minors.
+   */
+  approvalMode: ApprovalMode
   /**
    * A pull request that changes sensitive files (workflows, dependencies, ownership and settings, review
    * instructions, migrations, secrets, infrastructure, files that run code by themselves): `post` (the default) reviews and posts it like any other but
@@ -88,6 +99,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
   refutedHoldsApproval: 'lens',
+  approvalMode: 'balanced',
   sensitiveFiles: 'post',
   unusualFiles: 'post',
   topup: 'for_approval',
@@ -125,6 +137,7 @@ const KNOWN = {
     'approve_requires_full_read',
     'lowered_holds_approval',
     'refuted_holds_approval',
+    'approval_mode',
     'sensitive_files',
     'unusual_files',
     'publish',
@@ -248,6 +261,19 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.refuted_holds_approval' must be "lens" or "all"`)
         }
         settings.refutedHoldsApproval = refuted
+      }
+      const mode = value['approval_mode']
+      if (mode !== undefined) {
+        if (mode !== 'strict' && mode !== 'balanced' && mode !== 'lenient') {
+          return fail(`'repos.${pattern}.approval_mode' must be "strict", "balanced" or "lenient"`)
+        }
+        // Like the other approval settings, only the stricter value is allowed on a pattern.
+        if (pattern.endsWith('/*') && mode !== 'strict') {
+          return fail(
+            `'repos.${pattern}.approval_mode' can only be "strict" on an owner/* entry: a looser mode is a choice for one named repository`,
+          )
+        }
+        settings.approvalMode = mode
       }
       for (const [key, field] of [
         ['sensitive_files', 'sensitiveFiles'],

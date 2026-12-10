@@ -26,6 +26,15 @@ import type { PostSettings } from './watch-scope.js'
 /** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
 export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
 
+/** The first line of an approval that lists minor findings; PRowlet's own approval like the one above. */
+export const APPROVED_WITH_COMMENTS_HEADLINE = 'Approved. A few things worth a look:'
+
+/** Whether a review's body opens PRowlet's own approval, with or without comments. */
+export const isOwnApprovalBody = (body: string): boolean => {
+  const start = body.trimStart()
+  return start.startsWith(APPROVED_HEADLINE) || start.startsWith(APPROVED_WITH_COMMENTS_HEADLINE)
+}
+
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
@@ -42,6 +51,7 @@ export const NOT_APPROVED_WHY = [
   'lens',
   'unread',
   'sensitive_files',
+  'deletions_unsearched',
   'closed',
   'base_moved',
   'head_moved',
@@ -72,6 +82,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unread: 'some changed files were reviewed from the diff only',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
+  deletions_unsearched: 'no check searched for remaining uses of the deleted files',
   closed: 'the pull request is closed',
   base_moved:
     'the pull request now targets another base branch than the one it was reviewed against',
@@ -122,6 +133,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   lens: 'left_to_reviewer',
   unread: 'author',
   sensitive_files: 'left_to_reviewer',
+  deletions_unsearched: 'left_to_reviewer',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -153,6 +165,8 @@ export type ApprovalGateFacts = {
   unreadHolds: boolean
   /** The kind of sensitive file the change touches, or null: such a change is never approved, whatever any setting says. */
   sensitiveKind: SensitiveKind | null
+  /** The change only deletes files (no file a review reads) and no pass searched for what still uses them. */
+  deletionsUnsearched: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -196,6 +210,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (!f.intentRan) return 'lens'
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
+  if (f.deletionsUnsearched) return 'deletions_unsearched'
   if (f.closed) return 'closed'
   if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
   if (f.currentHead !== f.reviewedHead) return 'head_moved'
@@ -254,6 +269,8 @@ export type ApprovalFactsInput = {
    * re-decides a hold, and a hold is never recorded for a change with a sensitive file.
    */
   sensitiveKind?: SensitiveKind | null
+  /** Absent means false: only the decision knows, and the later looks follow a decision that already held this gate. */
+  deletionsUnsearched?: boolean
   state: PrState | null
 }
 
@@ -271,6 +288,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,
     sensitiveKind: i.sensitiveKind ?? null,
+    deletionsUnsearched: i.deletionsUnsearched === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

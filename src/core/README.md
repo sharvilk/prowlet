@@ -129,6 +129,7 @@ hold_for_others = true               # false: approve even while another reviewe
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve, and a lens minor does not stop the top-up; true: it holds the approval, and any lens finding above a nit stops the top-up (allowed on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
+approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question or a holding dropped finding (an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
@@ -1149,7 +1150,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
-| 5 | The verdict is missing, a count is not a whole number of at least zero, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank) or `tooBig` is the wrong shape, or a head is blank | needs-you | `malformed_verdict` | no |
+| 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, ...) is not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
 | 7 | No lens ran | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
@@ -1163,12 +1164,13 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
-| 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
+| 19 | The gate gave any other reason (`nothing_to_read`, which now means an empty change or one with only exempt media or font files and says "There was nothing PRowlet could read in this change (no text file changed)" when it is the only reason; `severity_split` is never one: `panelVerdict` leaves it out, see "Approval modes"; a change that only deletes files is reviewed and gets none of these, and is not approved when no pass searched for what still uses the deleted files (gate `deletions_unsearched`); `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not, and the repository's `unusual_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `files_not_ordinary` | with findings |
-| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
+| 23 | The gate is REVISE, and row 23a does not apply | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
+| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open, no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with at most 5 minors or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
 | 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
@@ -1192,6 +1194,114 @@ review is never called "no blocking findings" when its gate said otherwise. Ever
 holds the same private draft and notice whatever `publish` says, and a fork or an outside author with findings keeps its
 draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
 like any other, posted with its severity.
+
+### Approval modes (`publication-policy.ts`, `panelVerdict.ts`, `panelResult.ts`)
+
+The repository's `approval_mode` says how much a review may still carry and be approved. It sits after every other
+rule, so nothing that holds without it stops holding with it: the author, fork and team checks, the repository id,
+the moved head, the pre-trust scan, a too-big diff, the gate's reasons, a STOP, the sensitive and unusual file
+settings, the paused queue, `publish`, and every approval gate of row 25 (the owner's switch, the label, the unread
+files, the intent lens, the pull request's state). The mode only decides what happens to a REVISE whose findings
+above a nit are minors.
+
+```
+  PanelResult ──panelVerdict──► ReviewVerdict ─────────────► decideWithSwitch
+   blocking (confirmed, above a nit)     blocking  = the four parts below, added up (a verdict where they differ is malformed)
+   category, lens, severity, fold        blockingMinors   minors that are neither security nor from the intent lens
+                                         blockingMajors   majors and blockers that are neither
+                                         blockingSecurity category security, or reported by the security lens
+                                         blockingIntent   from the intent lens, and not security
+                                         questions, dropped, refutedTrace, lowered, unreadFiles ...
+                                                           │
+   every rule before the mode (rows 1-22a) ────────────────┤
+                                                           ▼
+                           gate REVISE, repository posts, queue not paused?
+                                   │ no ─► the rows as before (draft, comment, ...)
+                                   ▼ yes
+                           approvesWithMinors(verdict, approval_mode)?
+                                   │ no ─► comment `findings` (or draft), as before
+                                   ▼ yes
+                           every approval gate of row 25 holds?
+                                   │ no ─► comment `findings` with `notApproved` = that gate, no hold for the head-move pass
+                                   ▼ yes
+                           approve `approved_with_comments`
+```
+
+**How the parts are counted.** Each part counts the entries a review lists, after findings the cross-examiner called one
+problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
+absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
+so folding never hides a security finding from the mode. A finding is a security finding when its category is
+`security` or the security lens reported it, an intent finding when its lens is `intent`; the verdict keeps the four
+parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
+counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
+verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
+a hand-built or damaged verdict never approves.
+
+**What a mode lets through.** `approvesWithMinors` is the whole of it: the mode is `balanced` or `lenient` (absent reads
+as `balanced`; any other value, including a wrong type, reads as `strict`), the gate is REVISE, `blockingMinors` is
+above zero, `blockingMajors`, `blockingSecurity` and `blockingIntent` are zero, no question is open, no dropped finding
+holds (`dropped - refutedTrace` under `refuted_holds_approval = "lens"`, `dropped` under `"all"` or an unknown value),
+no lowered finding holds (`lowered` above zero with `lowered_holds_approval` set or unknown), and for `balanced` at most
+5 minors (`MAX_APPROVED_MINORS`).
+
+**The decision matrix.** Every case the policy sees for a review on a repository that opted in and posts, with all
+the approval gates holding unless the row says otherwise, and what each mode does. "approve" is `clean_pass_opted_in`;
+"approve with comments" is `approved_with_comments`; "Comment" is `comment` / `findings` (or `no_blocking` for a clean
+review the approval gates refused); a repository that leaves drafts drafts in every cell.
+
+| What the review has | `strict` | `balanced` (default) | `lenient` |
+| --- | --- | --- | --- |
+| Nothing, or only nits | approve | approve | approve |
+| Nits and refuted trace candidates only (`refuted_holds_approval = "lens"`) | approve | approve | approve |
+| 1 to 5 minors, nothing else (nits beside them are fine) | Comment | approve with comments | approve with comments |
+| 6 or more minors, nothing else | Comment | Comment | approve with comments |
+| Minors and a finding lowered to a nit, `lowered_holds_approval = false` | Comment | approve with comments (within the cap) | approve with comments |
+| Minors and a lowered finding, `lowered_holds_approval = true` | Comment | Comment | Comment |
+| Any major or blocker, with or without minors | Comment | Comment | Comment |
+| Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
+| Any finding above a nit from the intent lens (the pull request does not do what it says) | Comment | Comment | Comment |
+| An open question (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
+| A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
+| A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
+| A severity split between a nit and a major | counted as a major: Comment | Comment | Comment |
+| A severity split whose above-nit side was a trace candidate the verifier refuted | nothing holds under `refuted_holds_approval = "lens"` (a refuted trace candidate holds nothing): approve | approve | approve |
+| An unknown `approval_mode` value | as `strict` | - | - |
+| Minors, and an approval gate fails (owner switch off, label, unread files, no intent lens, a pull request state that holds, a stale-approval rule that is off, another reviewer's request for changes) | Comment | Comment | Comment |
+| Minors, and the repository leaves drafts or the queue is paused | draft | draft | draft |
+| Minors on a sensitive change (`sensitive_files = "post"`) | Comment | Comment | Comment |
+
+An approval with comments writes the same approval record as a clean one, before the request, and a later push takes it
+back the same way. A review held back from an approval with comments, at the decision or at the last look before the write, gets no hold of
+its own and its Comment names the gate that stopped it, so the head-move pass never turns it into an approval later (a
+clean review held back by the pull request's state alone still does, rows 23 and 25a). Whatever the mode, the gate before a write looks at the live pull request again; when it no longer agrees
+the review goes out as the Comment that lists the findings.
+
+**A severity split is a minor, never a hand-over.** A finding whose own lens and the examiner rated it on both sides of
+the nit line, or a group of overlapping findings of different lenses rated on both sides, no longer makes the gate STOP.
+`decideGate` lists `severity_split` beside `surviving_finding` and the gate is REVISE: the finding is kept at the higher
+of the severities it was given (a nit against a minor is a minor, a nit against a major a major), which is the severity
+every later step already reads. A split whose above-nit side did not survive the verifier leaves nothing above a nit and
+lists no reason, so the review can pass. `panelVerdict` leaves `severity_split` out of the verdict's `reasons` (it is
+information; row 19 would hand it to the owner), and tells the publish step the highest severity a split finding is
+counted at, so the owner's notice says once: "The checks disagreed whether one finding blocks; it is counted as a minor."
+`[needs_you] lenses_disagree = "tiebreak"` still has a judge pass try to settle a split first; a split it does not
+settle, or `"hold"` (no pass), is counted like this and does not stop the review.
+
+**What is posted.** The decision `approve` with reason `approved_with_comments` is one `createApprovalReview` request (the
+same call as a clean approval, event fixed in the writer) that carries the review's comments: the minors and nits
+anchored on a changed line go inline, the rest are listed in the body under "Findings, listed here" and "Nits, listed
+here" with their place. The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
+comments on the changed lines: K, and the rest are listed below." The head-move pass and the claim of a lost approval
+recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings." If the last look refuses the
+approval, the same review is posted as the Comment that lists the findings. The owner's notice is `approved`, with the
+summary "Approved with N minor findings (balanced mode)." and, when a finding was split, the sentence above. `prowlet
+approvals status` and `prowlet doctor` show a mode that is not `balanced`.
+
+**Failure modes.** A mode the policy does not know is `strict` (fail closed), and `config.toml` refuses it. A verdict
+that disagrees with itself is malformed and goes to the owner. A refused or failed approval request keeps the review as a
+private draft with every finding, exactly as for a clean approval. The would-approve measure
+(`scripts/probes/replay/would-approve.mjs`) counts a REVISE the mode lets through as an approval row (it asks the policy's own
+`approvesWithMinors`), and reads the mode like the product (absent is `balanced`).
 
 ### A redacted review
 
@@ -1465,6 +1575,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9b    no sensitive file changed     sensitive_files           approving is left to the reviewer                      the change touches files that always need your own approval (workflows,
                                                                                                                        dependencies, ownership and settings, review instructions, migrations, secrets or
                                                                                                                        infrastructure); the notice adds which kind: "(this change touches a dependency manifest)"
+  9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1489,7 +1600,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -1499,6 +1610,15 @@ back `state` was blocked by the pull request's state alone. That and another rev
 (`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
 of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+**A deletion-only change needs a search to approve.** A change with deleted files and no file a review reads (no
+edited, added or renamed file, only deletions and exempt media or font files) is reviewed on the premise that the checks
+look for what still uses what was deleted. The verdict's `deletionsUnsearched` says whether that premise held: it is
+true when no pass ran a Grep or a Glob (the coverage's `grepCalls` and `globCalls` are both zero), and a verdict without
+the field is `malformed_verdict`. Gate `deletions_unsearched` (9c, after `sensitive_files`) fails on it, so the review is
+posted as a short Comment and never approved; it is not a lifting reason, so no hold is made for it. A mixed change is
+not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
+binary is held by `unread`.
 
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
@@ -1853,15 +1973,16 @@ line starts like a bot command).
 
 The panel puts findings of different lenses on the same path with overlapping lines into one `FindingGroup` (each
 member's `group`). Overlapping lines do not make two findings the same problem: two lenses can report different bugs in
-one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner said they report the
-same problem; distinct issues on overlapping lines are posted separately. With `[publishing] fold_duplicates` on (the
+one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner linked them as one
+root cause (the same mechanism and the same fix), in one file or in several; distinct issues on overlapping lines, or
+in one file, are posted separately. With `[publishing] fold_duplicates` on (the
 default), the four lists `panelVerdict` hands the publisher (`blocking`, `questions`, `dropped`, `nits`) carry one
 entry per linked set.
 
 ```
   PanelResult ─► clean every finding ─► counts (blocking, questions, dropped, refutedTrace, nits, lowered: from ALL findings)
        │                 │
-       │                 └─► foldDuplicates(lists, panel.groups, sameAs pairs) ─► shorter lists + `folded`
+       │                 └─► foldDuplicates(lists, sameAs pairs) ─► shorter lists + `folded`
        │                                                                           { keptId: [absorbed members] }
        └─► each finding's examiner.sameAs ─► pairs [finding, other]
                                                           │
@@ -1870,12 +1991,15 @@ entry per linked set.
 ```
 
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
-another finding that reports the same problem. Two posted findings fold when both are members of the same `panel.groups`
-entry and one's `sameAs` is the other's id (either direction). Links join transitively inside a group, so a chain A-B-C
-with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
+other's id (either direction), wherever they are: the same range, the same file or different files. Links join
+transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
-into the set of its first link by F-number. A `sameAs` that points outside the finding's group,
-across paths or at an id that is not listed is ignored. When no cross-examination ran (a panel of nits only), no finding
+into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
+The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
+set's members that are not refuted (a nit entry keeps its own); the set is one posted entry; the
+verdict's counts still come from every finding, as before. When no cross-examination ran (a panel of nits only), no finding
 has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
 towards posting more.
 
@@ -1897,7 +2021,7 @@ inline comment; an entry shown by title only shows neither the text nor the sent
 that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
 cleaning guard (the review is then `bad_input` and nothing is written).
 
-The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by line then end
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then line, then end
 line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
 
 | places | sentence |
@@ -1905,7 +2029,7 @@ line, written `path:line` or `path:line-end` (a member that partly overlaps the 
 | 1 | ``The same problem also shows at `src/a.ts:40`.`` |
 | 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
 | 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
-| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.`` (``and 1 more place`` for four) |
+| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.`` (``and 1 more place in `src/a.ts` `` for four) |
 
 A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
 finding at line 13 stayed a separate comment):
@@ -1918,9 +2042,11 @@ The loop stops one item early.
 The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
 ```
 
-What does not fold: a finding the examiner did not link; a finding in no group; the verdict (every count, the gate,
-every hold and every approval check read the unfolded counts, so the decision is the same with folding on or off, which
-a test proves over many generated panels); the kept review record (`keptReview.ts`), which keeps every finding with its
+What does not fold: a finding the examiner did not link; a finding in no group; the verdict's counts of questions, dropped
+findings and nits, the gate, every hold and every approval check (all read the unfolded counts, so those decisions are the
+same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` (the modes with no cap on minors) over many generated panels; `blocking`
+and its four parts count the entries that are posted, so five findings of one root cause weigh once against the
+5-minor cap of `balanced`, see "Approval modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
 `group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
 nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and the
 folded lists are all empty only when the unfolded ones are. The footer counts no findings.
@@ -1953,8 +2079,8 @@ it yet.
         ▼
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with a blocking finding, a blocking nit, fewer than two passes) gives no verdict; unread files are not a contradiction, they are counted in the verdict's `unreadFiles`
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
-        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
-        │                         (every count is made from every finding; with `[publishing] fold_duplicates` on, only the lists in `findings` fold the findings the examiner linked to one entry, see "Folding duplicates")
+        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), as listed after folding, in four parts: blockingMinors, blockingMajors, blockingSecurity, blockingIntent; nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
+        │                         (the counts of questions, dropped and nits are made from every finding; with `[publishing] fold_duplicates` on, `blocking` and its parts count the entries left and the lists in `findings` fold the findings the examiner linked to one entry, see "Folding duplicates")
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths replaced by markers in the model's text, and redactionKinds: the same count by kind (neither changes the decision)
         ▼
@@ -1993,7 +2119,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`), and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
-| approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
+| approve, posted | `createApprovalReview` once, after the approval record (with the review's minors and nits as inline comments when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` or `others_changes_requested` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.` | `needs_you`, no review id |
@@ -2619,6 +2745,7 @@ hold_for_others = true         # false lets PRowlet approve over another reviewe
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
 lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
+approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
 sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
@@ -2682,7 +2809,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
 
 [needs_you]                    # reviewSettings.ts
-# lenses_disagree = "tiebreak" # "tiebreak": a judge pass settles findings the lenses rated on both sides of the nit line; "hold": the review stops
+# lenses_disagree = "tiebreak" # "tiebreak": a judge pass settles findings the lenses rated on both sides of the nit line; "hold": no pass (a split counts at its higher severity either way)
 
 [retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
 # claim_attempts = 3
@@ -3520,14 +3647,14 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         ▼  settled above a nit ─► the members the refuter let stand take that severity and block (REVISE); a nit
         │                          nobody verified stays a nit; no member let stand ─► not settled, stays split
         │  settled as a nit ─► members become nits, marked lowered (hold an approval only with `lowered_holds_approval`)
-        │  not settled / the pass failed ─► the unit stays split ─► STOP `severity_split`
+        │  not settled / the pass failed ─► the unit stays split ─► counted at its higher severity, `severity_split` listed
         ▼
  code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
         ▼
- code: the verdict (`panelVerdict.ts`): every count (blocking, questions, refuted, nits, lowered) from every finding
+ code: the verdict (`panelVerdict.ts`): questions, refuted, nits and lowered from every finding; blocking (and its four parts) from the entries left after folding
         ▼
  code: fold (`foldDuplicates.ts`, `[publishing] fold_duplicates`): findings of one group that the cross-examination
-        │   linked as the same problem become one posted entry; only what is posted folds, never a count
+        │   linked as the same problem become one posted entry; the counts of blocking findings follow what is posted
         ▼
  code: the publication policy (`publication-policy.ts`): Comment · private draft · approval · needs you
         ▼
@@ -3564,6 +3691,19 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   text that another system blocks the attacker is a promise, and never lowers a severity. A claim in the title,
   description or commit messages that the change does not do is major, and one it does only in part is minor; the intent
   pass rates each by these definitions.
+  Four more rules guard against over-flagging. A behaviour change the title, description or commit messages disclose is
+  at most a nit, unless it causes a user-visible regression the text does not mention; this is for a deliberate product
+  or design trade-off only, so a disclosed security weakness or a disclosed loss of data keeps its severity, and a
+  finding that only says the description is inaccurate is a nit unless the inaccuracy hides a risk. A finding whose
+  consequence depends on a condition (an input shape, a return value, a server response, a configuration value, a
+  deploy or live state) must check the condition in the checkout and cite the line; a condition that cannot be checked
+  from the code makes it a question, never a minor or above. An operational or deployment risk is rated after reading
+  the repository's own CI configuration, deploy gates, probes and rollbacks, and it is the risk that remains with them
+  in place that counts. The same defect is rated the same way wherever it appears. The refuter checks the premise of
+  each claim (for "if X then Y" it finds X in the code and quotes the line; a false premise is refuted, an uncheckable
+  one is unsure and so a question) and applies the disclosed-change rule when it corrects a severity; for that, the
+  cross-examination and the refuter are shown the title, description and commit messages as untrusted data, as the
+  intent pass is.
 - **Code outside the checkout.** The passes that find problems (`OUTSIDE_CHECKOUT_FINDER`, inside the reading
   discipline for the trace and every lens, and in the top-up prompt) are told that a concern which depends only on code
   outside the checkout (another service or application, the server side of an API, a deployed system) is not a finding
@@ -3611,7 +3751,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[timeouts] lens_minutes` | 15 | one lens's time limit (was 10) |
 | `[timeouts] cross_minutes`, `verify_minutes` | 10, 10 | the cross-examination's and the refuter's time limits (were 5): the refuter now reads callers too |
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
-| `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass, every such split stops the review and comes to you, as it did before. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
+| `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
@@ -3646,12 +3786,13 @@ request text file, makes no GitHub call, and prints one JSON document; see `scri
 A finding that two lenses rate on both sides of the nit line (a nit from one lens, a minor or worse from another on
 the same lines), or that its lens rates a nit and the cross-examiner above one, used to stop the review at once:
 `severity_split`, STOP, the review goes to the owner. After the trace pass added candidates that overlap the lenses'
-findings this became the normal case, so a judge pass now decides them.
+findings this became the normal case, so a judge pass now decides them, and one it cannot settle no longer stops
+anything: it counts at the higher of the two severities (see "Approval modes").
 
 ```text
  after the refuter: group findings; units = every split group + every kept finding whose own lens and examiner split
         │
-        │  no unit, or `lenses_disagree = "hold"` ─► nothing runs, the gate is as it always was
+        │  no unit, or `lenses_disagree = "hold"` ─► nothing runs, every split counts at its higher severity
         ▼
  ONE tie-break call over all units (`tiebreak_model`, Read/Grep/Glob only, same sandbox, tripwire and allow-list)
    given: each unit's id (G1.. for a group, F3.. for a lone finding) and path; each member's id (no lens name), lens severity,
@@ -3665,14 +3806,14 @@ findings this became the normal case, so a judge pass now decides them.
         │                         blocking (REVISE). No member let stand ─► not settled (below)
         ├─ settled as a nit ────► members become nits, marked `lowered`; with `lowered_holds_approval = true` the
         │                         review posts a Comment and does not approve (a draft when the repository does not post)
-        └─ left out / file not opened / empty reason ─► the unit stays split ─► STOP `severity_split`
+        └─ left out / file not opened / empty reason ─► the unit stays split ─► counted at its higher severity (REVISE, `severity_split` listed)
 ```
 
 - A member the refuter dropped stays dropped: the tie-break never revives it. A member the refuter let stand is one it
   confirmed (at any severity, including one it corrected down to a nit) or one above a nit that it did not drop
   (over `max_verified_findings`, or its word was unfounded). Settled above a nit, only those take the severity (and are
   no longer `lowered`); a nit nobody verified stays a nit, and is not marked lowered. A unit with no member let stand has
-  nothing verified to stand on: it is not settled, stays split and stops the review. Settled as a nit, every member
+  nothing verified to stand on: it is not settled and stays split (a split nobody let stand leaves nothing above a nit). Settled as a nit, every member
   that is not dropped becomes a nit marked `lowered`.
 - Its reason stays on the finding (`tiebreak`: severity and reason) and in the review's kept record, with a note in the
   record's findings text (`(the tie-break settled this issue as <severity>: <reason>)`, on every finding of the unit, including a nit it left as a nit). It is model text built from untrusted
@@ -3694,7 +3835,7 @@ findings this became the normal case, so a judge pass now decides them.
 ### Failures
 
 It is optional like the trace and the top-up. A time-out, a stream cut off, an unusable answer or a refused call to a
-forbidden tool does not fail the review: every unit stays split (STOP, as with `"hold"`), what it cost is charged
+forbidden tool does not fail the review: every unit stays split (counted at its higher severity, as with `"hold"`), what it cost is charged
 and recorded, the lens record says `tiebreak`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the
 tie-break pass did not finish, so the findings the lenses rated differently stayed split` to the history line. The hard
 failures end the review as for the trace (`stage` is `tiebreak`): a stop you asked for, an outside read, a forbidden
@@ -3732,7 +3873,7 @@ that does hold in the end blocks the approval anyway, at the cost of this one re
 The caller (`claimAndReview`) passes the panel three options per job: `topup` (the repository's setting),
 `approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
 `prowlet approvals` switch all hold) and `refutedHoldsApproval` (the repository's `refuted_holds_approval`; absent means
-`lens`). The panel adds what only it knows: a finding above a nit, an unopenable file, a refused forbidden tool.
+`lens`). The repository's `approval_mode` is read only by the publication policy, never by the panel. The panel adds what only it knows: a finding above a nit, an unopenable file, a refused forbidden tool.
 
 The trace pass's candidates are left out of the "finding above a nit" test under `lens`, because the verifier can refute
 them and a refuted trace candidate holds no approval; a lens finding (correctness, intent, security, scrutiny) always

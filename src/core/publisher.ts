@@ -8,11 +8,15 @@
 //                                          └─► approve:  beforeApprove says go ─► logApproval ─► createApprovalReview
 //                                                        beforeApprove says no ─► the comment path above, with the reason
 //
+// An approval whose reason is `approved_with_comments` carries the minors and nits like a Comment does: the same inline
+// comments on the changed lines and the same lists in the body, under a neutral first line.
+//
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
 import {
   APPROVED_HEADLINE,
+  APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
   notApprovedSentence,
   publicNotApprovedSentence,
@@ -398,6 +402,7 @@ const lastLine = (finding: CleanedFinding): number | null =>
 function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
   const keptLast = lastLine(kept)
   const otherLast = lastLine(other)
+  if (kept.path !== other.path) return false
   if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
     return false
   }
@@ -406,26 +411,37 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
 
 /**
  * The sentence naming where the findings folded into `kept` point, or null when there is nothing to add: each place
- * outside the kept lines once, ordered by line, at most three named and the rest counted. It is built here, from
- * `shown`, because a code span cannot be part of a cleaned body.
+ * outside the kept lines once, ordered by path then line, at most three named and the rest counted, with their files
+ * named when they are three or fewer. It is built here, from `shown`, because a code span cannot be part of a
+ * cleaned body.
  */
 function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | null {
   const members =
     folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
   const places: string[] = []
+  const files: string[] = []
   const ordered = members
     .filter((member) => !insideKept(kept, member))
-    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || (lastLine(a) ?? 0) - (lastLine(b) ?? 0))
+    .sort(
+      (a, b) =>
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
+    )
   for (const member of ordered) {
     const text = place(member)
-    if (!places.includes(text)) places.push(text)
+    if (places.includes(text)) continue
+    places.push(text)
+    files.push(shown(member.path))
   }
   if (places.length === 0) return null
   const named = places.slice(0, MAX_NAMED)
   const more = places.length - named.length
+  const moreFiles = [...new Set(files.slice(named.length))]
+  const inFiles = moreFiles.length <= 3 ? ` in ${moreFiles.join(', ')}` : ''
   const list =
     more > 0
-      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}`
+      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}`
       : named.length === 1
         ? (named[0] as string)
         : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
@@ -632,6 +648,9 @@ function teamLine(team: { slug: string | null }): string {
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
+  if (input.headline === 'approved_with_comments') {
+    return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
+  }
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
     const said = (posted ? publicNotApprovedSentence : notApprovedSentence)(
@@ -810,9 +829,11 @@ type ReadInput = Omit<Shared, 'readPull'> & {
   diagrams: boolean
   redacted: boolean
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
-  headline: 'approved' | 'short' | 'findings'
+  headline: 'approved' | 'approved_with_comments' | 'short' | 'findings'
   /** Why a short Comment is not an approval. */
   notApproved: NotApprovedWhy
+  /** The decision is an approval that lists minor findings. */
+  listsMinors: boolean
 }
 
 const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comment', 'approve']
@@ -1049,10 +1070,14 @@ function readInput(given: PublishInput): ReadInput | null {
             log: logger,
           }
         : null,
+      // An approval with comments that ends as a Comment is the Comment that lists the findings.
       headline:
-        kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
-          ? 'short'
-          : 'findings',
+        reason === 'approved_with_comments'
+          ? 'findings'
+          : kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
+            ? 'short'
+            : 'findings',
+      listsMinors: reason === 'approved_with_comments',
       notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'unspecified',
     }
   } catch {
@@ -1187,7 +1212,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   // A posted Comment never lists what the verifier dropped; a draft does, even one made from a Comment.
   const shown: ReadInput = {
     ...input,
-    headline: approving ? 'approved' : input.headline,
+    headline: approving
+      ? input.listsMinors
+        ? 'approved_with_comments'
+        : 'approved'
+      : input.headline,
     notApproved: approvalWhy ?? input.notApproved,
     stateNotes: notesNow ?? input.stateNotes,
   }
@@ -1195,7 +1224,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     post === null ? whole(shown) : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
-  const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
+  // A review that lists findings was never approved at all when its decision already carried the gate that stopped it.
+  const notApprovedNow =
+    shown.headline === 'short'
+      ? shown.notApproved
+      : (approvalWhy ?? (input.notApproved === 'unspecified' ? null : input.notApproved))
   const notApprovedOutcome =
     notApprovedNow === null
       ? {}
@@ -1262,7 +1295,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
   if (approving) {
     // The record is written, so the approval is not tried again; the review is kept as a private draft so nothing is lost.
-    const kept: ReadInput = whole({ ...input, headline: 'short', notApproved: 'approval_failed' })
+    const kept: ReadInput = whole({
+      ...input,
+      headline: input.listsMinors ? 'findings' : 'short',
+      notApproved: 'approval_failed',
+    })
     const drafted = await write(kept, plan(kept, false), marker, null)
     if (drafted.ok) {
       return {

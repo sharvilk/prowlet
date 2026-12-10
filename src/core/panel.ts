@@ -319,7 +319,7 @@ function settle(work: Work): void {
  * group. A group blocks when any member blocks and counts as dropped only when every member was
  * dropped. Sets `group` on each member. A group whose members' own lens severities fall on both
  * sides of the nit line is split, whatever the verifier did to the members (a nit the examiner rated
- * higher is verified and can be dropped too); it and its members are marked, and the gate stops on it, unless
+ * higher is verified and can be dropped too); it and its members are marked, and the gate lists it beside the surviving finding (it never stops the review), unless
  * the tie-break settled it (`settled` holds the ids of the findings in units it settled).
  */
 function groupFindings(
@@ -862,7 +862,7 @@ async function runPasses(
   const prompted = (): Finding[] => work.map((item) => item.finding)
 
   if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
-    const ran = await run('cross', crossPrompt(input, prompted()), options.crossTimeoutMs, [
+    const ran = await run('cross', crossPrompt(authorText, prompted()), options.crossTimeoutMs, [
       'cross',
       'verifier',
       ...tb,
@@ -901,7 +901,7 @@ async function runPasses(
     const findings = toVerify.map((item) => item.finding)
     // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-    const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
+    const ran = await run('verifier', disprovePrompt(authorText, shown), options.verifyTimeoutMs, [
       'verifier',
       ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
     ])
@@ -976,7 +976,7 @@ async function runPasses(
   let groups = groupFindings(all, new Set(blocking), new Set(dropped))
 
   // The tie-break: one pass over every split unit at once. A unit it settles is no longer split; one it leaves
-  // open (not answered, its file not opened, no reason) stays split and stops the review. It adds no Reads to the
+  // open (not answered, its file not opened, no reason) stays split and counts at its higher severity. It adds no Reads to the
   // coverage, like the refuter.
   const units = lensesDisagree === 'hold' ? [] : splitUnits(all, groups, new Set(blocking))
   if (units.length > 0) {
@@ -1043,7 +1043,7 @@ async function runPasses(
         groups = groupFindings(all, new Set(blocking), new Set(dropped), settled)
       }
     } else {
-      // Every split stays split and the review stops, as with `lenses_disagree = "hold"`. What the pass cost is
+      // Every split stays split and counts at its higher severity, as with `lenses_disagree = "hold"`. What the pass cost is
       // still charged, and a forbidden call it made and was refused still counts.
       if (!ran.ok) {
         spentUsd += ran.chargedUsd

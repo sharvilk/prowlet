@@ -10,11 +10,21 @@
 //
 //   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because a gate outside the review stands
 //   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
+//   draft  / gate_revise               a REVISE whose only findings above a nit are minors, when the repository's
+//                                      `approval_mode` (the default, balanced, or lenient) lets a review carry them: no
+//                                      major or blocker, no security finding, no intent finding, no question, no dropped
+//                                      finding that holds, and for balanced at most 5 minors after folding. The policy
+//                                      itself answers this through `approvesWithMinors`, so the measure repeats none
+//                                      of it; under `strict` a REVISE is never counted
 //   draft  / dropped_findings          only when every dropped finding is a refuted trace candidate (`dropped` equals
 //                                      `refutedTrace`), no question, no blocking finding and a PASS: without a publish
 //                                      setting the policy keeps such a review as a draft, while a repository that posts
 //                                      goes on to the approval rows, and a refuted trace candidate holds nothing under
 //                                      the default `refuted_holds_approval = "lens"`
+//
+// The mode is read like the product reads it: the run may name `approvalMode`, and an absent one is balanced (an
+// unknown value is strict). The rows are the approval rows of the policy for a review with nothing else in its way:
+// a clean PASS, a PASS with nits, only refuted trace candidates, and the minors row above.
 //
 // The rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
 // (repository mismatch, moved head, pre-trust hit, too big, forbidden tool, gate reasons, inconsistent PASS, STOP,
@@ -24,7 +34,7 @@
 // files that are neither source nor docs are posted, and the measure's stand-in file list is ordinary anyway.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //
-// Pure: the core functions come in as `core` ({ decidePublication, panelVerdict }), so the same code runs
+// Pure: the core functions come in as `core` ({ decidePublication, panelVerdict, approvesWithMinors }), so the same code runs
 // against dist/ in the scripts and against src/ in the tests.
 
 /** A stand-in for "only ordinary source, test and documentation files", so the measure sees content signals only. */
@@ -52,6 +62,12 @@ const onlyRefutedTrace = (decision, verdict) =>
   verdict.questions === 0 &&
   verdict.dropped - verdict.refutedTrace === 0
 
+/** A REVISE the policy keeps as a draft here, whose minors the repository's approval mode lets an approval carry. */
+const onlyMinors = (core, decision, verdict, approval) =>
+  decision.kind === 'draft' &&
+  decision.reason === 'gate_revise' &&
+  core.approvesWithMinors(verdict, approval)
+
 export function isApprovalRow(decision) {
   return (
     (decision.kind === 'silent' && decision.reason === 'clean_pass_not_approved') ||
@@ -60,14 +76,18 @@ export function isApprovalRow(decision) {
 }
 
 /**
- * @param core { decidePublication, panelVerdict } from the product's core
- * @param run  { panel, preTrust, files? }  the panel's result, the real scan's result, and the changed files
- *             (the ordinary stub when left out)
+ * @param core { decidePublication, panelVerdict, approvesWithMinors } from the product's core
+ * @param run  { panel, preTrust, files?, approvalMode? }  the panel's result, the real scan's result, the changed files
+ *             (the ordinary stub when left out) and the repository's `approval_mode` (balanced when left out)
  * @returns { wouldApprove, decision, why }  `decision` is null when the panel's result was not trusted
  */
-export function wouldApproveOf(core, { panel, preTrust, files }) {
+export function wouldApproveOf(core, { panel, preTrust, files, approvalMode }) {
   const built = core.panelVerdict(panel)
   if (!built.ok) return { wouldApprove: false, decision: null, why: 'verdict_not_trusted' }
+  const approval = {
+    sensitiveFiles: 'hold',
+    ...(approvalMode === undefined ? {} : { approvalMode }),
+  }
   const decision = core.decidePublication({
     verdict: built.verdict,
     currentHead: panel.head,
@@ -77,8 +97,8 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
     paused: false,
     files: files ?? ORDINARY_STUB,
     preTrust,
-    // a sensitive file is never approved: with "hold" it is not one of the two approval rows below
-    approval: { sensitiveFiles: 'hold' },
+    // a sensitive file is never approved: with "hold" it is not one of the approval rows below
+    approval,
   })
   if (decision.kind === 'approve') {
     // The measure's input carries no publish setting or approval facts, so the policy cannot approve it; if it does,
@@ -90,7 +110,10 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
   // The full-read guard is part of the review: with every repository's default (guard on), a review that left a
   // required changed file unread is not one the product would approve, whatever row the policy gave it.
   const fullyRead = built.verdict.unreadFiles === 0
-  const row = isApprovalRow(decision) || onlyRefutedTrace(decision, built.verdict)
+  const row =
+    isApprovalRow(decision) ||
+    onlyRefutedTrace(decision, built.verdict) ||
+    onlyMinors(core, decision, built.verdict, approval)
   return { wouldApprove: row && fullyRead, decision, why: labelOf(decision) }
 }
 

@@ -7,8 +7,8 @@
 //                                               the model the tie-break pass runs on              "opus"
 //   [needs_you] lenses_disagree  "tiebreak" or "hold"
 //                                               what happens to findings the lenses rated on both sides of the
-//                                               nit line: a tie-break pass settles them, or the review stops
-//                                               and comes to the owner                            "tiebreak"
+//                                               nit line: a tie-break pass settles them, or none runs and
+//                                               each counts at its higher severity                "tiebreak"
 //
 // The trace is a pass that follows each changed flow and reads the callers before any lens runs. It is the most
 // expensive pass of a review, so it runs on a stronger model than the lenses by default; `trace_model` follows the
@@ -91,7 +91,7 @@ export function resolveNeedsYou(table: TomlTable | undefined, say: Say): LensesD
   if (value === 'tiebreak' || value === 'hold') return value
   say(
     'needs_you.lenses_disagree',
-    'must be "tiebreak" (a judge pass settles them) or "hold" (the review stops and comes to you)',
+    'must be "tiebreak" (a judge pass settles them) or "hold" (no judge pass)',
   )
   return DEFAULT_REVIEW_SETTINGS.lensesDisagree
 }

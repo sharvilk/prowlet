@@ -49,7 +49,8 @@ if (new Set(entries.map((e) => e.id)).size !== entries.length) {
 const { DEFAULT_PANEL_OPTIONS, runPanel } = await import('../../../dist/core/panel.js')
 const { panelVerdict } = await import('../../../dist/core/panelVerdict.js')
 const { scanPreTrust } = await import('../../../dist/core/pretrust.js')
-const { decidePublication } = await import('../../../dist/core/publication-policy.js')
+const { approvesWithMinors, decidePublication } =
+  await import('../../../dist/core/publication-policy.js')
 const { changedFilesOf } = await import('../../../dist/core/changedFiles.js')
 const { nodeProcesses } = await import('../../../dist/ports/process.js')
 const { nodeProgramFinder } = await import('../../../dist/ports/program.js')
@@ -64,6 +65,7 @@ try {
       panelVerdict,
       scanPreTrust,
       decidePublication,
+      approvesWithMinors,
       changedFilesOf,
     },
     ports: {

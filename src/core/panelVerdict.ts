@@ -3,21 +3,31 @@
 //
 //   PanelResult ──► gate        the chair's gate, as it is
 //                   reasons     the panel's reasons without `surviving_finding` (that one is what makes
-//                               a REVISE and is counted in `blocking`); `forbidden_tool_attempt` is added
+//                               a REVISE and is counted in `blocking`) and without `severity_split` (information
+//                               only: the split finding is counted in `blocking` at its higher severity);
+//                               `forbidden_tool_attempt` is added
 //                               when a tool call was refused, so the policy steers the pull request to
 //                               its owner and writes no draft
 //                   lensesRan   the lenses that ran, in order
 //                   notOpened   deleted and exempt media files, plus every required file no Read opened
 //                               in full
 //                   unreadFiles required files no Read covered in full (information; it can hold an approval back)
+//                   deletionsUnsearched   the change deletes files, has no required file and no pass ran a Grep or Glob:
+//                               it is posted but not approved
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
 //                   whether it examined the finding: it is posted as a question. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
+//                   blockingMinors / blockingMajors / blockingSecurity / blockingIntent
+//                               `blocking` split by what an approval mode needs to know, counted after folding: an
+//                               entry that absorbed others counts as the most serious of itself and them (a security
+//                               finding, then an intent finding, then a major or blocker, then a minor), so folding
+//                               never hides a finding from the mode
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
-//                               problem, inside one group, are one entry in these lists (the others are named by
-//                               the publisher); the counts above are still made from every finding
+//                               problem, in one file or several, are one entry in these lists (the others are named by
+//                               the publisher); `blocking` and its four parts are counted from these lists, and
+//                               `questions`, `dropped` and `nits` from every finding
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
 //                               the same count by kind (`redactionKinds`); neither changes the decision
 //                   tooBig      false: a diff too big for a review ends before the panel runs
@@ -39,6 +49,10 @@ export type PanelVerdict =
   | {
       ok: true
       verdict: ReviewVerdict
+      /** The highest severity a finding the checks rated on both sides of the nit line is counted at; null when there was none. The owner is told once. */
+      splitSeverity: 'minor' | 'major' | 'blocker' | null
+      /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
+      splitCount: number
       findings: PublishFindings
       /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
       notRead: string[]
@@ -92,6 +106,51 @@ function notOpenedOf(panel: PanelResult): string[] {
   return [...new Set(paths)]
 }
 
+type Weight = 'security' | 'intent' | 'major' | 'minor'
+const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
+
+/** What an approval mode sees in one finding: a security finding (one in the security category, or one the security lens reported) first, then one from the intent lens, then a major or blocker, then a minor. */
+function weightOf(finding: PanelFinding): Weight {
+  if (finding.category === 'security' || finding.lens === 'security') return 'security'
+  if (finding.lens === 'intent') return 'intent'
+  return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
+}
+
+/**
+ * The listed findings counted by weight. An entry that absorbed others the examiner called the same problem weighs as
+ * the most serious of them, so a security finding folded into a minor still counts as a security finding.
+ */
+function weighed(
+  listed: readonly CleanedFinding[],
+  panelBlocking: readonly PanelFinding[],
+  folded: Readonly<Record<string, readonly CleanedFinding[]>>,
+): Record<Weight, number> {
+  const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
+  const counts: Record<Weight, number> = { security: 0, intent: 0, major: 0, minor: 0 }
+  for (const entry of listed) {
+    const ids = [entry.id, ...(folded[entry.id] ?? []).map((member) => member.id)]
+    const weights = ids.flatMap((id) => {
+      const finding = byId.get(id)
+      return finding === undefined ? [] : [weightOf(finding)]
+    })
+    counts[WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'] += 1
+  }
+  return counts
+}
+
+/** The surviving findings that were rated on both sides of the nit line. */
+const splitFindingsOf = (panel: PanelResult): PanelFinding[] =>
+  panel.reasons.includes('severity_split') ? panel.blocking.filter((finding) => finding.split) : []
+
+/** The highest severity among the surviving findings that were rated on both sides of the nit line. */
+function splitSeverityOf(panel: PanelResult): 'minor' | 'major' | 'blocker' | null {
+  const split = splitFindingsOf(panel)
+  if (split.length === 0) return null
+  const severities = split.map((f) => f.severity)
+  if (severities.includes('blocker')) return 'blocker'
+  return severities.includes('major') ? 'major' : 'minor'
+}
+
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 
 /** Every "this is the same problem as that" the cross-examiner gave, as pairs of finding ids. */
@@ -105,9 +164,9 @@ function samePairs(panel: PanelResult): SamePair[] {
 }
 
 /**
- * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, inside
- * one group, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
- * them either way.
+ * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, in one
+ * file or several, as one entry: only the lists in `findings` get shorter. `questions`, `dropped` and `nits` in
+ * `verdict` are taken from all of them either way; `blocking` and its parts are counted from the entries that are left.
  */
 export function panelVerdict(
   panel: PanelResult,
@@ -121,22 +180,27 @@ export function panelVerdict(
   if (blocking === null || questions === null || dropped === null || nits === null) {
     return { ok: false }
   }
-  const reasons: string[] = panel.reasons.filter((reason) => reason !== 'surviving_finding')
+  const reasons: string[] = panel.reasons.filter(
+    (reason) => reason !== 'surviving_finding' && reason !== 'severity_split',
+  )
   if (panel.forbiddenRefused > 0 && !reasons.includes(FORBIDDEN_TOOL_REASON)) {
     reasons.push(FORBIDDEN_TOOL_REASON)
   }
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
-  const folded =
-    options.foldDuplicates === false ? null : foldDuplicates(all, panel.groups, samePairs(panel))
+  const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
+  const findings: PublishFindings =
+    folded === null
+      ? all
+      : Object.keys(folded.folded).length === 0
+        ? folded.lists
+        : { ...folded.lists, folded: folded.folded }
+  const weights = weighed(findings.blocking, panel.blocking, findings.folded ?? {})
   return {
     ok: true,
-    findings:
-      folded === null
-        ? all
-        : Object.keys(folded.folded).length === 0
-          ? folded.lists
-          : { ...folded.lists, folded: folded.folded },
+    splitSeverity: splitSeverityOf(panel),
+    splitCount: splitFindingsOf(panel).length,
+    findings,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
@@ -148,7 +212,11 @@ export function panelVerdict(
       gate: panel.gate,
       reasons,
       reviewedHead: panel.head,
-      blocking: blocking.length,
+      blocking: findings.blocking.length,
+      blockingMinors: weights.minor,
+      blockingMajors: weights.major,
+      blockingSecurity: weights.security,
+      blockingIntent: weights.intent,
       dropped: dropped.length,
       refutedTrace: panel.dropped.filter(
         (finding) =>
@@ -159,6 +227,11 @@ export function panelVerdict(
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
+      deletionsUnsearched:
+        panel.coverage.required.length === 0 &&
+        panel.coverage.notOpened.some((file) => file.reason === 'deleted') &&
+        panel.coverage.grepCalls === 0 &&
+        panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       redactions: secrets + homePaths,

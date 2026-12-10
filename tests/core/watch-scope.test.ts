@@ -63,6 +63,7 @@ describe('the allow-list', () => {
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
       refutedHoldsApproval: 'lens',
+      approvalMode: 'balanced',
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
@@ -76,6 +77,7 @@ describe('the allow-list', () => {
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
       refutedHoldsApproval: 'lens',
+      approvalMode: 'balanced',
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
@@ -282,6 +284,41 @@ describe('the allow-list', () => {
         error({ repos: { 'acme/api': { lowered_holds_approval: bad } } }),
         /repos\.acme\/api\.lowered_holds_approval' must be true or false/,
         String(bad),
+      )
+    }
+  })
+
+  it('reads approval_mode per repository, "balanced" by default, and allows only "strict" on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { approval_mode: 'strict' },
+        'acme/web': { approval_mode: 'balanced' },
+        'acme/*': { approval_mode: 'strict' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.approvalMode, 'strict')
+    assert.equal(resolveRepo(config, 'acme/web').settings.approvalMode, 'balanced')
+    assert.equal(resolveRepo(config, 'acme/other').settings.approvalMode, 'strict')
+    // An exact entry decides for its repository; a pattern is not inherited by it.
+    assert.equal(
+      resolveRepo(
+        ok({ repos: { 'acme/*': { approval_mode: 'strict' }, 'acme/api': {} } }),
+        'acme/api',
+      ).settings.approvalMode,
+      'balanced',
+    )
+    for (const loose of ['balanced', 'lenient']) {
+      assert.match(
+        error({ repos: { 'acme/*': { approval_mode: loose } } }),
+        /repos\.acme\/\*\.approval_mode' can only be "strict" on an owner\/\* entry/,
+      )
+    }
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.approvalMode, 'balanced')
+    assert.equal(DEFAULT_REPO_SETTINGS.approvalMode, 'balanced')
+    for (const bad of ['Strict', 'relaxed', '', true, 1, ['strict']]) {
+      assert.match(
+        error({ repos: { 'acme/api': { approval_mode: bad } } }),
+        /repos\.acme\/api\.approval_mode' must be "strict", "balanced" or "lenient"/,
       )
     }
   })

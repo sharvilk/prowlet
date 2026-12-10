@@ -569,7 +569,7 @@ describe('the tie-break settings', () => {
       `line 2: 'review.tiebreak_model': must be "review_model" (the lenses' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"`,
     ])
     assert.deepEqual(problems('[needs_you]\nlenses_disagree = "ask"\n'), [
-      `line 2: 'needs_you.lenses_disagree': must be "tiebreak" (a judge pass settles them) or "hold" (the review stops and comes to you)`,
+      `line 2: 'needs_you.lenses_disagree': must be "tiebreak" (a judge pass settles them) or "hold" (no judge pass)`,
     ])
     assert.equal(problems('[needs_you]\nlenses_disagree = true\n').length, 1)
     assert.deepEqual(problems('[needs_you]\nsplit = "x"\n'), [

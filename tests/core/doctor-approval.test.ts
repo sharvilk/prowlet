@@ -203,6 +203,21 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     assert.ok(refuted('acme/web')?.message.includes('refuted_holds_approval is all'))
   })
 
+  it('shows approval_mode only for a repository that sets it to something but balanced', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\napproval_mode = "lenient"\n[repos."acme/docs"]\napprove = true\napproval_mode = "balanced"\n[repos."acme/ops"]\napprove = true\napproval_mode = "strict"\n`
+    const gh = github('acme/api', ok(dismiss), notProtected)
+      .on('/repos/acme/web$', ok({ default_branch: 'main' }))
+      .on('/repos/acme/docs$', ok({ default_branch: 'main' }))
+      .on('/repos/acme/ops$', ok({ default_branch: 'main' }))
+    const out = await checks(config, gh)
+    const mode = (repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.mode.${repo}`)
+    assert.equal(mode('acme/api'), undefined)
+    assert.equal(mode('acme/docs'), undefined)
+    assert.ok(mode('acme/web')?.message.includes('approval_mode is lenient'))
+    assert.ok(mode('acme/ops')?.message.includes('approval_mode is strict'))
+  })
+
   it('shows sensitive_files and unusual_files only for a repository that sets them to hold', async () => {
     const config = `${ONE}[repos."acme/web"]\napprove = true\nsensitive_files = "hold"\nunusual_files = "hold"\n`
     const gh = github('acme/api', ok(dismiss), notProtected).on(

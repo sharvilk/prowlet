@@ -11,12 +11,21 @@ import { openApproval } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 
+/** The parts of `blocking` for a verdict that does not care which kind they are: all of them majors. */
+const asMajors = (blocking: number) => ({
+  blocking,
+  blockingMinors: 0,
+  blockingMajors: blocking,
+  blockingSecurity: 0,
+  blockingIntent: 0,
+})
+
 const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
   verdict: {
     gate: 'PASS',
     reasons: [],
     reviewedHead: HEAD,
-    blocking: 0,
+    ...asMajors(0),
     dropped: 0,
     refutedTrace: 0,
     questions: 0,
@@ -28,6 +37,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
     redactions: 0,
     tooBig: false,
     unreadFiles: 0,
+    deletionsUnsearched: false,
   },
   currentHead: HEAD,
   facts: {
@@ -51,7 +61,14 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
 type Change = (input: PolicyInput) => PolicyInput
 const verdict =
   (over: Partial<PolicyInput['verdict']>): Change =>
-  (i) => ({ ...i, verdict: { ...i.verdict, ...over } })
+  (i) => ({
+    ...i,
+    verdict: {
+      ...i.verdict,
+      ...over,
+      ...(over.blocking !== undefined ? asMajors(over.blocking) : {}),
+    },
+  })
 const facts =
   (over: Partial<PolicyInput['facts']>): Change =>
   (i) => ({ ...i, facts: { ...i.facts, ...over } })

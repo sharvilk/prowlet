@@ -1,4 +1,4 @@
-// Findings the cross-examiner called the same problem, inside one group, are posted once; distinct issues on
+// Findings the cross-examiner linked as one root cause, in one file or several, are posted once; distinct issues on
 // overlapping lines are posted separately; the verdict and every decision stay as they were.
 
 import assert from 'node:assert/strict'
@@ -8,6 +8,7 @@ import type { Finding } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { foldDuplicates } from '../../src/core/foldDuplicates.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import type { FindingGroup, LensName, PanelResult } from '../../src/core/panelResult.js'
 import { asCleanedFinding } from '../../src/core/publisher.js'
 import type { PublishFindings } from '../../src/core/publisher.js'
@@ -46,13 +47,6 @@ function cleaned(list: Finding[]) {
   })
 }
 const none: PublishFindings = { blocking: [], questions: [], dropped: [], nits: [] }
-const group = (members: string[]): FindingGroup => ({
-  id: 'G1',
-  path: 'src/a.ts',
-  members,
-  status: 'blocking',
-  split: false,
-})
 
 /** The examiner's claim, in the panel, that the first finding reports the same problem as the second. */
 function link(panel: PanelResult, from: string, to: string): PanelResult {
@@ -86,7 +80,7 @@ describe('foldDuplicates', () => {
         finding('F2', { severity: 'major', line: 12, title: 'the real one' }),
       ]),
     }
-    const out = foldDuplicates(lists, [group(['F1', 'F2'])], pairs(['F1', 'F2']))
+    const out = foldDuplicates(lists, pairs(['F1', 'F2']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F2'],
@@ -99,9 +93,52 @@ describe('foldDuplicates', () => {
     )
   })
 
+  it('posts a blocking minor that absorbed a question major with the major severity, and a nit entry with its own', () => {
+    const lists = {
+      ...none,
+      blocking: cleaned([finding('F1', { severity: 'minor', line: 11 })]),
+      questions: cleaned([finding('F2', { severity: 'major', line: 12, path: 'src/b.ts' })]),
+    }
+    const out = foldDuplicates(lists, pairs(['F2', 'F1']))
+    assert.deepEqual(
+      out.lists.blocking.map((f) => [f.id, f.severity]),
+      [['F1', 'major']],
+    )
+    assert.deepEqual(out.lists.questions, [])
+    assert.deepEqual(
+      out.folded['F1']?.map((f) => f.id),
+      ['F2'],
+    )
+    const nits = {
+      ...none,
+      nits: cleaned([
+        finding('F3', { severity: 'nit' }),
+        finding('F4', { severity: 'minor', line: 30 }),
+      ]),
+    }
+    const nitOut = foldDuplicates(nits, pairs(['F3', 'F4']))
+    assert.deepEqual(
+      nitOut.lists.nits.map((f) => [f.id, f.severity]),
+      [['F4', 'minor']],
+    )
+    assert.deepEqual(
+      foldDuplicates(
+        {
+          ...none,
+          nits: cleaned([
+            finding('F5', { severity: 'nit' }),
+            finding('F6', { severity: 'nit', line: 30 }),
+          ]),
+        },
+        pairs(['F5', 'F6']),
+      ).lists.nits.map((f) => f.severity),
+      ['nit'],
+    )
+  })
+
   it('folds nothing by overlap alone: two lenses on overlapping lines with no link give two entries', () => {
     const lists = { ...none, blocking: cleaned([finding('F1'), finding('F2', { line: 12 })]) }
-    const out = foldDuplicates(lists, [group(['F1', 'F2'])], [])
+    const out = foldDuplicates(lists, [])
     assert.deepEqual(out.lists, lists)
     assert.deepEqual(out.folded, {})
   })
@@ -111,7 +148,7 @@ describe('foldDuplicates', () => {
       ...none,
       blocking: cleaned([finding('F1'), finding('F2', { line: 12 }), finding('F3', { line: 13 })]),
     }
-    const out = foldDuplicates(lists, [group(['F1', 'F2', 'F3'])], pairs(['F2', 'F1']))
+    const out = foldDuplicates(lists, pairs(['F2', 'F1']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F1', 'F3'],
@@ -124,11 +161,7 @@ describe('foldDuplicates', () => {
       ...none,
       blocking: cleaned([finding('F1'), finding('F2', { line: 40 }), finding('F3', { line: 77 })]),
     }
-    const out = foldDuplicates(
-      lists,
-      [group(['F1', 'F2', 'F3'])],
-      pairs(['F2', 'F1'], ['F2', 'F3']),
-    )
+    const out = foldDuplicates(lists, pairs(['F2', 'F1'], ['F2', 'F3']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F1'],
@@ -139,22 +172,49 @@ describe('foldDuplicates', () => {
     )
   })
 
-  it('ignores a link across groups, to an id outside its group, or to an absent id', () => {
+  it('ignores a link to an absent id or to itself', () => {
+    const lists = { ...none, blocking: cleaned([finding('F1'), finding('F2', { line: 12 })]) }
+    const out = foldDuplicates(lists, pairs(['F2', 'F9'], ['F1', 'F1']))
+    assert.deepEqual(out.lists, lists)
+    assert.deepEqual(out.folded, {})
+  })
+
+  it('folds three findings in three files linked by one root cause into one entry with three places', () => {
     const lists = {
       ...none,
       blocking: cleaned([
-        finding('F1'),
-        finding('F2', { line: 12 }),
-        finding('F3', { line: 40, path: 'src/b.ts' }),
+        finding('F1', { severity: 'minor', path: 'src/a.ts', line: 10 }),
+        finding('F2', { severity: 'major', path: 'src/b.ts', line: 20 }),
+        finding('F3', { severity: 'minor', path: 'src/c.ts', line: 30 }),
       ]),
     }
-    const out = foldDuplicates(
-      lists,
-      [group(['F1', 'F2']), { ...group(['F3']), id: 'G2', path: 'src/b.ts' }],
-      pairs(['F1', 'F3'], ['F3', 'F2'], ['F2', 'F9']),
+    const out = foldDuplicates(lists, pairs(['F1', 'F2'], ['F3', 'F2']))
+    assert.deepEqual(
+      out.lists.blocking.map((f) => f.id),
+      ['F2'],
     )
-    assert.deepEqual(out.lists, lists)
-    assert.deepEqual(out.folded, {})
+    assert.equal(out.lists.blocking[0]?.severity, 'major')
+    assert.deepEqual(
+      out.folded['F2']?.map((f) => f.path),
+      ['src/a.ts', 'src/c.ts'],
+    )
+  })
+
+  it('keeps two different problems in one file as two entries when only one is linked elsewhere', () => {
+    const lists = {
+      ...none,
+      blocking: cleaned([
+        finding('F1', { path: 'src/a.ts', line: 10 }),
+        finding('F2', { path: 'src/a.ts', line: 11 }),
+        finding('F3', { path: 'src/b.ts', line: 5 }),
+      ]),
+    }
+    const out = foldDuplicates(lists, pairs(['F3', 'F1']))
+    assert.deepEqual(
+      out.lists.blocking.map((f) => f.id),
+      ['F1', 'F2'],
+    )
+    assert.deepEqual(Object.keys(out.folded), ['F1'])
   })
 
   it('ranks by section, then severity, then an inline line over a general one, then the lowest number', () => {
@@ -162,7 +222,6 @@ describe('foldDuplicates', () => {
     const pick = (lists: Partial<PublishFindings>, ids: string[]) =>
       foldDuplicates(
         { ...none, ...lists },
-        [group(ids)],
         ids.slice(1).map((id) => [ids[0] as string, id] as [string, string]),
       ).lists
     const sectionWins = pick(
@@ -207,14 +266,12 @@ describe('foldDuplicates', () => {
         blocking: cleaned([finding('F1', { line: 11 })]),
         dropped: cleaned([finding('F2', { line: 40 })]),
       },
-      [group(['F1', 'F2'])],
       pairs(['F2', 'F1']),
     )
     assert.deepEqual(mixed.lists.dropped, [])
     assert.deepEqual(mixed.folded, {})
     const allRefuted = foldDuplicates(
       { ...none, dropped: cleaned([finding('F1', { line: 11 }), finding('F2', { line: 40 })]) },
-      [group(['F1', 'F2'])],
       pairs(['F1', 'F2']),
     )
     assert.deepEqual(
@@ -233,11 +290,7 @@ describe('foldDuplicates', () => {
       ]),
       dropped: cleaned([finding('F2', { severity: 'major', line: 10, endLine: 60 })]),
     }
-    const out = foldDuplicates(
-      lists,
-      [group(['F1', 'F2', 'F3'])],
-      pairs(['F1', 'F2'], ['F3', 'F2']),
-    )
+    const out = foldDuplicates(lists, pairs(['F1', 'F2'], ['F3', 'F2']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F1', 'F3'],
@@ -252,11 +305,7 @@ describe('foldDuplicates', () => {
       blocking: cleaned([finding('F3', { line: 11 }), finding('F5', { line: 40 })]),
       dropped: cleaned([finding('F1', { line: 20 }), finding('F2', { line: 21 })]),
     }
-    const out = foldDuplicates(
-      lists,
-      [group(['F1', 'F2', 'F3', 'F5'])],
-      pairs(['F1', 'F5'], ['F1', 'F3'], ['F2', 'F1']),
-    )
+    const out = foldDuplicates(lists, pairs(['F1', 'F5'], ['F1', 'F3'], ['F2', 'F1']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F3', 'F5'],
@@ -277,11 +326,7 @@ describe('foldDuplicates', () => {
         ),
       ),
     }
-    const out = foldDuplicates(
-      lists,
-      [group(['F1', 'F2']), { ...group(['F3', 'F4']), id: 'G2' }],
-      pairs(['F1', 'F2'], ['F4', 'F3']),
-    )
+    const out = foldDuplicates(lists, pairs(['F1', 'F2'], ['F4', 'F3']))
     assert.deepEqual(
       out.lists.blocking.map((f) => f.id),
       ['F1', 'F3', 'F5'],
@@ -304,10 +349,45 @@ describe('folding through the panel verdict', () => {
       v.findings.blocking.map((f) => f.id),
       ['F2'],
     )
-    assert.equal(v.verdict.blocking, 2)
+    // `blocking` and its parts count the entries that are posted, so one problem is one finding
+    assert.equal(v.verdict.blocking, 1)
     const off = panelVerdict(overlapping(), { foldDuplicates: false })
     assert.ok(off.ok)
     assert.equal(off.findings.blocking.length, 2)
+    assert.equal(off.verdict.blocking, 2)
+  })
+
+  it('counts a finding the security lens reported as a security finding in any category, alone or folded', () => {
+    const alone = outcomeOf({
+      kept: [onLens(finding('F1', { severity: 'minor', category: 'concurrency' }), 'security')],
+    }).panel
+    const v = panelVerdict(alone)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blockingSecurity, 1)
+    assert.equal(v.verdict.blockingMinors, 0)
+    assert.equal(approvesWithMinors(v.verdict, null), false, 'a balanced approval stops')
+
+    const joined = link(
+      grouped(
+        outcomeOf({
+          kept: [
+            onLens(finding('F1', { severity: 'minor', line: 11 }), 'correctness'),
+            onLens(
+              finding('F2', { severity: 'minor', line: 12, category: 'reliability' }),
+              'security',
+            ),
+          ],
+        }).panel,
+        [['F1', 'F2']],
+      ),
+      'F1',
+      'F2',
+    )
+    const folded = panelVerdict(joined)
+    assert.ok(folded.ok)
+    assert.equal(folded.verdict.blocking, 1)
+    assert.equal(folded.verdict.blockingSecurity, 1)
+    assert.equal(folded.verdict.blockingMinors, 0)
   })
 
   it('posts both when the examiner linked nothing, even on overlapping lines', () => {
@@ -551,7 +631,9 @@ function sentence(places: string[]): string | null {
   if (quoted.length === 3)
     return `The same problem also shows at ${quoted[0]}, ${quoted[1]} and ${quoted[2]}.`
   const more = quoted.length - 3
-  return `The same problem also shows at ${quoted.slice(0, 3).join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}.`
+  const files = [...new Set(places.slice(3).map((p) => `\`${p.replace(/:\d.*$/, '')}\``))]
+  const inFiles = files.length <= 3 ? ` in ${files.join(', ')}` : ''
+  return `The same problem also shows at ${quoted.slice(0, 3).join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}.`
 }
 
 describe('the review text of folded findings', () => {
@@ -575,11 +657,11 @@ describe('the review text of folded findings', () => {
       ],
       [
         [90, 77, 60, 50, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.',
+        'The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.',
       ],
       [
         [90, 77, 60, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:60`, `src/a.ts:77` and 1 more place.',
+        'The same problem also shows at `src/a.ts:40`, `src/a.ts:60`, `src/a.ts:77` and 1 more place in `src/a.ts`.',
       ],
     ]
     for (const [lines, expected] of cases) {
@@ -594,6 +676,23 @@ describe('the review text of folded findings', () => {
       assert.ok(!text.includes('\\`'))
       assert.ok(text.includes(expected), `${expected}\n${text}`)
     }
+  })
+
+  it('orders places by path then line, and names the files of the places it only counts', async () => {
+    const rest = [
+      finding('F2', { path: 'src/c.ts', line: 5 }),
+      finding('F3', { path: 'src/b.ts', line: 90 }),
+      finding('F4', { path: 'src/b.ts', line: 20 }),
+      finding('F5', { path: 'src/d.ts', line: 1 }),
+      finding('F6', { path: 'src/c.ts', line: 2 }),
+    ]
+    const text = await render(kept, rest)
+    assert.ok(
+      text.includes(
+        'The same problem also shows at `src/b.ts:20`, `src/b.ts:90`, `src/c.ts:2` and 2 more places in `src/c.ts`, `src/d.ts`.',
+      ),
+      text,
+    )
   })
 
   it('adds nothing for a member inside the kept range, and names a partial overlap in full', async () => {
@@ -636,20 +735,26 @@ describe('the review text of folded findings', () => {
   })
 })
 
-/** The places of folded members that lie outside the kept lines, in line order, each once. */
+/** The places of folded members that lie outside the kept lines, ordered by path then line, each once. */
 function outside(
-  keeper: { line: number | null; endLine: number | null },
+  keeper: { path: string; line: number | null; endLine: number | null },
   members: readonly { path: string; line: number | null; endLine: number | null }[],
 ): string[] {
   const end = (m: { line: number | null; endLine: number | null }) => m.endLine ?? m.line ?? 0
   const places = members
     .filter(
       (m) =>
+        keeper.path !== m.path ||
         keeper.line === null ||
         m.line === null ||
         !(m.line >= keeper.line && end(m) <= end(keeper)),
     )
-    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || end(a) - end(b))
+    .sort(
+      (a, b) =>
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        end(a) - end(b),
+    )
     .map((m) => {
       if (m.line === null) return m.path
       return `${m.path}:${m.line}${m.endLine !== null && m.endLine > m.line ? `-${m.endLine}` : ''}`
@@ -728,7 +833,27 @@ describe('the same decisions with folding on and off, over many panels', () => {
       const on = panelVerdict(panels[0] as PanelResult)
       const off = panelVerdict(panels[1] as PanelResult, { foldDuplicates: false })
       assert.ok(on.ok && off.ok, `round ${round}`)
-      assert.deepEqual(on.verdict, off.verdict, `round ${round}`)
+      // the counts of the blocking findings are of the entries posted, so folding may lower them; nothing else moves
+      const apart = ({
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+        ...rest
+      }: typeof on.verdict) => ({
+        rest,
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+      })
+      assert.deepEqual(apart(on.verdict).rest, apart(off.verdict).rest, `round ${round}`)
+      assert.equal(on.verdict.blocking, on.findings.blocking.length, `round ${round}`)
+      assert.equal(off.verdict.blocking, off.findings.blocking.length, `round ${round}`)
+      assert.ok(on.verdict.blocking <= off.verdict.blocking, `round ${round}`)
+      assert.equal(on.verdict.blocking > 0, off.verdict.blocking > 0, `round ${round}`)
       assert.ok(total(on.findings) <= total(off.findings))
       assert.equal(total(on.findings) === 0, total(off.findings) === 0)
       if (total(on.findings) < total(off.findings)) folded++
@@ -745,13 +870,9 @@ describe('the same decisions with folding on and off, over many panels', () => {
       for (const [name, section] of Object.entries(names)) {
         for (const f of on.findings[name as 'blocking'] ?? []) postedIds.set(f.id, section)
       }
-      const group = new Map<string, string[]>()
-      for (const g of (panels[0] as PanelResult).groups)
-        for (const id of g.members) group.set(id, g.members)
       const linked = (a: string, b: string): boolean => {
         const seen = new Set([a])
         const queue = [a]
-        const members = group.get(a) ?? []
         while (queue.length > 0) {
           const at = queue.pop() as string
           for (const [x, y] of edges) {
@@ -759,7 +880,7 @@ describe('the same decisions with folding on and off, over many panels', () => {
               [x, y],
               [y, x],
             ] as const) {
-              if (p === at && members.includes(q) && !seen.has(q)) {
+              if (p === at && !seen.has(q)) {
                 seen.add(q)
                 queue.push(q)
               }
@@ -772,24 +893,34 @@ describe('the same decisions with folding on and off, over many panels', () => {
         if (postedIds.has(id)) continue
         checked++
         const keeper = [...postedIds].find(
-          ([other, otherSection]) =>
-            otherSection <= section && (group.get(id) ?? []).includes(other) && linked(id, other),
+          ([other, otherSection]) => otherSection <= section && linked(id, other),
         )
         assert.ok(keeper, `round ${round}: ${id} was folded into nothing`)
         if (section !== names['dropped']) {
-          const entry = on.findings.folded?.[keeper[0]]
+          // Several posted entries can be linked to one id through a refuted bridge; the one that absorbed it names it.
+          const owner = Object.entries(on.findings.folded ?? {}).find(([, members]) =>
+            members.some((m) => m.id === f.id),
+          )
+          assert.ok(owner, `round ${round}: ${id} is not named under any entry`)
           assert.ok(
-            entry?.some((m) => m.id === f.id),
-            `round ${round}: ${id} is not named under ${keeper[0]}`,
+            postedIds.has(owner[0]) && linked(id, owner[0]),
+            `round ${round}: ${id} is named under ${owner[0]}, which is not linked to it`,
           )
         }
       }
 
       for (const publish of ['draft', 'post'] as const) {
-        const run = async (foldDuplicates: boolean, panel: PanelResult, dry: boolean) => {
+        const run = async (
+          foldDuplicates: boolean,
+          panel: PanelResult,
+          dry: boolean,
+          approvalMode: 'strict' | 'lenient',
+        ) => {
           const t = build({
             publish,
             foldDuplicates,
+            // balanced caps the minors it counts after folding, so only the modes without a cap decide the same
+            approvalMode,
             nitDetail: 'full',
             dry,
             approve: eligible,
@@ -822,16 +953,18 @@ describe('the same decisions with folding on and off, over many panels', () => {
             written: t.w.calls.map((c) => c.method),
           }
         }
-        assert.deepEqual(
-          await run(true, panels[2] as PanelResult, false),
-          await run(false, panels[3] as PanelResult, false),
-          `round ${round} ${publish}`,
-        )
-        assert.deepEqual(
-          await run(true, make(), true),
-          await run(false, make(), true),
-          `round ${round} ${publish} dry`,
-        )
+        for (const mode of ['strict', 'lenient'] as const) {
+          assert.deepEqual(
+            await run(true, panels[2] as PanelResult, false, mode),
+            await run(false, panels[3] as PanelResult, false, mode),
+            `round ${round} ${publish} ${mode}`,
+          )
+          assert.deepEqual(
+            await run(true, make(), true, mode),
+            await run(false, make(), true, mode),
+            `round ${round} ${publish} ${mode} dry`,
+          )
+        }
       }
     }
     assert.ok(folded > 20, `the panels folded something in ${folded} rounds`)
