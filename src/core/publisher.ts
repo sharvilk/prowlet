@@ -398,6 +398,7 @@ const lastLine = (finding: CleanedFinding): number | null =>
 function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
   const keptLast = lastLine(kept)
   const otherLast = lastLine(other)
+  if (kept.path !== other.path) return false
   if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
     return false
   }

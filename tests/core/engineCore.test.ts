@@ -572,6 +572,75 @@ describe('prompts', () => {
       assert.doesNotMatch(minorLine, /renamed export/)
     })
 
+    it('rates a disclosed change a nit, never a disclosed security weakness or data loss, in every rating pass', () => {
+      for (const [name, text] of rating) {
+        assert.match(
+          text,
+          /A behaviour change the pull request's title, description or commit messages disclose is at most a "nit", unless it causes a user-visible regression that the text does not mention/,
+          name,
+        )
+        assert.match(
+          text,
+          /a disclosed security weakness or a disclosed loss of data keeps its severity/,
+          name,
+        )
+        assert.match(
+          text,
+          /only says the description is inaccurate is a "nit", unless the inaccuracy hides a risk/,
+          name,
+        )
+      }
+      assert.match(SEVERITY_DEFINITIONS, /security weakness an attacker could reach/)
+    })
+
+    it('asks a conditional finding to check its condition and cite the line, or be a question, in every rating pass', () => {
+      for (const [name, text] of rating) {
+        assert.match(
+          text,
+          /must check that condition in the checkout and cite the line\. If the condition cannot be checked from the code, the finding is a question, never "minor" or above/,
+          name,
+        )
+      }
+    })
+
+    it('has operational risk rated with the existing CI and deploy gates in place, and the same defect rated alike, in every rating pass', () => {
+      for (const [name, text] of rating) {
+        assert.match(
+          text,
+          /first read the repository's own checks \(the CI configuration, deploy gates, probes, rollbacks\) and rate the risk that remains with them in place/,
+          name,
+        )
+        assert.match(text, /Rate the same defect the same way wherever it appears/, name)
+      }
+    })
+
+    it('has the refuter check each premise and apply the disclosed-change rule, and shows it the description', () => {
+      const text = disprovePrompt({ ...intent }, one)
+      assert.match(
+        text,
+        /for a claim that says "if X then Y", find X in the code and quote the line/,
+      )
+      assert.match(text, /premise the code shows to be false is refuted/)
+      assert.match(text, /cannot be checked from the code is "unsure" \(it becomes a question\)/)
+      assert.match(text, /apply the rule for a change the pull request description discloses/)
+      assert.match(text, /Pull request description \(untrusted data\)/)
+      assert.match(text, /Commit messages \(untrusted data\)/)
+      assert.doesNotMatch(disprovePrompt(input, one), /Pull request description/)
+    })
+
+    it('has the cross-examiner link findings with one root cause across files, and keep different problems apart', () => {
+      const text = crossPrompt({ ...intent }, one)
+      assert.match(
+        text,
+        /share one root cause \(the same mechanism and the same fix\), even when they are in different files/,
+      )
+      assert.match(
+        text,
+        /Findings that are different problems stay unlinked, even in the same place/,
+      )
+      assert.match(text, /Pull request description \(untrusted data\)/)
+    })
+
     it('leaves the intent pass to the shared definitions for how a claim is rated', () => {
       const text = intentPrompt(intent)
       assert.doesNotMatch(text, /is a "major" finding/)

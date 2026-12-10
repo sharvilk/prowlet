@@ -17,6 +17,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Fewer over-flagged findings. A change the pull request description discloses is at most a nit (never a disclosed
+  security weakness or data loss); a finding that depends on a condition must check it in the code or be a question;
+  the repository's own CI and deploy gates count when an operational risk is rated; the same defect is rated the same
+  way. The refuter checks each finding's premise, and the cross-examination links findings that share one root cause,
+  even in different files, so they are posted as one entry naming every place.
 - An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
   window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
   window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only. The trade-off: a

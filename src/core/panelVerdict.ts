@@ -105,8 +105,8 @@ function samePairs(panel: PanelResult): SamePair[] {
 }
 
 /**
- * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, inside
- * one group, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
+ * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, in one
+ * file or several, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
  * them either way.
  */
 export function panelVerdict(
@@ -127,8 +127,7 @@ export function panelVerdict(
   }
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
-  const folded =
-    options.foldDuplicates === false ? null : foldDuplicates(all, panel.groups, samePairs(panel))
+  const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
   return {
     ok: true,
     findings:

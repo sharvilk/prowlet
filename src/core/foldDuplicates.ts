@@ -1,15 +1,15 @@
-// Posts findings that are the same problem once. Pure: it reads the cleaned lists, the panel's groups and the
-// cross-examiner's "same problem" pairs, and returns shorter lists.
+// Posts findings that are the same problem once. Pure: it reads the cleaned lists and the cross-examiner's "same
+// problem" pairs, and returns shorter lists.
 //
-//   PublishFindings + groups + sameAs pairs ──► within one group, findings the examiner linked (either direction,
-//                                               transitively) are one set; the member that ranks first stays,
-//                                               in its own section, unchanged. The others are not posted, and
-//                                               `folded` lists them under the kept id so the publisher can name
-//                                               where they point.
+//   PublishFindings + sameAs pairs ──► findings the examiner linked (either direction, transitively) are one set,
+//                                      in one file or in several; the member that ranks first stays, in its own
+//                                      section, unchanged. The others are not posted, and `folded` lists them
+//                                      under the kept id so the publisher can name every place they point to.
 //
 // Overlapping lines alone never fold anything: two lenses can report different bugs in one range, and posting
-// only one of them would hide a real issue. A finding the examiner did not link to another member of its group is
-// posted as it is, and with no examiner (a panel of nits only) nothing folds.
+// only one of them would hide a real issue. A finding the examiner did not link to another is posted as it is,
+// and with no examiner (a panel of nits only) nothing folds. A link needs one root cause: the same mechanism and
+// the same fix, which is what the examiner is asked to mean by it.
 //
 // The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
@@ -18,7 +18,6 @@
 // of its first link and the two sets stay separate entries. The verdict's counts are made from every finding
 // before this runs and are never changed by it.
 
-import type { FindingGroup } from './panelResult.js'
 import { SEVERITIES } from './findings.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
@@ -121,27 +120,20 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
   return [...sets.values(), ...refutedSets.values()]
 }
 
-export function foldDuplicates(
-  findings: PublishFindings,
-  groups: readonly FindingGroup[],
-  pairs: readonly SamePair[],
-): FoldResult {
+export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePair[]): FoldResult {
   const members = new Map<string, Member>()
   SECTIONS.forEach((name: Section, section) => {
     for (const finding of findings[name]) members.set(finding.id, { finding, section })
   })
   const gone = new Set<string>()
   const folded: Record<string, CleanedFinding[]> = {}
-  for (const group of groups) {
-    const present = group.members.flatMap((id) => members.get(id) ?? [])
-    for (const set of linkedSets(present, pairs)) {
-      if (set.length < 2) continue
-      const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
-      for (const member of rest) gone.add(member.finding.id)
-      const named = rest.filter((member) => member.section !== REFUTED)
-      if (named.length > 0) {
-        folded[keep.finding.id] = named.map((member) => member.finding)
-      }
+  for (const set of linkedSets([...members.values()], pairs)) {
+    if (set.length < 2) continue
+    const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
+    for (const member of rest) gone.add(member.finding.id)
+    const named = rest.filter((member) => member.section !== REFUTED)
+    if (named.length > 0) {
+      folded[keep.finding.id] = named.map((member) => member.finding)
     }
   }
   const keepOnly = (list: readonly CleanedFinding[]): CleanedFinding[] =>
