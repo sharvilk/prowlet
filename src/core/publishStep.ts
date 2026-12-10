@@ -67,6 +67,7 @@ import type {
   NotPostedWhy,
   PublishFindings,
   PublishOutcome,
+  Since,
 } from './publisher.js'
 import {
   GITHUB_COMMIT_LIST_MAX,
@@ -239,6 +240,12 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
   return `${what} replaced with markers (${list}).`
 }
 
+/** The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open. */
+const sinceClause = (p: Pick<Plan, 'since'>): string =>
+  p.since === undefined
+    ? ''
+    : `Since the last review: fixed ${p.since.fixed.length}, still open ${p.since.open.length}.`
+
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
 const splitClause = (p: Plan): string => {
   if (p.splitSeverity === undefined) return ''
@@ -251,7 +258,7 @@ const splitClause = (p: Plan): string => {
 
 /** The summary with the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
-  [summary ?? '', splitClause(p), redactionClause(p.redactions, p.redactionKinds)]
+  [summary ?? '', sinceClause(p), splitClause(p), redactionClause(p.redactions, p.redactionKinds)]
     .filter((part) => part !== '')
     .join(' ') || undefined
 
@@ -282,6 +289,8 @@ type Plan = {
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
   splitCount?: number
+  /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
+  since?: Since
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
   redactions: number
   redactionKinds: RedactionKinds
@@ -346,6 +355,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       deleted: verdict.deleted,
       binary: verdict.binary,
       team: undefined,
+      ...(verdict.since === null ? {} : { since: verdict.since }),
       redactions: verdict.verdict.redactions,
       redactionKinds: verdict.verdict.redactionKinds ?? {},
       repositoryId: null,
@@ -469,6 +479,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
+    ...(verdict.since === null ? {} : { since: verdict.since }),
     ...(prState === undefined ? {} : { state: prState }),
   }
 }
@@ -734,8 +745,9 @@ async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      // A review the owner asked for again never approves, even when GitHub lists the owner as requested again.
-      requested: look.requested && input.job.asked === 0,
+      // A review the owner asked for again is asked for by that very request: GitHub drops the owner from the requested
+      // reviewers once they have reviewed, so being off the list does not hold the approval back.
+      requested: look.requested || input.job.asked > 0,
       viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
@@ -766,7 +778,7 @@ function posted(
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
   // A change with a sensitive file never gets one (the head-move pass could not tell, and must never approve it), and
-  // neither does a review the owner asked for again, which never approves.
+  // neither does a review the owner asked for again, which leaves no approval hold.
   // A review that lists minors (an approval with comments, or the Comment it became) never leaves one: the head-move
   // pass could only post a plain approval, and would approve what the mode, or a setting switched on since, now refuses.
   const listsMinors =
@@ -945,6 +957,7 @@ async function liveEffect(
     redacted: p.redactions > 0,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
+    ...(p.since === undefined ? {} : { since: p.since }),
     ownerLogin: p.viewer,
     viewerLogin: p.viewer,
     readPull: (r: string, n: number) => readLivePull(http, r, n, input.sleep),

@@ -10,7 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
+  code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
+  still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity
+  (or as a question), so an earlier finding never silently disappears, and the pull request's own text saying it is
+  fixed is never evidence. The Comment, the approval and the draft say "Since the last review: fixed N, still open M"
+  with each earlier finding by title, and the notice you get says the same in one line.
+
 ### Changed
+
+- A review you asked for again is now a second opinion that may approve: it runs the same check at the same commit, and
+  approves when every earlier finding that blocks is a cited fix and its own findings pass the repository's approval
+  mode and every gate. It used to post its Comment and never approve. It still leaves no approval hold.
 
 - A finding that says the change does not do, or only partly does, what the pull request's title, description or
   commit messages claim now blocks a balanced approval whichever pass reported it, not only the intent lens. Every

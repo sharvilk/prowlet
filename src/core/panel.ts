@@ -43,13 +43,16 @@ import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
+import { carryEarlier, forFollowup, settleEarlier } from './earlierFindings.js'
+import type { EarlierFinding } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
-import { parseFindings, parseTiebreak, parseVerdicts } from './passOutput.js'
+import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
+import type { FollowupAnswer } from './passOutput.js'
 import { makePanelResult } from './panelResult.js'
 import type {
   Examiner,
@@ -67,6 +70,7 @@ import type { RefutedHolds, TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
   disprovePrompt,
+  followupPrompt,
   intentPrompt,
   reviewerPrompt,
   scrutinyPrompt,
@@ -134,6 +138,11 @@ export type PanelOptions = {
    * the verifier may lower it to a nit, and a lowered nit holds no approval. Only a major or a blocker stops it.
    */
   loweredHoldsApproval?: boolean
+  /**
+   * The findings an earlier review of this pull request made (see earlierFindings.ts). When there are any, a follow-up
+   * pass checks each one at this commit, and the ones it does not cite as fixed stay in this review's findings.
+   */
+  earlier?: readonly EarlierFinding[]
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -526,6 +535,9 @@ async function runPasses(
   for (const entry of await deps.workspace.list(root)) {
     if (entry.kind === 'file') regularFiles.set(comparablePath(entry.path), entry.path)
   }
+  // What the checkout holds, before any path is taken out for a twin or a link: the follow-up check may call a finding
+  // fixed without opening its file only when the file is gone from here.
+  const inCheckout = new Set(regularFiles.keys())
   // Two paths in the commit's tree that differ only in case or Unicode form are one file on macOS,
   // holding whichever twin git wrote last, so a Read or a fact about a changed path may be about the
   // other twin. A changed path with a twin is therefore not a file the review can vouch for, on any
@@ -569,6 +581,8 @@ async function runPasses(
   }
 
   const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
+  const earlier = options.earlier ?? []
+  const fu: PassName[] = earlier.length > 0 ? ['followup'] : []
   // With the tie-break on, its share is held back from every pass that runs before it.
   const tb: PassName[] = lensesDisagree === 'tiebreak' ? ['tiebreak'] : []
   let spentUsd = 0
@@ -577,6 +591,7 @@ async function runPasses(
   let signals: TextSignals = NO_SIGNALS
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
+  let followupOpened: ReadonlySet<string> = new Set()
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
   const spellings = realRoot === undefined ? root : [root, realRoot]
 
@@ -729,7 +744,7 @@ async function runPasses(
       'trace',
       tracePrompt(authorText),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
-      ['trace', ...lensesToRun, 'cross', 'verifier', ...tb],
+      ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.traceModel
         : (options.traceModel ?? options.model ?? null),
@@ -770,7 +785,7 @@ async function runPasses(
           : lens === 'security'
             ? securityPrompt({ ...input, paths })
             : scrutinyPrompt(input, risk)
-    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier', ...tb]
+    const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
     const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
@@ -820,6 +835,7 @@ async function runPasses(
   if (targets.length > 0 && !cannotHelp) {
     const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
       'top-up',
+      ...fu,
       'cross',
       'verifier',
       ...tb,
@@ -851,6 +867,47 @@ async function runPasses(
         passRecords.push(ran.record)
       }
       lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
+    }
+  }
+
+  // The follow-up check: each earlier finding of the pull request, answered at this commit. It runs after the lenses and
+  // before the cross-examination, so its answers are never shown to a lens and never steer the verifier. Whatever
+  // goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding stays open.
+  let answers: ReadonlyMap<string, FollowupAnswer> | null = null
+  if (earlier.length > 0) {
+    const ran = await run(
+      'followup',
+      followupPrompt(authorText, forFollowup(earlier)),
+      options.verifyTimeoutMs,
+      ['followup', 'cross', 'verifier', ...tb],
+    )
+    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'followup', failure: ran.failure }
+    }
+    const answer = ran.ok
+      ? parseFollowup(
+          ran.value.text,
+          earlier.map((finding) => finding.id),
+        )
+      : null
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      followupOpened = filesRead(ran.value.toolCalls, spellings)
+      answers = answer.value.byId
+      lensRecords.push({
+        lens: 'followup',
+        ran: true,
+        findings: earlier.length,
+        costUsd: ran.chargedUsd,
+        readCalls: readCount(ran.value.toolCalls),
+      })
+    } else {
+      if (!ran.ok) {
+        spentUsd += ran.chargedUsd
+        forbiddenRefused += ran.forbiddenRefused
+        passRecords.push(ran.record)
+      }
+      lensRecords.push({ lens: 'followup', ran: false, why: 'did not finish' })
     }
   }
 
@@ -1053,6 +1110,16 @@ async function runPasses(
       lensRecords.push({ lens: 'tiebreak', ran: false, why: 'did not finish' })
     }
   }
+  // A `fixed` stands only for a file the follow-up pass opened, or one the checkout no longer has.
+  const settled = settleEarlier({
+    earlier,
+    answers,
+    founded: (path) =>
+      followupOpened.has(comparablePath(path)) || !inCheckout.has(comparablePath(path)),
+  })
+  const carried = carryEarlier(settled, { blocking, dropped })
+  blocking = carried.blocking
+  dropped = carried.dropped
   const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
@@ -1078,6 +1145,7 @@ async function runPasses(
       passes: passRecords.length,
       costUsd: spentUsd,
       signals,
+      ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
     }),
   }
 }

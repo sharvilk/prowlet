@@ -43,6 +43,7 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     kept,
     lens: finding.lens,
     verdict: finding.verdict,
+    ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
     ...(finding.examiner?.sameAs == null
       ? {}

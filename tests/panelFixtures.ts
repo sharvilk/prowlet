@@ -10,6 +10,7 @@ import type { Finding, TextSignals } from '../src/core/findings.js'
 import type { PanelReviewResult } from '../src/core/panel.js'
 import { makePanelResult } from '../src/core/panelResult.js'
 import type {
+  EarlierOutcome,
   LensName,
   LensRecord,
   PanelFinding,
@@ -53,6 +54,8 @@ export type PanelRunSpec = {
   /** Replaces the coverage the diff and the reads give. */
   coverage?: Coverage
   fileListMismatch?: boolean
+  /** How the follow-up check settled the earlier findings; the findings that stayed open are given in `kept` and the questions in `unexamined`. */
+  earlier?: EarlierOutcome
 }
 
 const asPanelFinding = (
@@ -158,6 +161,7 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     passes: passRecords.length,
     costUsd: 0.2,
     signals: spec.signals ?? NO_SIGNALS,
+    ...(spec.earlier === undefined ? {} : { earlier: spec.earlier }),
   })
   return { panel, diff }
 }

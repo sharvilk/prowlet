@@ -416,6 +416,59 @@ export function parseTiebreak(text: string, unitIds: readonly string[]): Result<
   return { ok: true, value: { byId, signals } }
 }
 
+const FOLLOWUP_ANSWERS = ['fixed', 'still', 'unsure'] as const
+
+/** What the follow-up check answered for one earlier finding. */
+export type FollowupAnswer = { answer: (typeof FOLLOWUP_ANSWERS)[number]; cited: string }
+
+/** The follow-up answers by finding id, and what was removed from the citations. */
+export type ParsedFollowup = { byId: Map<string, FollowupAnswer>; signals: TextSignals }
+
+/**
+ * The follow-up check's answer. An id it was not given, a word that is not fixed, still or unsure, two answers for one
+ * finding or a citation over the limit make the whole answer unusable; a finding left out is not an error, it is read as
+ * still there.
+ */
+export function parseFollowup(text: string, ids: readonly string[]): Result<ParsedFollowup> {
+  const json = readJson(text, hasList('answers'))
+  if (!json.ok) {
+    return fail(
+      'bad-verdicts',
+      json.ambiguous ? ambiguousDetail('follow-up') : 'the follow-up answer is not JSON',
+    )
+  }
+  if (!isRecord(json.value) || !Array.isArray(json.value.answers)) {
+    return fail('bad-verdicts', 'the follow-up answer has no "answers" list')
+  }
+  const byId = new Map<string, FollowupAnswer>()
+  let signals = NO_SIGNALS
+  for (const [index, item] of (json.value.answers as unknown[]).entries()) {
+    const position = `answer ${index + 1}`
+    if (!isRecord(item) || typeof item.id !== 'string') {
+      return fail('bad-verdicts', `${position} has no id`)
+    }
+    if (!ids.includes(item.id)) {
+      return fail('bad-verdicts', `${position} is not a finding it was given`)
+    }
+    if (byId.has(item.id)) return fail('bad-verdicts', `${position}: its finding has two answers`)
+    if (
+      typeof item.answer !== 'string' ||
+      !(FOLLOWUP_ANSWERS as readonly string[]).includes(item.answer)
+    ) {
+      return fail('bad-verdicts', `${position}: "answer" is not fixed, still or unsure`)
+    }
+    const rawCited = typeof item.cited === 'string' ? item.cited : ''
+    if (rawCited.length > REASON_LIMIT) {
+      return fail('bad-verdicts', `${position}: its citation is over ${REASON_LIMIT} characters`)
+    }
+    const cited = scrubText(rawCited, 'line')
+    if (cited === null) return fail('bad-verdicts', `${position}: its citation would not settle`)
+    signals = addSignals(signals, cited.signals)
+    byId.set(item.id, { answer: item.answer as FollowupAnswer['answer'], cited: cited.text })
+  }
+  return { ok: true, value: { byId, signals } }
+}
+
 /** Only an explicit "confirmed" keeps a finding. */
 export function isKept(verdict: Verdict): boolean {
   return verdict === 'confirmed'

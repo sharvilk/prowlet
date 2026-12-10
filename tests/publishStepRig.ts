@@ -89,6 +89,8 @@ export type Setup = {
   panelText?: { body: string; commitMessages: string[] }
   /** The title the queued job carries, which is the title the panel read. */
   jobTitle?: string
+  /** How many times the owner asked for this head to be reviewed again; default 0. */
+  asked?: number
   login?: string | null
   teamIds?: number[] | null
   paused?: boolean
@@ -231,6 +233,7 @@ export function build(over: Setup = {}) {
     job: {
       ...JOB,
       via: over.via ?? 'user',
+      asked: over.asked ?? 0,
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),

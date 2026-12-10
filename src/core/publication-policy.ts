@@ -180,6 +180,9 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     v.refutedTrace > v.dropped ||
     !count(v.questions) ||
     !count(v.nits) ||
+    !count(v.earlierFixed) ||
+    !count(v.earlierStill) ||
+    !count(v.earlierUnsure) ||
     !count(v.lowered) ||
     !count(v.unreadFiles) ||
     typeof v.deletionsUnsearched !== 'boolean' ||

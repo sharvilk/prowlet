@@ -29,6 +29,11 @@
 //                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); `blocking` and its four parts are counted from these lists, and
 //                               `questions`, `dropped` and `nits` from every finding
+//                   earlierFixed / earlierStill / earlierUnsure   how the follow-up check settled the earlier findings
+//                               (earlierFindings.ts); a still one is already counted in `blocking` and an unsure one in
+//                               `questions`. An entry that is not one of the three, or a `fixed` that cites nothing, is
+//                               not trusted and gives no verdict
+//                   since       the same, as the titles a review's body and notice list (null when there were no earlier findings)
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
 //                               the same count by kind (`redactionKinds`); neither changes the decision
 //                   tooBig      false: a diff too big for a review ends before the panel runs
@@ -40,7 +45,8 @@
 import { foldDuplicates } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
 import { asCleanedFinding } from './publisher.js'
-import type { CleanedFinding, PublishFindings } from './publisher.js'
+import type { CleanedFinding, PublishFindings, Since } from './publisher.js'
+import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -55,6 +61,8 @@ export type PanelVerdict =
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
       findings: PublishFindings
+      /** How the earlier findings stand, for the body's "since the last review" section and the owner's notice; null when there were none. */
+      since: Since | null
       /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
       notRead: string[]
       deleted: string[]
@@ -156,6 +164,28 @@ function splitSeverityOf(panel: PanelResult): 'minor' | 'major' | 'blocker' | nu
   return severities.includes('major') ? 'major' : 'minor'
 }
 
+const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
+
+/** The earlier findings' entries as the titles the body lists, or null when an entry cannot be trusted. */
+function sinceOf(panel: PanelResult): Since | null | undefined {
+  const entries = panel.earlier?.entries ?? []
+  if (entries.length === 0) return null
+  const fixed: { title: string; cited: string }[] = []
+  const open: { title: string; status: 'still' | 'unsure' }[] = []
+  for (const entry of entries) {
+    if (!EARLIER_STATUSES.includes(entry.status)) return undefined
+    const title = scrubText(entry.title, 'line')
+    if (title === null || title.text === '') return undefined
+    if (entry.status === 'fixed') {
+      if (entry.cited.trim() === '') return undefined
+      fixed.push({ title: title.text, cited: entry.cited })
+    } else {
+      open.push({ title: title.text, status: entry.status as 'still' | 'unsure' })
+    }
+  }
+  return { fixed, open }
+}
+
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 
 /** Every "this is the same problem as that" the cross-examiner gave, as pairs of finding ids. */
@@ -178,6 +208,8 @@ export function panelVerdict(
   options: { foldDuplicates?: boolean } = {},
 ): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
+  const since = sinceOf(panel)
+  if (since === undefined) return { ok: false }
   const blocking = cleaned(panel.blocking)
   const questions = cleaned(panel.dropped.filter(isQuestion))
   const dropped = cleaned(panel.dropped.filter((finding) => !isQuestion(finding)))
@@ -206,6 +238,7 @@ export function panelVerdict(
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
     findings,
+    since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
@@ -229,6 +262,9 @@ export function panelVerdict(
       ).length,
       questions: questions.length,
       nits: nits.length,
+      earlierFixed: since?.fixed.length ?? 0,
+      earlierStill: since?.open.filter((entry) => entry.status === 'still').length ?? 0,
+      earlierUnsure: since?.open.filter((entry) => entry.status === 'unsure').length ?? 0,
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,

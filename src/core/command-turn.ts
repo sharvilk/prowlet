@@ -46,6 +46,7 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { earlierFindingsOf } from './earlierFindings.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -601,10 +602,12 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
+  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number))
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
+      ...(earlier.length === 0 ? {} : { earlier }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,

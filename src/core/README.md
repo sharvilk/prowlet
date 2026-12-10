@@ -1150,7 +1150,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
-| 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, ...) is not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
+| 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, `earlierFixed`, `earlierStill`, `earlierUnsure`, ...) is missing or not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
 | 7 | No lens ran | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
@@ -1211,6 +1211,8 @@ above a nit are minors.
                                          blockingMajors   majors and blockers that are neither
                                          blockingSecurity category security, or reported by the security lens
                                          blockingIntent   from the intent lens or tagged `claim` by any pass, and not security
+                                         earlierFixed / earlierStill / earlierUnsure   how the earlier findings were settled
+                                                           (a still one is in `blocking`, an unsure one in `questions`)
                                          questions, dropped, refutedTrace, lowered, unreadFiles ...
                                                            │
    every rule before the mode (rows 1-22a) ────────────────┤
@@ -2657,11 +2659,14 @@ even after its approval was dismissed on GitHub: that is conservative on purpose
 again. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
 Comment that never reached an approval do not block it, so such a head can be reviewed again; the requeue settles the
 job's open `held` hold in the same transaction, so the hold pass can never approve the head on the earlier review's
-word while the new review is queued, running or has found blockers. An asked-again review never approves: its last look
-refuses the approval as `not_requested` even when GitHub lists the owner as a requested reviewer again (the author
-re-requested, or a team is listed), so it posts the Comment and leaves no hold (a Comment held back by the pull
-request's state would otherwise leave one for the hold pass to approve later). Pressing Review again until a run came
-back clean would otherwise approve the same code. The publisher's approval record still refuses a second approval.
+word while the new review is queued, running or has found blockers. An asked-again review is a second opinion and may
+approve: it checks the findings of the review before it (see "The follow-up check") and approves only when each earlier
+finding is a cited fix and its own findings pass the repository's mode and every gate. Its last look reads the owner as
+still requested (GitHub drops them once they have reviewed, and the ask is the request), but it leaves no approval hold
+(a Comment held back by the pull request's state would otherwise leave one for the hold pass to approve later, on the
+earlier review's word). Pressing Review again until a run came back clean cannot approve the same code: an earlier
+finding the new run merely does not repeat is carried until a check cites a fix. The publisher's approval record still
+refuses a second approval.
 
 A finished job that is not approved may have left a PRowlet pending review on GitHub: a `draft` outcome, a `needs_you`
 with a stored review id (the Comment was not posted and the review was kept as a private draft), or a refusal because an
@@ -2699,12 +2704,13 @@ What the new review does at a head PRowlet already wrote on:
   `asked` count of the job. The first review of a head has no count (0); the first ask again writes `again=1`, the next
   `again=2`. The Comment's first line is "Reviewed again at your request.", and its last look does not refuse it because
   the owner is no longer a requested reviewer, as GitHub dropped them when they reviewed. The review is recorded as
-  `posted` with its own review id and a fresh `posted` notice.
+  `posted` (or `approved`, when it approves) with its own review id and a fresh notice.
 - A crash after the Comment went out is safe per ask: the publisher looks for a submitted review of the viewer whose
   marker names this head and this exact count, so a retry of the same ask finds its own Comment and posts no second
   one, while the earlier Comments (count 0, 1, ...) are never mistaken for it. A review that was not asked for again
   (count 0) still finds the Comment already posted for the head.
-- An asked-again review never approves, and a head with an approval record is never queued.
+- An asked-again review may approve (a second opinion, see "The follow-up check"), and leaves no approval hold; a head
+  with an approval record is never queued.
 - Its own pending draft for the head is found and recorded, whichever ask wrote it; an earlier head's pending draft still
   ends in the earlier-draft needs-you notice, as for any review, until the owner sends or deletes that draft.
 - The needs-you item of the earlier review leaves the inbox when the new review's notice arrives (`approved`,
@@ -3629,6 +3635,8 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         ▼
  top-up (only when an approval could follow and files are unread; see "The top-up pass")
         ▼
+ follow-up (only when an earlier review left findings; see "The follow-up check")
+        ▼
  all findings (trace and lenses), shuffled, relabelled F1.., lens names removed
         ▼
  cross-examination   agree / dispute and a severity of its own, one call over everything
@@ -3901,6 +3909,77 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
     `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
 - Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
 
+## The follow-up check (`earlierFindings.ts`, `panel.ts`)
+
+A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
+anything new. The check is part of the full review, never a replacement for it: every review reads the whole head, and an
+approval rests on a full review of the head under review. The same check runs for a review at a new head and for a review
+the owner asked for again at the same head.
+
+```text
+ review_records (newest of the pull request, any head)
+        │  earlierFindingsOf: kept findings above a nit + questions (verdict unsure, not kept), each once by fingerprint
+        ▼                      fingerprint = path + category + normalised title (a line number moves between commits)
+ PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the owner's dismissals will be a set
+        │                                of fingerprints left out here (empty today)
+        ▼
+ lenses ─► top-up ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
+                         │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
+                         │   cross-examination so no lens sees its answers and the refuter never weighs them
+                         ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where"}]}
+                    settleEarlier ─► entries + the findings that stay
+                         ▼
+                    carryEarlier ─► into `blocking` (still) or `dropped` as a question (unsure) of the same review
+                         ▼
+                    PanelResult.earlier.entries ─► panelVerdict: earlierFixed/Still/Unsure, `since`
+```
+
+Why a separate pass and not a task for the refuter: the refuter's job is to disprove a claim a lens made about the
+change, with a corrected severity; the follow-up has a different question (is this earlier problem gone now) and a
+different answer shape, and it must run on findings that are not in this review's own finding list. It runs after the
+lenses so their independence is kept, and before the cross-examination so the answers do not depend on what the
+cross-examiner or refuter said. The prompt (`followupPrompt`) carries the same untrusted-data wording as every pass and
+says outright that the pull request's text is never evidence of a fix.
+
+What clears a finding (`settleEarlier`): an answer `fixed` that cites where (a non-empty citation), for a file the
+pass opened with a Read, or for a path the checkout no longer holds (the code is gone). Everything else leaves it open:
+
+| The check | Earlier finding was | Status | Becomes in this review |
+| --- | --- | --- | --- |
+| `fixed`, cited, file opened (or file gone) | a finding or a question | `fixed` | nothing; listed as fixed under "Since the last review" |
+| `fixed`, nothing cited, or file not opened | a finding | `still` | a blocking finding at its earlier severity |
+| `still`, or no answer, or the pass failed or its answer was unusable | a finding | `still` | a blocking finding at its earlier severity |
+| `still`, or no answer | a question | `unsure` | a question |
+| `unsure` | a finding or a question | `unsure` | a question |
+
+A carried finding keeps its lens, category and unmet-claim tag, so it weighs as it did (a security or intent finding
+counts as one, `blockingIntent` for a claim). It has no line (its old line has moved) and is listed in the body, not
+inline. One that reports the same problem (same fingerprint) as a blocking finding of this review is folded into it:
+the entry keeps the higher severity and the heavier weight. An earlier finding therefore cannot disappear: it is cleared
+by a cited fix or it is in `blocking` or `questions`, which the existing approval modes already count. There is no new
+approval rule: a re-ask approves when its blocking and question counts allow the mode to, and `approvesWithMinors` is
+unchanged, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
+Comment.
+
+Failures. The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
+finding open and the review goes on (the lens record says `followup`, `ran` false, `did not finish`). The hard failures
+end the review as for the others (`stage` is `followup`). An answer naming an id it was not given, a word other than
+fixed, still or unsure, or two answers for one finding is unusable.
+
+What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
+earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
+(`Plan.since`, `sinceClause` in `publishStep.ts`; `sinceLines` in `publisher.ts`, which validates every string again). A
+verdict is not trusted when an entry is not one of the three statuses or a `fixed` cites nothing (`panelVerdict` returns
+no verdict, so the policy sends it to the owner), and the policy treats a verdict without the three counts, or with one
+that is not a whole number, as malformed.
+
+Re-asks. `command-review.ts` queues the same job again and the same follow-up runs at that head. The last look's
+`requested` fact is true for a job with `asked > 0`; the approval hold stays off for it (`posted` in `publishStep.ts`).
+
+Known limits (code): the fingerprint matches a finding re-reported under a rephrased title as a second entry (the
+cross-examination does not see carried findings, so it cannot link them); a path renamed since the earlier review is
+cleared only by a cite on a file the pass opened; the follow-up reads the whole pull request, not a delta.
+
 ## The review panel files
 
 The engine behind the review panel is documented in [../README.md](../README.md#the-review-panel-corepanelts); these are
@@ -3908,14 +3987,15 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
-| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2): the rolling split of the total budget |
+| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
+| `earlierFindings.ts` | `earlierFindingsOf(record, dismissed)`, `fingerprintOf`, `settleEarlier`, `carryEarlier`, `forFollowup`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
-| `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
+| `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
+| `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)
