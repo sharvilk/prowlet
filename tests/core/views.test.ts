@@ -21,6 +21,9 @@ import {
   pullView,
   reviewHold,
   reviewNow,
+  USAGE_CHART_DAYS,
+  settingsDocument,
+  usageExtras,
   usageView,
 } from '../../src/core/views.js'
 import type { HealthInput } from '../../src/core/views.js'
@@ -28,6 +31,7 @@ import { INITIAL_BREAKER } from '../../src/core/breaker.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { QueuedJob, StoredEvent, StoredPassUsage } from '../../src/core/watch-types.js'
 import { NO_USAGE } from '../../src/core/usage.js'
+import { resolveConfig } from '../../src/core/config.js'
 
 const NOW = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -808,5 +812,125 @@ describe('the review of a pull request right now', () => {
     const reviewing = inbox([note({ kind: 'needs_you' })], [at({ state: 'reviewing' })])
     assert.deepEqual(reviewing.needsYou[0]?.review, { state: 'reviewing' })
     assert.equal(inbox([note({ kind: 'needs_you' })]).needsYou[0]?.review, null)
+  })
+})
+
+describe('what the Usage and Activity screens add', () => {
+  const pass = (
+    jobId: number,
+    at: number,
+    over: Partial<StoredPassUsage> = {},
+  ): StoredPassUsage => ({
+    jobId,
+    attempt: 1,
+    pass: 'correctness',
+    at,
+    outcome: 'done',
+    repo: 'acme/api',
+    number: 412,
+    inputTokens: 1,
+    outputTokens: 100,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.5,
+    turns: 1,
+    durationMs: 1000,
+    apiDurationMs: 900,
+    models: [
+      {
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 100,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.5,
+      },
+    ],
+    ...over,
+  })
+
+  it("carries each history row's kind", () => {
+    const rows = activityView(
+      [
+        {
+          id: 1,
+          at: NOW,
+          kind: 'usage_limit',
+          repo: null,
+          number: null,
+          headSha: null,
+          detail: 'x',
+        },
+      ],
+      5,
+    )
+    assert.equal(rows[0]?.kind, 'usage_limit')
+  })
+
+  it('draws 30 local days oldest first with today last, and marks today and a missing figure as partial', () => {
+    const rows = [
+      pass(1, NOW - MIN),
+      pass(2, NOW - 2 * DAY_MS, { costUsd: null, models: [] }),
+      pass(3, NOW - 2 * DAY_MS - HOUR, { outcome: 'failed' }),
+    ]
+    const { daily } = usageExtras(rows, 'UTC', NOW)
+    assert.equal(daily.length, USAGE_CHART_DAYS)
+    const today = daily[daily.length - 1]
+    assert.equal(today?.attempts, 1)
+    assert.equal(today?.reviews, 1)
+    assert.equal(today?.costUsd, 0.5)
+    assert.equal(today?.partial, true)
+    const earlier = daily.find((d) => d.attempts === 2)
+    assert.ok(earlier !== undefined)
+    assert.equal(earlier.reviews, 1)
+    assert.equal(earlier.partial, true)
+    const quiet = daily[0]
+    assert.deepEqual(
+      { attempts: quiet?.attempts, cost: quiet?.costUsd, partial: quiet?.partial },
+      { attempts: 0, cost: 0, partial: false },
+    )
+    const days = daily.map((d) => d.day)
+    assert.deepEqual([...days].sort(), days)
+    assert.equal(new Set(days).size, USAGE_CHART_DAYS)
+  })
+
+  it('counts reviews as the attempts that ran to their end, per period', () => {
+    const rows = [
+      pass(1, NOW - MIN),
+      pass(2, NOW - 2 * DAY_MS, { outcome: 'failed' }),
+      pass(3, NOW - 3 * DAY_MS),
+      pass(4, NOW - 20 * DAY_MS),
+    ]
+    assert.deepEqual(usageExtras(rows, 'UTC', NOW).reviews, {
+      today: 1,
+      last7Days: 2,
+      last30Days: 3,
+    })
+  })
+
+  it('sums output tokens by pass, largest first, and leaves out a pass that reported none', () => {
+    const rows = [
+      pass(1, NOW - MIN, { pass: 'trace', outputTokens: 50 }),
+      pass(2, NOW - MIN, { pass: 'security', outputTokens: 300 }),
+      pass(3, NOW - HOUR, { pass: 'security', outputTokens: 100 }),
+      pass(4, NOW - HOUR, { pass: 'gate', outputTokens: null }),
+    ]
+    assert.deepEqual(usageExtras(rows, 'UTC', NOW).passes, [
+      { pass: 'security', outputTokens: 400 },
+      { pass: 'trace', outputTokens: 50 },
+    ])
+  })
+
+  it('lists the settings that differ from an empty config.toml, and no secret', () => {
+    const resolved = resolveConfig(
+      '[github]\naccount = "octo-owner"\n[schedule]\nmax_reviews_per_day = 5\n[notify]\nwebhook = "https://hooks.example.com/SECRET-PATH-123"\n',
+      'UTC',
+    )
+    assert.ok(resolved.ok)
+    const { changed } = settingsDocument(resolved.config)
+    assert.ok(changed.includes('schedule.max_reviews_per_day'))
+    assert.ok(changed.includes('notify.webhook'))
+    assert.equal(changed.includes('window.port'), false)
+    assert.equal(JSON.stringify(changed).includes('SECRET-PATH'), false)
   })
 })

@@ -8,14 +8,15 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
 ```
  address (home, a pull request, activity, usage or settings)
         |
-  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js, pull.js) ──► nodes ──► DOM (app.js)
+  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js, pull.js, screens.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
         └─ every 10 s while visible, on Refresh, and after each action
 ```
 
-- `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and every screen but Home and the lists
-  as pure functions, so a test calls them from node; `home.js` holds Home and `lists.js` the list screens, and both
+- `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and the other screens (the pull request
+  page's frame, the messages) as pure functions; Activity, Usage, Settings and the palette's data side are in
+  `screens.js`, so a test calls them from node; `home.js` holds Home and `lists.js` the list screens, and both
   import the helpers from `render.js` (never the other way; `lists.js` also takes the row menu and the age words from
   `home.js`). All are page files the service serves, and all ship in the package.
 - `app.js` only connects them to the page: fetch, focus, the dialog, the timer. It has no behavioural test of its own.
@@ -60,10 +61,9 @@ opened (its reference in mono, a × to close, a 2 px accent line on top of the o
 as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
 only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. Below 900 px the tab
 bar scrolls sideways, and the browser brings a tab that takes focus into view. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
-on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) is the hook for
-the command palette: `openPalette()` in `app.js` is the one place to build it, and until then it says that the feature
-comes in a later version. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
-held (not Alt or Shift), no confirmation dialog open, and the key not typed into an input, a textarea, a select or
+on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
+command palette (below): `openPalette()` in `app.js`. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
+held (not Alt or Shift), no confirmation dialog or palette open, and the key not typed into an input, a textarea, a select or
 editable text. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
 Refresh stays.
 
@@ -270,6 +270,60 @@ not drawn.
   An address that names a group or list that does not exist (`#/needs-you/nonsense`) is not a screen of this page: the
   client's route returns nothing for it, so it opens Home and nothing is fetched. Only a direct call to the API for a
   group or list that does not exist gets the `404`.
+
+## Activity, Usage, Settings and the command palette
+
+All four are in `screens.js` as pure functions; `app.js` holds the palette's dialog, focus and keys.
+
+**Activity** (`/api/activity`). Every history row the store returned (the newest 200), newest first. Each row shows its
+time in the owner's zone (`zone` in the reply; the words are "5 minutes ago" and the exact date and time beside them), a
+tag for its kind, the pull request when there is one, and PRowlet's fixed sentence. Chips filter by kind and by repository
+and combine; the counts on the chips count the rows the page holds (not the whole history). A row's `kind` falls into a chip:
+
+| Chip | Kinds |
+| --- | --- |
+| Reviews | `review_started`, `review_done`, `review_requeued`, `review_usage`, `requested` |
+| Posts | `posted_draft` |
+| Approvals | `approvals` |
+| Holds | `usage_limit`, `circuit_breaker`, `paused`, `request_reserve` |
+| Failures | `review_failed`, `unannounced_failures` |
+| Notices | everything else (a pass, a notification, a resume, a dismissal, a head move, an unreadable config, a kind this page does not know) |
+
+Holds get an amber bar and tag, failures a coral one. Empty: "Nothing has happened yet."; a filter that leaves nothing:
+"Nothing here matches these filters."; cut at 200: "Older entries are not shown." The chips are kept in the page for
+the life of the address and reset when it changes.
+
+**Usage** (`/api/usage`, and the frame's inbox reply for the limits). A strip of Today, Last 7 days and Last 30 days:
+the API-equivalent cost, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
+reported says "not reported", never zero, and a period with a missing or understated figure says "(some figures
+missing)". The chart has one bar per owner-local day for the last 30 days, scaled to the tallest day and drawn in steps of 5
+percent (the page allows no inline style, so a bar's height is a class); each bar has a spoken label ("Mon, Nov 9: $2.00 at
+API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
+("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
+row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
+says so. Limits: reviews started today against `max_reviews_per_day` (from the inbox's Today figures), the spend limit per review
+(`review_budget_usd`) and the usage-limit state (until a time, or clear); when the inbox could not be read these say
+"not reported". Then the attempts table (newest 100) with "Older entries are not shown. The totals above count all of
+them." when cut.
+
+**Settings** (`/api/settings`). Read only. Grouped as `config.toml` is: `[github]`, `[watch]` and `[skip]`, `[schedule]`,
+`[notify]`, `[clones]` and `[window]`, `[repos]`, then the other tables that are set. Each listed key shows its label, its
+value, its dotted key, Default or Changed (from `changed` in the reply: it differs from an empty file) and a one-line
+meaning; a key without a meaning in the page shows none. A webhook is "Set" or "Not set", never its address. Nothing on the
+page changes a setting: "Change settings in the terminal." and "This window only shows them; it never changes a setting."
+
+**The command palette.** The search button or ⌘K (Ctrl+K off macOS) opens a dialog with a search box. Results come in
+sections, built from what the page already holds (no request): *Pull requests* (what waits on you, what finished recently,
+then the open tabs, each once, up to 8; matched on repository, number and title), *For <ref>* (the actions on the
+target), and *Go to* (Home, Needs you, Drafts ready, Blockers, Your call, Approved, Changes asked, No findings, Failed,
+Activity, Usage, Settings). The target is the pull request page on screen, else the selected row of a group's page, else
+(when something is typed) the first matching pull request. The actions that exist: Open in GitHub, Review again, Dismiss
+from my inbox (only while it waits on you) and Post the draft (only on its own page while a draft waits). Matching is
+plain: every typed word must appear, in any order, case ignored, with no fuzzy matching; a word at the start of a word
+scores above one in the middle. Keys: up and down move (wrapping), Home and End jump, Enter runs, Esc closes; clicking an
+item runs it. Opening a pull request or a screen changes the address; Open in GitHub opens the pull request in a new tab;
+Review again, Dismiss and Post the draft close the palette and open the same confirmation dialog their buttons open, with
+the same facts, and nothing happens until it is confirmed. Focus returns to where it was when the palette closes.
 
 ## What each screen shows
 

@@ -470,7 +470,9 @@ describe('the one confirmation dialog', () => {
     ]) {
       assert.equal(html.split(`id="${id}"`).length, 2, id)
     }
-    assert.equal((html.match(/<dialog/g) ?? []).length, 1)
+    // The one confirmation, and the palette, which only ever hands an action to it.
+    assert.equal((html.match(/<dialog id="confirm"/g) ?? []).length, 1)
+    assert.equal((html.match(/<dialog/g) ?? []).length, 2)
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.ok(app.includes("getElementById('confirm-title').textContent = view.title"))
     assert.ok(app.includes('detail.textContent = value'))

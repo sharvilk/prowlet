@@ -973,6 +973,7 @@ describe('the page', () => {
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
       ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
       ['/pull.js', 'pull.js', 'text/javascript; charset=utf-8'],
+      ['/screens.js', 'screens.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
@@ -1491,6 +1492,16 @@ describe('the endpoints', () => {
     const view = usageView(store.listUsage(T0 - 30 * 24 * HOUR), 'UTC', T0)
     assert.equal(body.windowDays, 30)
     assert.equal(body.attempts.length, USAGE_ATTEMPTS_SHOWN)
+    const extra = body as unknown as {
+      zone: string
+      daily: unknown[]
+      passes: unknown[]
+      reviews: object
+    }
+    assert.equal(extra.zone, 'UTC')
+    assert.equal(extra.daily.length, 30)
+    assert.ok(Array.isArray(extra.passes))
+    assert.deepEqual(Object.keys(extra.reviews), ['today', 'last7Days', 'last30Days'])
     assert.deepEqual(
       body.attempts,
       view.attempts

@@ -864,8 +864,14 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
   **Ask** says that asking about a pull request comes in the next version. The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
-- **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
-- **Settings**, read only, with "Change settings in the terminal".
+- **Activity**: everything PRowlet did, newest first, with filter chips by kind (reviews, posts, approvals, holds, failures,
+  notices) and by repository; holds and failures are marked.
+- **Usage**: what reviews used of your Claude (dollars at API prices, not a bill): today, 7 days and 30 days, a bar chart
+  of the cost per day, the output tokens by pass, the attempts and the limits in force.
+- **Settings**, read only, grouped as `config.toml` is, with "Change settings in the terminal".
+- **The command palette** (the search button, or ⌘K on macOS and Ctrl+K elsewhere): jump to a pull request or a screen,
+  or run Open in GitHub, Review again, Dismiss or Post the draft on the pull request on screen. Each action asks the
+  same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
 **What the window can do** is exactly five things (the local API accepts two more, dismissing a finding and undoing that, which the page has no button for yet). Four are the very command the terminal runs, with the same checks; the fifth, **Post as a Comment review**, is the window's own and is the only one that writes to GitHub:

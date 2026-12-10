@@ -118,6 +118,7 @@ const pull = (repo: string, number: number, title: string): PullView => ({
     {
       id: 3,
       at: NOW - 2 * HOUR,
+      kind: 'review_done',
       repo,
       number,
       headSha: null,
@@ -174,6 +175,7 @@ export function snapshot(
       {
         id: 9,
         at: NOW - 12 * MIN,
+        kind: 'approvals',
         repo: 'acme/auth',
         number: 31,
         headSha: null,
@@ -182,6 +184,7 @@ export function snapshot(
       {
         id: 8,
         at: NOW - 2 * HOUR,
+        kind: 'review_done',
         repo: 'acme/api',
         number: 412,
         headSha: null,
@@ -190,6 +193,7 @@ export function snapshot(
       {
         id: 7,
         at: NOW - 3 * HOUR,
+        kind: 'resumed',
         repo: null,
         number: null,
         headSha: null,

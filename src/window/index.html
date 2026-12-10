@@ -75,6 +75,25 @@
         <button type="button" id="confirm-yes" class="btn"></button>
       </div>
     </dialog>
+    <dialog id="palette" class="palette" aria-label="Jump to a pull request or run a command">
+      <div class="palette-top">
+        <input
+          id="palette-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-list"
+          aria-autocomplete="list"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Jump to a pull request or run a command"
+          aria-label="Jump to a pull request or run a command"
+        />
+        <kbd>esc</kbd>
+      </div>
+      <div id="palette-list" class="palette-list" role="listbox" aria-label="Results"></div>
+      <p id="palette-keys" class="palette-keys"></p>
+    </dialog>
     <noscript
       ><p class="quiet">
         The PRowlet window needs JavaScript. The terminal shows the same facts: prowlet inbox.

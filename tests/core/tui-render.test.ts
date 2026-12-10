@@ -538,7 +538,17 @@ describe('text from outside', () => {
       ...state,
       snapshot: {
         ...state.snapshot,
-        activity: [{ id: 1, at: 0, repo: 'acme/api', number: 5, headSha: null, detail: hostile }],
+        activity: [
+          {
+            id: 1,
+            at: 0,
+            kind: 'pass' as const,
+            repo: 'acme/api',
+            number: 5,
+            headSha: null,
+            detail: hostile,
+          },
+        ],
       },
     }
     for (const s of [state, keys(state, 'enter'), keys(activity, 'a')]) {
