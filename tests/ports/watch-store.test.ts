@@ -1904,25 +1904,27 @@ describe('the outcome columns', () => {
     delete row['rereview']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(row['owner_requested'], 0)
+    delete row['owner_requested']
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
     assert.deepEqual(row, before)
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 16)
+    assert.equal(MIGRATIONS.length, 17)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      16,
+      17,
     )
     raw.close()
-    const newer = join(dir, 'newer17.db')
+    const newer = join(dir, 'newer18.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 17')
+    other.exec('PRAGMA user_version = 18')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -3111,7 +3113,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 16)
+    assert.equal(MIGRATIONS.length, 17)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3341,6 +3343,8 @@ describe('the approval record and the holds', () => {
     delete row['approval_settled_at']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(row['owner_requested'], 0)
+    delete row['owner_requested']
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
@@ -3526,7 +3530,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 16)
+    assert.equal(MIGRATIONS.length, 17)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
@@ -3701,6 +3705,21 @@ describe('review records, questions and retention rows (migration 14)', () => {
     assert.throws(() => store.saveReviewRecord(record()))
     assert.deepEqual(store.listReviewRecords('acme/api', 7), [])
     raw.close()
+    store.close()
+  })
+
+  it('keeps when a pull request’s head was first seen, and a different head restarts it', async () => {
+    const store = await openWatchStore(':memory:')
+    const HEAD = 'c'.repeat(40)
+    const other = 'd'.repeat(40)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), null)
+    assert.equal(store.noteHeadSeen('acme/api', 1, HEAD, 100), 100)
+    assert.equal(store.noteHeadSeen('acme/api', 1, HEAD, 900), 100)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), 100)
+    assert.equal(store.headSeenAt('acme/api', 1, other), null)
+    assert.equal(store.noteHeadSeen('acme/api', 1, other, 900), 900)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), null)
+    assert.equal(store.noteHeadSeen('acme/api', 2, HEAD, 50), 50)
     store.close()
   })
 })

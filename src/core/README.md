@@ -2431,6 +2431,48 @@ When the input can be read, every record gets at least one decision, so an empty
 array means it could not be (the top level is not a plain object, `facts` is not an array, or reading threw); the
 wiring should report it, not treat it as nothing to do.
 
+## The push follow-up (`[rereview] on_new_commits`, `quiet_minutes`)
+
+Decision table for a moved head, newest record of the pull request, pull request open (`headMoves.ts`; the facts
+`followUp` and `headSettled` come from the pass):
+
+```text
+ newest outcome   on_new_commits off                 on, draft pull request   on, quiet period not over     on, quiet period over
+ posted / draft   none (waits for a re-request)      wait                     none (new_head_in_quiet_period)  re_review
+ needs_you        re_review at once                  wait                     none (new_head_in_quiet_period)  re_review
+ approved         withdraw, then re_review at once   withdraw, then wait      withdraw, then none              withdraw, then re_review
+```
+
+Closed or merged: forget (an approval on one closed unmerged is withdrawn first). A `stop` and an unprovable
+approval go as before. After a `draft` or `needs_you` record that has a review id, `reReviewAllowed` reads the pull
+request's reviews once: PRowlet's own pending review holds the follow-up (history line "re-review waits ..."), and a
+pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
+
+**The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
+while `on_new_commits` is on. The `head_seen` table (store version 17) has one row per pull request: the head and when this
+store first saw it, on PRowlet's clock. The same head returns the stored time; a different head replaces head and time.
+`headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never read. A dry run only reads
+(`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen after a long outage
+therefore waits one quiet period from the restart.
+
+**What proves the earlier review was requested.** `jobs.owner_requested` (store version 17). A job the watcher queued passed
+the requested-reviewer gate, so it is 1; a job asked for again (`prowlet review` on a finished review) is set to 1; a
+re-review job takes it from the job its outcome came from (`earlier.ownerRequested || earlier.asked > 0`), and 0 when
+that job cannot be found. Rows from before version 17 read 0 and are not back-filled: fail closed. `prepareReviewJob`
+hands the publish step `followUp = rereview && ownerRequested`; `askedFor(job)` (`publishStep.ts`) is `asked > 0 || followUp`,
+and it replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a
+follow-up can post and approve with GitHub no longer listing the owner. Every other gate (opt-in, files read, checks,
+sensitive files, the owner's switch, the no-approve label, the owner's own pull requests, the last look) runs as for any review.
+
+**Holds.** A follow-up is not an owner's re-ask, so a Comment it posts that was held back by the pull request's state alone
+(or another reviewer's request for changes) leaves an approval hold, as a normal review does. The hold's re-decision does not
+need the owner on the requested list: it ends only when the owner's latest review is not PRowlet's Comment or they
+reviewed by hand since.
+
+**Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
+(`tests/core/scheduling.test.ts`). Each posted or draft pull request is now read once per pass (5 minutes) while open,
+within `pulls_per_pass`.
+
 ## The head-move pass (`headMovePass.ts`)
 
 What `start` does when a pull request PRowlet spoke on gets new commits, when the owner tells it to stop approving, when the
@@ -2443,7 +2485,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
 
 ```text
  start: watch pass worked and ~5 minutes passed ──► headMovePass
-   store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome: a pull request with an approval that has
+   store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome (and, with `on_new_commits` on, draft or posted): a pull request with an approval that has
                                      not been withdrawn first (so a busy queue cannot starve a withdrawal), then the newest outcome first
    store.listApprovalHolds(holds_per_pass, now)  + pull requests with a hold that is due (at most `holds_per_pass` when set, in due order; a draft outcome is not listed)
         │
@@ -2463,10 +2505,10 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
    forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
-   re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; a new `head_move` history line
+   re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; `owner_requested` carried from the earlier job (see below); a new `head_move` history line ("queued a follow-up review: new commits since the last review" when `on_new_commits` is on)
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
-   none ──────► nothing                          head unchanged, draft outcome, an older record; an approval found already dismissed is recorded as settled
+   none ──────► nothing                          head unchanged, a draft or posted outcome with `on_new_commits` off, a new head inside its quiet period, an older record; an approval found already dismissed is recorded as settled
         │
         ▼  then each due hold of this pull request (approvalHolds.ts): reDecideHold, over the pass's own read of the pull request
    held, with an approval record for its head (an earlier attempt stopped between the record and the outcome), handled

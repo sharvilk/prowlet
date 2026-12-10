@@ -25,6 +25,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   already saw deleted is not accepted without opening it. Review records now write `lowered` on every nit; a nit in a
   record from before that reads as lowered when `lowered_holds_approval` is true, so an upgrade never drops a hold.
 
+- A push to a pull request PRowlet has reviewed now brings it back: after a Comment, a private draft, a needs-you item
+  or an approval, one follow-up review of the new head is queued once the head has stayed the head for a quiet period
+  (`[rereview] quiet_minutes`, 10 by default, measured from when PRowlet first saw it). Set `[rereview] on_new_commits =
+  false` for the earlier behaviour, where a Comment or a draft waits for a re-request. A follow-up checks the earlier
+  findings and may approve when every blocking one is a cited fix, even though GitHub no longer lists you as a
+  requested reviewer, but only for a pull request whose earlier review was requested (the fact is stored from this
+  version; older records never prove it). It counts against `max_reviews_per_day` like any review. The history says
+  "queued a follow-up review: new commits since the last review". The state database moves to schema version 17.
+
 ### Changed
 
 - A review you asked for again is now a second opinion that may approve: it runs the same check at the same commit, and

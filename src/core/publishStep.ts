@@ -696,6 +696,11 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
   return { readable: true, paused, ownerSwitch, settings, requested: stillRequested(live, owner) }
 }
 
+/** Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again, or this is a follow-up to a review they had asked for. */
+function askedFor(job: { asked: number; followUp?: boolean }): boolean {
+  return job.asked > 0 || job.followUp === true
+}
+
 /**
  * The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still
  * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
@@ -745,9 +750,10 @@ async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      // A review the owner asked for again is asked for by that very request: GitHub drops the owner from the requested
-      // reviewers once they have reviewed, so being off the list does not hold the approval back.
-      requested: look.requested || input.job.asked > 0,
+      // A review the owner asked for again is asked for by that very request, and a follow-up to a review the owner had
+      // asked for stands on that earlier request: GitHub drops the owner from the requested reviewers once they have
+      // reviewed, so being off the list does not hold the approval back.
+      requested: look.requested || askedFor(input.job),
       viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
@@ -1006,7 +1012,7 @@ async function liveEffect(
     let looked: Promise<Look> | undefined
     const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live, job.asked > 0)
+      commentLook(await look(live), live, askedFor(job))
     result =
       decision.kind === 'approve'
         ? await publish({

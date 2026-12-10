@@ -6,7 +6,12 @@ import { GithubError, TokenUnavailableError } from '../../src/core/github-errors
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
-import { claimReviewJob, SERVER_ATTEMPT_WINDOW_MS, watchOnce } from '../../src/core/watcher.js'
+import {
+  claimReviewJob,
+  prepareReviewJob,
+  SERVER_ATTEMPT_WINDOW_MS,
+  watchOnce,
+} from '../../src/core/watcher.js'
 import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchConfig } from '../../src/core/watch-scope.js'
@@ -700,6 +705,18 @@ describe('handing a job to the engine', () => {
     assert.equal(job.via, 'user')
     assert.deepEqual(e.gh.paths('/repos/acme/api/contents'), [], 'a claim never reads REVIEW.md')
     assert.equal(store.listJobs(['reviewing']).length, 1)
+  })
+
+  it('hands a re-review the follow-up flag only when the review it follows was requested', async () => {
+    const e = env()
+    await queueOne(e)
+    const queued = store.listJobs()[0]
+    assert.ok(queued)
+    const flag = async (over: { rereview: boolean; ownerRequested: boolean }) =>
+      (await prepareReviewJob(e.gh, { ...queued, ...over })).followUp
+    assert.equal(await flag({ rereview: true, ownerRequested: true }), true)
+    assert.equal(await flag({ rereview: true, ownerRequested: false }), false)
+    assert.equal(await flag({ rereview: false, ownerRequested: true }), false)
   })
 
   it('carries the default branch GitHub names, not the branch the pull request targets', async () => {

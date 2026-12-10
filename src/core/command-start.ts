@@ -271,6 +271,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           dry,
           account: state.config.github.account,
           limits: state.config.limits,
+          followUp: state.config.rereview,
           memory: headMoveMemory,
           approval: {
             writer: () => {

@@ -287,6 +287,37 @@ cites a fix. A review you asked for again never leaves an approval hold for a la
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
 
+### After a push: the follow-up review
+
+With `[rereview] on_new_commits` on (the default), a push to a pull request PRowlet has reviewed queues one follow-up
+review of the new head, whatever the earlier outcome was.
+
+```text
+ PRowlet reviewed head A (Comment, draft, needs you or approval)
+        │  someone pushes head B
+        ▼
+ the head-move pass (every 5 minutes) sees B ─ first seen at T (PRowlet's own clock, stored)
+        │  B still the head at T + quiet_minutes?   no ─► wait (a newer head C restarts the wait from its own T)
+        ▼  yes
+ one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
+        │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
+        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
+        │   pull request without reviewing it)
+        ▼
+ the review checks the earlier findings (above), then the gate and the approval mode decide:
+   every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
+   otherwise ─► a Comment listing what is fixed and what is still open
+```
+
+A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
+was requested: GitHub listed you (directly or through a team) when it was queued, or you asked for it with `prowlet
+review`. PRowlet stores that fact on each job and carries it to the follow-ups queued from it; a record from before it
+was stored never proves it, so such a follow-up posts its Comment but cannot approve. A follow-up counts against
+`max_reviews_per_day` and the usage limits like any review, and queueing it writes nothing on GitHub. Unlike a review
+you asked for again, a follow-up leaves an approval hold like a normal review when only the pull request's state held
+the approval back. Not built: keeping the earlier result when a clean rebase leaves the same patch, and reviewing only
+what changed since the last review.
+
 ## What it costs
 
 Each review runs up to 9 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
@@ -353,6 +384,8 @@ refused.
 | `[publishing]` | `nit_detail` (`"short"`) | a posted nit shows its place, title and first sentence (`"short"`), its place and title (`"title"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
+| `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
+| `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
 ### What stays fixed
 

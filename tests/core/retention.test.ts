@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import {
   DEFAULT_KEEP_REVIEW_DAYS,
+  DEFAULT_REREVIEW,
   describeRereview,
   pullsPastRetention,
 } from '../../src/core/retention.js'
@@ -59,8 +60,16 @@ describe('which pull requests are past retention', () => {
   })
 
   it('describes the setting only when it differs from the default', () => {
-    assert.deepEqual(describeRereview({ keepReviewDays: 7 }), [])
-    assert.deepEqual(describeRereview({ keepReviewDays: 0 }), ['rereview.keep_review_days = 0'])
-    assert.deepEqual(describeRereview({ keepReviewDays: 30 }), ['rereview.keep_review_days = 30'])
+    assert.deepEqual(describeRereview(DEFAULT_REREVIEW), [])
+    assert.deepEqual(describeRereview({ ...DEFAULT_REREVIEW, keepReviewDays: 0 }), [
+      'rereview.keep_review_days = 0',
+    ])
+    assert.deepEqual(describeRereview({ ...DEFAULT_REREVIEW, keepReviewDays: 30 }), [
+      'rereview.keep_review_days = 30',
+    ])
+    assert.deepEqual(
+      describeRereview({ ...DEFAULT_REREVIEW, onNewCommits: false, quietMinutes: 0 }),
+      ['rereview.on_new_commits = false', 'rereview.quiet_minutes = 0'],
+    )
   })
 })

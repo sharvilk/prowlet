@@ -835,6 +835,7 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     author: job.author,
     via: job.via,
     asked: job.asked,
+    followUp: job.rereview && job.ownerRequested,
     defaultBranch,
   }
 }

@@ -1027,6 +1027,71 @@ describe('what is posted about the earlier findings', () => {
     assert.equal(t.w.commented().length, 1)
     assert.equal(step.outcome?.holdsApproval, undefined)
   })
+
+  const unlisted = { head: HEAD, users: ['someone-else'] }
+
+  it('a follow-up after new commits approves when every earlier blocking finding is cited as fixed and nothing new blocks, though GitHub no longer lists the owner', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 1, 'one approval')
+    assert.deepEqual(t.w.commented(), [])
+    assert.equal(step.outcome?.kind, 'approved')
+  })
+
+  it('a follow-up after new commits is a Comment, not an approval, while an earlier blocking finding is still open', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(
+      t.w.commented().length,
+      1,
+      'the Comment posts although GitHub does not list the owner',
+    )
+    assert.equal(step.notification?.kind, 'posted')
+  })
+
+  it('a follow-up held back by the pull request state alone leaves an approval hold, like any review', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      prState: clearState(HEAD, { conflicts: 'conflicting' }),
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 79 }))
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(step.outcome?.kind, 'posted')
+    assert.equal(step.outcome?.holdsApproval, true)
+  })
+
+  it('a review that no stored fact says the owner asked for does not approve', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      pull: unlisted,
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(t.w.commented(), [])
+  })
 })
 
 describe('the verdict fails closed', () => {

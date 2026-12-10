@@ -91,6 +91,8 @@ export type Setup = {
   jobTitle?: string
   /** How many times the owner asked for this head to be reviewed again; default 0. */
   asked?: number
+  /** The job is a follow-up to a review the owner had asked for: it counts as requested although GitHub does not list them. */
+  followUp?: boolean
   login?: string | null
   teamIds?: number[] | null
   paused?: boolean
@@ -234,6 +236,7 @@ export function build(over: Setup = {}) {
       ...JOB,
       via: over.via ?? 'user',
       asked: over.asked ?? 0,
+      ...(over.followUp === true ? { followUp: true } : {}),
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),

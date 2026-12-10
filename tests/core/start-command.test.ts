@@ -3327,6 +3327,7 @@ describe('the head-move pass in the loop', () => {
 
   it('a moved head is not re-reviewed after someone removed them from the pull request without their review', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}\n[rereview]\nquiet_minutes = 0\n`
     speak(7, sha(0xc7))
     r.gh.on(
       '/repos/acme/api/pulls/7',
@@ -3347,6 +3348,7 @@ describe('the head-move pass in the loop', () => {
 
   it('a moved head is re-reviewed end to end after the owner reviewed it themselves and GitHub dropped them from the requested reviewers', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}\n[rereview]\nquiet_minutes = 0\n`
     speak(7, sha(0xc7))
     r.gh.on(
       '/repos/acme/api/pulls/7',
