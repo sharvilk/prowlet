@@ -771,6 +771,47 @@ describe('pull requests that cannot be read do not starve the others', () => {
     assert.equal(followUps()[0]?.number, 93)
   })
 
+  it('with one place per pass, a 404 and a renamed repository that come first by never being read do not starve a readable one', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    const limited = { ...r.deps, limits: { ...NO_LIMITS, pullsPerPass: 1 } }
+    for (const n of [91, 92, 93]) speak(n, 'posted')
+    heads[93] = { head: sha(0xee), users: [OWNER] }
+    r.gh.on('/repos/acme/api/pulls/91$', json(404, { message: 'Not Found' }))
+    r.gh.on('/repos/acme/api/pulls/92$', json(200, pullJson({ number: 92, repo: 'acme/renamed' })))
+    assert.deepEqual(
+      store.listOutcomePulls(1, 0, true).map((p) => p.number),
+      [91],
+      'pull requests never read tie, and the lowest number comes first',
+    )
+    let queued = 0
+    for (let i = 0; i < 3; i++) {
+      r.clock.set(T0 + i * 1000)
+      queued += (await headMovePass(limited)).queued
+    }
+    assert.equal(queued, 1, 'the readable pull request is read within three passes')
+    assert.equal(followUps()[0]?.number, 93)
+  })
+
+  it('a pull request that was read moves behind one that never was', () => {
+    speak(96, 'posted')
+    speak(97, 'posted')
+    assert.deepEqual(
+      store.listOutcomePulls(null, 0, true).map((p) => p.number),
+      [96, 97],
+      'neither read: the lowest number first',
+    )
+    store.noteRead('acme/api', 96, T0 + 5)
+    assert.deepEqual(
+      store.listOutcomePulls(null, 0, true).map((p) => p.number),
+      [97, 96],
+      'the one read now waits behind the one never read',
+    )
+    assert.deepEqual(
+      store.listOutcomePulls(1, 0, true).map((p) => p.number),
+      [97],
+    )
+  })
+
   it('the turn and the first sight are kept by the repository name without regard to case', () => {
     store.noteRead('ACME/API', 94, T0 + 5)
     assert.equal(
