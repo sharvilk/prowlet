@@ -432,6 +432,26 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 | `prowlet status`, today row (**fixed**)                           | "1 review, no daily cap" / "N reviews, no daily cap"                                               | `tests/core/commands-state.test.ts` (`says "1 review" for one review today and "reviews" for none or many`) |
 | History of a given-up review (**fixed**)                          | "given up after 1 attempt" / "N attempts"                                                          | `tests/core/commands-state.test.ts` (`gives the job up after the first failure when [retries] claim_attempts is 1`) |
 
+## The flow harness
+
+`pnpm window:flows` drives the real page in headless Chrome against the real local API over a seeded store and a fake
+GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
+draft and their refusals, tabs, the palette, Activity, Usage, Settings, Pause and Resume, a lost connection, an error
+reply, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
+console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
+check` because it needs Chrome.
+
+Where the window differs from the design handoff and was left so (found by comparing the flow screenshots with the
+handoff's; the reasons below are the likely ones, not each checked against the code):
+
+- Repositories are written as `owner/name` in the tabs and the sidebar, where the handoff shows the name alone: two
+  owners can share a repository name.
+- The pull request page has no code excerpt, no changed-file counts or line totals, no per-pass durations and no "From a
+  person" or "From a bot" tag, because the store keeps findings and counts, not the diff.
+- The palette has no per-action key hints and no "Copy link" action; Copy link stays on the pull request page.
+- The Ask tab is marked "next version", the "By author" rows have no counts, and Copy as Markdown is not offered.
+- A keyboard focus ring shows on the palette's search box.
+
 ## Known gaps
 
 - The window shows nothing about a pull request GitHub has closed or merged until the service's touch sweep marks the
@@ -443,6 +463,6 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
   from the zone shown on Settings.
 - Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
 - Home's Today figure shows the cost; the terminal's health line does not show today's cost.
-- Nothing runs `app.js` or `render.js` against a DOM: the views are tested as node trees, and focus, the dialog and
-  real fetches are checked by hand only.
+- The unit tests do not run `app.js` or `render.js` against a DOM (the views are tested as node trees); focus, the
+  dialog and real fetches are covered by the flow harness above, not by `pnpm check`.
 - Opening the page at `localhost` instead of `127.0.0.1` is refused with a bare JSON error, not a page.

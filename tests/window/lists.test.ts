@@ -218,7 +218,7 @@ const finDoc = (rows: unknown[], over: Record<string, unknown> = {}) => ({
   generatedAt: ago(0),
   name: 'changes',
   total: rows.length,
-  outcomes: { changesAsked: rows.length, approved: 31, noFindings: 24, failed: 4 },
+  outcomes: { changesAsked: rows.length, approved: 27, noFindings: 15, failed: 6 },
   truncated: false,
   rows,
   ...over,
@@ -532,19 +532,19 @@ describe('the lists of the last 24 hours', () => {
 
   it('shows the count in a focusable title, the four tabs with the true counts, and the sentence of the list', () => {
     const doc = finDoc([fin(1), fin(2)], {
-      total: 46,
-      outcomes: { changesAsked: 46, approved: 31, noFindings: 24, failed: 4 },
+      total: 38,
+      outcomes: { changesAsked: 38, approved: 27, noFindings: 15, failed: 6 },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('comments'))
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Changes asked 46')
+    assert.equal(textOf(h1 ?? null), 'Changes asked 38')
     assert.equal(h1?.attrs['tabindex'], '-1')
     const tabs = byClass(view, 'ftab').map((t) => [t.attrs['href'], textOf(t)])
     assert.deepEqual(tabs, [
-      ['#/posted/approved', 'Approved31'],
-      ['#/posted/comments', 'Changes asked46'],
-      ['#/posted/no-findings', 'No findings24'],
-      ['#/posted/failed', 'Failed4'],
+      ['#/posted/approved', 'Approved27'],
+      ['#/posted/comments', 'Changes asked38'],
+      ['#/posted/no-findings', 'No findings15'],
+      ['#/posted/failed', 'Failed6'],
     ])
     assert.equal(byClass(view, 'ftab on').length, 0)
     assert.equal(flat(view).filter((n) => n.attrs['aria-current'] === 'page').length, 1)

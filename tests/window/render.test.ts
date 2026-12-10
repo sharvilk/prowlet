@@ -3220,6 +3220,12 @@ describe('the frame as built', () => {
       assert.match(media, /\.tabbar \{\s*overflow-x: auto;/)
     })
 
+    it('gives a row menu button (a summary), like every other control, the focus ring, and keeps the tabs whole while the bar scrolls', () => {
+      assert.match(css, /summary:focus-visible,[\s\S]*?\{\s*outline: 2px solid var\(--accent\);/)
+      assert.match(css, /\.tabbar \{[^}]*overflow-x: auto;/)
+      assert.match(css, /\.tab \{[^}]*flex: 0 0 auto;/)
+    })
+
     it('does not hide the focus ring after a script moves focus to the page or its heading', () => {
       assert.equal(/main:focus\s*\{/.test(css), false)
       assert.equal(/h1:focus\s*\{/.test(css), false)

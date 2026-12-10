@@ -110,7 +110,7 @@ const baseHome = () => ({
     needsYou: { total: 5, drafts: 3, yourCall: 2, newLastHour: 0 },
     queue: { queued: 4, backlog: 0, oldestQueuedAt: ago(50 * MIN) },
     reviewed: { lastHour: 2, arrivedLastHour: 3 },
-    wait: { medianMs: 112 * MIN, reviews: 6 },
+    wait: { medianMs: 97 * MIN, reviews: 6 },
     today: { reviews: 9, costUsd: 12.345, partial: false, dailyCap: null },
   } as Kpis,
   growing: null as null | { arrived: number; reviewed: number; hours: number },
@@ -211,7 +211,7 @@ describe('the five numbers', () => {
 
   it('gives the median wait with the window it is over, and leaves it out when no review has a wait', () => {
     const text = cells(inbox())[3]?.text ?? ''
-    assert.match(text, /Median wait.*1 h 52 m.*last 24 hours.*request to review, 6 reviews/)
+    assert.match(text, /Median wait.*1 h 37 m.*last 24 hours.*request to review, 6 reviews/)
     const none = inbox({}, { kpis: { ...baseHome().kpis, wait: { medianMs: null, reviews: 0 } } })
     assert.equal(
       cells(none).some((c) => c.label === 'Median wait'),

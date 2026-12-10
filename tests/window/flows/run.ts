@@ -1,0 +1,857 @@
+// The window's flows, driven in headless Chrome against the real local API over a seeded store (see README.md here).
+//
+//   pnpm window:flows            runs every flow; exit code 0 only when every step passed
+//
+// Each step asserts what the owner would see; at the end of a flow the page's console must hold no error, warning or
+// exception (a flow that breaks the connection on purpose says which browser-side network errors it expects).
+
+import assert from 'node:assert/strict'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { startChrome } from './chrome.js'
+import type { Chrome } from './chrome.js'
+import { Page } from './page.js'
+import { NUMBERS, headOf } from './seed.js'
+import { startServer } from './server.js'
+import type { Server } from './server.js'
+
+const ONLY = process.env['PROWLET_FLOWS_ONLY'] ?? ''
+const SHOTS = process.env['PROWLET_FLOWS_SHOTS'] ?? join(tmpdir(), 'prowlet-window-flows')
+const FAVICON = fileURLToPath(new URL('../../../../src/window/favicon.svg', import.meta.url))
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+
+type Ctx = { page: Page; server: Server }
+type Flow = {
+  name: string
+  /** The browser reports a failed request as a console error; a flow that cuts the connection on purpose allows it. */
+  expectNetworkErrors?: boolean
+  /** Browser-side lines the flow causes on purpose (a refused action is a 422 reply, which the browser logs). */
+  expectLines?: RegExp
+  run(ctx: Ctx, step: (name: string, body: () => Promise<void>) => Promise<void>): Promise<void>
+}
+
+const flows: Flow[] = []
+const flow = (
+  name: string,
+  run: Flow['run'],
+  expectNetworkErrors = false,
+  expectLines?: RegExp,
+): void => {
+  flows.push({
+    name,
+    run,
+    expectNetworkErrors,
+    ...(expectLines !== undefined ? { expectLines } : {}),
+  })
+}
+
+const slug = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+const hash = (page: Page): Promise<string> => page.eval<string>('location.hash')
+/** The wanted words are looked for ignoring case (headings are set in capitals by the stylesheet) and spacing. */
+const squash = `(t) => t.toLowerCase().replace(/[\\s\\u200b]+/g, '')`
+const visible = (page: Page, text: string, within = 'body'): Promise<boolean> =>
+  page.eval<boolean>(
+    `((squash) => squash(document.querySelector(${JSON.stringify(within)}).innerText).includes(squash(${JSON.stringify(text)})))(${squash})`,
+  )
+const has = async (page: Page, text: string): Promise<void> => {
+  assert.ok(await visible(page, text), `the page does not say "${text}"`)
+}
+const hasNot = async (page: Page, text: string): Promise<void> => {
+  assert.ok(!(await visible(page, text, '#screen')), `the screen says "${text}"`)
+}
+const go = async (page: Page, to: string, until: string): Promise<void> => {
+  await page.eval(`location.hash = ${JSON.stringify(to)}`)
+  await page.waitFor(until, `${to} to draw`)
+  await sleep(150)
+}
+const title = (text: string): string =>
+  `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+const confirmOpen = (page: Page): Promise<boolean> =>
+  page.eval<boolean>("document.getElementById('confirm').open")
+const confirmAndWait = async (page: Page): Promise<void> => {
+  await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+  await page.click('#confirm-yes')
+  await page.waitFor("!document.getElementById('confirm').open", 'the confirmation to close')
+}
+const noticeText = (page: Page): Promise<string> =>
+  page.eval<string>(
+    "document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText",
+  )
+const waitNotice = async (page: Page, part: string): Promise<string> => {
+  await page.waitFor(
+    `!document.getElementById('notice').hidden && document.getElementById('notice').innerText.includes(${JSON.stringify(part)})`,
+    `the notice "${part}"`,
+  )
+  return noticeText(page)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+flow('open', async ({ page }, step) => {
+  await step('the frame is drawn', async () => {
+    await page.waitFor(
+      "document.getElementById('statusbar').innerText.length > 5",
+      'the status bar',
+    )
+    await has(page, 'Needs you')
+  })
+  await step(
+    "the owl is PRowlet's own and its state matches health (a review is running)",
+    async () => {
+      assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
+      const favicon = await readFile(FAVICON, 'utf8')
+      const body = await page.eval<string>(
+        'document.querySelector("#owl .owl-body").getAttribute("d")',
+      )
+      assert.ok(favicon.includes(`d="${body}"`), 'the owl body is not the favicon path')
+      for (const eye of await page.eval<string[]>(
+        `[...document.querySelectorAll('#owl .eye')].map((e) => e.getAttribute('cx') + ',' + e.getAttribute('cy') + ',' + e.getAttribute('r'))`,
+      )) {
+        const [cx, cy, r] = eye.split(',')
+        assert.ok(
+          favicon.includes(`cx="${cx}" cy="${cy}" r="${r}"`),
+          `an eye differs from the favicon: ${eye}`,
+        )
+      }
+      assert.equal(
+        await page.eval(
+          'fetch(document.querySelector("link[rel=icon]").href).then((r) => r.status)',
+        ),
+        200,
+      )
+      assert.equal(await page.count('#owl .eye'), 2)
+    },
+  )
+  await step('the status bar words', async () => {
+    const bar = await page.text('#statusbar')
+    for (const word of [
+      'Running',
+      '1 reviewing',
+      '1 queued',
+      '1 backlog',
+      '1 failed',
+      'Usage limit: clear',
+      'today',
+    ])
+      assert.ok(bar.includes(word), `status bar lacks "${word}": ${bar}`)
+    assert.match(bar, /\$\d+\.\d\d today/)
+  })
+  await step('the fonts load, with no fallback', async () => {
+    const loaded = await page.eval<string[]>(
+      `(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family + ' ' + f.weight) })()`,
+    )
+    assert.ok(
+      loaded.some((f) => f.includes('Inter')),
+      `Inter did not load: ${loaded.join(', ')}`,
+    )
+    assert.ok(
+      loaded.some((f) => f.includes('JetBrains Mono')),
+      `JetBrains Mono did not load: ${loaded.join(', ')}`,
+    )
+    assert.equal(await page.eval('document.fonts.check("16px Inter")'), true)
+    assert.ok(
+      (await page.eval<string>('getComputedStyle(document.body).fontFamily')).startsWith('Inter'),
+    )
+  })
+  await step('the colour tokens are the handoff tokens', async () => {
+    const want: Record<string, string> = {
+      '--bg': '#060707',
+      '--chrome': '#030404',
+      '--sidebar': '#040505',
+      '--panel': '#0d100f',
+      '--line': '#1a1e1c',
+      '--text': '#e6ebe8',
+      '--text-2': '#a4afa9',
+      '--text-3': '#86918b',
+      '--accent': '#62e08f',
+      '--amber': '#e6c46e',
+      '--coral': '#ee9c86',
+      '--blue': '#8db8f0',
+      '--status-bg': '#0c2616',
+      '--alert-bg': '#1c1809',
+    }
+    const got = await page.eval<Record<string, string>>(
+      `(() => { const s = getComputedStyle(document.documentElement); const out = {}; for (const k of ${JSON.stringify(Object.keys(want))}) out[k] = s.getPropertyValue(k).trim().toLowerCase(); return out })()`,
+    )
+    assert.deepEqual(got, want)
+  })
+  await step('the owl moves while reviewing, and not at all under reduced motion', async () => {
+    const moving = await page.eval<string>(
+      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+    )
+    assert.notEqual(moving, 'none', 'the reviewing owl does not move')
+    await page.reducedMotion(true)
+    await sleep(150)
+    const still = await page.eval<string>(
+      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+    )
+    assert.equal(still, 'none')
+    const all = await page.eval<number>(
+      `[...document.querySelectorAll('*')].filter((e) => getComputedStyle(e).animationName !== 'none').length`,
+    )
+    assert.equal(all, 0, 'something still animates under reduced motion')
+    await page.reducedMotion(false)
+  })
+})
+
+flow('home', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  await step('every figure is there', async () => {
+    for (const label of ['Needs you', 'Queue', 'Reviewed in the last hour', 'Median wait', 'Today'])
+      await has(page, label)
+    await has(page, 'Reviewing now')
+    await has(page, 'Arrived vs reviewed')
+    await has(page, 'acme/web#131')
+  })
+  await step('there is no alert while nothing is off', async () => {
+    assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
+  })
+  await step('the list tabs switch', async () => {
+    await page.click('button[data-key="list-approved"]')
+    assert.equal(
+      await page.eval(
+        'document.querySelector("button[data-key=list-approved]").classList.contains("on")',
+      ),
+      true,
+    )
+    await has(page, 'acme/api#121')
+    await page.click('button[data-key="list-failed"]')
+    await has(page, 'acme/api#126')
+    await page.click('button[data-key="list-needs"]')
+    await has(page, 'Blockers in drafts')
+  })
+  await step('a group opens and folds', async () => {
+    await page.click('button[data-key="group-majors"]')
+    await page.waitFor('document.body.innerText.includes("acme/web#103")', 'the group to open')
+    await page.click('button[data-key="group-majors"]')
+    await page.waitFor('!document.body.innerText.includes("acme/web#103")', 'the group to fold')
+  })
+  await step('the row menu opens, survives a refresh, and closes on Escape', async () => {
+    await page.click('summary[data-key="menu-1"]')
+    assert.equal(await page.eval('document.querySelector("details.row-menu").open'), true)
+    // a read the page makes by itself (the timer, or the window coming back to the front), not a click elsewhere
+    await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+    await sleep(600)
+    assert.equal(
+      await page.eval('document.querySelector("details.row-menu[open]") !== null'),
+      true,
+      'the menu closed on refresh',
+    )
+    await page.press('Escape')
+    assert.equal(await page.eval('document.querySelector("details.row-menu[open]") === null'), true)
+  })
+  await step('"Open first" opens the pull request page in a tab', async () => {
+    await page.click('a[data-key="first-blockers"]')
+    await page.waitFor(title('Add retry to the uploader'), 'the pull request page')
+    assert.equal(await hash(page), '#/pull/acme/api/101')
+    assert.ok((await page.text('#tabbar')).replace(/\s/g, '').includes('acme/api#101'))
+  })
+})
+
+flow('lists', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  const side = async (text: string, hashIs: string, heading: string): Promise<void> => {
+    await page.clickText('#side-lists a', text)
+    await page.waitFor(title(heading), `${text} to draw`)
+    assert.equal(await hash(page), hashIs)
+    assert.equal(
+      await page.eval(
+        'document.querySelector("#side-lists a[aria-current=page]")?.innerText.includes(' +
+          JSON.stringify(text) +
+          ')',
+      ),
+      true,
+      `${text} is not the current page`,
+    )
+  }
+  await step('the sidebar opens each list', async () => {
+    await side('Needs you', '#/needs-you', 'Needs you')
+    await side('Drafts ready', '#/needs-you/drafts', 'Needs you')
+    await side('Blockers', '#/needs-you/blockers', 'Blockers')
+    await side('Your call', '#/needs-you/your-call', 'Needs you')
+    await side('Approved', '#/posted/approved', 'Approved')
+    await side('Changes asked', '#/posted/comments', 'Changes asked')
+    await side('No findings', '#/posted/no-findings', 'No findings')
+    await side('Failed', '#/posted/failed', 'Failed')
+  })
+  await step('chips filter the list', async () => {
+    await go(page, '#/needs-you', title('Needs you'))
+    const all = await page.count('#screen a.repo')
+    assert.equal(all, 11)
+    await page.click('button[data-key="chip-group:blockers"]')
+    assert.equal(await page.count('#screen a.repo'), 2)
+    await page.click('button[data-key="chip-repo:acme/web"]')
+    assert.equal(await page.count('#screen a.repo'), 0)
+    await page.click('button[data-key="chip-repo:"]')
+    await page.click('button[data-key="chip-group:all"]')
+    assert.equal(await page.count('#screen a.repo'), 11)
+  })
+  await step(
+    'a group page moves with j and k, shows the preview, and Enter opens the pull request',
+    async () => {
+      await go(page, '#/needs-you/blockers', title('Blockers'))
+      await has(page, 'The retry loop never stops')
+      await page.press('j')
+      await page.waitFor(
+        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#102")',
+        'the second row',
+      )
+      await has(page, 'A missing await drops the error')
+      assert.ok((await page.text('#live')).length > 0, 'the move was not announced')
+      await page.press('k')
+      await page.waitFor(
+        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#101")',
+        'the first row',
+      )
+      await page.press('Enter')
+      await page.waitFor(title('Add retry to the uploader'), 'the pull request page')
+    },
+  )
+})
+
+flow(
+  'pull request page',
+  async ({ page, server }, step) => {
+    await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await step('the finding cards and the pass panel', async () => {
+      for (const text of [
+        'The retry loop never stops',
+        'Blocker',
+        'Major',
+        'Nit',
+        'src/queue/retry.ts:41',
+        'The review panel',
+        'This review',
+        'Files read',
+        'Why it needs you',
+        'The draft review',
+      ])
+        await has(page, text)
+    })
+    await step('Review again asks first, runs, and says what happened', async () => {
+      await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
+      await page.click('button[data-key="review-pull"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      assert.ok((await page.text('#confirm')).includes('Review again'))
+      await page.click('#confirm-no')
+      assert.equal(
+        await server.store.listJobs(['queued']).filter((j) => j.number === 124).length,
+        0,
+        'cancel must change nothing',
+      )
+      await page.click('button[data-key="review-pull"]')
+      await confirmAndWait(page)
+      const said = await waitNotice(page, 'queued')
+      assert.match(said, /acme\/api#124/)
+      assert.equal(server.store.listJobs(['queued']).filter((j) => j.number === 124).length, 1)
+    })
+    await step('Dismiss takes the item out of Needs you', async () => {
+      await go(page, '#/pull/acme/api/105', title('Tidy the list helpers'))
+      await page.click('button[data-key="dismiss-pull"]')
+      await confirmAndWait(page)
+      await waitNotice(page, 'dismissed')
+      await go(page, '#/needs-you', title('Needs you'))
+      assert.equal(await page.count('#screen a.repo'), 10)
+      await hasNot(page, 'acme/api#105')
+    })
+    await step(
+      'Post the draft: asks first, submits a Comment only, and the item leaves Needs you',
+      async () => {
+        await go(page, '#/pull/acme/web/103', title('Cache the settings page'))
+        await page.click('button[data-key="post-draft"]')
+        await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+        assert.ok((await page.text('#confirm')).toLowerCase().includes('comment'))
+        await page.click('#confirm-no')
+        assert.equal(server.writer.submitted().length, 0, 'cancel must post nothing')
+        await page.click('button[data-key="post-draft"]')
+        await confirmAndWait(page)
+        const said = await waitNotice(page, 'Posted the draft')
+        assert.match(said, /Comment review/)
+        assert.equal(server.writer.submitted().length, 1)
+        assert.equal(server.writer.approved().length, 0)
+        assert.equal(server.writer.commented().length, 0)
+        assert.deepEqual(
+          server.writer.calls.map((c) => c.method),
+          ['submitPendingReview'],
+        )
+        await go(page, '#/needs-you', title('Needs you'))
+        await hasNot(page, 'acme/web#103')
+      },
+    )
+    await step('a head that moved is refused in words, and posts nothing', async () => {
+      server.moveHead(NUMBERS.blockerDraft2, headOf(999))
+      await go(page, '#/pull/acme/api/102', title('Move the job runner to a pool'))
+      await page.click('button[data-key="post-draft"]')
+      await confirmAndWait(page)
+      const said = await waitNotice(page, 'newer commit')
+      assert.match(said, /review it again instead/)
+      assert.equal(server.writer.submitted().length, 1, 'nothing more was posted')
+    })
+    await step('paused is refused in words', async () => {
+      await page.click('#top-actions button')
+      await confirmAndWait(page)
+      await page.waitFor(
+        'document.getElementById("owl").dataset.state === "paused"',
+        'the owl to pause',
+      )
+      await go(page, '#/pull/acme/api/104', title('Format the audit log lines'))
+      await page.click('button[data-key="post-draft"]')
+      await confirmAndWait(page)
+      const said = await waitNotice(page, 'paused')
+      assert.match(said, /resume it first/)
+      await page.click('#top-actions button')
+      await confirmAndWait(page)
+      await page.waitFor(
+        'document.getElementById("owl").dataset.state !== "paused"',
+        'the owl to wake',
+      )
+    })
+  },
+  false,
+  /status of 422/,
+)
+
+flow('tabs', async ({ page }, step) => {
+  const tabs = (): Promise<string[]> =>
+    page.eval<string[]>(
+      `[...document.querySelectorAll('#tabbar a')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())`,
+    )
+  await step('several pull requests open as tabs, and switching changes the page', async () => {
+    for (const n of [101, 102, 104])
+      await go(
+        page,
+        `#/pull/acme/api/${n}`,
+        `location.hash.endsWith('/${n}') && document.getElementById('title')`,
+      )
+    const now = await tabs()
+    for (const ref of ['acme/api#101', 'acme/api#102', 'acme/api#104'])
+      assert.ok(
+        now.some((t) => t.replace(/\s/g, '').includes(ref)),
+        `no tab for ${ref}: ${now.join('|')}`,
+      )
+    await page.click('#tabbar a[data-key="tab-acme/api#101"]')
+    await page.waitFor("location.hash === '#/pull/acme/api/101'", 'the first tab')
+    assert.equal(
+      await page.eval(
+        'document.querySelector("#tabbar a[aria-current=page]")?.innerText.includes("101")',
+      ),
+      true,
+    )
+  })
+  await step('closing the active tab goes to its neighbour', async () => {
+    await page.click('#tabbar .tab.on .tab-x')
+    await sleep(300)
+    const h = await hash(page)
+    assert.ok(h.startsWith('#/pull/') || h === '#/', h)
+    assert.ok(
+      !(await tabs()).some((t) => t.replace(/\s/g, '').includes('acme/api#101')) ||
+        h !== '#/pull/acme/api/101',
+    )
+  })
+  await step('the ninth tab closes the oldest', async () => {
+    const refs: [string, number][] = [
+      ['acme/web', 106],
+      ['acme/api', 111],
+      ['acme/web', 112],
+      ['acme/api', 113],
+      ['acme/infra', 114],
+      ['acme/infra', 115],
+      ['acme/api', 121],
+      ['acme/web', 122],
+      ['acme/api', 123],
+    ]
+    for (const [repo, n] of refs)
+      await go(
+        page,
+        `#/pull/${repo}/${n}`,
+        `location.hash === '#/pull/${repo}/${n}' && document.getElementById('title')`,
+      )
+    const now = (await tabs()).map((t) => t.replace(/\s/g, ''))
+    assert.equal(now.filter((t) => t.includes('#')).length, 8, `Home plus 8: ${now.join('|')}`)
+    assert.ok(
+      !now.some((t) => t.includes('acme/web#106')),
+      'the tab opened longest ago is still open',
+    )
+    assert.ok(
+      now.some((t) => t.includes('acme/api#123')),
+      'the newest tab is missing',
+    )
+  })
+})
+
+flow('command palette', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  await step('opens with the shortcut, searches a pull request and opens it', async () => {
+    await page.press('k', { meta: true })
+    await page.waitFor("document.getElementById('palette').open", 'the palette')
+    await page.type('uploader')
+    await page.waitFor(
+      'document.querySelectorAll("#palette-list .palette-item").length > 0',
+      'results',
+    )
+    await has(page, 'Add retry to the uploader')
+    await page.press('Enter')
+    await page.waitFor("location.hash === '#/pull/acme/api/101'", 'the pull request')
+  })
+  await step('goes to a view', async () => {
+    await page.press('k', { meta: true })
+    await page.waitFor("document.getElementById('palette').open", 'the palette')
+    await page.type('usage')
+    await page.press('Enter')
+    await page.waitFor("location.hash === '#/usage'", 'Usage')
+  })
+  await step('runs an action only through its confirmation', async () => {
+    await go(page, '#/pull/acme/api/102', title('Move the job runner to a pool'))
+    await page.press('k', { meta: true })
+    await page.waitFor("document.getElementById('palette').open", 'the palette')
+    await page.type('review again')
+    await page.press('Enter')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    assert.ok((await page.text('#confirm')).includes('Review again'))
+    await page.click('#confirm-no')
+    assert.equal(await confirmOpen(page), false)
+  })
+  await step('Esc closes it and focus returns to where it was', async () => {
+    await page.eval('document.getElementById("search").focus()')
+    await page.press('k', { meta: true })
+    await page.waitFor("document.getElementById('palette').open", 'the palette')
+    await page.press('Escape')
+    await page.waitFor("!document.getElementById('palette').open", 'the palette to close')
+    assert.equal(await page.eval('document.activeElement.id'), 'search')
+  })
+  await step(
+    'looks like the design: wide, a search icon, a borderless box and an esc chip',
+    async () => {
+      await page.press('k', { meta: true })
+      await page.waitFor("document.getElementById('palette').open", 'the palette')
+      await page.type('a')
+      const look = await page.eval<{
+        width: number
+        icon: boolean
+        border: string
+        chip: string
+      }>(`({
+      width: document.getElementById('palette').getBoundingClientRect().width,
+      icon: document.querySelector('#palette .palette-icon') !== null,
+      border: getComputedStyle(document.getElementById('palette-input')).borderTopWidth,
+      chip: document.querySelector('#palette .palette-top kbd').innerText,
+    })`)
+      assert.ok(look.width >= 740, `the palette is ${look.width}px wide`)
+      assert.equal(look.icon, true)
+      assert.equal(look.border, '0px')
+      assert.equal(look.chip.toLowerCase(), 'esc')
+    },
+  )
+  await step('"Go to" is reachable with the arrows', async () => {
+    await page.press('k', { meta: true })
+    await page.waitFor("document.getElementById('palette').open", 'the palette')
+    await page.press('End')
+    const last = await page.eval<boolean>(
+      `(() => { const o = document.querySelector('#palette-list .palette-item.on'); const l = document.getElementById('palette-list'); const a = o.getBoundingClientRect(), b = l.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1 })()`,
+    )
+    assert.equal(last, true, 'the last option is not scrolled into view')
+    await page.press('Escape')
+  })
+})
+
+flow('activity, usage, settings', async ({ page, server }, step) => {
+  await step('Activity filters by kind', async () => {
+    await go(page, '#/activity', title('Activity'))
+    const all = await page.count('#screen a.repo')
+    assert.ok(all >= 4)
+    await page.click('button[data-key="chip-kind:failures"]')
+    assert.equal(await page.count('#screen a.repo'), 1)
+    await page.click('button[data-key="chip-kind:all"]')
+    assert.equal(await page.count('#screen a.repo'), all)
+  })
+  await step('Usage shows its figures and the chart', async () => {
+    await go(page, '#/usage', title('Usage'))
+    for (const text of ['Last 7 days', 'Last 30 days', 'Where the tokens go', 'Limits'])
+      await has(page, text)
+    assert.equal(await page.count('.bars .day'), 30)
+    assert.ok((await page.count('.bars .bar:not(.pct-0)')) > 0)
+  })
+  await step('Settings shows the settings and no secret', async () => {
+    await go(page, '#/settings', title('Settings'))
+    await has(page, 'Change settings in the terminal.')
+    const text = await page.eval<string>('document.documentElement.outerHTML')
+    assert.ok(!text.includes(server.token), 'the window token is in the page')
+    assert.ok(!text.includes('ghp_'), 'a GitHub token is in the page')
+    assert.equal(await page.count('#screen input, #screen textarea, #screen select'), 0)
+  })
+})
+
+flow('pause and resume', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  await step('Pause asks first, then the strip and the owl change', async () => {
+    await page.click('#top-actions button')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await page.click('#confirm-no')
+    assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
+    await page.click('#top-actions button')
+    await confirmAndWait(page)
+    await page.waitFor(
+      'document.getElementById("owl").dataset.state === "paused"',
+      'the owl to pause',
+    )
+    await has(page, 'Paused')
+    assert.ok((await page.text('#statusbar')).includes('Paused'))
+    assert.ok((await page.text('#top-actions')).includes('Resume'))
+  })
+  await step('the alert on Home offers Resume, and it works', async () => {
+    await page.waitFor(
+      'document.querySelector("#screen [role=alert], #screen .alert") !== null',
+      'the alert',
+    )
+    await page.clickText('#screen button', 'Resume')
+    await confirmAndWait(page)
+    await page.waitFor(
+      'document.getElementById("owl").dataset.state !== "paused"',
+      'the owl to wake',
+    )
+    assert.ok((await page.text('#statusbar')).includes('Running'))
+  })
+})
+
+flow('narrow window', async ({ page }, step) => {
+  await page.viewport(700)
+  await go(page, '#/', title('Home'))
+  for (const n of [101, 102, 104, 111])
+    await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
+  await go(page, '#/', title('Home'))
+  await step(
+    'the sidebar sits above the content and the page does not scroll sideways',
+    async () => {
+      const r = await page.eval<{ side: number; main: number; wide: boolean }>(
+        `({ side: document.getElementById('side').getBoundingClientRect().bottom, main: document.getElementById('screen').getBoundingClientRect().top, wide: document.documentElement.scrollWidth > window.innerWidth + 1 })`,
+      )
+      assert.ok(r.side <= r.main + 1, `sidebar ends ${r.side}, content starts ${r.main}`)
+      assert.equal(r.wide, false, 'the page scrolls sideways')
+    },
+  )
+  await step('the tabs scroll and nothing in the top bar overlaps', async () => {
+    assert.match(
+      await page.eval<string>("getComputedStyle(document.getElementById('tabbar')).overflowX"),
+      /auto|scroll/,
+    )
+    const overlap = await page.eval<string[]>(`(() => {
+      const els = ['.brand', '#tabbar', '#search', '#top-actions', '#refresh'].map((s) => [s, document.querySelector(s).getBoundingClientRect()])
+      const bad = []
+      for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+        const [a, ra] = els[i], [b, rb] = els[j]
+        if (ra.width && rb.width && ra.left < rb.right - 1 && rb.left < ra.right - 1 && ra.top < rb.bottom - 1 && rb.top < ra.bottom - 1) bad.push(a + ' over ' + b)
+      }
+      return bad
+    })()`)
+    assert.deepEqual(overlap, [])
+  })
+  await step('the status bar still says the state, usage limit and cost', async () => {
+    const bar = await page.text('#statusbar')
+    assert.ok(bar.includes('Running') && bar.includes('Usage limit') && bar.includes('today'), bar)
+  })
+  await page.viewport(1280)
+})
+
+flow('keyboard only', async ({ page }, step) => {
+  await page.send('Page.reload')
+  await page.waitFor(
+    "document.getElementById('statusbar')?.innerText.length > 5",
+    'the page to draw again',
+  )
+  await step('Tab reaches every control, and each shows a focus ring', async () => {
+    await page.eval('document.activeElement.blur(); window.scrollTo(0, 0)')
+    const seen: { tag: string; text: string; ring: boolean }[] = []
+    for (let i = 0; i < 70; i++) {
+      await page.press('Tab')
+      const at = await page.eval<{
+        tag: string
+        text: string
+        ring: boolean
+        body: boolean
+      }>(`(() => {
+        const e = document.activeElement
+        const s = getComputedStyle(e)
+        return { tag: e.tagName, text: (e.innerText || e.getAttribute('aria-label') || e.id || '').slice(0, 30), ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2, body: e === document.body }
+      })()`)
+      if (at.body) break
+      seen.push(at)
+    }
+    const names = seen.map((s) => s.text).join(' | ')
+    for (const need of [
+      'Skip to the content',
+      'PRowlet',
+      'Jump to',
+      'Pause',
+      'Refresh',
+      'Home',
+      'Activity',
+      'Usage',
+      'Settings',
+      'Needs you',
+    ])
+      assert.ok(names.includes(need), `Tab never reached "${need}": ${names}`)
+    const bare = seen.filter((s) => !s.ring).map((s) => `${s.tag} ${s.text}`)
+    assert.deepEqual(bare, [], `controls reached by Tab with no focus ring: ${bare.join(' ; ')}`)
+  })
+  await step('the live region speaks a manual refresh and a moved selection', async () => {
+    await page.eval('document.getElementById("live").textContent = ""')
+    await page.eval('document.getElementById("refresh").focus()')
+    await page.press('Enter')
+    await page.waitFor(
+      'document.getElementById("live").textContent.length > 0',
+      'the refresh to be announced',
+    )
+    await go(page, '#/needs-you/blockers', title('Blockers'))
+    await page.eval('document.getElementById("live").textContent = ""')
+    await page.press('j')
+    await page.waitFor(
+      'document.getElementById("live").textContent.length > 0',
+      'the selection to be announced',
+    )
+  })
+})
+
+flow(
+  'connection and session',
+  async ({ page, server }, step) => {
+    await go(page, '#/', title('Home'))
+    const banner = (): Promise<string> =>
+      page.eval<string>(
+        "document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText",
+      )
+    await step(
+      'a lost connection shows the banner, and it clears when the service returns',
+      async () => {
+        await server.stopListening()
+        await page.click('#refresh')
+        await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+        assert.match(await banner(), /reach/i)
+        await server.startListening()
+        await page.click('#refresh')
+        await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+      },
+    )
+    await step('an error reply says the service answered with an error', async () => {
+      server.failWith(500)
+      await page.click('#refresh')
+      await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+      assert.match(await banner(), /answered with an error/)
+      server.failWith(null)
+      await page.click('#refresh')
+      await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+    })
+    await step('the session ending shows "Open PRowlet again"', async () => {
+      await server.signOut()
+      await page.click('#refresh')
+      await page.waitFor(
+        "document.body.innerText.includes('Open PRowlet again')",
+        'the signed-out message',
+      )
+      await has(page, 'prowlet open')
+    })
+  },
+  true,
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+async function main(): Promise<number> {
+  await mkdir(SHOTS, { recursive: true })
+  for (const old of await readdir(SHOTS)) if (old.endsWith('.png')) await rm(join(SHOTS, old))
+  let server: Server | null = null
+  let chrome: Chrome | null = null
+  let steps = 0
+  const failures: string[] = []
+  const stop = async (): Promise<void> => {
+    await chrome?.close().catch(() => undefined)
+    await server?.close().catch(() => undefined)
+    chrome = null
+    server = null
+  }
+  const onSignal = (): void => {
+    void stop().then(() => process.exit(130))
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
+  try {
+    server = await startServer()
+    chrome = await startChrome()
+    const page = await Page.open(chrome.cdp, SHOTS)
+    await page.goto(`${server.url}/#c=${await server.mintCode()}`)
+    await page.waitFor(
+      "document.getElementById('statusbar')?.innerText.length > 5",
+      'the first draw',
+    )
+    let index = 0
+    for (const f of flows) {
+      index++
+      if (ONLY !== '' && !f.name.includes(ONLY)) continue
+      page.console.length = 0
+      let n = 0
+      const step = async (name: string, body: () => Promise<void>): Promise<void> => {
+        n++
+        steps++
+        const label = `${String(index).padStart(2, '0')}-${slug(f.name)}-${String(n).padStart(2, '0')}-${slug(name).slice(0, 40)}`
+        try {
+          await body()
+          await page.shot(label)
+          console.log(`  ok    ${f.name}: ${name}`)
+        } catch (error) {
+          await page.shot(`${label}-FAILED`).catch(() => undefined)
+          failures.push(`${f.name}: ${name}: ${(error as Error).message.split('\n')[0]}`)
+          console.log(
+            `  FAIL  ${f.name}: ${name}\n        ${(error as Error).message.split('\n')[0]}`,
+          )
+          throw error
+        }
+      }
+      const before = failures.length
+      try {
+        await page.viewport(1280)
+        await page.reducedMotion(false)
+        await f.run({ page, server }, step)
+      } catch (error) {
+        // A failed step is already recorded; anything else (the set-up of the flow) is recorded here.
+        if (failures.length === before) {
+          failures.push(`${f.name}: ${(error as Error).message.split('\n')[0]}`)
+          console.log(`  FAIL  ${f.name}\n        ${(error as Error).message.split('\n')[0]}`)
+        }
+      }
+      const bad = page.console.filter(
+        (c) =>
+          ['exception', 'error', 'log-error', 'log-warning', 'warning'].includes(c.level) &&
+          !(
+            f.expectNetworkErrors === true &&
+            /Failed to load resource|ERR_|Failed to fetch|fetch/i.test(c.text)
+          ) &&
+          !(f.expectLines !== undefined && f.expectLines.test(c.text)),
+      )
+      steps++
+      if (bad.length > 0) {
+        failures.push(
+          `${f.name}: the console held ${bad.length} problem(s): ${bad.map((b) => b.text.slice(0, 120)).join(' ; ')}`,
+        )
+        console.log(
+          `  FAIL  ${f.name}: console is clean\n        ${bad.map((b) => b.text.slice(0, 120)).join(' ; ')}`,
+        )
+      } else {
+        console.log(`  ok    ${f.name}: console is clean`)
+      }
+    }
+  } finally {
+    await stop()
+  }
+  console.log(`\nflows ${flows.length}, steps ${steps}, failures ${failures.length}`)
+  console.log(`screenshots: ${SHOTS}`)
+  for (const f of failures) console.log(` - ${f}`)
+  return failures.length === 0 ? 0 : 1
+}
+
+process.exitCode = await main()
