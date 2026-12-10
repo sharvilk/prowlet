@@ -1941,6 +1941,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }))
     },
 
+    markDraftPosted(jobId, now) {
+      checkNow(now)
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET outcome = 'posted', outcome_at = ?
+           WHERE id = ? AND outcome IN ('draft', 'needs_you') AND review_id IS NOT NULL
+             AND outcome_forgotten_at IS NULL`,
+          now,
+          jobId,
+        )
+        if (changed === 0) return false
+        run(
+          `UPDATE notifications SET last_touched_at = ?
+           WHERE job_id = ? AND kind IN ('draft_ready', 'needs_you') AND dry = 0
+             AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))`,
+          now,
+          jobId,
+        )
+        return true
+      })
+    },
+
     forgetOutcomes(repo, number, now) {
       checkRepo(repo)
       checkNumber(number)

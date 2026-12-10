@@ -1,4 +1,4 @@
-// PRowlet writes to GitHub only through the review writer's three routes, and sends one webhook POST to
+// PRowlet writes to GitHub only through the review writer's four routes, and sends one webhook POST to
 // the owner's own address. This gate does not try to recognise a write by how it is spelled. It
 // pins the capabilities: a file may make a network call, import an HTTP or process module, or start
 // `gh` only if it is named below, so a new request site fails by being new, whatever it looks like.
@@ -107,6 +107,7 @@ export const WRITER_TABLE = squash(`{
   create: { method: 'POST', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews\` },
   dismiss: { method: 'PUT', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}/dismissals\` },
   remove: { method: 'DELETE', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}\` },
+  submit: { method: 'POST', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}/events\` },
 }`)
 const WRITER_OTHER = [
   /^\s*route: \{ method: string; path: \(i: Ids\) => string \},$/,

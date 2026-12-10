@@ -458,6 +458,12 @@ export type WatchStore = NotificationStore & {
   revokeDismissal(repo: string, number: number, fingerprint: string, now: number): boolean
   /** Every dismissal of the pull request's findings, revoked ones too, newest first. */
   listDismissals(repo: string, number: number): StoredDismissal[]
+  /**
+   * Records that the owner posted the job's private draft from the window: the job's `draft` (or `needs_you` with a
+   * review id) outcome becomes `posted` at `now`, and the job's waiting draft-ready and needs-you notices are marked
+   * touched, in one transaction. False, changing nothing, when the job has no such outcome.
+   */
+  markDraftPosted(jobId: number, now: number): boolean
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**

@@ -185,6 +185,7 @@ describe('the window actions run the terminal commands', () => {
     assert.equal((await a.resume()).exit, 0)
     assert.equal((await a.reviewAgain('acme/api', 412)).exit, 0)
     assert.equal((await a.dismiss('acme/api', 412)).exit, 0)
+    assert.equal((await a.postDraft('acme/api', 412)).exit, 1)
     assert.deepEqual(pins, [])
     // control: the terminal's own command, given the same ports, does pin its process to the file's account
     await main(['pause'], { out: () => undefined, err: () => undefined }, other, { version: '0' })

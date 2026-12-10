@@ -186,6 +186,7 @@ export const FAKE_PAGES = {
   'render.js': '',
   'home.js': '',
   'lists.js': '',
+  'pull.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
   ...Object.fromEntries([...FONT_FILES, ...FONT_LICENCES].map((file) => [file, `fake ${file}`])),
 } as PageFiles
@@ -198,6 +199,7 @@ export const NO_ACTIONS: WindowActions = {
   dismiss: () => Promise.reject(new Error('no action expected')),
   dismissFinding: () => Promise.reject(new Error('no action expected')),
   undismissFinding: () => Promise.reject(new Error('no action expected')),
+  postDraft: () => Promise.reject(new Error('no action expected')),
 }
 
 /** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
@@ -223,6 +225,7 @@ export function recordingActions(result: ActionResult = { exit: 0, message: 'don
         ),
       undismissFinding: (repo, number, id, seen) =>
         note(`undismiss-finding ${repo}#${number} ${id} head=${seen.head} ref=${seen.ref}`),
+      postDraft: (repo, number) => note(`post ${repo}#${number}`),
     },
   }
 }
@@ -463,6 +466,9 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
         throw new Error('no GitHub in this test')
       },
       approvalWriter: () => {
+        throw new Error('no review writer in this test')
+      },
+      submitWriter: () => {
         throw new Error('no review writer in this test')
       },
       sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),

@@ -1,14 +1,14 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do four things
-(Pause, Resume, Review again, Dismiss) by running the very commands the terminal runs. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do five things
+(Pause, Resume, Review again, Dismiss, and Post as a Comment review) by running the terminal's own commands, except the last, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
  address (home, a pull request, activity, usage or settings)
         |
-  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js) ──► nodes ──► DOM (app.js)
+  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js, pull.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
         └─ every 10 s while visible, on Refresh, and after each action
@@ -285,6 +285,8 @@ not drawn.
 | Home, a finished list cut at 10 (**fixed**) | "Older entries are not shown." under the list | `says older entries are not shown when a cap cut...` |
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
+| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
+| Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |
@@ -312,6 +314,49 @@ not drawn.
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the screen will show it shortly."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the session is gone (403)                       | "Open PRowlet again"                                                                                                                     | `shows the command sentence on success and a lead in words on failure; a refused session signs out` |
+
+### Post as a Comment review
+
+The button sits beside the draft only while PRowlet's private draft is the newest thing it did on the pull request. It
+posts that draft as a Comment from the owner's account, on the commit the draft was written on (a pending review always
+posts on the commit it was written on, and the writer refuses an answer that names another commit). The refusals are
+quoted whole in the root `README.md`; `src/core/postDraft.ts` holds them and `src/core/README.md` explains the order.
+
+Which switches stop it, because a reader will ask:
+
+| Switch | Stops Post? | Why |
+| --- | --- | --- |
+| The repository is not on the allow-list ("PRowlet is switched off for this repository; add it under [repos] in config.toml first") | yes | PRowlet writes nothing to a repository the owner has not named |
+| An administrator switched Claude off for the account | yes ("Claude is switched off for this account by an administrator, so PRowlet is held; ...") | PRowlet is held until a review works again |
+| PRowlet is paused | yes ("PRowlet is paused; resume it first") | the pause switch means no write |
+| `publish = "draft"` on the repository | no | the owner's own click is the choice to send their own draft |
+| `prowlet approvals off`, the no-approve label, `approve = false` | no | a Comment is not an approval |
+
+### What each confirmation dialog shows
+
+Every action asks first, in one dialog: a title, a question in words, a few facts, Cancel and the action. A fact the page
+cannot give is left out, not guessed.
+
+| Action | Facts |
+| --- | --- |
+| Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
+| Review again | Latest commit (and when it was reviewed), Starts ("when a lane is free"), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
+| Dismiss | On this Mac, On GitHub |
+| Pause, Resume | none |
+
+The Review again question reads "Review acme/api#412 again? It costs one review and posts a new review of the latest
+commit. A head PRowlet already approved stays as it is."
+
+### Design pieces left out, and why
+
+| Piece | Why it is not drawn |
+| --- | --- |
+| The "From a person" or "From a bot" tag on the pull request page | PRowlet stores the author's login only, not whether it is a bot |
+| "wants to merge N files +x -y into main · requested N ago" | the store keeps no changed-line counts; the request time is on the Reviews list |
+| "Copy as Markdown" on the draft | the draft's text lives on GitHub, not in the store |
+| The group step of the crumb ("Home / Blockers / ...") | the pull request page opens from any list and carries no group; the crumb is "Home / name" |
+| The tie-break row "not needed" | a pass that did not run for no recorded reason is not drawn, so no row says why |
+| The Review again dialog's "On GitHub: a new private draft" row | what a repository publishes is a setting the pull request document does not carry |
 
 ## The terminal UI and the commands that feed the same states
 

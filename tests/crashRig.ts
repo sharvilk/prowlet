@@ -221,6 +221,7 @@ export function world(folder: string) {
       return { ok: true, reviewId: input.reviewId, state: review?.state ?? 'DISMISSED' }
     },
     deletePendingReview: () => Promise.resolve({ ok: true }),
+    submitPendingReview: () => Promise.reject(new Error('the crash rig never posts a draft')),
   }
   const count = (state2: Review['state']): number =>
     reviews.filter((r) => r.state === state2).length
@@ -326,6 +327,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     forgetToken: () => undefined,
     github: () => http,
     approvalWriter: () => writer,
+    submitWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () => Promise.resolve(0),

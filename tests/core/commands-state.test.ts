@@ -169,6 +169,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     forgetToken: () => void forgets++,
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
+    submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () =>

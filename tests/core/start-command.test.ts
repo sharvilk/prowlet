@@ -218,6 +218,7 @@ function rig() {
       state.writerBuilt++
       return gateWriter(writerDouble.writer, gate)
     },
+    submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () => Promise.resolve(0),
@@ -2886,6 +2887,7 @@ describe('publishing a review', () => {
       tokens: real.tokens,
       github: real.github,
       approvalWriter: real.approvalWriter,
+      submitWriter: real.submitWriter,
     })
     enqueue(1)
     r.state.reviewer = () => Promise.resolve(ok(1))

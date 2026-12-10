@@ -11,7 +11,12 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
-import type { ApprovalWriter, ReviewWriter, WithdrawWriter } from '../core/review-writer-types.js'
+import type {
+  ApprovalWriter,
+  ReviewWriter,
+  SubmitWriter,
+  WithdrawWriter,
+} from '../core/review-writer-types.js'
 import type { TokenSource } from '../core/watch-ports.js'
 import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
 import { psSessionDetector } from './claudeSessions.js'
@@ -98,6 +103,7 @@ export function nodeApp(deps: {
   }
   let http: ReturnType<typeof githubHttp> | undefined
   let approvalWriter: (ApprovalWriter & WithdrawWriter) | undefined
+  let submitWriter: SubmitWriter | undefined
   let fullWriter: ReviewWriter | undefined
   const builtWriter = (): ReviewWriter => {
     fullWriter ??= (deps.makeWriter ?? githubWriter)({
@@ -177,6 +183,13 @@ export function nodeApp(deps: {
         }
       }
       return gateWriter(approvalWriter, gate)
+    },
+
+    submitWriter(gate) {
+      submitWriter ??= {
+        submitPendingReview: (...args) => builtWriter().submitPendingReview(...args),
+      }
+      return gateWriter(submitWriter, gate)
     },
 
     sessions: () => psSessionDetector({ processes: deps.processes, selfPid: deps.selfPid }),

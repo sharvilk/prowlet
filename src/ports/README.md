@@ -49,8 +49,8 @@ contains the token. A caller may pass an abort signal with a read (the notificat
 ## githubWriter.ts: the review writer
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes a token source of the same kind: `app.approvalWriter()` (the one writer the app hands out, whatever the writer it wraps can do: `createPendingReview`, `createCommentReview`, `createApprovalReview` and `dismissReview`, and nothing else; no call takes an event from its caller, so a request for changes, a submit and a delete are out of reach at run time as well as in the type; the publish step and the head-move pass hold it; each call of `app.approvalWriter(gate)` hands out a writer behind that attempt's stop gate: a stop (SIGINT, SIGTERM or SIGHUP) before the attempt's first step makes every call answer `refused_after_stop` without sending, and a stop after it changes nothing) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft, on a repository that posts to post a Comment in one request, and, behind every gate (the switch in code is on, but a repository opts in), to approve; no `src/` file outside this one and the type file names `submitReview` or `deletePendingReview`, `createApprovalReview` is named only by the publisher, `core/approvalHolds.ts` and `app.ts`, `dismissReview` only by `withdraw.ts` and `app.ts` (`tests/lint/writer-calls.test.ts`), the word APPROVE appears only in this file and REQUEST_CHANGES in no `src/` file at all (`tests/lint/review-event-words.test.ts`).
+stays GET only, and it takes a token source of the same kind: `app.approvalWriter()` (the one writer the app hands out, whatever the writer it wraps can do: `createPendingReview`, `createCommentReview`, `createApprovalReview` and `dismissReview`, and nothing else; the window's post action has its own narrow `app.submitWriter(gate)` with `submitPendingReview` only; no call takes an event from its caller, so a request for changes is out of reach at run time as well as in the type, and a submit of an existing pending review is reachable only through `submitWriter`, which the window's Post action alone uses; the publish step and the head-move pass hold it; each call of `app.approvalWriter(gate)` hands out a writer behind that attempt's stop gate: a stop (SIGINT, SIGTERM or SIGHUP) before the attempt's first step makes every call answer `refused_after_stop` without sending, and a stop after it changes nothing) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft, on a repository that posts to post a Comment in one request, and, behind every gate (the switch in code is on, but a repository opts in), to approve; no `src/` file outside this one and the type file names `submitReview` or `deletePendingReview`, `createApprovalReview` is named only by the publisher, `core/approvalHolds.ts` and `app.ts`, `submitPendingReview` and `submitWriter` only by `core/postDraft.ts`, `core/ports.ts` and `app.ts`, `dismissReview` only by `withdraw.ts` and `app.ts` (`tests/lint/writer-calls.test.ts`), the word APPROVE appears only in this file and REQUEST_CHANGES in no `src/` file at all (`tests/lint/review-event-words.test.ts`).
 
 ```text
  caller ──► ReviewWriter ──validate──► one of three requests ──► https://api.github.com (fixed host, no redirects)
@@ -66,6 +66,7 @@ types it implements are in [../core/review-writer-types.ts](../core/review-write
 | `createApprovalReview` | the same request | the same fields and the fixed `event: "APPROVE"` (no input can change it); the reply must say `APPROVED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
 | `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
 | `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
+| `submitPendingReview` | `POST .../reviews/{id}/events` | the fixed `event: "COMMENT"` (no input can change it) and the commit the review was written on (40 hex digits, not sent: it is what the reply is checked against); the reply must say `COMMENTED` for that review id and that commit (compared in lower case), else `bad_response`; a missing or non-positive id, or a commit that is not 40 hex digits, is refused before sending | `{ ok: true, reviewId }` |
 
 Why a pending review: GitHub's REST documentation says a review created without an `event` is left in the state
 `PENDING` (verified in the documentation). That a pending review is visible only to its author is GitHub's behaviour
@@ -76,7 +77,7 @@ in their own review box on the pull request, for them to submit. `createPendingR
 mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
 pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
 only edited by hand).
-`REQUEST_CHANGES` is not available: nothing takes an event from its caller (there is no submit call: the one that took an event was removed as unused); a fuzz test over every call and thousands of inputs checks that the only events ever sent are `COMMENT` and `APPROVE`. Whether to dismiss is the
+`REQUEST_CHANGES` is not available: nothing takes an event from its caller (the submit call takes no event; the one that took an event was removed as unused); a fuzz test over every call and thousands of inputs checks that the only events ever sent are `COMMENT` and `APPROVE`. Whether to dismiss is the
 caller's call; `dismissReview` and `deletePendingReview` act on the id they are given and GitHub refuses a delete of a
 submitted review.
 
@@ -155,7 +156,7 @@ ignored when looking for `fetch`):
 | File | Allowed | Why |
 | --- | --- | --- |
 | `ports/github-http.ts` | `fetch` | the read-only GitHub client, GET only |
-| `ports/githubWriter.ts` | `fetch` | the review writer's three routes |
+| `ports/githubWriter.ts` | `fetch` | the review writer's four routes |
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
 | `ports/gh-token.ts` | `gh` on its one `auth token` line, with its whole argument list written out (`--user=<login>`) | asks the owner's `gh` for the sign-in token |
@@ -650,7 +651,7 @@ A pull request answer with no usable id is still read and queued; it only pins n
 
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from six actions (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from seven actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 
@@ -671,7 +672,7 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
 - **Limits:** at most 32 connections (an extra one is dropped); every connection is destroyed after 5 s without a byte
   (`socket.setTimeout`), so a socket that sends nothing, or stops in the middle of a header, cannot hold one of the 32 for
   longer; 5 s from a complete request to its answer (`503`, then the socket is destroyed); a POST body read only when the
-  handler asks and at most 1 KiB (the four action paths accept a body of `{}`; `413` and `Connection: close`; a declared `Content-Length` over it is refused without
+  handler asks and at most 1 KiB (the five action paths accept a body of `{}`; `413` and `Connection: close`; a declared `Content-Length` over it is refused without
   reading); header and request timeouts of 5 s, checked once a second (`connectionsCheckingInterval: 1000`; Node's
   default is 30 s), so a header sent a byte at a time, which the idle limit never sees, is closed within about 6 s;
   keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header, request and per-request limits (tests use a
@@ -1111,5 +1112,5 @@ not treated as PRowlet's own.
 ## Tests
 
 `tests/ports/` runs these against fakes and real SQLite; `tests/lint/github-read-only.test.ts` reads the source and
-fails if a write method or write endpoint appears anywhere in `src` outside the review writer's three routes (and the
+fails if a write method or write endpoint appears anywhere in `src` outside the review writer's four routes (and the
 notifier's one webhook POST).

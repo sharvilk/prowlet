@@ -9,7 +9,7 @@ import type { OpenLinksWith } from './openLinks.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
 import type { AttemptGate } from './stopGate.js'
-import type { ApprovalWriter, WithdrawWriter } from './review-writer-types.js'
+import type { ApprovalWriter, SubmitWriter, WithdrawWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 
@@ -159,6 +159,12 @@ export type AppPorts = {
    * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
   approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
+  /**
+   * The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the gate it is given;
+   * the same token source. The window's confirmed action is not part of a review attempt, so it passes a gate that
+   * admits every call.
+   */
+  submitWriter(gate: AttemptGate): SubmitWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector
   /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */

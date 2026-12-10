@@ -80,7 +80,7 @@ when it is loosened:
   request changes.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
-  only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else.
+  only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else; the window's Post action submits the owner's own draft as a Comment, never an approval, and it is allowed on a repository left on `publish = "draft"` because it is the owner's own click.
 - **The pre-trust scan runs first.** The text a pull request's author wrote (title, description, commit messages, added
   lines, file names, the repository's `REVIEW.md`) is scanned for hidden characters and for phrases aimed at an AI
   reviewer before the model's output is trusted. A hit sends the pull request to its owner with no draft, and a scan

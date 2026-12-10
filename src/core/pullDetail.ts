@@ -1,0 +1,226 @@
+// What the pull request page shows of the newest review PRowlet kept: its findings, its passes and the draft it left.
+// Everything here is read from what PRowlet stored (the review record, the pass usage rows and the outcomes); nothing
+// is fetched, and a value that was not stored is left out rather than guessed.
+//
+//   review record ──► findings (severity, place, title, explanation, which lenses reported it, the verifier's verdict)
+//                 └─► lenses (found N, or why one did not run) ──┐
+//   pass usage rows of the job's latest attempt ────────────────┴► one row per pass: result, time, cost
+//   outcomes ──► the draft waiting for the owner (newest outcome is a draft with a review id), or null
+//
+// Not stored, so not shown: a code excerpt for a finding; what the trace, top-up and follow-up passes found on their
+// own; why a pass other than a lens did not run; the number of lines each file changed; the attempt limit.
+
+import type { PassName } from './budget.js'
+import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
+import { splitFirstLine } from './views.js'
+import type { StoredPassUsage } from './watch-types.js'
+
+/** The most findings, and the longest explanation, the page is sent. */
+export const DETAIL_FINDINGS = 100
+export const DETAIL_BODY_CHARS = 4000
+export const DETAIL_TITLE_CHARS = 300
+/** The most file names listed under "files read". */
+export const DETAIL_FILES = 40
+/** How far back before the record the pass rows of its attempt are looked for. */
+export const DETAIL_USAGE_LOOKBACK_MS = 24 * 60 * 60 * 1000
+
+/** The passes in the order a review runs them. */
+export const PASS_ORDER: readonly PassName[] = [
+  'trace',
+  'correctness',
+  'intent',
+  'security',
+  'scrutiny',
+  'top-up',
+  'followup',
+  'cross',
+  'verifier',
+  'tiebreak',
+]
+
+export type DetailFinding = {
+  id: string
+  severity: string
+  category: string
+  file: string
+  line: number | null
+  endLine: number | null
+  title: string
+  body: string
+  /** Whether it stood after the verifier; a refuted finding is kept in the record and marked. */
+  kept: boolean
+  /** The lens that reported it, then the lenses of findings the cross-examiner linked to it as the same problem. */
+  foundBy: string[]
+  verdict: string
+  tiebreak: { severity: string; reason: string } | null
+}
+
+export type DetailPass = {
+  pass: string
+  /** False for a lens that was left out, with its stored reason in `result`. */
+  ran: boolean
+  result: string | null
+  durationMs: number | null
+  costUsd: number | null
+}
+
+export type PullDetail = {
+  headSha: string
+  gate: 'PASS' | 'REVISE' | 'STOP'
+  reasons: string[]
+  postedKind: StoredReviewRecord['postedKind']
+  reviewedAt: string
+  model: string | null
+  costUsd: number | null
+  costPartial: boolean
+  outputTokens: number | null
+  /** The attempt the passes belong to, counting every attempt of the job; null when no pass was recorded. */
+  attempt: number | null
+  findings: DetailFinding[]
+  findingsCut: boolean
+  passes: DetailPass[]
+  /** The sum of the passes' own durations; null when none was recorded. */
+  totalMs: number | null
+  filesInFull: string[]
+  filesDiffOnly: string[]
+  filesCut: boolean
+}
+
+export type DetailInput = {
+  record: StoredReviewRecord | null
+  /** Pass rows that may belong to the record's job; others are ignored. */
+  usage: readonly StoredPassUsage[]
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString()
+
+const cut = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, max).trimEnd()}...` : text
+
+function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
+  const byId = new Map(all.map((f) => [f.id, f]))
+  return all.slice(0, DETAIL_FINDINGS).map((f) => {
+    const lenses = [f.lens]
+    const partners = [
+      ...(f.sameAs === undefined ? [] : [byId.get(f.sameAs)]),
+      ...all.filter((g) => g.sameAs === f.id),
+    ]
+    for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
+    const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+    return {
+      id: f.id,
+      severity: f.severity,
+      category: f.category,
+      file: f.file,
+      line: f.line,
+      endLine: f.endLine,
+      title,
+      body: cut(body, DETAIL_BODY_CHARS),
+      kept: f.kept,
+      foundBy: lenses,
+      verdict: f.verdict,
+      tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
+    }
+  })
+}
+
+const sum = (values: readonly (number | null)[]): number | null => {
+  const known = values.filter((v): v is number => v !== null)
+  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0)
+}
+
+const found = (n: number): string => (n === 0 ? 'nothing found' : `${n} found`)
+
+/** What a pass found, from what the record holds; null when the record says nothing about that pass. */
+function resultOf(pass: string, record: StoredReviewRecord): string | null {
+  const lens = record.lenses.find((l) => l.lens === pass)
+  if (lens !== undefined)
+    return lens.ran ? found(lens.findings ?? 0) : `not run: ${lens.why ?? 'no reason kept'}`
+  if (pass === 'verifier') {
+    const dropped = record.findings.filter((f) => !f.kept).length
+    const kept = record.findings.length - dropped
+    return record.findings.length === 0 ? null : `kept ${kept}, dropped ${dropped}`
+  }
+  if (pass === 'cross') {
+    const linked = record.findings.filter((f) => f.sameAs !== undefined).length
+    return linked === 0 ? null : `linked ${linked} as repeats of another finding`
+  }
+  if (pass === 'tiebreak') {
+    const settled = record.findings.filter((f) => f.tiebreak !== undefined).length
+    return settled === 0 ? null : `settled ${settled}`
+  }
+  return null
+}
+
+function passesOf(record: StoredReviewRecord, usage: readonly StoredPassUsage[]) {
+  const mine = usage.filter((u) => u.jobId === record.jobId)
+  const attempt = mine.length === 0 ? null : Math.max(...mine.map((u) => u.attempt))
+  const rows = mine.filter((u) => u.attempt === attempt)
+  const passes: DetailPass[] = []
+  for (const pass of PASS_ORDER) {
+    const own = rows.filter((u) => u.pass === pass)
+    if (own.length > 0) {
+      passes.push({
+        pass,
+        ran: true,
+        result: resultOf(pass, record),
+        durationMs: sum(own.map((u) => u.durationMs)),
+        costUsd: sum(own.map((u) => u.costUsd)),
+      })
+      continue
+    }
+    const lens = record.lenses.find((l) => l.lens === pass)
+    if (lens !== undefined && !lens.ran) {
+      passes.push({
+        pass,
+        ran: false,
+        result: resultOf(pass, record),
+        durationMs: null,
+        costUsd: null,
+      })
+    }
+  }
+  return { attempt, passes }
+}
+
+/** The page's account of the newest review; null when nothing was kept of one. */
+export function pullDetail(input: DetailInput): PullDetail | null {
+  const { record } = input
+  if (record === null) return null
+  const { attempt, passes } = passesOf(record, input.usage)
+  const inFull = record.coverage.readInFull
+  const diffOnly = record.coverage.diffOnly
+  return {
+    headSha: record.headSha,
+    gate: record.gate,
+    reasons: record.reasons,
+    postedKind: record.postedKind,
+    reviewedAt: iso(record.createdAt),
+    model: record.model,
+    costUsd: record.costUsd,
+    costPartial: record.costPartial,
+    outputTokens: record.outputTokens,
+    attempt,
+    findings: findingsOf(record.findings),
+    findingsCut: record.findings.length > DETAIL_FINDINGS,
+    passes,
+    totalMs: sum(passes.map((p) => p.durationMs)),
+    filesInFull: inFull.slice(0, DETAIL_FILES),
+    filesDiffOnly: diffOnly.slice(0, DETAIL_FILES),
+    filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
+  }
+}
+
+/**
+ * The draft waiting for the owner: the newest outcome, when it is a private draft with its GitHub review id (and the
+ * job that left it).
+ */
+export function waitingDraft(
+  outcomes: readonly StoredOutcome[],
+): { reviewId: number; headSha: string; jobId: number } | null {
+  const newest = [...outcomes].sort((a, b) => b.outcomeAt - a.outcomeAt || b.jobId - a.jobId)[0]
+  if (newest === undefined || newest.reviewId === null) return null
+  return newest.kind === 'draft' || newest.kind === 'needs_you'
+    ? { reviewId: newest.reviewId, headSha: newest.postedHead, jobId: newest.jobId }
+    : null
+}

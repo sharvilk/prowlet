@@ -310,6 +310,7 @@ export type EventKind =
   | 'head_move'
   | 'request_reserve'
   | 'dismissed'
+  | 'posted_draft'
   | 'finding_dismissed'
   | 'finding_undismissed'
 

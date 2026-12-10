@@ -84,6 +84,14 @@ export function cleanText(text: unknown, max: number): string {
   return cleanLine(redactHomePaths(redactSecrets(first).text).text, max)
 }
 
+/** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. */
+export function splitFirstLine(text: string, max: number): { first: string; rest: string } {
+  const at = text.indexOf('\n')
+  return at < 0
+    ? { first: cleanText(text, max), rest: '' }
+    : { first: cleanText(text.slice(0, at), max), rest: text.slice(at + 1).trim() }
+}
+
 /**
  * The address of a pull request on GitHub, built from the stored repository and number only; null when
  * either is not a plain `owner/name` and a positive whole number.

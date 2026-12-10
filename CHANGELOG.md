@@ -12,6 +12,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window's pull request page shows the newest review PRowlet kept: each finding as a card (severity, file and line,
+  title, explanation, the passes that found it and the verifier's verdict), a pass-by-pass panel (what each pass
+  found, how long it took and what it cost, then the gate and what PRowlet did), what the review used, and the files it
+  read. A value PRowlet did not store is left out. **Post as a Comment review** posts a waiting private draft from the
+  window, from your account, as a Comment (never an approval), after PRowlet checks again that the draft is still
+  its own, the pull request is open at the same commit, PRowlet is neither paused nor held by an administrator's
+  switch-off of Claude and the account is the pinned one (it works on a `publish = "draft"` repository too, being
+  your own click); this
+  is a new GitHub write (`POST .../reviews/{id}/events` with the event fixed to COMMENT) and a fifth local API action,
+  `POST /api/post-draft/<owner>/<repo>/<number>`. Review again, Dismiss, Pause and Post share one confirmation dialog
+  that lists the facts. `/api/pull` gains `author`, `detail` and `draft`.
 - The window has its list screens: **Needs you** (every waiting item in Drafts ready and Your call, by group, with
   filter chips by group and repository, each row with the top finding or the reason, author and age), **a group's
   page** (Blockers and the others) with a preview of the selected pull request's findings from its newest review
