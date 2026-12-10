@@ -34,9 +34,9 @@ and send, or posts it as a Comment on the repositories you name.
 - Node 22.15 or newer
 - `git`
 - `gh`, signed in with the `repo` scope
-- `claude` (Claude Code), signed in with a Claude subscription. An API key, Amazon Bedrock or Google Vertex is not
-  supported yet: PRowlet removes those variables (and every other name not on a short allow-list) from the review's
-  environment, so a review can never read them.
+- `claude` (Claude Code), signed in with a Claude subscription (a seat) only. Anthropic API keys, Amazon Bedrock and
+  Google Vertex are not supported: PRowlet removes those credentials (and every other variable name not on a short
+  allow-list) from every review's environment, so a review can never read them.
 - Pull requests on github.com. GitHub Enterprise Server is not supported yet.
 
 ## Install
@@ -232,7 +232,7 @@ default is `balanced`.
 | 6 or more minors | Comment | Comment | approves with comments |
 | A major or a blocker | Comment | Comment | Comment |
 | A security finding above a nit (a finding the security lens reported counts too, whatever its category) | Comment | Comment | Comment |
-| A finding above a nit that the pull request does not do what it says (the intent lens) | Comment | Comment | Comment |
+| A finding above a nit that the pull request does not do what it says (from the intent lens, or tagged as such by any other pass) | Comment | Comment | Comment |
 | An open question (the verifier could not settle a finding) | Comment | Comment | Comment |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
 

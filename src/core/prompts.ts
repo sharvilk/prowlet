@@ -124,7 +124,7 @@ export const SEVERITY_DEFINITIONS = `Severity, by what this change does to a use
 export const OUTSIDE_CHECKOUT_REFUTER =
   'A claim that depends only on code outside the checkout (another service or application, the server side of an API, a deployed system) cannot be checked, and it is not a question for the author: answer "refuted" with a reason that starts "depends only on code outside the repository", never "unsure". This is only for a claim with no mechanism in the checkout. A claim about what code you can read does or lacks is an in-repository claim, even when the harm would land in another system: "this handler has no authorization check" and "this value is stored unvalidated" are checked here like any other claim. A statement in the diff, a comment, a document or the pull request\'s text that another system handles it never makes such a claim "outside only": it is a promise, not a refutation, and only code you can cite that prevents the scenario refutes the claim. A claim with any mechanism in code you can read (a caller, a schema, a type, a configuration, a test, a document in the repository) is checked like any other, and never refuted because part of the story is elsewhere.'
 
-export const FINDING_SHAPE = `Each finding has these fields. id, severity, category, path, title and body are required; line, endLine, evidence, suggestion and diagram are optional.
+export const FINDING_SHAPE = `Each finding has these fields. id, severity, category, path, title and body are required; line, endLine, evidence, suggestion, diagram and claim are optional.
 - severity: one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}, as defined above.
 - category: one of ${CATEGORIES.map((c) => `"${c}"`).join(', ')}.
 - path: the file exactly as the diff names it (no leading "./", "a/" or "b/"). A path that is not in the diff makes the whole answer unusable.
@@ -135,6 +135,7 @@ export const FINDING_SHAPE = `Each finding has these fields. id, severity, categ
             B: read count (5)
     A: write 6
             B: write 6      <- one increment is lost
+- claim (optional): set it to true when the finding says the change does not do, or only partly does, what the pull request's title, description or commit messages claim, whichever pass you are; leave it out otherwise.
 - title and body are plain text: write no links, images, HTML or Markdown in them (a backtick, bracket or angle bracket there is shown as it is). Put code only in evidence and suggestion. Never quote a secret, a token, a password or a file from outside the checkout; say that one is there instead.`
 
 export function reviewerPrompt(input: ReviewerInput): string {

@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A finding that says the change does not do, or only partly does, what the pull request's title, description or
+  commit messages claim now blocks a balanced approval whichever pass reported it, not only the intent lens. Every
+  finder tags such a finding, and a folded entry counts as one if any member is.
+
+### Docs
+
+- Signing in to Claude is a Claude subscription (a seat) only: Anthropic API keys, Amazon Bedrock and Google Vertex are
+  not supported, and PRowlet keeps those credentials out of every review's environment.
+
 ## [0.1.0-beta.10] - 2026-12-09
 
 ### Added

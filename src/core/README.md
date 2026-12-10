@@ -1207,10 +1207,10 @@ above a nit are minors.
 ```
   PanelResult ──panelVerdict──► ReviewVerdict ─────────────► decideWithSwitch
    blocking (confirmed, above a nit)     blocking  = the four parts below, added up (a verdict where they differ is malformed)
-   category, lens, severity, fold        blockingMinors   minors that are neither security nor from the intent lens
+   category, lens, severity, fold        blockingMinors   minors that are neither security nor intent
                                          blockingMajors   majors and blockers that are neither
                                          blockingSecurity category security, or reported by the security lens
-                                         blockingIntent   from the intent lens, and not security
+                                         blockingIntent   from the intent lens or tagged `claim` by any pass, and not security
                                          questions, dropped, refutedTrace, lowered, unreadFiles ...
                                                            │
    every rule before the mode (rows 1-22a) ────────────────┤
@@ -1231,7 +1231,8 @@ above a nit are minors.
 problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
 so folding never hides a security finding from the mode. A finding is a security finding when its category is
-`security` or the security lens reported it, an intent finding when its lens is `intent`; the verdict keeps the four
+`security` or the security lens reported it, an intent finding when its lens is `intent` or any pass tagged it `claim`
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; the verdict keeps the four
 parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
@@ -1259,7 +1260,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a lowered finding, `lowered_holds_approval = true` | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
-| Any finding above a nit from the intent lens (the pull request does not do what it says) | Comment | Comment | Comment |
+| Any finding above a nit that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up) | Comment | Comment | Comment |
 | An open question (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
