@@ -84,6 +84,7 @@ export const OUTSIDE_CHECKOUT_FINDER =
 export const READING_DISCIPLINE = [
   'How to read. The diff is where you start, not the limit of what you may open. Read the changed files, and read code outside the diff whenever a possible problem needs it: the callers of every changed function, type, route, event or setting (use Grep to find every one of them); the code a changed line calls; the models, schemas and configuration it relies on; sibling code that does the same job.',
   'For each new or changed flow, follow it from its entry point to where it stores or sends data, and back. Ask what happens with two requests at once, a retry or a redelivery, a restart or a reload, a different kind of entity, a failure halfway, an empty value, a value at its limit, and a removed or renamed name that something else still uses.',
+  'For a deleted file, search the checkout for anything that still uses what it provided (imports, routes, exports, config keys, tests, docs), and ask whether the deletion removes a behaviour the pull request does not say it removes.',
   'A claim about code you have not opened is a guess, so open it first. You decide what is worth reading: read what each possible problem needs, and when you wonder whether something is handled elsewhere, look.',
   OUTSIDE_CHECKOUT_FINDER,
 ].join('\n\n')

@@ -17,6 +17,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request that only deletes files is now reviewed, posted and may be approved, like any other. It used to stop
+  as "nothing to read" and go to the owner with a notice that the review could not cover everything. The reviewers
+  now also check that nothing still uses what was deleted, and it is approved only when at least one reviewer
+  searched for remaining uses; otherwise it is posted and left to you. An empty change, or one with only images and fonts, still
+  stops, and its notice now says there was no text file PRowlet could read.
 - An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
   window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
   window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only. The trade-off: a
