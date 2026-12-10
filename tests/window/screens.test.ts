@@ -525,13 +525,13 @@ const item = (id: number, repo: string, over: Row = {}): Row => ({
 })
 const palInbox = () => ({
   needsYou: [
-    item(1, 'acme/api', { title: 'Rate-limit the endpoint' }),
+    item(1, 'acme/api', { title: 'Synthetic title one' }),
     item(2, 'acme/web'),
-    item(3, 'acme/api', { title: 'Migrate streaks' }),
+    item(3, 'acme/api', { title: 'Synthetic title three' }),
   ],
   recent: [
-    item(4, 'acme/api', { kind: 'approved', title: 'Add strings' }),
-    item(1, 'acme/api', { title: 'Rate-limit the endpoint' }),
+    item(4, 'acme/api', { kind: 'approved', title: 'Synthetic title four' }),
+    item(1, 'acme/api', { title: 'Synthetic title one' }),
   ],
 })
 const ctx = (over: Row = {}) => ({
@@ -548,15 +548,15 @@ const labels = (r: Results, title: string) =>
 
 describe('the palette matcher', () => {
   it('needs every word of the query, in any order, as plain letters', () => {
-    assert.notEqual(screens.matchScore('api 301', 'acme/api#301 Rate-limit'), null)
-    assert.notEqual(screens.matchScore('301 api', 'acme/api#301 Rate-limit'), null)
-    assert.equal(screens.matchScore('api 999', 'acme/api#301 Rate-limit'), null)
-    assert.equal(screens.matchScore('rlmt', 'acme/api#301 Rate-limit'), null)
+    assert.notEqual(screens.matchScore('api 301', 'acme/api#301 Synthetic'), null)
+    assert.notEqual(screens.matchScore('301 api', 'acme/api#301 Synthetic'), null)
+    assert.equal(screens.matchScore('api 999', 'acme/api#301 Synthetic'), null)
+    assert.equal(screens.matchScore('rlmt', 'acme/api#301 Synthetic'), null)
   })
 
   it('ignores case and scores a match at a word start above one in the middle', () => {
-    const start = screens.matchScore('RATE', 'acme/api#301 Rate-limit') ?? 0
-    const middle = screens.matchScore('imit', 'acme/api#301 Rate-limit') ?? 0
+    const start = screens.matchScore('SYNTH', 'acme/api#301 Synthetic') ?? 0
+    const middle = screens.matchScore('etic', 'acme/api#301 Synthetic') ?? 0
     assert.ok(start > middle && middle > 0)
     assert.equal(screens.matchScore('   ', 'anything'), 0)
   })
@@ -601,7 +601,7 @@ describe('the palette results', () => {
   })
 
   it('matches on repository, number and title, best match first', () => {
-    assert.deepEqual(labels(screens.paletteResults(ctx(), 'streaks'), 'Pull requests'), [
+    assert.deepEqual(labels(screens.paletteResults(ctx(), 'three'), 'Pull requests'), [
       'pull:acme/api#303',
     ])
     assert.deepEqual(labels(screens.paletteResults(ctx(), 'web 302'), 'Pull requests'), [
@@ -662,7 +662,7 @@ describe('the palette results', () => {
       '',
     )
     assert.deepEqual(titles(selected), ['Pull requests', 'For acme/web#302', 'Go to'])
-    const typed = screens.paletteResults(ctx(), 'streaks')
+    const typed = screens.paletteResults(ctx(), 'three')
     assert.deepEqual(titles(typed), ['Pull requests', 'For acme/api#303'])
     assert.deepEqual(labels(screens.paletteResults(ctx(), ''), 'Actions'), [])
   })
@@ -765,7 +765,7 @@ describe('the palette keys and list', () => {
       ),
     )
     assert.ok(textOf(options[0] ?? null).includes('acme/api#301'))
-    assert.ok(textOf(options[0] ?? null).includes('Rate-limit the endpoint'))
+    assert.ok(textOf(options[0] ?? null).includes('Synthetic title one'))
   })
 
   it('says so when nothing matches', () => {
