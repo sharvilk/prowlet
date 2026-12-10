@@ -1149,7 +1149,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
-| 5 | The verdict is missing, a count is not a whole number of at least zero, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank) or `tooBig` is the wrong shape, or a head is blank | needs-you | `malformed_verdict` | no |
+| 5 | The verdict is missing, a count is not a whole number of at least zero, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
 | 7 | No lens ran | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
@@ -1163,7 +1163,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
-| 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
+| 19 | The gate gave any other reason (`nothing_to_read`, which now means an empty change or one with only exempt media or font files and says "There was nothing PRowlet could read in this change (no text file changed)" when it is the only reason, or `severity_split`; a change that only deletes files is reviewed and gets none of these, and is not approved when no pass searched for what still uses the deleted files (gate `deletions_unsearched`); `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
@@ -1465,6 +1465,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9b    no sensitive file changed     sensitive_files           approving is left to the reviewer                      the change touches files that always need your own approval (workflows,
                                                                                                                        dependencies, ownership and settings, review instructions, migrations, secrets or
                                                                                                                        infrastructure); the notice adds which kind: "(this change touches a dependency manifest)"
+  9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1489,7 +1490,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -1499,6 +1500,15 @@ back `state` was blocked by the pull request's state alone. That and another rev
 (`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
 of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+**A deletion-only change needs a search to approve.** A change with deleted files and no file a review reads (no
+edited, added or renamed file, only deletions and exempt media or font files) is reviewed on the premise that the checks
+look for what still uses what was deleted. The verdict's `deletionsUnsearched` says whether that premise held: it is
+true when no pass ran a Grep or a Glob (the coverage's `grepCalls` and `globCalls` are both zero), and a verdict without
+the field is `malformed_verdict`. Gate `deletions_unsearched` (9c, after `sensitive_files`) fails on it, so the review is
+posted as a short Comment and never approved; it is not a lifting reason, so no hold is made for it. A mixed change is
+not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
+binary is held by `unread`.
 
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 

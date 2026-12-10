@@ -1622,7 +1622,7 @@ model's word is an input to it.
 | Gate | When | Reason listed |
 | --- | --- | --- |
 | STOP | the diff is cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_truncated`, `file_list_mismatch` |
-| STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
+| STOP | no file changed, or every changed file is an exempt known media or font file (a pull request that deletes a file is not a stop: it is reviewed like any other, and the lenses check for anything that still uses what was deleted; it is approved only when at least one pass ran a Grep or a Glob) | `nothing_to_read` |
 | STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said), and the tie-break did not settle it (it was not asked: `lenses_disagree = "hold"`; it failed; or it gave no severity, did not open the file or gave no reason for that unit) | `severity_split` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
 | REVISE | a finding above a nit was confirmed by the verifier, was never put to it because it was past the `max_verified_findings` most severe (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
@@ -1630,8 +1630,10 @@ model's word is an input to it.
 
 When a STOP line and a surviving finding both match, the gate is STOP and `surviving_finding` is listed too. A
 finding's own `severity_split` on a finding the verifier dropped is moot and does not count; a group's does not depend on
-the verifier. A deletion-only or media-only pull request has nothing to read and stops at `nothing_to_read`: it goes to
-the owner. A known media or font file (see `binaryFiles` for the exact conditions) in a pull request that also has readable text files is
+the verifier. An empty or media-only pull request has nothing to read and stops at `nothing_to_read`: it goes to
+the owner. A pull request that only deletes files is reviewed, posted under `publish = "post"` and may be approved: a deleted file is never required to be read, so it does not hold an approval back. It is approved only when at least one pass ran a Grep or a Glob, because the review's premise is that
+something looked for remaining uses of what was deleted; otherwise it is posted and not approved.
+A known media or font file (see `binaryFiles` for the exact conditions) in a pull request that also has readable text files is
 not a stop: it counts as reviewed without being opened, it is never required to be read, and it is listed on `PanelResult.binaryFiles` (and in
 `coverage.notOpened`) so the owner sees it. The text files still need every hunk read, and the review can PASS when the
 rest is clean.

@@ -10,6 +10,8 @@
 //                   notOpened   deleted and exempt media files, plus every required file no Read opened
 //                               in full
 //                   unreadFiles required files no Read covered in full (information; it can hold an approval back)
+//                   deletionsUnsearched   the change deletes files, has no required file and no pass ran a Grep or Glob:
+//                               it is posted but not approved
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
@@ -158,6 +160,11 @@ export function panelVerdict(
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
+      deletionsUnsearched:
+        panel.coverage.required.length === 0 &&
+        panel.coverage.notOpened.some((file) => file.reason === 'deleted') &&
+        panel.coverage.grepCalls === 0 &&
+        panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       redactions: secrets + homePaths,
