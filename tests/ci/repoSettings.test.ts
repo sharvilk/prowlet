@@ -232,6 +232,13 @@ describe('checkSettings', () => {
       'an extra required check',
     )
     assert.deepEqual(
+      withRuleParameter(CHECKS, (p) =>
+        (p[CHECKS] as Json[]).push({ context: 'build & test (macOS)', integration_id: 15368 }),
+      ),
+      item,
+      'macOS required for merging, though only the release requires it',
+    )
+    assert.deepEqual(
       mutated((i) => void i.rulesets.splice(0, 1)),
       ['ruleset "main"'],
       'ruleset missing',
