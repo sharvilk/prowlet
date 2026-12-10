@@ -1446,7 +1446,7 @@ describe('runPanel: scrutiny on both sides of a rename or delete', () => {
       await runPanel(deps, { ...request, diff: deleted, changedFiles: [workflow] }),
     )
     assert.equal(panel.passes, 4)
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['nothing_to_read']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.riskFiles, [{ path: workflow, kind: 'ci' }])
   })
 
@@ -1500,12 +1500,63 @@ describe('runPanel: nothing to read, and binary files', () => {
     assert.deepEqual(panel.coverage.required, [])
   })
 
-  it('is STOP for a deletion-only change whose only Read failed', async () => {
+  it('reviews a deletion-only change even when the only Read failed', async () => {
     const { deps } = setup([failedRead('old.ts'), built(empty, 0.1, [])])
     const panel = panelOf(
       await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['nothing_to_read']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+  })
+
+  it('passes a deletion-only change with no findings, and a deleted file is not held against the full-read guard', async () => {
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+    assert.deepEqual(panel.coverage.required, [])
+    assert.deepEqual(panel.coverage.filesNotRead, [])
+    assert.deepEqual(panel.coverage.notOpened, [{ path: 'old.ts', reason: 'deleted' }])
+    assert.deepEqual(inconsistencies(panel), [])
+  })
+
+  it('is REVISE for a deletion-only change when a finding says a deleted export is still imported', async () => {
+    const goneA = gone.replaceAll('old.ts', 'src/a.ts')
+    const { deps } = setup([major, normal, agree, confirmed])
+    const panel = panelOf(
+      await runPanel(deps, { ...request, diff: goneA, changedFiles: ['src/a.ts'] }),
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+    assert.equal(panel.blocking.length, 1)
+  })
+
+  it('reviews a deletion beside an exempt binary', async () => {
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, {
+        ...request,
+        diff: gone + png,
+        changedFiles: ['old.ts', 'lib/x.png'],
+      }),
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+  })
+
+  it('still reads a mix of a deletion and an edited file as before', async () => {
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, {
+        ...request,
+        diff: gone + SMALL_DIFF,
+        changedFiles: ['old.ts', 'src/a.ts', 'src/b.ts'],
+      }),
+    )
+    assert.deepEqual(
+      panel.coverage.required.map((file) => file.path),
+      ['src/a.ts', 'src/b.ts'],
+    )
+    assert.deepEqual(panel.coverage.notOpened, [{ path: 'old.ts', reason: 'deleted' }])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
   })
 
   it('does not count a Read of an unrelated file as reading the change', async () => {
@@ -2095,7 +2146,7 @@ describe('runPanel: properties', () => {
     const topupRuns = !shape.required.every((f) => lensRead.has(f))
     const read = new Set([...lensRead, ...(topupRuns ? draw.topupReads : [])])
     const stop =
-      shape.required.length === 0 ||
+      draw.kind === 'binaryOnly' ||
       splitGroup ||
       !shape.required.every((f) => read.has(f)) ||
       [...blocking].some((i) => split.has(i)) ||

@@ -109,10 +109,14 @@ const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
   'files_not_ordinary',
 ])
 
-const needsYou = (reason: NeedsYouReason, hasFindings = false): Decision => ({
+const NOTHING_TO_READ_REASON = 'nothing_to_read'
+const NOTHING_TO_READ_SUMMARY =
+  'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.'
+
+const needsYou = (reason: NeedsYouReason, hasFindings = false, summary?: string): Decision => ({
   kind: 'needs-you',
   reason,
-  summary: NEEDS_YOU_SUMMARIES[reason],
+  summary: summary ?? NEEDS_YOU_SUMMARIES[reason],
   draftAllowed: DRAFT_ALLOWED[reason] || (DRAFT_WHEN_FINDINGS.has(reason) && hasFindings),
 })
 
@@ -310,7 +314,15 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
   if (verdict.tooBig) return needsYou('too_big')
   if (verdict.reasons.includes(FORBIDDEN_TOOL_REASON)) return needsYou('steered_tool_call')
-  if (verdict.reasons.length > 0) return needsYou('gate_reasons')
+  if (verdict.reasons.length > 0) {
+    return needsYou(
+      'gate_reasons',
+      false,
+      verdict.reasons.every((reason) => reason === NOTHING_TO_READ_REASON)
+        ? NOTHING_TO_READ_SUMMARY
+        : undefined,
+    )
+  }
   if (verdict.gate === 'PASS' && verdict.blocking > 0) return needsYou('inconsistent_verdict')
   if (verdict.gate === 'STOP') return needsYou('gate_stop')
   // `sensitive_files` and `unusual_files`: "post" (the default) lets the review go on through the rows below, where a

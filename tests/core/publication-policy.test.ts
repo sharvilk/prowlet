@@ -241,6 +241,32 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     )
   })
 
+  it('a stop for nothing to read says there was no text file to read; other reasons keep the general sentence', () => {
+    const only = on(withVerdict({ gate: 'STOP', reasons: ['nothing_to_read'] }))
+    assert.equal(reasonOf(only), 'gate_reasons')
+    assert.equal(
+      only.kind === 'needs-you' && only.summary,
+      'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.',
+    )
+    const mixed = on(withVerdict({ gate: 'STOP', reasons: ['nothing_to_read', 'severity_split'] }))
+    assert.equal(mixed.kind === 'needs-you' && mixed.summary, NEEDS_YOU_SUMMARIES.gate_reasons)
+  })
+
+  it('a deletion-only review is decided like any other: posted under post, approved when clean, never a stop', () => {
+    const deletionOnly = (over: Partial<PolicyInput['verdict']>, rest: Partial<PolicyInput> = {}) =>
+      withVerdict(
+        { notOpened: ['old.ts'], unreadFiles: 0, ...over },
+        { files: [file('old.ts', { changedLines: ['-x'] })], ...rest },
+      )
+    assert.deepEqual(approving(deletionOnly({})), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
+    const finding = approving(deletionOnly({ gate: 'REVISE', blocking: 1 }))
+    assert.equal(finding.kind, 'comment')
+    assert.notEqual(finding.kind, 'approve')
+  })
+
   it('a pass with blocking findings is inconsistent: needs-you', () => {
     assert.equal(reasonOf(on(withVerdict({ blocking: 2 }))), 'inconsistent_verdict')
   })

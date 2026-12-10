@@ -168,8 +168,9 @@ export type GateInput = {
   /** Files git lists as changed. */
   changedFiles: number
   /**
-   * No changed file is one the review can be asked to read (every changed file is deleted or an exempt
-   * media or font file).
+   * No changed file is one the review can be asked to read and none is a deletion: the change is only
+   * exempt media or font files. A deletion is reviewable (the lenses look for what still uses the deleted
+   * code), so a change that deletes files is never "nothing to read".
    */
   nothingToRead: boolean
   forbiddenRefused: number
@@ -210,7 +211,9 @@ export function makePanelResult(parts: PanelParts): PanelResult {
     diffTruncated,
     fileListMismatch,
     changedFiles,
-    nothingToRead: rest.coverage.required.length === 0,
+    nothingToRead:
+      rest.coverage.required.length === 0 &&
+      !rest.coverage.notOpened.some((file) => file.reason === 'deleted'),
     forbiddenRefused: rest.forbiddenRefused,
     blocking: rest.blocking,
     splitGroup: rest.groups.some((group) => group.split),
@@ -226,7 +229,11 @@ export function inconsistencies(result: PanelResult): string[] {
   }
   if (result.gate === 'PASS') {
     if (result.blocking.length > 0) problems.push('PASS with a blocking finding')
-    if (result.coverage.required.length === 0 && result.coverage.notOpened.length > 0)
+    if (
+      result.coverage.required.length === 0 &&
+      result.coverage.notOpened.length > 0 &&
+      !result.coverage.notOpened.some((file) => file.reason === 'deleted')
+    )
       problems.push('PASS with nothing to read')
     if (result.groups.some((group) => group.split)) problems.push('PASS with a severity split')
     if (result.forbiddenRefused > 0) problems.push('PASS after a forbidden-tool attempt')
