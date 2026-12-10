@@ -114,7 +114,7 @@ export const TOKEN_RECHECK_MS = 1000
 export const SESSION_LABEL = 'prowlet-session:v1:'
 /** A session cookie's value: the version, the issue time in milliseconds (no leading zero, so one time has one spelling) and a 32-byte MAC as base64url. */
 const SESSION_VALUE = /^v1\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
-/** `/api/inbox` is read again at most this often unless the store changed. */
+/** `/api/inbox` and each list document are read again at most this often unless the store changed. */
 export const INBOX_CACHE_MS = 1500
 /** The most connections open at once; one more is dropped without an answer. */
 export const MAX_CONNECTIONS = 32
@@ -289,7 +289,7 @@ export type ApiStore = Pick<
   | 'listFinishedReviews'
   | 'countNotificationsSince'
   | 'listNotificationsOfKindSince'
-  | 'getLatestReviewRecord'
+  | 'getLatestRecordFindings'
   | 'changeMark'
 >
 
@@ -461,6 +461,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     body: LocalApiResponse
     view: InboxView
   } | null = null
+
+  /** The list documents by address, each valid under the same rule as the inbox; at most one per address, and there are fewer than 20 addresses. */
+  const listCache = new Map<
+    string,
+    { store: ApiStore; zone: string; mark: string; at: number; body: LocalApiResponse }
+  >()
 
   const noticed = new Map<string, number>()
   const notice = (kind: string, line: string): void => {
@@ -670,7 +676,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   }
 
   /** The list screens' answers: Needs you, one group of it, or one list of what ended in the last day. */
-  const lists = async (
+  const listAnswer = async (
     match: RegExpExecArray,
     store: ApiStore,
     zone: string,
@@ -683,7 +689,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         const author = store.listPullJobs(repo, number, 1)[0]?.author ?? null
         return author === null ? null : cleanText(author, LIST_AUTHOR_MAX)
       },
-      recordOf: (repo, number) => store.getLatestReviewRecord(repo, number),
+      recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
     }
     if (name === 'needs-you') {
       if (group !== undefined && !isGroupKey(group)) return answer(404, NOT_FOUND)
@@ -705,6 +711,33 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       held = heldFrom(posted, counts.posted)
     }
     return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held))
+  }
+
+  /** A list document, reused for `INBOX_CACHE_MS` while the store's `changeMark()` is unchanged: a window polls every 10 seconds and each document reads a record and an author per row. */
+  const lists = async (
+    match: RegExpExecArray,
+    store: ApiStore,
+    zone: string,
+    now: number,
+    dailyCap: number | null,
+  ): Promise<LocalApiResponse> => {
+    const key = match[0]
+    const mark = store.changeMark()
+    const cached = listCache.get(key)
+    if (
+      cached !== undefined &&
+      cached.store === store &&
+      cached.zone === zone &&
+      cached.mark === mark &&
+      now - cached.at < INBOX_CACHE_MS &&
+      now >= cached.at
+    ) {
+      return cached.body
+    }
+    const body = await listAnswer(match, store, zone, now, dailyCap)
+    if (body.status === 200) listCache.set(key, { store, zone, mark, at: now, body })
+    else listCache.delete(key)
+    return body
   }
 
   const read = async (path: string): Promise<LocalApiResponse> => {
@@ -840,6 +873,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     const result = await inTurn(run)
     inboxCache = null
+    listCache.clear()
     const ok = result.exit === 0
     const reply = json({ ok, result: ok ? 'done' : 'failed', message: result.message })
     return ok ? reply : { ...reply, status: reply.status === 200 ? 422 : reply.status }

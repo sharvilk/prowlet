@@ -9,6 +9,7 @@ import { resolveConfig } from '../../src/core/config.js'
 import {
   FINISHED_ROWS,
   GROUP_PAGE_ROWS,
+  HELD_REASONS,
   LISTS_VERSION,
   NEEDS_YOU_ROWS,
   PREVIEW_FINDINGS,
@@ -95,7 +96,11 @@ type Row = {
   author: string | null
   top: { severity: string; title: string; file: string; line: number | null } | null
   at: string
-  preview?: { findings: { severity: string; lens: string; title: string }[]; more: number }
+  preview?: {
+    findings: { severity: string; lens: string; title: string }[]
+    more: number
+    from: string
+  }
 }
 type NeedsYou = {
   version: number
@@ -122,8 +127,14 @@ type Finished = {
     why: string | null
     author: string | null
     counts: unknown
+    withComments: boolean
   }[]
-  held?: { count: number; cut: boolean; reasons: { sentence: string; count: number }[] }
+  held?: {
+    count: number
+    cut: boolean
+    reasonCount: number
+    reasons: { sentence: string; count: number }[]
+  }
 }
 type Inbox = {
   counts: { needsYou: number }
@@ -384,7 +395,7 @@ describe('/api/lists/needs-you/<group>', () => {
       ],
     )
     assert.deepEqual(first.preview?.more, 0)
-    assert.deepEqual((doc.rows[1] as Row).preview, { findings: [], more: 0 })
+    assert.deepEqual((doc.rows[1] as Row).preview, { findings: [], more: 0, from: 'none' })
     assert.deepEqual(doc.repos, [{ repo: 'acme/api', count: 2 }])
   })
 
@@ -496,6 +507,7 @@ describe('the lists of the last 24 hours', () => {
     assert.deepEqual(approved.held, {
       count: 2,
       cut: false,
+      reasonCount: 1,
       reasons: [{ sentence: `${REASON_PREFIX}another reviewer asked for changes.`, count: 2 }],
     })
     assert.equal((await getJson<Finished>('/api/lists/changes')).held, undefined)
@@ -508,7 +520,7 @@ describe('the lists of the last 24 hours', () => {
     assert.equal(changes.rows.length, FINISHED_ROWS)
     assert.equal(changes.truncated, true)
     const approved = await getJson<Finished>('/api/lists/approved')
-    assert.deepEqual(approved.held, { count: 0, cut: true, reasons: [] })
+    assert.deepEqual(approved.held, { count: 0, cut: true, reasonCount: 0, reasons: [] })
   })
 
   it('answers an empty list with a total of zero', async () => {
@@ -525,5 +537,185 @@ describe('the guards on the list endpoints', () => {
         .status,
       405,
     )
+  })
+})
+
+describe('whose review a row and a preview come from', () => {
+  const fromOf = (doc: Page, i = 0): string | undefined => doc.rows[i]?.preview?.from
+
+  it("says the preview is from the draft's own review when the newest record is that job's", async () => {
+    note({ jobId: 41, counts: { blocker: 1 } })
+    store.saveReviewRecord(record(41, 'acme/api', next - 1, [finding({ severity: 'blocker' })]))
+    const doc = await getJson<Page>('/api/lists/needs-you/blockers')
+    assert.equal(fromOf(doc), 'review')
+    assert.equal(doc.rows[0]?.preview?.findings.length, 1)
+  })
+
+  it('says it is from the newest review when a later job wrote the newest record, or the draft names no job', async () => {
+    note({ jobId: 41, counts: { blocker: 1 } })
+    const later = next - 1
+    store.saveReviewRecord(record(42, 'acme/api', later, [finding({ severity: 'blocker' })]))
+    note({ jobId: null, counts: { blocker: 1 } })
+    store.saveReviewRecord(record(43, 'acme/api', next - 1, [finding({ severity: 'blocker' })]))
+    const doc = await getJson<Page>('/api/lists/needs-you/blockers')
+    assert.deepEqual([fromOf(doc, 0), fromOf(doc, 1)], ['newest', 'newest'])
+  })
+
+  it('says no record was kept when the pull request has none, and shows an empty preview', async () => {
+    note({ jobId: 41, counts: { blocker: 1 } })
+    const doc = await getJson<Page>('/api/lists/needs-you/blockers')
+    assert.deepEqual(doc.rows[0]?.preview, { findings: [], more: 0, from: 'none' })
+  })
+
+  it('gives the same top finding to the same row on Needs you and on its group page, and none to a Your call row', async () => {
+    const draft = note({ jobId: 41, counts: { blocker: 1 } })
+    store.saveReviewRecord(record(41, 'acme/api', next - 1, [finding({ severity: 'blocker' })]))
+    const call = note({ kind: 'needs_you', counts: null, summary: NEEDS_YOU_SUMMARIES.too_big })
+    store.saveReviewRecord(record(44, 'acme/api', next - 1, [finding({ severity: 'blocker' })]))
+    const needs = await getJson<NeedsYou>('/api/lists/needs-you')
+    const page = await getJson<Page>('/api/lists/needs-you/blockers')
+    const bigPage = await getJson<Page>('/api/lists/needs-you/too_big')
+    const topOf = (rows: Row[], id: number) => rows.find((r) => r.id === id)?.top
+    assert.ok(topOf(needs.rows, draft))
+    assert.deepEqual(topOf(page.rows, draft), topOf(needs.rows, draft))
+    assert.equal(topOf(needs.rows, call), null)
+    assert.equal(topOf(bigPage.rows, call), null)
+    assert.equal(bigPage.rows[0]?.preview?.findings.length, 1, 'a Your call row still previews')
+  })
+
+  it('keeps the job out of /api/inbox', async () => {
+    note({ jobId: 41 })
+    const inbox = await getJson<{ needsYou: Record<string, unknown>[] }>('/api/inbox')
+    assert.equal('jobId' in (inbox.needsYou[0] ?? {}), false)
+  })
+})
+
+describe('the finished rows', () => {
+  it('say whether an approval carried comments by a flag, true only for the approval that says so', async () => {
+    note({ kind: 'approved', counts: null, summary: 'Approved' }, T0 - 2 * HOUR)
+    note({
+      kind: 'approved',
+      counts: { minor: 1 },
+      summary: 'Approved with 1 minor finding (balanced mode).',
+    })
+    note({ kind: 'posted', counts: { minor: 1 }, summary: 'Approved with a flaw in its wording.' })
+    const approved = await getJson<Finished>('/api/lists/approved')
+    assert.deepEqual(
+      approved.rows.map((r) => r.withComments),
+      [true, false],
+    )
+    const changes = await getJson<Finished>('/api/lists/changes')
+    assert.deepEqual(
+      changes.rows.map((r) => r.withComments),
+      [false],
+    )
+  })
+})
+
+describe('a finding whose severity is a name from the object prototype', () => {
+  it('ranks after the five severities, and never decides the top finding', async () => {
+    note({ jobId: 7, counts: { nit: 1 } })
+    store.saveReviewRecord(
+      record(7, 'acme/api', next - 1, [
+        finding({ id: 'a', severity: 'constructor', text: 'Odd one\nx' }),
+        finding({ id: 'b', severity: 'toString', text: 'Odder one\nx' }),
+        finding({ id: 'c', severity: 'nit', text: 'A nit\nx' }),
+      ]),
+    )
+    const doc = await getJson<NeedsYou>('/api/lists/needs-you')
+    assert.equal(doc.rows[0]?.top?.title, 'A nit')
+  })
+})
+
+describe('notices about PRowlet itself', () => {
+  it('are in no finished list and no total of it, and the totals of every list still equal the inbox', async () => {
+    const kinds = ['posted', 'approved', 'no_findings', 'failed'] as const
+    kinds.forEach((kind, i) => {
+      note({ kind, counts: null })
+      note({
+        kind,
+        repo: null,
+        number: null,
+        title: 'PRowlet',
+        episode: `notice-${i}`,
+        counts: null,
+      })
+    })
+    const inbox = await getJson<Inbox>('/api/inbox')
+    const names = ['changes', 'approved', 'no-findings', 'failed']
+    for (const name of names) {
+      const doc = await getJson<Finished>(`/api/lists/${name}`)
+      assert.equal(doc.total, 1, name)
+      assert.equal(doc.rows.length, 1, name)
+      assert.ok(
+        doc.rows.every((r) => r.repo !== null && r.number !== null),
+        name,
+      )
+      assert.deepEqual(doc.outcomes, { changesAsked: 1, approved: 1, noFindings: 1, failed: 1 })
+    }
+    assert.deepEqual(inbox.home.outcomes24h, {
+      changesAsked: 1,
+      approved: 1,
+      noFindings: 1,
+      failed: 1,
+    })
+  })
+
+  it("leave the Approved list's held reasons alone", async () => {
+    note({ kind: 'approved', counts: null })
+    note({
+      kind: 'posted',
+      repo: null,
+      number: null,
+      title: 'PRowlet',
+      episode: 'notice-held',
+      counts: null,
+      summary: `${REASON_PREFIX}a notice.`,
+    })
+    const approved = await getJson<Finished>('/api/lists/approved')
+    assert.equal(approved.held?.count, 0)
+  })
+})
+
+describe('the response cap on the finished lists', () => {
+  const long = 'y'.repeat(2000)
+
+  it('answers a full list of the longest rows inside the cap, and still counts them all', async () => {
+    for (let i = 0; i < FINISHED_ROWS + 20; i++) {
+      note({
+        kind: 'posted',
+        title: long,
+        summary: long,
+        counts: { blocker: 1, major: 2, minor: 3 },
+      })
+      withJob(next - 1, 'a'.repeat(500))
+    }
+    const answer = await get('/api/lists/changes')
+    assert.equal(answer.status, 200)
+    assert.ok(answer.body.length < MAX_RESPONSE_CHARS, `${answer.body.length} characters`)
+    const doc = JSON.parse(answer.body) as Finished
+    assert.equal(doc.rows.length, FINISHED_ROWS)
+    assert.equal(doc.total, FINISHED_ROWS + 20)
+    assert.ok(doc.rows.every((r) => (r.author ?? '').length <= 100))
+  })
+
+  it('answers Approved with the most held reasons, each of long text, inside the cap and with each reason cut', async () => {
+    note({ kind: 'approved', counts: null })
+    for (let i = 0; i < FINISHED_ROWS; i++) {
+      note({
+        kind: 'posted',
+        counts: null,
+        title: long,
+        summary: `${REASON_PREFIX}${String(i % 20)}${long}.`,
+      })
+    }
+    const answer = await get('/api/lists/approved')
+    assert.equal(answer.status, 200)
+    assert.ok(answer.body.length < MAX_RESPONSE_CHARS, `${answer.body.length} characters`)
+    const held = (JSON.parse(answer.body) as Finished).held
+    assert.equal(held?.count, FINISHED_ROWS)
+    assert.equal(held?.reasons.length, HELD_REASONS)
+    assert.ok(held !== undefined && held.reasonCount > HELD_REASONS)
+    assert.ok(held?.reasons.every((r) => r.sentence.length <= 400))
   })
 })

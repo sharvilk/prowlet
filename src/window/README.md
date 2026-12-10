@@ -232,11 +232,44 @@ not drawn.
   findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index
   by time, so reading a window of records would scan the table and parse every record's findings on each refresh. It
   would need a migration and its own query plan; that is left for a phase that asks for it.
-- **What the page remembers** while it is open: the chosen chips, the selected row and the open Actions menu
-  (`newListsUi`); a new address starts again (Needs you opens with the chip its address names). The state is in
-  `lists.js` as pure functions (`chooseChip`, `filterRows`, `selectRow`, `pressKey`), each tested from node.
-- **Errors.** A list that cannot be read shows the same banner as any screen ("PRowlet answered with an error since ...");
-  a group that does not exist is a 404 and the address then opens Home.
+- **What the page remembers** while it is open: the chosen chips, the groups folded to their heading, the selected row and
+  the open Actions menu (`newListsUi`); a new address starts again (Needs you opens with the chip its address names).
+  A chosen repository or group that the next read no longer lists (its last item left) is dropped (`settleUi`), so the
+  list is never stranded behind a chip that has gone; Needs you has an "All repositories" chip, as a group's page does.
+  The state and the guards are pure functions in `lists.js` (`chooseChip`, `filterRows`, `toggleFold`, `settleUi`,
+  `selectRow`, `pressKey`, `keyAction`, `clickedRowId`, `selectionWords`), each tested from node; `app.js` only wires them
+  to the page's events.
+- **Keys.** `keyAction` decides every key on a group's page: nothing happens while a field (input, textarea, select,
+  editable element) has focus, while the confirmation dialog is open, with Control, Meta, Alt or Shift held, and for Enter
+  while a link, button or summary has focus. When the selection moves, the page's polite live region says which pull
+  request is now selected, its place in the list and that Enter opens it.
+- **Whose findings.** A preview says "Findings from this review" when the newest review record is the one that wrote the
+  draft, "Findings from the newest review" when it is another review's (or the draft names none), and "No record kept of a
+  review of this pull request." when no record exists, which is different from a record that recorded no findings.
+- **Built from the design in this phase, because the data was there:** the "All repositories" chip on Needs you, folding a
+  group to its heading (a Hide or Show button in each group's heading; the group's count and "Open group" stay), and the
+  "and K more reasons" line under Kept from approval.
+- **Left out of the design, and why.** Each of these needs a record or a control the store or the page does not have yet,
+  or is large enough to be its own piece of work:
+  - the "Why things land here" and "Not in this list" panels: they explain the rules that sort a pull request, which the
+    documents do not carry per row (the group is derived, not a recorded rule);
+  - the group-by control (reason, repository, author): the documents are built by group and re-sectioning by repository
+    or author is a different document shape and its own ordering and counts, so it is left for its own piece;
+  - the per-group "N more" expander: each group shows all its rows of the first 300 and folds as a whole, so a partial
+    expander would hide rows the cap already limits;
+  - the sort control: the order (oldest first in a group) is the one the documents are made in;
+  - the People and Bots chips and the "Needs you, by author" sidebar rows: nothing records whether an author is a bot, so
+    they stay "comes next" pages;
+  - "Open first" on a group's page: it would only select the first row, which is already selected;
+  - Approved's summary tiles and "Now" column: they need what happened since the approval (merged, closed, taken back),
+    which is not recorded;
+  - the Approval rules panel: the rules live in the settings, not in this list's document;
+  - the breadcrumb: a group's page has a one-line "Needs you / group" with a link back; the design's fuller breadcrumb is
+    not drawn.
+- **Errors.** A list that cannot be read shows the same banner as any screen ("PRowlet answered with an error since ...").
+  An address that names a group or list that does not exist (`#/needs-you/nonsense`) is not a screen of this page: the
+  client's route returns nothing for it, so it opens Home and nothing is fetched. Only a direct call to the API for a
+  group or list that does not exist gets the `404`.
 
 ## What each screen shows
 

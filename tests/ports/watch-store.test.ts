@@ -19,6 +19,7 @@ import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { stateFolder } from '../../src/ports/app.js'
 import {
   COUNT_NOTIFICATIONS_SQL,
+  LATEST_RECORD_FINDINGS_SQL,
   LIST_KIND_SINCE_SQL,
   FORGET_OUTCOMES_SQL,
   LIST_ARRIVALS_SQL,
@@ -3707,6 +3708,60 @@ describe('review records, questions and retention rows (migration 14)', () => {
     assert.equal(store.getLatestReviewRecord('acme/api', 99), null)
     assert.deepEqual(store.listReviewRecords('acme/web', 7), [])
     store.close()
+  })
+
+  it('reads the job and findings of the newest record only, and null when a pull request has none', async () => {
+    const store = await openWatchStore(':memory:')
+    const finding = (id: string, kept: boolean) => ({ ...record().findings[0]!, id, kept })
+    store.saveReviewRecord(
+      record({
+        jobId: 1,
+        createdAt: 1000,
+        findings: [finding('old', true)],
+        draftText: 'old draft',
+      }),
+    )
+    store.saveReviewRecord(
+      record({
+        jobId: 2,
+        createdAt: 3000,
+        findings: [finding('new', true), finding('refuted', false)],
+        draftText: 'x'.repeat(10_000),
+      }),
+    )
+    store.saveReviewRecord(record({ jobId: 3, createdAt: 2000, findings: [finding('mid', true)] }))
+    store.saveReviewRecord(record({ jobId: 4, number: 8, createdAt: 9000 }))
+    const found = store.getLatestRecordFindings('acme/api', 7)
+    assert.deepEqual(Object.keys(found ?? {}).sort(), ['findings', 'jobId'])
+    assert.equal(found?.jobId, 2)
+    assert.deepEqual(
+      found?.findings.map((f) => [f.id, f.kept]),
+      [
+        ['new', true],
+        ['refuted', false],
+      ],
+    )
+    assert.equal(found?.jobId, store.getLatestReviewRecord('acme/api', 7)?.jobId)
+    assert.equal(store.getLatestRecordFindings('acme/api', 99), null)
+    store.close()
+  })
+
+  it('reads the newest record by its pull request index, selecting two columns and sorting nothing', async () => {
+    assert.match(LATEST_RECORD_FINDINGS_SQL, /^SELECT job_id, findings FROM review_records/)
+    const path = join(dir, 'latest.db')
+    ;(await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = (
+      raw.prepare(`EXPLAIN QUERY PLAN ${LATEST_RECORD_FINDINGS_SQL}`).all('acme/api', 7) as {
+        detail: string
+      }[]
+    )
+      .map((r) => r.detail)
+      .join(' ')
+    assert.match(plan, /SEARCH review_records USING INDEX review_records_by_pull/)
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE/)
+    raw.close()
   })
 
   it('replaces the record of a job reviewed again, and refuses a second record of any other job', async () => {

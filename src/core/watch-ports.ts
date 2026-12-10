@@ -177,6 +177,9 @@ export type NewReviewRecord = {
 
 export type StoredReviewRecord = NewReviewRecord
 
+/** The part of a review record a list needs: the job that made it and the findings it kept or refuted. */
+export type RecordFindings = Pick<StoredReviewRecord, 'jobId' | 'findings'>
+
 /** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
 export type PullRetention = {
   repo: string
@@ -393,6 +396,8 @@ export type WatchStore = NotificationStore & {
   listPullRetention(): PullRetention[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
+  /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */
+  getLatestRecordFindings(repo: string, number: number): RecordFindings | null
   /** Every record of the pull request, newest first. */
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
@@ -536,7 +541,7 @@ export type WatchStore = NotificationStore & {
   /**
    * The newest `limit` notifications of one kind about a pull request written at or after `since`, newest first, dry
    * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the
-   * `created_at` index, so a read follows its window and not the table.
+   * `notifications_by_time` index, so a read follows its window and not the table.
    */
   listNotificationsOfKindSince(kind: NotifyKind, since: number, limit: number): StoredNotification[]
   /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */

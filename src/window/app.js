@@ -61,12 +61,16 @@ import { pullView } from './pull.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
+  clickedRowId,
   finishedView,
   groupPageView,
+  keyAction,
   needsYouView,
   newListsUi,
-  pressKey,
+  selectionWords,
   selectRow,
+  settleUi,
+  toggleFold,
   visibleRows,
 } from './lists.js'
 
@@ -289,6 +293,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     if (!requests.isCurrent(id)) return
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
+    if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     const signature = screenSignature(data, now)
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
@@ -516,22 +521,17 @@ document.addEventListener('click', (event) => {
 // A group's page: j and k (or the arrows) move the selection, Enter opens the selected pull request.
 document.addEventListener('keydown', (event) => {
   if (last === null || last.route.name !== 'group' || last.hash !== location.hash) return
-  if (dialog.open || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-  const target = event.target
-  const typing =
-    target instanceof HTMLElement &&
-    target.closest('input, textarea, select, [contenteditable]') !== null
-  const control = target instanceof HTMLElement && target.closest('a, button, summary') !== null
-  if (typing || (event.key === 'Enter' && control)) return
-  const result = pressKey(listsUi, visibleRows(last.data, listsUi), event.key)
+  const result = keyAction(event, listsUi, visibleRows(last.data, listsUi), {
+    dialogOpen: dialog.open,
+  })
+  if (!result.handled) return
+  event.preventDefault()
   if (result.open !== null) {
-    event.preventDefault()
     location.hash = result.open
-  } else if (result.ui !== listsUi) {
-    event.preventDefault()
-    changeLists(() => result.ui)
-  } else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
-    event.preventDefault()
+  } else if (result.ui !== listsUi && changeLists(() => result.ui)) {
+    say(
+      [selectionWords(visibleRows(last.data, listsUi), listsUi.selected)].filter((s) => s !== null),
+    )
   }
 })
 screen.addEventListener('keydown', (event) => {
@@ -557,14 +557,19 @@ screen.addEventListener('click', (event) => {
     changeHome((ui, inbox) => toggleGroup(ui, groupButton.dataset.group, inbox))
     return
   }
+  const foldButton = target?.closest('button[data-fold]')
+  if (foldButton instanceof HTMLElement) {
+    changeLists((ui) => toggleFold(ui, foldButton.dataset.fold))
+    return
+  }
   const chipButton = target?.closest('button[data-chip]')
   if (chipButton instanceof HTMLElement) {
     changeLists((ui, doc) => chooseChip(ui, chipButton.dataset.chip, doc))
     return
   }
-  const listRow = target?.closest('[data-row]')
-  if (listRow instanceof HTMLElement && target?.closest('a, button, summary, details') === null) {
-    changeLists((ui, doc) => selectRow(ui, visibleRows(doc, ui), Number(listRow.dataset.row)))
+  const rowId = clickedRowId(target)
+  if (rowId !== null) {
+    changeLists((ui, doc) => selectRow(ui, visibleRows(doc, ui), rowId))
     return
   }
   const copyButton = target?.closest('button[data-copy]')

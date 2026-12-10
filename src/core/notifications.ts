@@ -360,6 +360,9 @@ export type PublisherEvent = {
 /** Longest summary a row keeps; the notifier shortens it further for display. */
 export const MAX_SUMMARY_CHARS = 300
 
+/** What the summary of an approval that carried comments starts with ("Approved with 2 minor findings (balanced mode)."). */
+export const APPROVED_WITH_PREFIX = 'Approved with '
+
 /** What a reason summary starts with; `clipSummary` cuts by clause only after it. */
 export const REASON_PREFIX = 'Not approved because: '
 const MORE_CLAUSES = 'and more'
