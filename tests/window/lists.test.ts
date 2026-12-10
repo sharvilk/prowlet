@@ -1152,6 +1152,23 @@ describe('what happened since, on Changes asked and Approved', () => {
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
+  it('puts the Approved side panel under the rows when there is a Now column, so the row keeps its width', () => {
+    const withNow = lists.finishedView(
+      finDoc([fin(1, { since: since('no change') })]),
+      NOW,
+      lists.newListsUi(null),
+      route('approved'),
+    )
+    assert.equal(byClass(withNow, 'stacked').length, 1)
+    const without = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      route('failed'),
+    )
+    assert.equal(byClass(without, 'stacked').length, 0)
+  })
+
   it('names the column for a screen reader on every cell', () => {
     const view = lists.finishedView(
       finDoc([fin(1, { since: since('no change') })]),

@@ -546,16 +546,16 @@ flow(
     await step(
       'a finding set that changed under the page is refused in words, and nothing is dismissed',
       async () => {
-        await go(page, '#/pull/acme/api/102', title('Move the job runner to a pool'))
+        await go(page, '#/pull/acme/web/103', title('Cache the settings page'))
         assert.equal(await page.count('article[data-finding-card]'), 1)
-        const record = server.store.getLatestReviewRecord('acme/api', 102)
+        const record = server.store.getLatestReviewRecord('acme/web', 103)
         assert.ok(record)
         // a later review of the pull request, at another head, becomes the newest record
         const later = headOf(999)
         server.store.saveCheck(
           {
-            repo: 'acme/api',
-            number: 102,
+            repo: 'acme/web',
+            number: 103,
             seenUpdatedAt: null,
             verdict: 'accepted',
             reason: null,
@@ -565,20 +565,20 @@ flow(
             detail: null,
           },
           {
-            repo: 'acme/api',
-            number: 102,
+            repo: 'acme/web',
+            number: 103,
             headSha: later,
             baseSha: record.baseSha,
             baseRef: 'main',
-            title: 'Move the job runner to a pool',
-            author: 'kai-m',
+            title: 'Cache the settings page',
+            author: 'sam-r',
             via: 'user',
             state: 'queued',
             source: 'search',
             rereview: true,
           },
         )
-        const newest = server.store.listPullJobs('acme/api', 102, 1)[0]
+        const newest = server.store.listPullJobs('acme/web', 103, 1)[0]
         assert.ok(newest && newest.headSha === later)
         server.store.saveReviewRecord({
           ...record,
@@ -594,14 +594,14 @@ flow(
         const said = await waitNotice(page, 'Could not do that')
         assert.match(said, /changed since you looked/)
         assert.ok(!said.includes('prowlet findings'), 'no terminal command in the window')
-        assert.equal(dismissals(102).length, 0)
+        assert.equal(server.store.listDismissals('acme/web', 103).length, 0)
         await page.shot('dismiss-refused')
       },
     )
     await step(
       'the palette offers Dismiss finding only while a finding has focus, and asks first',
       async () => {
-        await go(page, '#/pull/acme/web/103', title('Cache the settings page'))
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
         const items = (): Promise<string> =>
           page.eval<string>(
             "[...document.querySelectorAll('#palette-list .palette-item')].map((n) => n.innerText).join('|')",
@@ -621,7 +621,7 @@ flow(
         await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
         assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
         await page.click('#confirm-no')
-        assert.equal(server.store.listDismissals('acme/web', 103).length, 0)
+        assert.equal(dismissals(101).filter((d) => d.revokedAt === null).length, 0)
       },
     )
   },

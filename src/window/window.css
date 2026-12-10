@@ -1799,6 +1799,9 @@ h1.lh {
   gap: var(--space-16);
   align-items: start;
 }
+.fgrid.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
 .fgrid > :only-child {
   grid-column: 1 / -1;
 }

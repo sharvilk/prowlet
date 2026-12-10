@@ -733,7 +733,7 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
       sinceTiles(doc),
       h(
         'div',
-        { class: 'fgrid' },
+        { class: doc.rows.some((x) => x.since !== undefined) ? 'fgrid stacked' : 'fgrid' },
         h(
           'section',
           { class: 'panel lpanel', 'aria-label': title },
