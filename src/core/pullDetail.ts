@@ -21,8 +21,6 @@ export const DETAIL_BODY_CHARS = 4000
 export const DETAIL_TITLE_CHARS = 300
 /** The most file names listed under "files read". */
 export const DETAIL_FILES = 40
-/** How far back before the record the pass rows of its attempt are looked for. */
-export const DETAIL_USAGE_LOOKBACK_MS = 24 * 60 * 60 * 1000
 
 /** The passes in the order a review runs them. */
 export const PASS_ORDER: readonly PassName[] = [
@@ -65,6 +63,8 @@ export type DetailPass = {
 }
 
 export type PullDetail = {
+  /** The job whose review record this is; a waiting draft carries its own job's id to compare. */
+  jobId: number
   headSha: string
   gate: 'PASS' | 'REVISE' | 'STOP'
   reasons: string[]
@@ -191,6 +191,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
   return {
+    jobId: record.jobId,
     headSha: record.headSha,
     gate: record.gate,
     reasons: record.reasons,

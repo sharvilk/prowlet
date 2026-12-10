@@ -108,7 +108,7 @@ type Render = {
     blockers: number
     yourCall: number
     approved: number
-    changesAsked: number
+    commented: number
     noFindings: number
     failed: number
     repos: { repo: string; count: number }[]
@@ -118,6 +118,7 @@ type Render = {
     event: Record<string, unknown>,
     options?: { dialogOpen?: boolean; mac?: boolean },
   ): boolean
+  isPaletteShortcut(event: Record<string, unknown>, options?: { mac?: boolean }): boolean
   tabBarView(hash: string, tabs?: Ref[]): Node[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
@@ -265,9 +266,9 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
       today: { reviews: 3, costUsd: 1.5, partial: false, dailyCap: null },
     },
     growing: null,
-    outcomes24h: { changesAsked: 0, approved: 0, noFindings: 0, failed: 0 },
+    outcomes24h: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
     doneToday: {
-      changesAsked: 0,
+      commented: 0,
       approved: 0,
       draftsLeft: 0,
       noFindings: 0,
@@ -1639,7 +1640,7 @@ describe('what an action asks and says', () => {
     )
     assert.equal(again.confirm, 'Review again')
     // With no document for this pull request the facts that need one are left out, never guessed.
-    assert.deepEqual(again.facts, [['Starts', 'when a lane is free']])
+    assert.deepEqual(again.facts, [['Starts', 'after the reviews ahead of it']])
     assert.match(
       render.confirmView({ kind: 'pause' }).text,
       /^Pause PRowlet\? No review starts until you resume/,
@@ -2064,7 +2065,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   }
   const mixed = inbox({
     home: {
-      outcomes24h: { changesAsked: 17, approved: 42, noFindings: 8, failed: 3 },
+      outcomes24h: { commented: 17, approved: 42, noFindings: 8, failed: 3 },
     },
     recentTruncated: false,
     needsYou: [
@@ -2091,7 +2092,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         blockers: 2,
         yourCall: 1,
         approved: 42,
-        changesAsked: 17,
+        commented: 17,
         noFindings: 8,
         failed: 3,
         repos: [
@@ -2107,7 +2108,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        ['Waiting on you', 'Posted, last 24 hours', 'Needs you, by author', 'Repositories'],
+        ['Waiting on you', 'Finished, last 24 hours', 'Needs you, by author', 'Repositories'],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
@@ -3034,6 +3035,22 @@ describe('the palette shortcut', () => {
     assert.equal(render.isPaletteKey(key({ metaKey: true, key: 'j' }), { mac: true }), false)
   })
 
+  it('knows the shortcut wherever it is typed, so the open palette can keep it from the browser', () => {
+    const inInput = key({ metaKey: true, target: { tagName: 'INPUT', isContentEditable: false } })
+    assert.equal(render.isPaletteShortcut(inInput, { mac: true }), true)
+    assert.equal(render.isPaletteKey(inInput, { mac: true }), false)
+    assert.equal(render.isPaletteShortcut(key({ ctrlKey: true }), { mac: true }), false)
+    assert.equal(
+      render.isPaletteShortcut(key({ metaKey: true, altKey: true }), { mac: true }),
+      false,
+    )
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(
+      app,
+      /paletteInput\.addEventListener\('keydown', \(event\) => \{[^}]*isPaletteShortcut\(event\)/s,
+    )
+  })
+
   it('refuses Alt or Shift, and an open dialog', () => {
     for (const held of [{ altKey: true }, { shiftKey: true }]) {
       assert.equal(render.isPaletteKey(key({ metaKey: true, ...held }), { mac: true }), false)
@@ -3201,6 +3218,12 @@ describe('the frame as built', () => {
         /\.tab a:focus-visible,\s*a\.tab:focus-visible,\s*\.tab-x:focus-visible \{\s*outline-offset: -2px;/,
       )
       assert.match(media, /\.tabbar \{\s*overflow-x: auto;/)
+    })
+
+    it('gives a row menu button (a summary), like every other control, the focus ring, and keeps the tabs whole while the bar scrolls', () => {
+      assert.match(css, /summary:focus-visible,[\s\S]*?\{\s*outline: 2px solid var\(--accent\);/)
+      assert.match(css, /\.tabbar \{[^}]*overflow-x: auto;/)
+      assert.match(css, /\.tab \{[^}]*flex: 0 0 auto;/)
     })
 
     it('does not hide the focus ring after a script moves focus to the page or its heading', () => {

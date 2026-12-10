@@ -110,12 +110,12 @@ const baseHome = () => ({
     needsYou: { total: 5, drafts: 3, yourCall: 2, newLastHour: 0 },
     queue: { queued: 4, backlog: 0, oldestQueuedAt: ago(50 * MIN) },
     reviewed: { lastHour: 2, arrivedLastHour: 3 },
-    wait: { medianMs: 112 * MIN, reviews: 6 },
+    wait: { medianMs: 97 * MIN, reviews: 6 },
     today: { reviews: 9, costUsd: 12.345, partial: false, dailyCap: null },
   } as Kpis,
   growing: null as null | { arrived: number; reviewed: number; hours: number },
-  outcomes24h: { changesAsked: 11, approved: 7, noFindings: 3, failed: 1 },
-  doneToday: { changesAsked: 4, approved: 3, draftsLeft: 2, noFindings: 1, yourCall: 1, failed: 0 },
+  outcomes24h: { commented: 11, approved: 7, noFindings: 3, failed: 1 },
+  doneToday: { commented: 4, approved: 3, draftsLeft: 2, noFindings: 1, yourCall: 1, failed: 0 },
   groups: [group('blockers', 3, [row(1), row(2)])],
   reviewing: [] as unknown[],
   next: [] as unknown[],
@@ -211,7 +211,7 @@ describe('the five numbers', () => {
 
   it('gives the median wait with the window it is over, and leaves it out when no review has a wait', () => {
     const text = cells(inbox())[3]?.text ?? ''
-    assert.match(text, /Median wait.*1 h 52 m.*last 24 hours.*request to review, 6 reviews/)
+    assert.match(text, /Median wait.*1 h 37 m.*last 24 hours.*request to review, 6 reviews/)
     const none = inbox({}, { kpis: { ...baseHome().kpis, wait: { medianMs: null, reviews: 0 } } })
     assert.equal(
       cells(none).some((c) => c.label === 'Median wait'),
@@ -375,7 +375,7 @@ describe('the lists panel', () => {
     const data = inbox({ recent: [finished(1, 'approved')] })
     assert.deepEqual(labels(data), [
       ['needs', 'Needs you5'],
-      ['changes', 'Changes asked11'],
+      ['changes', 'Commented11'],
       ['approved', 'Approved7'],
       ['none', 'No findings3'],
       ['failed', 'Failed1'],
@@ -597,7 +597,7 @@ describe('Needs you, grouped by reason', () => {
     )
   })
 
-  it('says nothing needs you, in the handoff words, when there are no groups', () => {
+  it("says nothing needs you, in the page's words, when there are no groups", () => {
     assert.match(
       words(render.homeView(inbox({}, { groups: [] }), NOW)),
       /Nothing needs you right now\./,
@@ -787,7 +787,7 @@ describe('done today', () => {
       (r.children as Node[]).map(textOf).filter((t) => t !== ''),
     )
     assert.deepEqual(rows, [
-      ['Changes asked', '4'],
+      ['Commented', '4'],
       ['Approved', '3'],
       ['Drafts left', '2'],
       ['No findings', '1'],
@@ -810,7 +810,7 @@ describe('done today', () => {
 
   it('says nothing finished today when every count is zero', () => {
     const zero = {
-      changesAsked: 0,
+      commented: 0,
       approved: 0,
       draftsLeft: 0,
       noFindings: 0,

@@ -1,5 +1,5 @@
 // The list screens: Needs you, one group of it with a preview of the selected pull request, and the lists of what
-// ended in the last 24 hours (Changes asked, Approved, No findings, Failed). Every row comes from the list endpoints
+// ended in the last 24 hours (Commented, Approved, No findings, Failed). Every row comes from the list endpoints
 // (`/api/lists/...`), which read PRowlet's own records; a column the records cannot fill is left out. The shared helpers
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {

@@ -198,8 +198,14 @@ export function attemptKeys(attempts) {
   })
 }
 
-/** The bar classes: a share of the whole, in steps of 5 percent, as a class because the page allows no inline style. */
-export const barClass = (share) => `pct-${Math.max(0, Math.min(20, Math.round(share * 20)))}`
+/**
+ * The bar classes: a share of the whole, in steps of 5 percent, as a class because the page allows no inline style. A
+ * share above zero is never drawn empty: it gets the smallest step.
+ */
+export const barClass = (share) => {
+  const step = Math.min(20, Math.round(share * 20))
+  return `pct-${share > 0 ? Math.max(1, step) : 0}`
+}
 
 const NOT_REPORTED = 'not reported'
 const partialTotals = (t) =>
@@ -255,12 +261,10 @@ function costChart(doc) {
       { class: 'bars', 'aria-label': `Cost per day, last ${days.length} days, at API prices` },
       days.map((d) => {
         const share = top === 0 || d.costUsd === null ? 0 : d.costUsd / top
-        const step =
-          d.attempts > 0 && d.costUsd !== null && d.costUsd > 0 ? Math.max(share, 0.05) : share
         return h(
           'li',
           { class: 'day', title: dayWords(d, today) },
-          h('span', { class: `bar ${barClass(step)}${d.partial ? ' partial' : ''}` }),
+          h('span', { class: `bar ${barClass(share)}${d.partial ? ' partial' : ''}` }),
           h('span', { class: 'sr' }, dayWords(d, today)),
         )
       }),
@@ -555,10 +559,25 @@ function otherRow(line) {
       )
 }
 
+/** The "Also set in the file" group: the lines whose key the screen does not already list above; null when none is left. */
+function alsoSet(lines, shown) {
+  const rest = lines.filter((line) => {
+    const at = line.indexOf(' = ')
+    return at < 0 || !shown.has(line.slice(0, at))
+  })
+  return rest.length === 0
+    ? null
+    : group('s-changed', 'Also set in the file', 'the other tables', rest.map(otherRow))
+}
+
 /** The Settings screen from `/api/settings`: shown, never changed. A webhook's address is never in the document, and never drawn. */
 export function settingsView(doc) {
   const changed = Array.isArray(doc.changed) ? new Set(doc.changed) : null
-  const row = (key, label, value) => setting(changed, key, label, value)
+  const shown = new Set()
+  const row = (key, label, value) => {
+    shown.add(key)
+    return setting(changed, key, label, value)
+  }
   const repos = doc.watch.repos.map((r) => {
     const parts = [
       r.publish === null ? null : `publish ${r.publish}`,
@@ -649,9 +668,7 @@ export function settingsView(doc) {
               ),
             ),
       ),
-      doc.other.length === 0
-        ? null
-        : group('s-changed', 'Also set in the file', 'the other tables', doc.other.map(otherRow)),
+      alsoSet(doc.other, shown),
     ),
   ]
 }
@@ -667,7 +684,7 @@ export const PALETTE_VIEWS = [
   ['Blockers', LIST_HREF.blockers],
   ['Your call', LIST_HREF.call],
   ['Approved', LIST_HREF.approved],
-  ['Changes asked', LIST_HREF.changes],
+  ['Commented', LIST_HREF.changes],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
   ['Activity', '#/activity'],
@@ -760,10 +777,13 @@ export function paletteResults(context, query) {
       context.pull?.notifications?.some((n) => n.waiting === true) ?? known?.waiting ?? false
     target = { repo: on.repo, number: on.number, waiting, draft: context.pull?.draft != null }
   } else if (context.selected != null) {
+    const known = pulls.find(
+      (p) => p.repo === context.selected.repo && p.number === context.selected.number,
+    )
     target = {
       repo: context.selected.repo,
       number: context.selected.number,
-      waiting: true,
+      waiting: context.selected.waiting ?? known?.waiting ?? false,
       draft: false,
     }
   } else if (q !== '' && ranked.length > 0) {

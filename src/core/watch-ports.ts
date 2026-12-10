@@ -407,7 +407,7 @@ export type WatchStore = NotificationStore & {
   /**
    * Records that the owner posted the job's private draft from the window: the job's `draft` (or `needs_you` with a
    * review id) outcome becomes `posted` at `now`, and the job's waiting draft-ready and needs-you notices are marked
-   * touched, in one transaction. False, changing nothing, when the job has no such outcome.
+   * touched (one not sent yet is first marked handled, so it is never sent later and never counts as waiting), in one transaction. False, changing nothing, when the job has no such outcome.
    */
   markDraftPosted(jobId: number, now: number): boolean
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
@@ -524,6 +524,8 @@ export type WatchStore = NotificationStore & {
   ): number
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
+  /** Every stored pass of one job, every attempt, oldest first; read through the job's own key, not the time. */
+  listJobUsage(jobId: number): StoredPassUsage[]
   /**
    * When each job was created at or after `since`, oldest first (ms): the requests PRowlet found. A job that entered as
    * backlog (the pull requests the first start listed) is left out, whether or not it was promoted since. Reads the

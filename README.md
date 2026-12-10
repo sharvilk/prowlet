@@ -555,8 +555,8 @@ An item of `needsYou` or `recent`:
 | `kpis.wait` | object | `medianMs` from a request being found to its review ending, over the reviews finished in the last 24 hours (null when none counts; a review you asked for again, or promoted from the backlog, has no wait), and `reviews`, how many it is over |
 | `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
 | `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
-| `outcomes24h` | object | true counts of what ended in the last 24 hours: `changesAsked` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
-| `doneToday` | object | what ended each way since your calendar day began: `changesAsked`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
+| `outcomes24h` | object | true counts of what ended in the last 24 hours: `commented` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
+| `doneToday` | object | what ended each way since your calendar day began: `commented`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
 | `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
 | `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
 | `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
@@ -645,7 +645,7 @@ from another host), and shows what the terminal's `prowlet inbox`, `prowlet tui`
 holds the PRowlet owl, a Home tab and one closable tab for each pull request you open (up to 8), a search button that is
 the place the command palette will go (⌘K), and Pause or Resume. A sidebar on the left holds the screens (Home,
 Activity, Usage, Settings) and counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call), what
-PRowlet **posted** in the last 24 hours (Approved, Changes asked, No findings, Failed) and the repositories, every count
+PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed) and the repositories, every count
 read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
 by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl blinks when idle, scans while
 a review runs, pulses when something needs you, closes its eyes when paused and is still for a problem; with "reduce
@@ -655,7 +655,7 @@ narrower than about 900 pixels the sidebar sits above the content and tables scr
 hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
 
 - **The lists**: **Needs you** (everything waiting, in Drafts ready and Your call, by group, with filters), a group's page
-  such as **Blockers** with a preview of the selected pull request's findings, and **Changes asked**, **Approved**,
+  such as **Blockers** with a preview of the selected pull request's findings, and **Commented**, **Approved**,
   **No findings** and **Failed** for the last 24 hours. The sidebar and Home's "View all" open them. On a group's page
   `j`/`k` (or the arrows) move and Enter opens the pull request.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
@@ -695,13 +695,15 @@ address on your clipboard and says "Copied"; when the browser will not allow tha
 read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
 
 **Post as a Comment review** submits the private draft PRowlet left, from your account, as a Comment, on the commit the
-draft was written on (a pending review always posts on that commit). It never approves and never requests changes (the
+draft was written on (a pending review always posts on that commit). GitHub keeps one pending review per person per pull
+request, so comments you started on GitHub yourself join PRowlet's pending draft, and the post submits them too: it posts
+PRowlet's draft and any comments you added to it. It never approves and never requests changes (the
 writer's call has the event fixed to COMMENT). It is allowed on a repository left on `publish = "draft"`, because it is
 your own click. `prowlet approvals off`, the no-approve label and `approve = false` do not stop it, since a Comment is not
 an approval; an administrator's switch-off of Claude for your account does (below). Before it writes, PRowlet looks again at
 everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
 "there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (the whole sentence is "PRowlet is switched off for this repository; add it under [repos] in config.toml first": the
-repository is not on the allow-list, or an administrator's switch-off covers it); "Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works"; "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
+repository is not on the allow-list); "Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works"; "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
 this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "GitHub could not be asked just now;
 try again in a minute"; "the pull request no longer exists on GitHub"; "the pull request is closed or merged, so the draft
 is not posted"; "the pull request has a newer commit than the draft; review it again instead"; "the draft is no longer on
@@ -716,7 +718,7 @@ request may stay in your inbox until PRowlet next looks.
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
 your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review and
 posts a new review of the latest commit. A head PRowlet already approved stays as it is."; "Post this draft review on
-acme/api#412? It posts the findings as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts, Cancel and the action. The facts differ by action, and one PRowlet cannot give is left out: Post shows the commit, the findings (the kept ones), "Posts as" (a Comment review, from your GitHub account) and "Checked first" (the pull request is open at this commit and the draft is still there); Review again shows the latest commit and when it was reviewed, when it starts, "Uses" (one review of today's daily cap and how many have started, only when a cap is set) and what the last review used at API prices; Dismiss shows what changes on this Mac and that nothing changes on GitHub; Pause and Resume show none. Focus moves into the dialog on Cancel, Esc cancels
+acme/api#412? It posts PRowlet's draft and any comments you added to it on GitHub, as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts, Cancel and the action. The facts differ by action, and one PRowlet cannot give is left out: Post shows the commit, the findings (the kept ones), "Posts as" (a Comment review, from your GitHub account) and "Checked first" (the pull request is open at this commit and the draft is still there); Review again shows the latest commit and when it was reviewed, when it starts (after the reviews ahead of it), "Uses" (one review of today's daily cap and how many have started, only when a cap is set) and what the last review used at API prices; Dismiss shows what changes on this Mac and that nothing changes on GitHub; Pause and Resume show none. Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
 answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the
@@ -773,7 +775,8 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
   never approves or requests changes on GitHub, never writes a review of its own, and never takes a command, a path or an
   address from the page. Its one write to GitHub is **Post as a Comment review**, which submits the draft PRowlet already
-  left, as a Comment, from your account, on the commit it was written on. A stolen window session could therefore post a
+  left, and any comments you added to it on GitHub (GitHub keeps one pending review per person per pull request), as a
+  Comment, from your account, on the commit it was written on. A stolen window session could therefore post a
   draft that is waiting, as a Comment, in your name; it could not post anything else. The buttons name a pull request only by the repository and number PRowlet drew them for, and the
   service looks that pull request up in its own records (an unknown one is refused). It makes no request to any other
   site, loads no font, script or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are

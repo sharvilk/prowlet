@@ -1,0 +1,203 @@
+// The real local API on a real loopback port, over an in-memory state database seeded with synthetic items, with the
+// page served from `src/window` and the window's own actions (the very command handlers the service runs) given a fake
+// GitHub and a fake review writer. No request ever leaves the machine.
+//
+//   Chrome ──HTTP──► nodeWindow listener ──► createLocalApi ──► store (seeded)
+//                                                  │
+//                                   actions ─► windowActions(ports with FakeGithub + fake writer)
+
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { windowActions } from '../../../src/core/command-window.js'
+import { resolveConfig } from '../../../src/core/config.js'
+import { createLocalApi } from '../../../src/core/localApi.js'
+import type {
+  LocalApiHandle,
+  LocalApiRequest,
+  LocalApiResponse,
+} from '../../../src/core/localApi.js'
+import { markerFor } from '../../../src/core/marker.js'
+import type { Ports } from '../../../src/core/ports.js'
+import type { WatchStore } from '../../../src/core/watch-ports.js'
+import { nodeFiles } from '../../../src/ports/files.js'
+import { openWatchStore } from '../../../src/ports/watch-store.js'
+import { nodeWindow } from '../../../src/ports/window.js'
+import { FakeGithub, json } from '../../fake-github.js'
+import { fakePorts } from '../../fakes.js'
+import { fakeWriter } from '../../fakeWriter.js'
+import type { FakeWriter } from '../../fakeWriter.js'
+import { pullJson } from '../../fixtures/github.js'
+import { ME, NUMBERS, draftIdOf, headOf, seed } from './seed.js'
+
+/** The page's own folder: the same files the build copies into the package. */
+const PAGE_FOLDER = fileURLToPath(new URL('../../../../src/window/', import.meta.url))
+
+export type Server = {
+  url: string
+  port: number
+  store: WatchStore
+  writer: FakeWriter
+  github: FakeGithub
+  token: string
+  /** Makes the API answer every `/api/*` read with this status until `null`. */
+  failWith(status: number | null): void
+  /** Stops listening and starts again on the same port (the connection was lost, then came back). */
+  stopListening(): Promise<void>
+  startListening(): Promise<void>
+  /** Replaces the token file, which ends every session within a second. */
+  signOut(): Promise<void>
+  /** What GitHub says the head of a pull request is, from now on. */
+  moveHead(n: number, sha: string): void
+  /** Mints a one-time code the way `prowlet open --print` does. */
+  mintCode(): Promise<string>
+  close(): Promise<void>
+}
+
+export async function startServer(): Promise<Server> {
+  const folder = await mkdtemp(join(tmpdir(), 'prowlet-flows-state-'))
+  const window = nodeWindow({ folder, files: nodeFiles, pageFolder: PAGE_FOLDER })
+  const token = await window.token()
+  const pages = await window.pages()
+  const store = await openWatchStore(':memory:')
+  const now = Date.now()
+  await seed(store, now)
+
+  const configText =
+    `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
+    `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = 3\n`
+  const resolved = resolveConfig(configText, 'UTC')
+  if (!resolved.ok) throw new Error('the harness config did not resolve')
+
+  // GitHub as it answers while every seeded draft is still pending at its head.
+  const github = new FakeGithub()
+  const heads = new Map<number, string>(NUMBERS.drafts.map((n) => [n, headOf(n)]))
+  const writer = fakeWriter()
+  // Any other pull request: open, no pending review of ours.
+  github.on('/repos/', json(200, []))
+  for (const n of NUMBERS.drafts) {
+    github.on(`/repos/acme/api/pulls/${n}$`, () =>
+      json(200, pullJson({ repo: 'acme/api', number: n, head: heads.get(n) ?? headOf(n) })),
+    )
+    github.on(`/repos/acme/web/pulls/${n}$`, () =>
+      json(200, pullJson({ repo: 'acme/web', number: n, head: heads.get(n) ?? headOf(n) })),
+    )
+    for (const repo of ['acme/api', 'acme/web'])
+      github.on(`/repos/${repo}/pulls/${n}/reviews`, () =>
+        json(200, [
+          {
+            id: draftIdOf(n),
+            user: { login: ME },
+            state: 'PENDING',
+            body: `Findings.\n\n${markerFor(headOf(n))}`,
+          },
+        ]),
+      )
+  }
+
+  const base = fakePorts({ clock: { now: () => Date.now() } })
+  const ports: Ports = {
+    ...base,
+    app: {
+      ...base.app,
+      readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText }),
+      openStore: () => Promise.resolve({ ...store, close: () => undefined }),
+      github: () => github,
+      submitWriter: () => writer.writer,
+      tokens: () => ({ get: () => Promise.resolve('ghp_fake'), invalidate: () => undefined }),
+    },
+  }
+  const actions = windowActions({
+    args: [],
+    io: { out: () => undefined, err: () => undefined },
+    ports,
+  })
+
+  let failing: number | null = null
+  const raw: LocalApiHandle = createLocalApi({
+    token,
+    safeEqual: window.safeEqual,
+    sessionMac: window.sessionMac,
+    readToken: window.readToken,
+    issueToken: window.issueToken,
+    randomId: window.randomId,
+    hmac: window.hmac,
+    pages,
+    read: () => ({ config: resolved.config, store }),
+    lock: {
+      inspect: () => Promise.resolve({ held: true as const, pid: 4123 }),
+      acquire: () => Promise.reject(new Error('the API never takes the lock')),
+    },
+    actions,
+    clock: { now: () => Date.now() },
+    refused: () => undefined,
+  })
+  const handle: LocalApiHandle = (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    if (failing !== null && request.target.startsWith('/api/') && request.method === 'GET')
+      return Promise.resolve({ status: failing, body: '{"error":"synthetic failure"}' })
+    return raw(request)
+  }
+
+  let listening: { port: number; close(): Promise<void> } | null = null
+  let port = 0
+  const start = async (): Promise<void> => {
+    const result = await window.listen({ port, handle })
+    if (!result.ok) throw new Error(`could not listen: ${result.reason}`)
+    listening = result.server
+    port = result.server.port
+  }
+  await start()
+
+  const mintCode = async (): Promise<string> => {
+    const answer = await raw({
+      method: 'POST',
+      target: '/api/code',
+      peer: '127.0.0.1',
+      port,
+      host: `127.0.0.1:${port}`,
+      origin: undefined,
+      cookie: undefined,
+      secFetchSite: undefined,
+      fetchMetadata: false,
+      authorization: `Bearer ${await currentToken()}`,
+      body: () => Promise.resolve(null),
+    })
+    return (JSON.parse(answer.body) as { code: string }).code
+  }
+  let tokenNow = token
+  const currentToken = (): Promise<string> => Promise.resolve(tokenNow)
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    get port() {
+      return port
+    },
+    store,
+    writer,
+    github,
+    token,
+    failWith: (status) => {
+      failing = status
+    },
+    stopListening: async () => {
+      await listening?.close()
+      listening = null
+    },
+    startListening: start,
+    signOut: async () => {
+      tokenNow = await window.issueToken()
+      await new Promise((done) => setTimeout(done, 1300))
+    },
+    moveHead: (n, head) => {
+      heads.set(n, head)
+    },
+    mintCode,
+    close: async () => {
+      await listening?.close()
+      store.close()
+      await rm(folder, { recursive: true, force: true })
+    },
+  }
+}

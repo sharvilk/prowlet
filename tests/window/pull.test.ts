@@ -73,6 +73,7 @@ const finding = (over: Record<string, unknown> = {}): Record<string, unknown> =>
 })
 
 const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  jobId: 1,
   headSha: HEAD,
   gate: 'REVISE',
   reasons: ['surviving_finding'],
@@ -132,7 +133,7 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   ],
   activity: [{ id: 1, at: '2026-11-25T20:36:00.000Z', detail: 'review done, 1 finding' }],
   detail: detail(),
-  draft: { reviewId: 5150, headSha: HEAD },
+  draft: { reviewId: 5150, headSha: HEAD, jobId: 1 },
   truncated: false,
   ...over,
 })
@@ -180,6 +181,23 @@ describe('the page from a stored review', () => {
     assert.ok(textOf(details).includes('1 finding the verifier refuted'))
     assert.ok(textOf(details).includes('A refuted one'))
     assert.equal(nodesOf(details.children, (n) => n.tag === 'article').length, 1)
+  })
+
+  it('says so when the findings come from a newer review than the one that left the draft', () => {
+    const same = nodesOf(view(), (n) => n.attrs['aria-labelledby'] === 'review-h')[0]
+    assert.ok(same)
+    assert.ok(!textOf(same).includes('Findings from the newest review'))
+    const other = view({
+      detail: detail({ jobId: 2, headSha: 'c'.repeat(40) }),
+      draft: { reviewId: 5150, headSha: HEAD, jobId: 1 },
+    })
+    const block = nodesOf(other, (n) => n.attrs['aria-labelledby'] === 'review-h')[0]
+    assert.ok(block)
+    assert.ok(textOf(block).includes('Findings from the newest review'))
+    assert.ok(
+      textOf(block).includes(`commit ${HEAD.slice(0, 7)}`),
+      'the draft names its own commit',
+    )
   })
 
   it('has no Post button and a plainer title once the draft is gone', () => {
@@ -371,7 +389,7 @@ describe('the one confirmation dialog', () => {
     assert.equal(view.title, 'Post the draft?')
     assert.equal(
       view.text,
-      'Post this draft review on acme/api#412? It posts the findings as a Comment review from your account; it never approves.',
+      "Post this draft review on acme/api#412? It posts PRowlet's draft and any comments you added to it on GitHub, as a Comment review from your account; it never approves.",
     )
     assert.equal(view.confirm, 'Post the draft')
     assert.deepEqual(
@@ -380,6 +398,17 @@ describe('the one confirmation dialog', () => {
     )
     assert.deepEqual(view.facts[0], ['Commit', 'b7d4e90'])
     assert.deepEqual(view.facts[1], ['Findings', '2'])
+  })
+
+  it("takes the Commit from the draft and labels findings that are another review's", () => {
+    const other = 'c'.repeat(40)
+    const view = render.confirmView(
+      action,
+      doc({ detail: detail({ jobId: 2, headSha: other }) }),
+      NOW,
+    )
+    assert.deepEqual(view.facts[0], ['Commit', HEAD.slice(0, 7)])
+    assert.deepEqual(view.facts[1], ['Findings', '2 (from the newest review)'])
   })
 
   it('leaves out a fact it has no document for', () => {

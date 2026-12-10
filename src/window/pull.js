@@ -257,6 +257,7 @@ function filesPanel(detail) {
 }
 
 const DRAFT_NOTE = 'private · not posted'
+const FROM_NEWEST = 'Findings from the newest review, which is not the one that left this draft.'
 
 /** The review block: the findings as cards, and for a waiting draft the Post button. */
 function reviewBlock(doc, detail) {
@@ -264,6 +265,8 @@ function reviewBlock(doc, detail) {
   const kept = detail.findings.filter((f) => f.kept)
   const refuted = detail.findings.filter((f) => !f.kept)
   const title = draft === null ? 'The review' : 'The draft review'
+  // the findings come from the newest review record, the draft from the newest outcome; they can be two jobs
+  const elsewhere = draft !== null && draft.jobId !== detail.jobId
   const note =
     draft === null
       ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
@@ -280,6 +283,7 @@ function reviewBlock(doc, detail) {
         ? null
         : actionButton('post-draft', 'post-draft', { repo: doc.repo, number: doc.number }),
     ),
+    elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
       : kept.map((f) => findingCard(f)),

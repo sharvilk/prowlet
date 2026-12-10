@@ -266,14 +266,14 @@ export type HomeView = {
   growing: { arrived: number; reviewed: number; hours: number } | null
   /** True counts of what ended in the last 24 hours, by list (what waits on the owner now is `kpis.needsYou.total`). */
   outcomes24h: {
-    changesAsked: number
+    commented: number
     approved: number
     noFindings: number
     failed: number
   }
   /** What ended in each way since the owner's day began. */
   doneToday: {
-    changesAsked: number
+    commented: number
     approved: number
     draftsLeft: number
     noFindings: number
@@ -349,13 +349,13 @@ export function homeView(input: HomeInput): HomeView {
     },
     growing,
     outcomes24h: {
-      changesAsked: c.posted,
+      commented: c.posted,
       approved: c.approved,
       noFindings: c.no_findings,
       failed: c.failed,
     },
     doneToday: {
-      changesAsked: d.posted,
+      commented: d.posted,
       approved: d.approved,
       draftsLeft: d.draft_ready,
       noFindings: d.no_findings,

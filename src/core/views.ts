@@ -486,7 +486,8 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     url: pullRequestLink(j.repo, j.number),
   })
   const queued = claimOrder(jobs)
-  const waitingSince = (j: QueuedJob): number => (j.promoted ? j.updatedAt : j.createdAt)
+  // A promoted job, and a dry-run job queued again for a live run (still marked dry), wait from when they were last put in the queue.
+  const waitingSince = (j: QueuedJob): number => (j.promoted || j.dry ? j.updatedAt : j.createdAt)
   const home = homeView({
     now,
     zone: source?.zone ?? 'UTC',
@@ -827,6 +828,29 @@ export type UsageExtras = {
   reviews: { today: number; last7Days: number; last30Days: number }
   daily: UsageDay[]
   passes: { pass: string; outputTokens: number }[]
+}
+
+/** The start of the oldest day the chart shows: the owner's local midnight `USAGE_CHART_DAYS - 1` days before today's. */
+export function usageChartStart(now: number, zone: string): number {
+  const noon = startOfLocalDay(now, zone) + DAY_MS / 2
+  return startOfLocalDay(noon - (USAGE_CHART_DAYS - 1) * DAY_MS, zone)
+}
+
+/**
+ * The pass rows of the attempts that began at or after `since`. A row is read from the store by when its pass ended, so
+ * a read that starts a day earlier (no attempt runs that long) holds every pass of an attempt that straddles `since`;
+ * this keeps the attempt whole or leaves it out, never splits it.
+ */
+export function attemptsStartingFrom(
+  rows: readonly StoredPassUsage[],
+  since: number,
+): StoredPassUsage[] {
+  const started = new Map<string, number>()
+  for (const row of rows) {
+    const key = `${row.jobId}:${row.attempt}`
+    started.set(key, Math.min(started.get(key) ?? row.at, row.at))
+  }
+  return rows.filter((row) => (started.get(`${row.jobId}:${row.attempt}`) as number) >= since)
 }
 
 const isPartialAttempt = (a: UsageAttempt): boolean =>

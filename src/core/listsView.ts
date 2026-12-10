@@ -300,7 +300,7 @@ export type FinishedDocument = {
   /** The true count of this kind in the last 24 hours (the number Home and the sidebar show). */
   total: number
   /** The true counts of all four lists, for the tabs between them. */
-  outcomes: { changesAsked: number; approved: number; noFindings: number; failed: number }
+  outcomes: { commented: number; approved: number; noFindings: number; failed: number }
   /** More rows exist than `rows` carries. */
   truncated: boolean
   /** Newest first, at most `FINISHED_ROWS`. */
@@ -363,7 +363,7 @@ export function finishedDocument(
     name,
     total,
     outcomes: {
-      changesAsked: counts.posted,
+      commented: counts.posted,
       approved: counts.approved,
       noFindings: counts.no_findings,
       failed: counts.failed,
