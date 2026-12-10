@@ -18,7 +18,12 @@ import { PULL_NOTIFICATION_ROWS } from '../../src/core/views.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { Ports, Ran, Screen, StopSignal } from '../../src/core/ports.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from '../../src/core/tui-sequences.js'
-import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import type {
+  KeptFinding,
+  NewJob,
+  NewReviewRecord,
+  WatchStore,
+} from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
@@ -935,11 +940,185 @@ describe('prowlet tui: review again at the same head', () => {
   })
 })
 
+describe('prowlet tui: dismissing a finding', () => {
+  const finding = (over: Partial<KeptFinding>): KeptFinding => ({
+    id: 'x',
+    severity: 'major',
+    category: 'correctness',
+    file: 'src/a.ts',
+    line: 11,
+    endLine: null,
+    text: 'The loop skips the last row\nThe final page is never shown.',
+    kept: true,
+    lens: 'correctness',
+    verdict: 'confirmed',
+    ...over,
+  })
+  const record: NewReviewRecord = {
+    jobId: 1,
+    repo: 'acme/api',
+    number: 412,
+    headSha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [finding({ id: 'f1' })],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'draft',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - HOUR,
+  }
+  const seedPull = (): void => {
+    seed()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: true,
+        checkedAt: T0 - HOUR,
+        fingerprint: null,
+        detail: null,
+      },
+      job(412),
+    )
+    store.saveReviewRecord(record)
+  }
+
+  it('lists the holding findings on the detail screen, then x, the reason, Enter and y dismiss one through `prowlet dismiss-finding`', async () => {
+    seedPull()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(100, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F1 major src/a.ts The loop skips the last row')
+    rig.screen.press('x')
+    await shows(rig, 'Why is F1 of acme/api#412 not a problem?')
+    rig.screen.press('by design')
+    await shows(rig, 'by design')
+    rig.screen.press('\r')
+    await shows(rig, 'Dismiss F1 (The loop skips the last row) of acme/api#412 because "by design"')
+    assert.deepEqual(store.listDismissals('acme/api', 412), [], 'nothing is written before y')
+    rig.screen.press('y')
+    await shows(rig, 'dismissed F1 (The loop skips the last row) of acme/api#412 on this Mac only')
+    const [dismissal] = store.listDismissals('acme/api', 412)
+    assert.equal(dismissal?.reason, 'by design')
+    assert.equal(dismissal?.revokedAt, null)
+    assert.equal(store.listEvents(10).filter((e) => e.kind === 'finding_dismissed').length, 1)
+    assert.equal(store.listJobs()[0]?.promoted, true, 'the review was asked for')
+    await shows(rig, 'dismissed by you')
+    assert.equal(tokenReads, 0)
+    await rig.stop()
+  })
+
+  it('names the findings with the same title in the question, and a y dismisses them together', async () => {
+    seedPull()
+    store.saveReviewRecord({
+      ...record,
+      jobId: 99,
+      createdAt: T0 - HOUR + 1000,
+      findings: [
+        finding({ id: 'a' }),
+        finding({ id: 'b', text: 'The loop skips the last row\nA second, separate problem.' }),
+      ],
+    })
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(120, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F2 major')
+    rig.screen.press(']')
+    rig.screen.press('x')
+    rig.screen.press('twins')
+    rig.screen.press('\r')
+    await shows(
+      rig,
+      'Dismiss F2 (The loop skips the last row) and F1 (the same title) of acme/api#412',
+    )
+    rig.screen.press('y')
+    await shows(rig, '(it also covers F1, which has the same title in the same file)')
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+    await rig.stop()
+  })
+
+  it('a reason pasted with its newline and a y in one read opens the question and does not run it', async () => {
+    seedPull()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(100, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F1 major')
+    rig.screen.press('x')
+    rig.screen.press('by design\ry')
+    await shows(rig, 'press y or n')
+    assert.ok(frameHas(rig, '(y/n)'), 'the question is open')
+    assert.deepEqual(store.listDismissals('acme/api', 412), [], 'nothing was run')
+    rig.screen.press('y')
+    await shows(rig, 'dismissed F1')
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+    await rig.stop()
+  })
+
+  it('Ctrl-C while the reason is being typed leaves with 130', async () => {
+    seedPull()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(100, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F1 major')
+    rig.screen.press('x')
+    rig.screen.press('par')
+    rig.screen.press('\u0003')
+    assert.equal(await rig.done, 130)
+  })
+
+  it('n after the reason writes nothing, and u then y undoes a dismissal', async () => {
+    seedPull()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(100, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F1 major')
+    rig.screen.press('x')
+    rig.screen.press('because')
+    rig.screen.press('\r')
+    await shows(rig, '(y/n)')
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    rig.screen.press('x')
+    rig.screen.press('because')
+    rig.screen.press('\r')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'dismissed F1')
+    rig.screen.press('u')
+    await shows(rig, 'Undo the dismissal of F1 (The loop skips the last row) of acme/api#412')
+    rig.screen.press('y')
+    await shows(rig, 'undid the dismissal of F1')
+    assert.equal(store.listDismissals('acme/api', 412)[0]?.revokedAt, T0)
+    await rig.stop()
+  })
+})
+
 describe('prowlet tui links', () => {
   it('c copies the link with pbcopy on macOS', async () => {
     seed()
     const rig = await start()
     await opened(rig)
+    rig.screen.resize(100, 40)
     rig.screen.press('c')
     await shows(rig, 'link copied: https://github.com/acme/api/pull/412')
     assert.deepEqual(
@@ -957,6 +1136,7 @@ describe('prowlet tui links', () => {
     ]) {
       const rig = await start({ copy })
       await opened(rig)
+      rig.screen.resize(100, 40)
       rig.screen.press('c')
       await shows(rig, 'could not copy; the link is https://github.com/acme/api/pull/412')
       await rig.stop()
@@ -974,6 +1154,7 @@ describe('prowlet tui links', () => {
     const text = `open_links_with = "chrome-incognito"\n${WATCH_ALL}`
     const rig = await start({ config: { kind: 'text', text } })
     await opened(rig)
+    rig.screen.resize(100, 40)
     rig.screen.press('o')
     await shows(rig, 'opened in your default browser: https://github.com/acme/api/pull/412')
     assert.deepEqual(rig.links.opened, [
@@ -986,6 +1167,7 @@ describe('prowlet tui links', () => {
     seed()
     const rig = await start()
     await opened(rig)
+    rig.screen.resize(100, 40)
     rig.screen.press('o')
     await shows(rig, 'opened in your default browser')
     assert.deepEqual(
@@ -999,6 +1181,7 @@ describe('prowlet tui links', () => {
     seed()
     const rig = await start()
     await opened(rig)
+    rig.screen.resize(100, 40)
     rig.links.outcome = { ok: false, sentence: 'the program that opens links could not be started' }
     rig.screen.press('o')
     await shows(
@@ -1032,6 +1215,7 @@ describe('prowlet tui and outside text', () => {
     ]) {
       const rig = await start({ env })
       await opened(rig)
+      rig.screen.resize(100, 40)
       rig.screen.press('\r')
       await shows(rig, 'PRowlet pull request')
       rig.screen.press('\u001b')
@@ -1071,6 +1255,7 @@ describe('prowlet tui and the token', () => {
     )
     const rig = await start()
     await opened(rig)
+    rig.screen.resize(100, 40)
     for (const key of ['r', 'p', 'p', 'c', 'o', '\r']) {
       rig.screen.press(key)
       await new Promise((resolve) => setImmediate(resolve))
@@ -1109,6 +1294,7 @@ describe('colour choice', () => {
       await start({ env: { NO_COLOR: '1' } }),
     ]) {
       await opened(rig)
+      rig.screen.resize(100, 40)
       assert.ok(!rig.screen.writes.slice(1).join('').includes(`${ESC}[0;`))
       await rig.stop()
     }
@@ -1136,6 +1322,7 @@ describe('prowlet tui scrolling past the end', () => {
       }
       const rig = await start()
       await opened(rig)
+      rig.screen.resize(100, 40)
       rig.screen.resize(80, 9)
       for (const key of open) rig.screen.press(key)
       await shows(rig, title)
@@ -1158,6 +1345,7 @@ describe('prowlet tui and an answer typed before the question was drawn', () => 
     let release!: (r: Ran) => void
     const rig = await start({ copy: () => new Promise<Ran>((resolve) => (release = resolve)) })
     await opened(rig)
+    rig.screen.resize(100, 40)
     rig.screen.press('c')
     await waitFor(() => rig.copied.length === 1, 'the copy to start')
     rig.screen.press('d')

@@ -48,6 +48,13 @@ export type HeadMoveFacts = {
    * or the repository no longer approving). Absent counts as false.
    */
   stop?: boolean
+  /**
+   * The owner's `[rereview] on_new_commits` is on: a moved head brings the pull request back whatever the outcome was,
+   * once `headSettled`. Absent counts as false, which keeps a posted or draft outcome waiting for a re-request.
+   */
+  onNewCommits?: boolean
+  /** With `onNewCommits`: the current head has been the head, as PRowlet saw it, for the quiet period. Absent counts as false. */
+  headSettled?: boolean
 }
 
 /** The expected shape. `decideHeadMoves` takes `unknown` and checks it, so a caller's types are not trusted. */
@@ -62,6 +69,7 @@ export type HeadMoveNoneReason =
   | 'already_dismissed'
   | 'draft_waits_for_re_request'
   | 'posted_waits_for_re_request'
+  | 'new_head_in_quiet_period'
   | 'superseded_by_newer_record'
   | 'duplicate_record'
 
@@ -185,9 +193,11 @@ function checkReview(raw: unknown): HeadMoveReview | null {
 }
 
 /** Facts whose fields all fit, plus the ids of reviews that did not (they prove nothing). */
-type CheckedFacts = Omit<HeadMoveFacts, 'state' | 'stop'> & {
+type CheckedFacts = Omit<HeadMoveFacts, 'state' | 'stop' | 'onNewCommits' | 'headSettled'> & {
   state: string
   stop: boolean
+  onNewCommits: boolean
+  headSettled: boolean
   badReviewIds: ReadonlySet<number>
 }
 
@@ -199,7 +209,18 @@ type FactsCheck = { key: string; facts: CheckedFacts | null }
  */
 function checkFacts(raw: unknown): FactsCheck | null {
   if (!isObject(raw)) return null
-  const { repositoryId, repo, number, state, isDraft, headSha, reviews, stop } = raw
+  const {
+    repositoryId,
+    repo,
+    number,
+    state,
+    isDraft,
+    headSha,
+    reviews,
+    stop,
+    onNewCommits,
+    headSettled,
+  } = raw
   if (typeof repo !== 'string' || !isPositiveInt(number)) return null
   const key = `${asciiLower(repo)}#${number}`
   if (
@@ -208,7 +229,9 @@ function checkFacts(raw: unknown): FactsCheck | null {
     typeof isDraft !== 'boolean' ||
     typeof headSha !== 'string' ||
     !Array.isArray(reviews) ||
-    (stop !== undefined && typeof stop !== 'boolean')
+    (stop !== undefined && typeof stop !== 'boolean') ||
+    (onNewCommits !== undefined && typeof onNewCommits !== 'boolean') ||
+    (headSettled !== undefined && typeof headSettled !== 'boolean')
   ) {
     return { key, facts: null }
   }
@@ -230,6 +253,8 @@ function checkFacts(raw: unknown): FactsCheck | null {
       headSha,
       reviews: good,
       stop: stop === true,
+      onNewCommits: onNewCommits === true,
+      headSettled: headSettled === true,
       badReviewIds,
     },
   }
@@ -344,7 +369,9 @@ function evaluate(
 
 /**
  * Decides, per stored outcome, what a moved head means. Each record gets one decision, and a pull
- * request gets at most one `re_review` (or `wait`), from its newest record. For a newest needs-you
+ * request gets at most one `re_review` (or `wait`), from its newest record. A posted or draft record is
+ * re-reviewed only with `facts.onNewCommits`, and with `onNewCommits` every outcome waits (`none`,
+ * `new_head_in_quiet_period`) until `facts.headSettled`. For a newest needs-you
  * record it replaces that record's decision; for a newest approved record it is a second entry
  * right after that record's own `withdraw`, `already_dismissed` or `duplicate_record` (the last
  * when an earlier record of the same pull request already withdrew that review id). A `withdraw`
@@ -432,7 +459,10 @@ function decide(raw: unknown): HeadMoveDecision[] {
     const record = records[index]
     const e = evaluated[index]
     if (record === undefined || e === undefined || !e.moved) continue
-    if (record.kind === 'draft' || record.kind === 'posted') {
+    const facts = factsFor(record)
+    if (typeof facts === 'string') continue
+    const waitsForReRequest = record.kind === 'draft' || record.kind === 'posted'
+    if (waitsForReRequest && !facts.onNewCommits) {
       const reason =
         record.kind === 'draft' ? 'draft_waits_for_re_request' : 'posted_waits_for_re_request'
       replace(entries, index, { kind: 'none', reason, record })
@@ -442,13 +472,14 @@ function decide(raw: unknown): HeadMoveDecision[] {
     // When the newest record is an approval that could not be proven, the owner settles it and
     // nothing is re-reviewed.
     if (own.kind === 'needs_you') continue
-    const facts = factsFor(record)
-    if (typeof facts === 'string') continue
     const head = validSha(facts.headSha)
     if (head === null) continue
+    // With follow-ups on, every outcome waits out the quiet period: a burst of pushes is one review, of the last head.
     const follow: HeadMoveRuleDecision = facts.isDraft
       ? { kind: 'wait', reason: 'pull_request_is_draft', record }
-      : { kind: 're_review', reason: 'head_moved', record, head }
+      : facts.onNewCommits && !facts.headSettled
+        ? { kind: 'none', reason: 'new_head_in_quiet_period', record }
+        : { kind: 're_review', reason: 'head_moved', record, head }
     if (record.kind === 'approved') entries.push({ index, decision: follow })
     else replace(entries, index, follow)
   }

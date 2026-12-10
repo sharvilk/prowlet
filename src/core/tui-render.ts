@@ -592,6 +592,49 @@ const labeled = (label: string, value: string, width: number): Line[] => {
   ])
 }
 
+/** The findings that hold the approval, each with its id; the selected one is marked, and a dismissed one shows its reason. */
+function findingLines(
+  state: UiState,
+  findings: NonNullable<PullView['findings']>,
+  now: number,
+  width: number,
+): Line[] {
+  const lines: Line[] = [blank(), [span(`${MARGIN}what holds the approval`, 'normal')]]
+  if (findings.holding.length === 0 && findings.gone.length === 0) {
+    return [...lines, [span(`${MARGIN}  no finding holds it in the newest review`, 'dim')]]
+  }
+  const entries = [
+    ...findings.holding.map((f) => ({
+      id: f.id,
+      what: `${f.severity}  ${f.path}  ${f.title}`,
+      dismissed: f.dismissed,
+    })),
+    ...findings.gone.map((f) => ({
+      id: f.id,
+      what: `${f.title}  (not in the newest review)`,
+      dismissed: { reason: f.reason, at: f.at },
+    })),
+  ]
+  entries.forEach((entry, index) => {
+    const mark = index === state.findingCursor ? '>' : ' '
+    lines.push([
+      span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
+      span(safe(`${entry.id}  ${entry.what}`), 'text'),
+    ])
+    if (entry.dismissed !== null) {
+      lines.push(
+        ...paragraph(
+          `dismissed by you ${formatAge(now - entry.dismissed.at)} ago: ${entry.dismissed.reason}`,
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
+    }
+  })
+  return lines
+}
+
 function detailLines(state: UiState, width: number): Line[] {
   const row = selectedRow(state)
   if (row === undefined) return [[span(`${MARGIN}nothing is selected`, 'normal')]]
@@ -616,6 +659,7 @@ function detailLines(state: UiState, width: number): Line[] {
   lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
   lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
   if (item.review !== null) lines.push(...labeled('review', reviewNowWords(item.review), width))
+  if (pull?.findings != null) lines.push(...findingLines(state, pull.findings, now, width))
   lines.push(blank(), [span(`${MARGIN}what PRowlet read`, 'normal')])
   const read: Line[] = []
   for (const job of pull?.jobs ?? []) {
@@ -689,6 +733,10 @@ const HELP: readonly (readonly [string, string])[] = [
     'R',
     'review the pull request again, at the same head if nothing is new (asks y/n); a head it already approved stays as it is',
   ],
+  [
+    '[ ] x u',
+    'on a pull request: choose a finding that holds the approval, dismiss it (x) or undo (u)',
+  ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
   [
@@ -756,6 +804,9 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
     hints: [
       'esc back',
       'j/k scroll',
+      '[ ] finding',
+      'x dismiss finding',
+      'u undo',
       'd dismiss',
       'R review again',
       'p pause',
@@ -768,6 +819,9 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'p pause',
       'R review again',
       'd dismiss',
+      'u undo',
+      'x dismiss finding',
+      '[ ] finding',
       'j/k scroll',
       'esc back',
     ],
@@ -818,6 +872,9 @@ function clipStart(text: string, width: number): string {
 function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
   if (confirm === null) return null
+  if (confirm.action === 'dismiss-finding' || confirm.action === 'undismiss-finding') {
+    return findingConfirmText(confirm, width)
+  }
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
   const [lead, full, mid, short] =
     confirm.action === 'dismiss'
@@ -842,6 +899,47 @@ function confirmText(state: UiState, width: number): string | null {
   return widthOf(line) <= room ? line : clipStart(line, room)
 }
 
+/** The question for a finding to dismiss or to undo; it always ends with "(y/n)", and a long reason is cut from its end. */
+function findingConfirmText(
+  confirm: Extract<NonNullable<UiState['confirm']>, { id: string }>,
+  width: number,
+): string {
+  const also =
+    confirm.action === 'dismiss-finding' && confirm.siblings.length > 0
+      ? ` and ${confirm.siblings.join(', ')} (the same title)`
+      : ''
+  const name = safe(
+    `${confirm.id} (${clip(safe(confirm.title), 40)})${also} of ${confirm.repo}#${confirm.number}`,
+  )
+  const room = Math.max(0, width - 2)
+  const ending =
+    confirm.action === 'dismiss-finding'
+      ? ' on this Mac only? A review of it is queued. (y/n)'
+      : '? The next review holds the approval on it again. (y/n)'
+  const lead = confirm.action === 'dismiss-finding' ? 'Dismiss ' : 'Undo the dismissal of '
+  const reason = confirm.action === 'dismiss-finding' ? ` because "${safe(confirm.reason)}"` : ''
+  for (const tail of [ending, '? (y/n)']) {
+    const spare = room - widthOf(`${lead}${name}${tail}`)
+    if (reason === '' && spare >= 0) return `${lead}${name}${tail}`
+    if (reason !== '' && spare >= widthOf(reason)) return `${lead}${name}${reason}${tail}`
+    if (reason !== '' && spare >= 8) return `${lead}${name}${clip(reason, spare - 1)}"${tail}`
+  }
+  return clipStart(`${lead}${name}? (y/n)`, room)
+}
+
+/** The line shown while a reason is typed: what it is for, the text, and how to finish. */
+function reasonText(state: UiState, width: number): string | null {
+  const { reasonInput: input } = state
+  if (input === null) return null
+  const room = Math.max(0, width - 2)
+  const lead = `Why is ${input.id} of ${input.repo}#${input.number} not a problem? `
+  const tail = ' (enter, esc)'
+  const typed = safe(input.text)
+  const text = `${lead}${typed}\u2581${tail}`
+  if (widthOf(text) <= room) return text
+  return clipStart(`${typed}\u2581${tail}`, room)
+}
+
 /** The bottom of the screen in the order it is dropped from when the window is short: notice, then health. */
 function footerParts(
   state: UiState,
@@ -853,7 +951,7 @@ function footerParts(
   )
     .slice(0, 2)
     .map((t): Line => [span(`${MARGIN}${t}`, 'normal')])
-  const asked = confirmText(state, width)
+  const asked = reasonText(state, width) ?? confirmText(state, width)
   const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
   const keys: Line =
     asked === null

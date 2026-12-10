@@ -3,9 +3,17 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { entriesOf, initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
-import type { Step, UiState } from '../../src/core/tui-state.js'
 import {
+  entriesOf,
+  findingEntries,
+  initialState,
+  reduce,
+  selectedRow,
+  withData,
+} from '../../src/core/tui-state.js'
+import type { Snapshot, Step, UiState } from '../../src/core/tui-state.js'
+import {
+  FINDINGS,
   NEEDS_FIRST,
   NEEDS_SECOND,
   RECENT_FIRST,
@@ -13,6 +21,7 @@ import {
   health,
   item,
   snapshot,
+  snapshotWithFindings,
 } from '../tuiFixtures.js'
 
 const press = (state: UiState, ...keys: string[]): Step => {
@@ -372,5 +381,239 @@ describe('new data', () => {
   it('leaves an open detail alone while its item is still there', () => {
     const next = withData(at('enter'), snapshot({ recent: [RECENT_SECOND] }))
     assert.equal(next.screen, 'detail')
+  })
+})
+
+describe('the finding keys of the detail screen', () => {
+  const detail = (): UiState => press(initialState(snapshotWithFindings()), 'enter').state
+
+  it('[ and ] choose a finding over the holding ones then the gone dismissals, and stop at both ends', () => {
+    assert.equal(detail().findingCursor, 0)
+    assert.equal(press(detail(), ']').state.findingCursor, 1)
+    assert.equal(press(detail(), ']', ']', ']', ']').state.findingCursor, 2)
+    assert.equal(press(detail(), '[').state.findingCursor, 0)
+  })
+
+  it('x on a holding finding opens the reason; typing, Backspace and Esc work on it, and no typed key is a command', () => {
+    const asking = press(detail(), 'x').state
+    assert.deepEqual(asking.reasonInput, {
+      repo: 'acme/api',
+      number: 412,
+      id: 'F1',
+      title: 'The loop skips the last row',
+      head: FINDINGS.head,
+      ref: FINDINGS.holding[0]?.ref,
+      siblings: [],
+      text: '',
+    })
+    const typed = press(asking, 'q', 'd', ' ', 'o', 'k', 'x').state
+    assert.equal(typed.reasonInput?.text, 'qd okx', 'q, d and x are text, not commands')
+    assert.equal(press(typed, 'backspace').state.reasonInput?.text, 'qd ok')
+    const cancelled = press(typed, 'escape').state
+    assert.equal(cancelled.reasonInput, null)
+    assert.equal(cancelled.notice, 'cancelled')
+    assert.equal(
+      press(typed, 'up', 'pagedown').state.reasonInput?.text,
+      'qd okx',
+      'named keys are not text',
+    )
+  })
+
+  it('Enter with no text asks again; with text it asks y/n, and y gives the action with the cleaned reason', () => {
+    const asking = press(detail(), 'x').state
+    const blank = press(asking, 'enter')
+    assert.equal(blank.state.reasonInput?.text, '')
+    assert.match(blank.state.notice ?? '', /a reason is needed/)
+    const confirmed = press(
+      asking,
+      ' ',
+      'b',
+      'y',
+      ' ',
+      'd',
+      'e',
+      's',
+      'i',
+      'g',
+      'n',
+      ' ',
+      'enter',
+    ).state
+    assert.equal(confirmed.reasonInput, null)
+    assert.equal(confirmed.confirm?.action, 'dismiss-finding')
+    const yes = reduce(confirmed, 'y')
+    assert.deepEqual(yes.action, {
+      kind: 'dismiss-finding',
+      target: {
+        repo: 'acme/api',
+        number: 412,
+        id: 'F1',
+        title: 'The loop skips the last row',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[0]?.ref,
+        siblings: [],
+      },
+      reason: 'by design',
+    })
+    assert.equal(yes.state.confirm, null)
+    assert.equal(reduce(confirmed, 'n').action, undefined)
+    assert.equal(reduce(confirmed, 'escape').state.notice, 'cancelled')
+  })
+
+  it('stops the reason at its cap', () => {
+    const asking = press(detail(), 'x').state
+    const long = press(asking, ...'a'.repeat(400)).state
+    assert.equal([...(long.reasonInput?.text ?? '')].length, 300)
+  })
+
+  it('x on a dismissed finding says so and does not ask; u undoes after y/n; u on one that is not dismissed says so', () => {
+    const second = press(detail(), ']').state
+    assert.match(press(second, 'x').state.notice ?? '', /F2 is already dismissed/)
+    assert.equal(press(second, 'x').state.reasonInput, null)
+    const undo = press(second, 'u').state
+    assert.equal(undo.confirm?.action, 'undismiss-finding')
+    assert.deepEqual(reduce(undo, 'y').action, {
+      kind: 'undismiss-finding',
+      target: {
+        repo: 'acme/api',
+        number: 412,
+        id: 'F2',
+        title: 'The retry charges twice',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[1]?.ref,
+        siblings: [],
+      },
+    })
+    assert.match(press(detail(), 'u').state.notice ?? '', /F1 is not dismissed/)
+  })
+
+  it('a dismissal that is gone from the newest review can be undone but not dismissed again', () => {
+    const gone = press(detail(), ']', ']').state
+    assert.equal(press(gone, 'x').state.reasonInput, null)
+    assert.equal(press(gone, 'u').state.confirm?.action, 'undismiss-finding')
+  })
+
+  it('does nothing on the inbox and the activity screens, and says so on a pull request with no findings', () => {
+    const inbox = initialState(snapshotWithFindings())
+    for (const key of ['x', 'u', '[', ']'])
+      assert.deepEqual(reduce(inbox, key).state, { ...inbox, notice: null })
+    const none = press(initialState(snapshot()), 'enter', 'x').state
+    assert.equal(none.reasonInput, null)
+    assert.match(none.notice ?? '', /no finding to choose/)
+  })
+
+  it('Ctrl-C while a reason is being typed quits with 130, and while a question is open too', () => {
+    const asking = press(detail(), 'x', 'a').state
+    assert.deepEqual(reduce(asking, 'ctrl-c').action, { kind: 'quit', code: 130 })
+    const confirming = press(asking, 'enter').state
+    assert.ok(confirming.confirm !== null)
+    assert.deepEqual(reduce(confirming, 'ctrl-c').action, { kind: 'quit', code: 130 })
+  })
+
+  it('a refresh that moves the record to another head closes the reason and the question: the findings are not the ones the owner saw', () => {
+    const moved = (): Snapshot => {
+      const next = snapshotWithFindings()
+      const view = next.pulls['acme/api#412']
+      assert.ok(view?.findings)
+      view.findings = { ...view.findings, head: 'f'.repeat(40) }
+      return next
+    }
+    const asking = press(detail(), 'x', 'a').state
+    const reasonClosed = withData(asking, moved())
+    assert.equal(reasonClosed.reasonInput, null)
+    assert.match(reasonClosed.notice ?? '', /the findings changed/)
+    const confirming = press(asking, 'enter').state
+    const questionClosed = withData(confirming, moved())
+    assert.equal(questionClosed.confirm, null)
+    const same = withData(confirming, snapshotWithFindings())
+    assert.ok(same.confirm !== null, 'the same head keeps the question')
+    const typing = withData(asking, snapshotWithFindings())
+    assert.ok(typing.reasonInput !== null, 'the same head keeps the reason')
+  })
+
+  it('a refresh that removes the item closes the reason and the question; one that shrinks the list keeps the cursor inside it', () => {
+    const asking = press(detail(), 'x').state
+    const refreshed = withData(asking, snapshot({ needsYou: [], recent: [] }))
+    assert.equal(refreshed.reasonInput, null)
+    const far = press(detail(), ']', ']').state
+    const shrunk = withData(far, snapshot())
+    assert.equal(shrunk.findingCursor, 0)
+  })
+})
+
+describe('the finding keys from a grouped inbox', () => {
+  // the second item of the group: the cursor passes the first item to reach it
+  const second = (): UiState => {
+    const base = snapshotWithFindings('acme/api#9')
+    const [first, ...rest] = FINDINGS.holding
+    assert.ok(first)
+    const findings = { ...FINDINGS, holding: [{ ...first, siblings: ['F2'] }, ...rest] }
+    const pull = base.pulls['acme/api#9']
+    assert.ok(pull)
+    const snap = { ...base, pulls: { ...base.pulls, 'acme/api#9': { ...pull, findings } } }
+    return press(initialState(snap), 'down', 'enter').state
+  }
+
+  it('dismisses a finding of a pull request opened from a row inside a group, sending its head and ref', () => {
+    const opened = second()
+    assert.equal(opened.screen, 'detail')
+    assert.equal(selectedRow(opened)?.item.id, 43)
+    assert.deepEqual(
+      findingEntries(opened).map((f) => f.id),
+      ['F1', 'F2', 'D1'],
+    )
+    const asking = press(opened, 'x').state
+    assert.equal(asking.reasonInput?.number, 9)
+    const confirmed = press(asking, ...'by design'.split(''), 'enter').state
+    assert.deepEqual(confirmed.confirm, {
+      action: 'dismiss-finding',
+      reason: 'by design',
+      repo: 'acme/api',
+      number: 9,
+      id: 'F1',
+      title: 'The loop skips the last row',
+      head: FINDINGS.head,
+      ref: FINDINGS.holding[0]?.ref,
+      siblings: ['F2'],
+    })
+    assert.deepEqual(reduce(confirmed, 'y').action, {
+      kind: 'dismiss-finding',
+      target: {
+        repo: 'acme/api',
+        number: 9,
+        id: 'F1',
+        title: 'The loop skips the last row',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[0]?.ref,
+        siblings: ['F2'],
+      },
+      reason: 'by design',
+    })
+  })
+
+  it('starts at the first finding each time a detail is opened', () => {
+    const moved = press(second(), ']', ']').state
+    assert.equal(moved.findingCursor, 2)
+    const again = press(moved, 'escape', 'k', 'j', 'enter').state
+    assert.equal(again.screen, 'detail')
+    assert.equal(again.findingCursor, 0)
+  })
+
+  it('offers no finding on a group header: it selects no pull request', () => {
+    const header = press(initialState(snapshotWithFindings()), 'up').state
+    assert.equal(selectedRow(header), undefined)
+    assert.deepEqual(findingEntries(header), [])
+    for (const key of ['x', 'u', '[', ']']) {
+      const step = press(header, key)
+      assert.equal(step.state.reasonInput, null)
+      assert.equal(step.state.confirm, null)
+      assert.equal(step.action, undefined)
+      assert.equal(step.state.findingCursor, 0)
+    }
+    assert.equal(
+      press(header, 'enter').state.screen,
+      'inbox',
+      'Enter on a header folds it, it opens no detail',
+    )
   })
 })

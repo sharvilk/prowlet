@@ -583,8 +583,9 @@ describe('the tie-break settings', () => {
 
 describe('the [rereview] table', () => {
   it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
-    assert.deepEqual(load('').rereview, { keepReviewDays: 7 })
-    assert.deepEqual(load('[rereview]\n').rereview, { keepReviewDays: 7 })
+    const defaults = { keepReviewDays: 7, onNewCommits: true, quietMinutes: 10 }
+    assert.deepEqual(load('').rereview, defaults)
+    assert.deepEqual(load('[rereview]\n').rereview, defaults)
   })
 
   it('reads keep_review_days as whole days, and 0 as for ever', () => {
@@ -592,6 +593,31 @@ describe('the [rereview] table', () => {
     assert.equal(load('[rereview]\nkeep_review_days = 1\n').rereview.keepReviewDays, 1)
     assert.equal(load('[rereview]\nkeep_review_days = 0\n').rereview.keepReviewDays, 0)
     assert.equal(load('[rereview]\nkeep_review_days = 36500\n').rereview.keepReviewDays, 36500)
+  })
+
+  it('brings a pull request back on new commits after 10 quiet minutes unless told otherwise', () => {
+    assert.equal(load('[rereview]\non_new_commits = false\n').rereview.onNewCommits, false)
+    assert.equal(load('[rereview]\non_new_commits = true\n').rereview.onNewCommits, true)
+    assert.equal(load('[rereview]\nquiet_minutes = 0\n').rereview.quietMinutes, 0)
+    assert.equal(load('[rereview]\nquiet_minutes = 1440\n').rereview.quietMinutes, 1440)
+    assert.deepEqual(load('[rereview]\nquiet_minutes = 30\n').rereview, {
+      keepReviewDays: 7,
+      onNewCommits: true,
+      quietMinutes: 30,
+    })
+  })
+
+  it('refuses a quiet period that is not 0 to 1440 whole minutes, and an on_new_commits that is not true or false', () => {
+    for (const bad of ['-1', '1.5', '"10"', 'true', '1441']) {
+      assert.deepEqual(problems(`[rereview]\nquiet_minutes = ${bad}\n`), [
+        "line 2: 'rereview.quiet_minutes': must be a whole number of minutes from 0 to 1440",
+      ])
+    }
+    for (const bad of ['1', '"true"', '"no"']) {
+      assert.deepEqual(problems(`[rereview]\non_new_commits = ${bad}\n`), [
+        "line 2: 'rereview.on_new_commits': must be true or false",
+      ])
+    }
   })
 
   it('refuses a value that is not a whole number of days, a key it does not know and a table of the wrong shape', () => {

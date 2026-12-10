@@ -63,6 +63,7 @@ import type { NitDetail } from './publishingSettings.js'
 import type { RedactionKinds } from './redact.js'
 import type {
   ApprovalHold,
+  DismissedNote,
   LivePull,
   NotPostedWhy,
   PublishFindings,
@@ -73,6 +74,7 @@ import {
   GITHUB_COMMIT_LIST_MAX,
   RETRY_AFTER_MS,
   findViewerReviews,
+  ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
   readPullDetails,
@@ -157,6 +159,11 @@ export type PublishStepInput = {
   pausedNow: () => boolean
   /** The configuration file read afresh for this repository; null when it cannot be read. Asked right before a Comment or an approval is posted. */
   readPostSettings: () => Promise<PostSettings | null>
+  /**
+   * Whether every finding this review set aside as dismissed is still dismissed now; asked again right before an
+   * approval is written, so an undo made while the review ran stops the approval. Absent when nothing was set aside.
+   */
+  dismissalsStandNow?: () => boolean
   /** What an approval needs besides the review. */
   approval: ApprovalStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
@@ -240,11 +247,61 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
   return `${what} replaced with markers (${list}).`
 }
 
-/** The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open. */
-const sinceClause = (p: Pick<Plan, 'since'>): string =>
-  p.since === undefined
-    ? ''
-    : `Since the last review: fixed ${sinceCounts(p.since).fixed}, still open ${sinceCounts(p.since).open}.`
+/**
+ * The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open,
+ * and the findings of this review the owner had dismissed (a blocker or a security finding is named as such).
+ */
+const sinceClause = (p: Pick<Plan, 'since'>): string => {
+  if (p.since === undefined) return ''
+  const counts = sinceCounts(p.since)
+  const earlier =
+    counts.fixed + counts.open === 0
+      ? ''
+      : `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`
+  return [earlier, dismissedClause(p.since)].filter((part) => part !== '').join(' ')
+}
+
+/**
+ * What the owner is told of the findings they dismissed that this review met again: how many do not hold (any blocker or
+ * security finding by name), and how many the dismissal no longer reaches because they are rated higher now or are
+ * security findings now, which hold the approval.
+ */
+function dismissedClause(since: Since): string {
+  const listed = since.dismissed ?? []
+  const raised = listed.filter((entry) => entry.raised !== undefined)
+  const reached = listed.filter((entry) => entry.raised === undefined)
+  const total = reached.length + (since.moreDismissed ?? 0)
+  return [reachedClause(reached, total), raisedClause(raised)]
+    .filter((part) => part !== '')
+    .join(' ')
+}
+
+function reachedClause(reached: readonly DismissedNote[], total: number): string {
+  if (total === 0) return ''
+  const blockers = reached.filter((entry) => entry.severity === 'blocker').length
+  const security = reached.filter((entry) => entry.security).length
+  const named = [
+    ...(blockers > 0 ? [blockers === 1 ? 'a blocker' : `${blockers} blockers`] : []),
+    ...(security > 0
+      ? [security === 1 ? 'a security finding' : `${security} security findings`]
+      : []),
+  ]
+  return `${total === 1 ? 'A finding you dismissed is' : `${total} findings you dismissed are`} listed${named.length === 0 ? '' : `, including ${named.join(' and ')}`}; ${total === 1 ? 'it does' : 'they do'} not hold the approval.`
+}
+
+function raisedClause(raised: readonly DismissedNote[]): string {
+  if (raised.length === 0) return ''
+  const higher = raised.filter((entry) => entry.raised === 'severity').length
+  const security = raised.length - higher
+  const one = raised.length === 1
+  const how = [
+    ...(higher > 0 ? [one ? 'rated higher now' : `${higher} rated higher now`] : []),
+    ...(security > 0
+      ? [one ? 'a security finding now' : `${security} now a security finding`]
+      : []),
+  ].join(' and ')
+  return `You dismissed ${one ? 'a finding' : `${raised.length} findings`} earlier that this review met again ${one ? how : `(${how})`}; the dismissal does not reach ${one ? 'it' : 'them'}, so ${one ? 'it holds' : 'they hold'} the approval.`
+}
 
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
 const splitClause = (p: Plan): string => {
@@ -671,6 +728,8 @@ type Look =
       ownerSwitch: boolean | null
       settings: PostSettings
       requested: boolean
+      /** The owner's own request stands behind this review although GitHub does not list them: see `standsInFor`. */
+      standsIn: boolean
     }
 
 /**
@@ -693,7 +752,24 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
     // an unreadable switch is off for an approval
   }
   const owner = { login: input.state.login, teamIds: input.state.teamIds }
-  return { readable: true, paused, ownerSwitch, settings, requested: stillRequested(live, owner) }
+  // a team counts as the owner's request only when the owner's teams can be listed
+  const requested = stillRequested(live, owner, true)
+  const standsIn = requested ? false : await standsInFor(input, input.state.login)
+  return { readable: true, paused, ownerSwitch, settings, requested, standsIn }
+}
+
+/**
+ * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again,
+ * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. The second
+ * holds only while nothing of the owner's own came after PRowlet's last review of theirs: a review they wrote by hand
+ * since ends it, as does a history that cannot be read. It is read once, and only when a follow-up needs it.
+ */
+async function standsInFor(input: PublishStepInput, owner: string): Promise<boolean> {
+  const { job } = input
+  if (job.asked > 0) return true
+  if (job.followUp !== true) return false
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  return (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
 }
 
 /**
@@ -701,14 +777,14 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
  * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
  * requested reviewers once they have reviewed, so being off the list does not hold it back.
  */
-function commentLook(look: Look, live: LivePull, askedAgain: boolean): NotPostedWhy | null {
+function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
   if (look.settings.publish !== 'post') return 'setting_changed'
   if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
     return 'skipped'
   }
-  return look.requested || askedAgain ? null : 'not_requested'
+  return look.requested || look.standsIn ? null : 'not_requested'
 }
 
 /**
@@ -723,6 +799,15 @@ async function approvalLook(
   live: LivePull,
 ): Promise<ApprovalHold | null> {
   if (!look.readable || look.ownerSwitch === null) return { why: 'unreadable' }
+  if (input.dismissalsStandNow !== undefined) {
+    let stands = false
+    try {
+      stands = input.dismissalsStandNow()
+    } catch {
+      // dismissals that cannot be read count as not standing: the approval waits
+    }
+    if (!stands) return { why: 'dismissal_undone' }
+  }
   let pin: string | null
   try {
     pin = input.approval.pinNow()
@@ -745,9 +830,10 @@ async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      // A review the owner asked for again is asked for by that very request: GitHub drops the owner from the requested
-      // reviewers once they have reviewed, so being off the list does not hold the approval back.
-      requested: look.requested || input.job.asked > 0,
+      // A review the owner asked for again is asked for by that very request, and a follow-up to a review the owner had
+      // asked for stands on that earlier request while they have not reviewed since: GitHub drops the owner from the
+      // requested reviewers once they have reviewed, so being off the list does not hold the approval back.
+      requested: look.requested || look.standsIn,
       viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
@@ -1006,7 +1092,7 @@ async function liveEffect(
     let looked: Promise<Look> | undefined
     const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live, job.asked > 0)
+      commentLook(await look(live), live)
     result =
       decision.kind === 'approve'
         ? await publish({

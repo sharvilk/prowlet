@@ -33,6 +33,35 @@ release. This file is not part of the npm package; each GitHub release quotes it
   already saw deleted is not accepted without opening it. Review records now write `lowered` on every nit; a nit in a
   record from before that reads as lowered when `lowered_holds_approval` is true, so an upgrade never drops a hold.
 
+- A push to a pull request PRowlet has reviewed now brings it back: after a Comment, a private draft, a needs-you item
+  or an approval, one follow-up review of the new head is queued once the head has stayed the head for a quiet period
+  (`[rereview] quiet_minutes`, 10 by default, measured from when PRowlet first saw it). Set `[rereview] on_new_commits =
+  false` for the earlier behaviour, where a Comment or a draft waits for a re-request. A follow-up checks the earlier
+  findings and may approve when every blocking one is a cited fix, even though GitHub no longer lists you as a
+  requested reviewer, but only for a pull request whose earlier review was requested (the fact is stored from this
+  version; older records never prove it). It counts against `max_reviews_per_day` like any review. The history says
+  "queued a follow-up review: new commits since the last review". The state database moves to schema version 18.
+
+- You can dismiss a finding. `prowlet findings acme/api#412` lists the findings that hold that pull request's approval in
+  its newest review, each with an id (`F1`, `F2`, ...); `prowlet dismiss-finding acme/api#412 F2 --reason "..."` marks
+  one as not a problem by your decision, and `prowlet undismiss-finding` takes that back. A dismissed finding stops
+  holding the approval of that pull request only: the next review does not carry it from the earlier review, and a
+  finding of that review with the same file, category and title does not hold either, as long as it is rated the same
+  or lower and is not a security finding when the dismissed one was not; a finding rated higher than you dismissed it,
+  or a security finding now, holds again and is posted as "Dismissed by you, but not any more" (the notice you get says
+  so). A dismissed finding is still posted with the day: a posted Comment says "Dismissed by @<your login>" and a
+  private draft says "Dismissed by you", and the notice you get names a dismissed blocker or security finding. The
+  dismissal stays in the review record even when a later review does not report the finding, so undoing it makes it
+  hold again. It is recorded on this Mac with your reason (cleaned, cut to 300 characters, never posted) and nothing
+  changes on GitHub until the next review posts. A dismissal queues a review of the pull request as an ask of yours
+  (the same as Review again), so it can be approved without waiting for a push. The ids are positions in the newest
+  review, so the terminal UI and the local API send the head and the finding's code with the id, and the command
+  refuses when they changed since you looked. The terminal UI lists the holding findings on a pull request's detail
+  screen (`[` and `]` choose, `x` dismisses after you type why, `u` undoes), and the local API gains
+  `POST /api/findings/dismiss` and `POST /api/findings/undismiss` and a `findings` list on `/api/pull/...` for the
+  window, whose button follows the new window designs. The state database moves to schema version 19 (the
+  `dismissed_findings` table; nothing is ever deleted from it).
+
 ### Changed
 
 - A review you asked for again is now a second opinion that may approve: it runs the same check at the same commit, and
