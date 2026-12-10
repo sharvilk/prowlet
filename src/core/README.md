@@ -1863,15 +1863,16 @@ line starts like a bot command).
 
 The panel puts findings of different lenses on the same path with overlapping lines into one `FindingGroup` (each
 member's `group`). Overlapping lines do not make two findings the same problem: two lenses can report different bugs in
-one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner said they report the
-same problem; distinct issues on overlapping lines are posted separately. With `[publishing] fold_duplicates` on (the
+one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner linked them as one
+root cause (the same mechanism and the same fix), in one file or in several; distinct issues on overlapping lines, or
+in one file, are posted separately. With `[publishing] fold_duplicates` on (the
 default), the four lists `panelVerdict` hands the publisher (`blocking`, `questions`, `dropped`, `nits`) carry one
 entry per linked set.
 
 ```
   PanelResult ─► clean every finding ─► counts (blocking, questions, dropped, refutedTrace, nits, lowered: from ALL findings)
        │                 │
-       │                 └─► foldDuplicates(lists, panel.groups, sameAs pairs) ─► shorter lists + `folded`
+       │                 └─► foldDuplicates(lists, sameAs pairs) ─► shorter lists + `folded`
        │                                                                           { keptId: [absorbed members] }
        └─► each finding's examiner.sameAs ─► pairs [finding, other]
                                                           │
@@ -1880,12 +1881,15 @@ entry per linked set.
 ```
 
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
-another finding that reports the same problem. Two posted findings fold when both are members of the same `panel.groups`
-entry and one's `sameAs` is the other's id (either direction). Links join transitively inside a group, so a chain A-B-C
-with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
+other's id (either direction), wherever they are: the same range, the same file or different files. Links join
+transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
-into the set of its first link by F-number. A `sameAs` that points outside the finding's group,
-across paths or at an id that is not listed is ignored. When no cross-examination ran (a panel of nits only), no finding
+into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
+The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
+set's members that are not refuted (a nit entry keeps its own); the set is one posted entry; the
+verdict's counts still come from every finding, as before. When no cross-examination ran (a panel of nits only), no finding
 has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
 towards posting more.
 
@@ -1907,7 +1911,7 @@ inline comment; an entry shown by title only shows neither the text nor the sent
 that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
 cleaning guard (the review is then `bad_input` and nothing is written).
 
-The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by line then end
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then line, then end
 line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
 
 | places | sentence |
@@ -1915,7 +1919,7 @@ line, written `path:line` or `path:line-end` (a member that partly overlaps the 
 | 1 | ``The same problem also shows at `src/a.ts:40`.`` |
 | 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
 | 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
-| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.`` (``and 1 more place`` for four) |
+| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.`` (``and 1 more place in `src/a.ts` `` for four) |
 
 A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
 finding at line 13 stayed a separate comment):
@@ -3574,6 +3578,19 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   text that another system blocks the attacker is a promise, and never lowers a severity. A claim in the title,
   description or commit messages that the change does not do is major, and one it does only in part is minor; the intent
   pass rates each by these definitions.
+  Four more rules guard against over-flagging. A behaviour change the title, description or commit messages disclose is
+  at most a nit, unless it causes a user-visible regression the text does not mention; this is for a deliberate product
+  or design trade-off only, so a disclosed security weakness or a disclosed loss of data keeps its severity, and a
+  finding that only says the description is inaccurate is a nit unless the inaccuracy hides a risk. A finding whose
+  consequence depends on a condition (an input shape, a return value, a server response, a configuration value, a
+  deploy or live state) must check the condition in the checkout and cite the line; a condition that cannot be checked
+  from the code makes it a question, never a minor or above. An operational or deployment risk is rated after reading
+  the repository's own CI configuration, deploy gates, probes and rollbacks, and it is the risk that remains with them
+  in place that counts. The same defect is rated the same way wherever it appears. The refuter checks the premise of
+  each claim (for "if X then Y" it finds X in the code and quotes the line; a false premise is refuted, an uncheckable
+  one is unsure and so a question) and applies the disclosed-change rule when it corrects a severity; for that, the
+  cross-examination and the refuter are shown the title, description and commit messages as untrusted data, as the
+  intent pass is.
 - **Code outside the checkout.** The passes that find problems (`OUTSIDE_CHECKOUT_FINDER`, inside the reading
   discipline for the trace and every lens, and in the top-up prompt) are told that a concern which depends only on code
   outside the checkout (another service or application, the server side of an API, a deployed system) is not a finding

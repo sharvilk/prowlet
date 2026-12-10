@@ -18,7 +18,7 @@
 //                   whether it examined the finding: it is posted as a question. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
-//                               problem, inside one group, are one entry in these lists (the others are named by
+//                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); the counts above are still made from every finding
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
 //                               the same count by kind (`redactionKinds`); neither changes the decision
@@ -107,8 +107,8 @@ function samePairs(panel: PanelResult): SamePair[] {
 }
 
 /**
- * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, inside
- * one group, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
+ * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, in one
+ * file or several, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
  * them either way.
  */
 export function panelVerdict(
@@ -129,8 +129,7 @@ export function panelVerdict(
   }
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
-  const folded =
-    options.foldDuplicates === false ? null : foldDuplicates(all, panel.groups, samePairs(panel))
+  const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
   return {
     ok: true,
     findings:

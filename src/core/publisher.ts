@@ -398,6 +398,7 @@ const lastLine = (finding: CleanedFinding): number | null =>
 function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
   const keptLast = lastLine(kept)
   const otherLast = lastLine(other)
+  if (kept.path !== other.path) return false
   if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
     return false
   }
@@ -406,26 +407,37 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
 
 /**
  * The sentence naming where the findings folded into `kept` point, or null when there is nothing to add: each place
- * outside the kept lines once, ordered by line, at most three named and the rest counted. It is built here, from
- * `shown`, because a code span cannot be part of a cleaned body.
+ * outside the kept lines once, ordered by path then line, at most three named and the rest counted, with their files
+ * named when they are three or fewer. It is built here, from `shown`, because a code span cannot be part of a
+ * cleaned body.
  */
 function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | null {
   const members =
     folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
   const places: string[] = []
+  const files: string[] = []
   const ordered = members
     .filter((member) => !insideKept(kept, member))
-    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || (lastLine(a) ?? 0) - (lastLine(b) ?? 0))
+    .sort(
+      (a, b) =>
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
+    )
   for (const member of ordered) {
     const text = place(member)
-    if (!places.includes(text)) places.push(text)
+    if (places.includes(text)) continue
+    places.push(text)
+    files.push(shown(member.path))
   }
   if (places.length === 0) return null
   const named = places.slice(0, MAX_NAMED)
   const more = places.length - named.length
+  const moreFiles = [...new Set(files.slice(named.length))]
+  const inFiles = moreFiles.length <= 3 ? ` in ${moreFiles.join(', ')}` : ''
   const list =
     more > 0
-      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}`
+      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}`
       : named.length === 1
         ? (named[0] as string)
         : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`

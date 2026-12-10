@@ -17,6 +17,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Fewer over-flagged findings. A change the pull request's title, description or commit messages describe counts as a
+  nit only when it is a deliberate choice about what users see (wording, layout, a format, a default), the code does
+  exactly what the text says and it breaks no caller; a disclosure never lowers a security weakness, a loss of data, a
+  dropped error, a removed check, retry or test, or a broken caller. A finding that depends on a condition checks it in
+  the code, and a condition that can always happen (a failed call, an unexpected answer, outside input) is assumed. A
+  repository check counts toward an operational risk only when the reviewer opens it and it would stop this change,
+  never one the pull request itself adds. The same defect is rated at its highest severity everywhere. The refuter
+  checks each premise on every path, the author's text is untrusted in every pass, and findings that one fix would fix
+  are posted as one entry naming every place.
 - A pull request that only deletes files is now reviewed, posted and may be approved, like any other. It used to stop
   as "nothing to read" and go to the owner with a notice that the review could not cover everything. The reviewers
   now also check that nothing still uses what was deleted, and it is approved only when at least one reviewer
