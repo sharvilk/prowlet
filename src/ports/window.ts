@@ -27,6 +27,7 @@ import {
   MAX_CONNECTIONS,
   MAX_SESSION_BODY_BYTES,
   PAGE_FILES,
+  isBinaryPageFile,
   REQUEST_TIMEOUT_MS,
   TOKEN_SHAPE,
   WINDOW_TOKEN_NAME,
@@ -50,7 +51,13 @@ export const DEFAULT_PAGE_FOLDER = fileURLToPath(new URL('../window/', import.me
 /** The page's files, each read by its fixed name from `folder`; rejects when one is missing or unreadable. */
 export async function readPageFiles(folder: string): Promise<PageFiles> {
   const entries = await Promise.all(
-    PAGE_FILES.map(async (name) => [name, await readFile(join(folder, name), 'utf8')] as const),
+    PAGE_FILES.map(
+      async (name) =>
+        [
+          name,
+          await readFile(join(folder, name), isBinaryPageFile(name) ? 'latin1' : 'utf8'),
+        ] as const,
+    ),
   )
   return Object.fromEntries(entries) as Record<PageFile, string>
 }
@@ -154,7 +161,8 @@ export const hmacBase64Url = (key: string, text: string): string =>
 
 function send(response: ServerResponse, answer: LocalApiResponse): void {
   if (response.headersSent) return
-  const length = Buffer.byteLength(answer.body)
+  const bytes = answer.binary === true ? Buffer.from(answer.body, 'latin1') : null
+  const length = bytes === null ? Buffer.byteLength(answer.body) : bytes.length
   response.writeHead(answer.status, {
     ...answer.headers,
     'Content-Type': answer.contentType ?? 'application/json',
@@ -164,7 +172,7 @@ function send(response: ServerResponse, answer: LocalApiResponse): void {
     ...(answer.setCookie === undefined ? {} : { 'Set-Cookie': answer.setCookie }),
     ...(answer.status === 413 ? { Connection: 'close' } : {}),
   })
-  response.end(answer.body)
+  response.end(bytes ?? answer.body)
 }
 
 function readBody(request: IncomingMessage): Promise<string | null> {

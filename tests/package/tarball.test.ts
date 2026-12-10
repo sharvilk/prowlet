@@ -22,6 +22,7 @@ import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { FONT_FILES, FONT_LICENCES } from '../../src/core/localApi.js'
 import { ICON_STATES } from '../../src/core/menubar-model.js'
 import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
 import { nodeProcesses } from '../../src/ports/process.js'
@@ -317,6 +318,56 @@ describe('the tarball gate rules', () => {
       )
     }
     assert.deepEqual(gate.checkPackage(pkg({ files: { 'dist/core/help.js': '// ok\n' } })), [])
+  })
+
+  it('does not read a bundled font as text when it has the woff2 signature, and refuses any other binary name', () => {
+    const bytes = 'wOF2\u0000R3 P6 D-020 \u00ff'
+    for (const font of FONT_FILES) {
+      assert.deepEqual(
+        gate.checkPackage(pkg({ files: { [`dist/window/${font}`]: bytes } })),
+        [],
+        font,
+      )
+    }
+    for (const path of [
+      'dist/window/other.woff2',
+      'dist/window/fonts/sub/a.woff2',
+      'dist/window/fonts/Mono-Bold.woff2',
+      'dist/core/a.woff2',
+    ]) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: bytes } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('binary:') && p.includes(path)),
+        path,
+      )
+    }
+    const licence = 'dist/window/fonts/LICENSE-Inter.txt'
+    assert.ok(
+      gate
+        .checkPackage(pkg({ files: { [licence]: '// see D-020\n' } }))
+        .some((p) => p.startsWith('leak:') && p.includes(licence)),
+      licence,
+    )
+  })
+
+  it('reads a font name that does not start with the woff2 signature, and refuses it', () => {
+    for (const font of FONT_FILES) {
+      const path = `dist/window/${font}`
+      const planted = gate.checkPackage(pkg({ files: { [path]: '// see D-020\n' } }))
+      assert.ok(
+        planted.some((p) => p.startsWith('font:') && p.includes(path)),
+        `${path}: refused`,
+      )
+      assert.ok(
+        planted.some((p) => p.startsWith('leak:') && p.includes(path)),
+        `${path}: read as text`,
+      )
+    }
+  })
+
+  it('keeps its list of fonts equal to the one the window serves', async () => {
+    const gateList = (await load<{ FONT_FILES: string[] }>('package-gate.mjs')).FONT_FILES
+    assert.deepEqual([...gateList], [...FONT_FILES])
   })
 
   it('rejects a planning id or a private pointer in any packed text file', () => {
@@ -805,7 +856,15 @@ describe('the staged package', () => {
     assert.ok(expected.includes('bin/prowlet.mjs') && expected.includes('bin/node-version.mjs'))
     assert.ok(expected.some((f) => f.startsWith('dist/core/')))
     // The window's page ships: each file the service reads, in the folder it reads from.
-    for (const file of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+    for (const file of [
+      'index.html',
+      'window.css',
+      'app.js',
+      'render.js',
+      'favicon.svg',
+      ...FONT_FILES,
+      ...FONT_LICENCES,
+    ]) {
       assert.ok(expected.includes(`dist/window/${file}`), `dist/window/${file} is packed`)
     }
     assert.ok(

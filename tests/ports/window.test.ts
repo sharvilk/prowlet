@@ -21,6 +21,8 @@ import {
   MAX_SESSION_BODY_BYTES,
   SESSION_COOKIE,
   SESSION_TTL_MS,
+  FONT_FILES,
+  FONT_LICENCES,
   PAGE_HEADERS,
   createLocalApi,
 } from '../../src/core/localApi.js'
@@ -59,7 +61,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-type Answer = { status: number; headers: IncomingHttpHeaders; body: string }
+type Answer = { status: number; headers: IncomingHttpHeaders; body: string; bytes: Buffer }
 
 function call(
   port: number,
@@ -92,6 +94,7 @@ function call(
             status: res.statusCode ?? 0,
             headers: res.headers,
             body: Buffer.concat(chunks).toString(),
+            bytes: Buffer.concat(chunks),
           }),
         )
       },
@@ -445,6 +448,8 @@ describe('the page on the wire', () => {
     ['/app.js', 'text/javascript; charset=utf-8'],
     ['/render.js', 'text/javascript; charset=utf-8'],
     ['/favicon.svg', 'image/svg+xml'],
+    ...FONT_FILES.map((file): [string, string] => [`/${file}`, 'font/woff2']),
+    ...FONT_LICENCES.map((file): [string, string] => [`/${file}`, 'text/plain; charset=utf-8']),
   ]
 
   it('serves every file without a session with the exact types and headers', async () => {
@@ -455,13 +460,13 @@ describe('the page on the wire', () => {
       assert.equal(answer.headers['content-type'], type, path)
       assert.equal(
         answer.headers['content-security-policy'],
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         path,
       )
       assert.equal(answer.headers['referrer-policy'], 'no-referrer', path)
       assert.equal(answer.headers['x-content-type-options'], 'nosniff', path)
       assert.equal(answer.headers['cache-control'], 'no-store', path)
-      assert.equal(Number(answer.headers['content-length']), Buffer.byteLength(answer.body))
+      assert.equal(Number(answer.headers['content-length']), answer.bytes.length)
       assert.equal(answer.headers['set-cookie'], undefined)
       assert.deepEqual(
         Object.keys(answer.headers).filter((name) => name.startsWith('access-control-')),
@@ -469,6 +474,19 @@ describe('the page on the wire', () => {
       )
     }
     assert.deepEqual(Object.keys(PAGE_HEADERS), ['Content-Security-Policy', 'Referrer-Policy'])
+  })
+
+  it('serves each font as the exact bytes of the file, and each licence as its text', async () => {
+    const { port } = await serve()
+    for (const file of [...FONT_FILES, ...FONT_LICENCES]) {
+      const answer = await call(port, { path: `/${file}` })
+      const onDisk = await readFile(join(PAGE_FOLDER, file))
+      assert.equal(answer.status, 200, file)
+      assert.ok(onDisk.length > 500, `${file} is a real file`)
+      assert.ok(answer.bytes.equals(onDisk), `${file}: every byte arrives unchanged`)
+    }
+    const woff2 = await call(port, { path: `/${FONT_FILES[0]}` })
+    assert.equal(woff2.bytes.subarray(0, 4).toString('latin1'), 'wOF2')
   })
 
   it('serves the files as they are in the package folder', async () => {

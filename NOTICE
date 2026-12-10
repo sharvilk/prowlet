@@ -10,3 +10,7 @@ file. You may obtain a copy of the License at:
 PRowlet is a background service and command line that reviews the pull requests
 that ask for you with your own Claude and leaves each review as a private pending
 draft on GitHub for you to edit and send.
+
+The window bundles two fonts, each under the SIL Open Font License 1.1: Inter,
+copyright The Inter Project Authors, and JetBrains Mono, copyright The JetBrains
+Mono Project Authors. The licence text of each is in dist/window/fonts/.

@@ -13,13 +13,15 @@
 //
 // What it enforces, one rule per problem name:
 //   path        a packed path outside bin/, dist/, README.md, LICENSE, NOTICE and package.json
+//   font        a bundled font file (one of the seven named in FONT_FILES) that is not a woff2 file; a woff2 file under
+//               any other name is scanned like any other file
 //   dist        a source map, type declaration, .ts or .md file inside dist/
 //   binary      a file with a NUL byte that is not one of the exact files BINARY_FILES allows (today the menu bar's 90
-//               owl pictures, by exact name); any other file under dist/menubar-tiles; or an allowed picture that is not
-//               a plain PNG: IHDR first, at least one IDAT, IEND last with length 0, only the image chunks, each chunk
-//               of bounded size, so no text chunk can carry metadata or a private string. The private needles are also
-//               searched in each picture's raw bytes. Known limit: the picture's compressed image data is not
-//               decompressed, so text hidden inside it would not be found by the needle scan
+//               owl pictures and the window's seven fonts, by exact name); any other file under dist/menubar-tiles; or
+//               an allowed picture that is not a plain PNG: IHDR first, at least one IDAT, IEND last with length 0, only
+//               the image chunks, each chunk of bounded size, so no text chunk can carry metadata or a private string.
+//               The private needles are also searched in each allowed file's raw bytes. Known limit: the picture's
+//               compressed image data is not decompressed, so text hidden inside it would not be found by the needle scan
 //   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
@@ -101,21 +103,54 @@ export function pictureProblem(bytes) {
   return null
 }
 
+/** The woff2 file signature; a bundled font that lacks it is refused. */
+const WOFF2_MAGIC = 'wOF2'
+function fontProblem(bytes) {
+  return bytes.subarray(0, WOFF2_MAGIC.length).toString('latin1') === WOFF2_MAGIC
+    ? null
+    : 'does not start with the woff2 signature'
+}
+
 /**
  * The files with a NUL byte a package may hold, as one table: a name test and what each such file must satisfy. A
- * file that is binary and matches no entry fails `binary`. A second kind (for example fonts: exact file names, each
- * with the woff2 signature) is one more entry here, with its own `allows` and `problem`.
+ * file that is binary and matches no entry fails `binary`. Each entry names the rule its problem is reported under;
+ * `readAsText` says whether a refused file is also read as text (a font that is not a font may hide anything).
  */
 const BINARY_FILES = [
   {
     kind: "the menu bar's owl pictures",
+    rule: 'binary',
     allows: (path) => TILE_PATHS.has(path),
     problem: pictureProblem,
+    readAsText: false,
+  },
+  {
+    kind: "the window's bundled fonts",
+    rule: 'font',
+    allows: (path) => FONT_PATHS.has(path),
+    problem: fontProblem,
+    readAsText: true,
   },
 ]
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
 const ALLOWED_DIRS = ['bin/', 'dist/']
+/**
+ * The window's bundled fonts, by their path under dist/window/: binary files, so the text rules (ids, pointers,
+ * needles) cannot read them; their licences are text and are scanned. Only these exact names are exempt, and only
+ * while the file starts with the woff2 signature; the same list is `FONT_FILES` in src/core/localApi.ts, and a test
+ * keeps the two equal.
+ */
+export const FONT_FILES = [
+  'fonts/inter-latin-400-normal.woff2',
+  'fonts/inter-latin-500-normal.woff2',
+  'fonts/inter-latin-600-normal.woff2',
+  'fonts/inter-latin-700-normal.woff2',
+  'fonts/JetBrainsMono-Regular.woff2',
+  'fonts/JetBrainsMono-Medium.woff2',
+  'fonts/JetBrainsMono-Bold.woff2',
+]
+const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
 
 /**
  * Planning ids and private pointers. `skip` lists files where the pattern is expected: the owner's
@@ -408,12 +443,11 @@ export function checkPackage({ files, read, readBytes, manifest, needles = [] })
       // gets the latin1 reading of the text, which keeps every byte.
       const bytes = readBytes === undefined ? Buffer.from(raw, 'latin1') : readBytes(path)
       const problem = entry.problem(bytes)
-      if (problem !== null) add('binary', `${path} ${problem}`)
+      if (problem !== null) add(entry.rule, `${path} ${problem}`)
       if (matcher(path, bytes.toString('latin1')).lines.length > 0)
         add('needle', `${path} holds a private needle in its bytes`)
-      continue
-    }
-    if (isBinary(raw) || path.startsWith(TILES_FOLDER)) {
+      if (problem === null || !entry.readAsText) continue
+    } else if (isBinary(raw) || path.startsWith(TILES_FOLDER)) {
       add(
         'binary',
         isBinary(raw)
