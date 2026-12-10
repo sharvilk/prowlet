@@ -247,6 +247,25 @@ describe('inboxView: recent', () => {
   })
 })
 
+describe('inboxView: recentTruncated', () => {
+  const finished = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      note({ kind: 'approved', number: 100 + i, notifiedAt: NOW - (i + 1) * MIN }),
+    )
+  it('is false at exactly the cap and true one past it', () => {
+    assert.equal(inbox(finished(RECENT_MAX)).recentTruncated, false)
+    assert.equal(inbox(finished(RECENT_MAX + 1)).recentTruncated, true)
+  })
+
+  it('does not count a finished review older than the window', () => {
+    const rows = [
+      ...finished(RECENT_MAX),
+      note({ kind: 'approved', number: 900, notifiedAt: NOW - RECENT_WINDOW_MS - 1 }),
+    ]
+    assert.equal(inbox(rows).recentTruncated, false)
+  })
+})
+
 describe('inboxView: an empty store', () => {
   it('is all zeros and empty lists', () => {
     const view = inbox([])

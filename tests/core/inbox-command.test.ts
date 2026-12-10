@@ -3,7 +3,9 @@
 
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { healthLine } from '../../src/core/command-inbox.js'
 import { INBOX_CANDIDATE_LIMIT } from '../../src/core/views.js'
+import type { HealthView } from '../../src/core/views.js'
 
 import { main } from '../../src/core/cli.js'
 import type { ConfigFile, Ports } from '../../src/core/ports.js'
@@ -144,6 +146,27 @@ describe('prowlet inbox', () => {
     )
   })
 
+  it('names a review that was cut off in the health line, as `status` does', () => {
+    const health: HealthView = {
+      service: { running: true, pid: 4 },
+      lastCheckAt: null,
+      paused: null,
+      adminSwitchedOff: false,
+      breaker: null,
+      usageLimit: null,
+      throttle: null,
+      reserve: null,
+      interrupted: false,
+      queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
+      today: { reviews: 0, attempts: 0, outputTokens: null, costUsd: null, partial: false },
+    }
+    assert.doesNotMatch(healthLine(health, T0), /stopped while a review/)
+    assert.match(
+      healthLine({ ...health, interrupted: true }, T0),
+      /the service stopped while a review was running$/,
+    )
+  })
+
   it('prints a versioned JSON document on one line', async () => {
     sent({ summary: null })
     const { code, out } = await run('inbox', '--json')
@@ -156,6 +179,7 @@ describe('prowlet inbox', () => {
       'generatedAt',
       'counts',
       'truncated',
+      'recentTruncated',
       'needsYou',
       'recent',
       'health',
@@ -164,6 +188,7 @@ describe('prowlet inbox', () => {
     assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')
     assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0 })
     assert.equal(doc['truncated'], false)
+    assert.equal(doc['recentTruncated'], false)
     const [item] = doc['needsYou'] as Record<string, unknown>[]
     assert.deepEqual(item, {
       id: item?.['id'],

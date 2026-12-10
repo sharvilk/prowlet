@@ -222,6 +222,8 @@ export type NotificationStore = {
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
   listRecent(limit: number): StoredNotification[]
+  /** The newest `limit` rows of every kind about one pull request, dry ones included, oldest first. */
+  listPullNotifications(repo: string, number: number, limit: number): StoredNotification[]
   /**
    * The rows the inbox may list as waiting on its owner, newest first: `draft_ready` and `needs_you` (a
    * notice about PRowlet itself included), not a dry run, and not touched since sent (or since created,
@@ -500,6 +502,8 @@ export type WatchStore = NotificationStore & {
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */
   listEvents(limit: number): StoredEvent[]
+  /** The newest `limit` history rows about one pull request, oldest first. */
+  listPullEvents(repo: string, number: number, limit: number): StoredEvent[]
   /**
    * After a crash: jobs left marked as being reviewed go back to the queue. Returns how many. With
    * `dayOf` (the local day a time falls on) each one's review is also taken back off the day's

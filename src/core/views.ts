@@ -305,6 +305,8 @@ export type InboxView = {
   }
   /** More candidates than `INBOX_CANDIDATE_LIMIT` exist: the oldest are not looked at, so not shown. */
   truncated: boolean
+  /** More finished reviews than `RECENT_MAX` fall in the last day: the older ones are not listed. */
+  recentTruncated: boolean
   needsYou: InboxItem[]
   recent: InboxItem[]
   health: HealthView
@@ -410,15 +412,16 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const live = dropRepeatedConditions(waiting).filter(
     (n) => !isSuperseded(n, input.superseding, jobs),
   )
-  const recent = notifications
+  const recentAll = notifications
     .filter((n) => !n.dry && RECENT_KINDS.includes(n.kind) && now - stamp(n) <= RECENT_WINDOW_MS)
     .sort(newestFirst)
-    .slice(0, RECENT_MAX)
+  const recent = recentAll.slice(0, RECENT_MAX)
   return {
     version: INBOX_VERSION,
     generatedAt: now,
     counts: { needsYou: live.length, superseded: waiting.length - live.length },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
+    recentTruncated: recentAll.length > RECENT_MAX,
     needsYou: live.map((n) => itemOf(n, now, jobs, hold)),
     recent: recent.map((n) => itemOf(n, now, jobs, hold)),
     health,

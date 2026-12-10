@@ -701,6 +701,20 @@ describe('prowlet tui keys that act, through the same commands', () => {
     await rig.stop()
   })
 
+  it('d then y from the detail screen keeps the answer of the command after the refresh', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('\r')
+    await shows(rig, 'waiting')
+    rig.screen.press('d')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'dismissed acme/api#412 from your inbox on this Mac only')
+    assert.ok(!frameHas(rig, 'no longer on the list'), 'the answer was not replaced')
+    await rig.stop()
+  })
+
   it('d on a recent item says it cannot be dismissed, and asks nothing', async () => {
     seed({ kind: 'approved', summary: null })
     const rig = await start()

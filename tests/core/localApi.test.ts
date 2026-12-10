@@ -15,6 +15,7 @@ import {
   ACTIVITY_ROWS,
   INBOX_CACHE_MS,
   PULL_EVENT_ROWS,
+  PULL_JOBS,
   PULL_NOTIFICATION_ROWS,
   MAX_RESPONSE_CHARS,
   MAX_SESSION_BODY_BYTES,
@@ -290,6 +291,24 @@ const enqueue = (n: number): void => {
       detail: null,
     },
     job(n),
+  )
+}
+
+/** A job for the head given, so one pull request can hold many jobs (a new head replaces the older job). */
+const enqueueHead = (n: number, headSha: string): void => {
+  store.saveCheck(
+    {
+      repo: 'acme/api',
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: T0 - 5 * MIN,
+      fingerprint: null,
+      detail: null,
+    },
+    { ...job(n), headSha },
   )
 }
 
@@ -1204,11 +1223,11 @@ describe('the endpoints', () => {
     const expected = pullView({
       repo: 'acme/api',
       number: 412,
-      notifications: store.listRecent(500),
+      notifications: store.listPullNotifications('acme/api', 412, 500),
       jobs: store.listPullJobs('acme/api', 412, 100),
       queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes('acme/api', 412),
-      events: store.listEvents(500),
+      events: store.listPullEvents('acme/api', 412, 500),
       state: store.getState(),
       now: T0,
     })
@@ -1346,6 +1365,7 @@ describe('the endpoints', () => {
       last30Days: JSON.parse(JSON.stringify(view.totals.allTime)),
     })
     assert.equal(body.totals['last30Days']?.attempts, USAGE_ATTEMPTS_SHOWN + 5)
+    assert.equal((body as unknown as { truncated: boolean }).truncated, true, 'the cut is said')
     assert.equal(
       body.attempts.some((a) => a.repo === 'acme/old'),
       false,
@@ -1362,6 +1382,7 @@ describe('the endpoints', () => {
     const answer = await rig().handle(request({ target: '/api/activity' }))
     const body = parse(answer) as { activity: { id: number; at: string; detail: string }[] }
     assert.equal(body.activity.length, ACTIVITY_ROWS)
+    assert.equal((body as unknown as { truncated: boolean }).truncated, true, 'the cut is said')
     assert.equal(body.activity[0]?.detail, `row ${ACTIVITY_ROWS + 20}`)
     assert.deepEqual(
       body.activity,
@@ -1374,28 +1395,83 @@ describe('the endpoints', () => {
     assert.ok(body.activity.every((a) => ISO.test(a.at)))
   })
 
-  it('/api/pull says `truncated` when the notification or event read hit its cap, and not at the cap', async () => {
+  it('/api/pull says `truncated` when this pull request has more history rows than the cap, and not at the cap', async () => {
     const r = rig()
     const flag = async (): Promise<boolean> =>
       (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
         .truncated
-    for (let n = 1; n <= PULL_EVENT_ROWS; n++) {
-      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0 + n)
-    }
+    const add = (at: number, number = 1): void =>
+      store.addEvent({ kind: 'pass', repo: 'acme/api', number, headSha: null, detail: 'x' }, at)
+    for (let n = 1; n <= PULL_EVENT_ROWS; n++) add(T0 + n)
     assert.equal(await flag(), false, 'exactly the cap is everything there is')
-    store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0)
+    add(T0)
     assert.equal(await flag(), true)
   })
 
-  it('/api/pull says `truncated` for the notification read too', async () => {
+  it("/api/pull says `truncated` for this pull request's notification rows too", async () => {
     const r = rig()
-    for (let n = 1; n <= PULL_NOTIFICATION_ROWS; n++) sent({ number: n + 1000 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS; n++)
+      sent({ kind: 'approved', number: 1, headSha: String(n) })
     const read = async (): Promise<boolean> =>
       (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
         .truncated
     assert.equal(await read(), false)
-    sent({ number: 5000 })
+    sent({ kind: 'approved', number: 1, headSha: 'extra' })
     assert.equal(await read(), true)
+  })
+
+  it('/api/pull does not say `truncated` because other pull requests are busy', async () => {
+    const r = rig()
+    sent({ number: 1 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS + 5; n++) sent({ number: n + 1000 })
+    for (let n = 1; n <= PULL_EVENT_ROWS + 5; n++) {
+      store.addEvent(
+        { kind: 'pass', repo: 'acme/api', number: 2000 + n, headSha: null, detail: 'x' },
+        T0 + n,
+      )
+    }
+    const body = parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+      truncated: boolean
+      notifications: unknown[]
+    }
+    assert.equal(body.truncated, false)
+    assert.equal(body.notifications.length, 1)
+  })
+
+  it('/api/pull says `truncated` when the pull request has more jobs than it lists', async () => {
+    const r = rig()
+    for (let n = 0; n < PULL_JOBS; n++) enqueueHead(1, `${n}`.padStart(40, '0'))
+    const read = async (): Promise<{ truncated: boolean; jobs: unknown[] }> =>
+      parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+        truncated: boolean
+        jobs: unknown[]
+      }
+    assert.equal((await read()).truncated, false)
+    enqueueHead(1, 'f'.repeat(40))
+    const over = await read()
+    assert.equal(over.truncated, true)
+    assert.equal(over.jobs.length, PULL_JOBS)
+  })
+
+  it('/api/pull still shows an item that waits on the owner when more than 500 newer rows of other pull requests exist, the way the inbox does', async () => {
+    const r = rig()
+    sent({ number: 1 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS + 5; n++) sent({ number: n + 1000 })
+    const home = parse(await r.handle(request({ target: '/api/inbox' }))) as {
+      needsYou: { number: number }[]
+    }
+    assert.ok(
+      home.needsYou.some((i) => i.number === 1),
+      'the inbox lists it',
+    )
+    const page = parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+      notifications: { waiting: boolean }[]
+    }
+    assert.deepEqual(
+      page.notifications.map((n) => n.waiting),
+      [true],
+      'so does its page, with the Dismiss that follows',
+    )
   })
 
   it('answers 404 with a fixed body for a path that is not an endpoint', async () => {

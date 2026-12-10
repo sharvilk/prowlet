@@ -118,6 +118,7 @@ export function snapshot(
       generatedAt: NOW,
       counts: { needsYou: needsYou.length, superseded: 0 },
       truncated: false,
+      recentTruncated: false,
       needsYou,
       recent,
       health: over.health ?? health(),
@@ -148,6 +149,7 @@ export function snapshot(
         detail: 'you resumed reviewing',
       },
     ],
+    activityTruncated: false,
     pulls,
   }
 }

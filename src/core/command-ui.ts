@@ -34,7 +34,7 @@ import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
-import { INBOX_ROWS, activityView, pullView, readInbox } from './views.js'
+import { activityView, pullView, readInbox } from './views.js'
 import type { PullView } from './views.js'
 
 const SYNOPSIS = 'tui [--plain]'
@@ -48,6 +48,8 @@ export const REFRESH_MS = 7_000
 
 /** The newest history rows the activity screen and each pull request's history are made from. */
 export const ACTIVITY_ROWS = 200
+/** The newest notification rows and history rows of one pull request the detail screen reads. */
+const PULL_ROWS = 500
 
 const NOTICE_MAX = 400
 const ANSWER_HINT = 'press y or n'
@@ -94,8 +96,8 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
     const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
-    const events = store.listEvents(ACTIVITY_ROWS)
-    const notifications = store.listRecent(INBOX_ROWS)
+    // One row past the cap tells whether older history was left out.
+    const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
     const state = store.getState()
     const pulls: Record<string, PullView> = {}
@@ -105,15 +107,20 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       pulls[key] ??= pullView({
         repo: item.repo,
         number: item.number,
-        notifications,
+        notifications: store.listPullNotifications(item.repo, item.number, PULL_ROWS),
         jobs,
         outcomes: store.listOutcomes(item.repo, item.number),
-        events,
+        events: store.listPullEvents(item.repo, item.number, PULL_ROWS),
         state,
         now,
       })
     }
-    snapshot = { inbox, activity: activityView(events, ACTIVITY_ROWS), pulls }
+    snapshot = {
+      inbox,
+      activity: activityView(events, ACTIVITY_ROWS),
+      activityTruncated: events.length > ACTIVITY_ROWS,
+      pulls,
+    }
     return 0
   })
   if (code === 0 && snapshot !== undefined) return { ok: true, snapshot }
@@ -187,7 +194,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     const loaded = await loadSnapshot(ports)
     if (closed) return
     if (loaded.ok) {
-      state = withData(state, loaded.snapshot)
+      state = withData(state, loaded.snapshot, kept !== null)
     } else {
       const failure = lastLine(loaded.message) || 'could not read the records'
       state = withNotice(state, kept === null ? failure : `${kept}  (then: ${failure})`)

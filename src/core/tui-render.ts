@@ -363,7 +363,7 @@ function detailLines(state: UiState, width: number): Line[] {
 function activityLines(state: UiState, width: number): Line[] {
   const { activity, inbox } = state.snapshot
   if (activity.length === 0) return [blank(), [span(`${MARGIN}nothing has happened yet`, 'normal')]]
-  return activity.map((a) => {
+  const rows = activity.map((a) => {
     const pull = a.repo === null || a.number === null ? '' : pullKey(a.repo, a.number)
     return clipLine(
       [
@@ -374,6 +374,9 @@ function activityLines(state: UiState, width: number): Line[] {
       width,
     )
   })
+  return state.snapshot.activityTruncated
+    ? [...rows, [span(`${MARGIN}older entries are not shown`, 'dim')]]
+    : rows
 }
 
 const HELP: readonly (readonly [string, string])[] = [

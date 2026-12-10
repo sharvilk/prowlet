@@ -742,6 +742,18 @@ function toJob(row: Row): QueuedJob {
   }
 }
 
+function toEvent(r: Row): StoredEvent {
+  return {
+    id: r['id'] as number,
+    at: r['at'] as number,
+    kind: r['kind'] as EventKind,
+    repo: (r['repo'] as string | null) ?? null,
+    number: (r['number'] as number | null) ?? null,
+    headSha: (r['head_sha'] as string | null) ?? null,
+    detail: r['detail'] as string,
+  }
+}
+
 function toNotification(row: Row): StoredNotification {
   const str = (key: string): string | null => (row[key] as string | null) ?? null
   const num = (key: string): number | null => (row[key] as number | null) ?? null
@@ -1814,6 +1826,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         .reverse()
     },
 
+    listPullNotifications(repo, number, limit) {
+      return all(
+        'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?',
+        repo,
+        number,
+        Math.max(0, Math.floor(limit)),
+      )
+        .map(toNotification)
+        .reverse()
+    },
+
     listInboxCandidates(limit) {
       // Rows can wait a long time (the service marks one touched only once a check sees it handled, and never
       // while it is not running), so the table can hold more than any screen could show; the newest `limit`
@@ -2029,15 +2052,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(
         `SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) ORDER BY id`,
         Math.max(0, Math.floor(limit)),
-      ).map((r) => ({
-        id: r['id'] as number,
-        at: r['at'] as number,
-        kind: r['kind'] as EventKind,
-        repo: (r['repo'] as string | null) ?? null,
-        number: (r['number'] as number | null) ?? null,
-        headSha: (r['head_sha'] as string | null) ?? null,
-        detail: r['detail'] as string,
-      }))
+      ).map(toEvent)
+    },
+
+    listPullEvents(repo: string, number: number, limit: number): StoredEvent[] {
+      return all(
+        `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
+        repo,
+        number,
+        Math.max(0, Math.floor(limit)),
+      ).map(toEvent)
     },
 
     releaseInterrupted(now, dayOf) {
