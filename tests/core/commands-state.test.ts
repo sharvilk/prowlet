@@ -10,10 +10,10 @@ import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import type { AppPorts, ConfigFile, Ports, StopSignal } from '../../src/core/ports.js'
-import type { PanelReviewResult } from '../../src/core/panel.js'
+import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { InteractiveState } from '../../src/core/interactive.js'
-import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import type { NewJob, NewReviewRecord, WatchStore } from '../../src/core/watch-ports.js'
 import { NO_USAGE } from '../../src/core/usage.js'
 import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
@@ -29,6 +29,7 @@ import {
   idleDeadlines,
   noScreen,
   scriptedRng,
+  noAppletFiles,
 } from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -202,6 +203,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     setup: fakeSetup(),
   }
   return {
@@ -587,6 +589,22 @@ describe('prowlet status', () => {
     assert.match(
       (await h.run('status')).out,
       /\n {2}limits {7}max_diff_chars = 900000 · clone_minutes = 45\n/,
+    )
+  })
+
+  it('lists a [rereview] setting that is not the default, and nothing for one that is', async () => {
+    const same = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[rereview]\non_new_commits = true\nquiet_minutes = 10\n`,
+    })
+    assert.ok(!(await same.run('status')).out.includes('rereview.'))
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[rereview]\non_new_commits = false\nquiet_minutes = 30\n`,
+    })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}limits {7}rereview\.on_new_commits = false · rereview\.quiet_minutes = 30\n/,
     )
   })
 
@@ -2212,5 +2230,125 @@ describe('what the owner sees of a usage limit', () => {
     const { code, err } = await h.run('log', '--failure', 'x')
     assert.equal(code, 2)
     assert.match(err, /usage: prowlet log \[--last <n> \| --failure\]/)
+  })
+})
+
+describe('a review of a pull request whose findings the owner dismissed', () => {
+  const KEY = 'src/a.ts|correctness|the loop skips the last row'
+  const record = (): NewReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 1,
+    headSha: sha(0xa1),
+    baseSha: sha(0xb1),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/a.ts',
+        line: 11,
+        endLine: null,
+        text: 'The loop skips the last row\nThe final page is never shown.',
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'comment',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - 60 * MIN,
+  })
+  const optionsOfReview = async (): Promise<PanelOptions> => {
+    const h = harness()
+    let seen: PanelOptions | undefined
+    h.setReviewer((_job, options) => {
+      seen = options
+      return Promise.resolve(okResult(0))
+    })
+    await h.run('run', '--once')
+    assert.ok(seen, 'the reviewer ran')
+    return seen
+  }
+  const dismiss = (): void => {
+    store.dismissFinding({
+      repo: 'acme/api',
+      number: 1,
+      fingerprint: KEY,
+      title: 'The loop skips the last row',
+      reason: 'by design',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
+      now: T0 - 30 * MIN,
+    })
+  }
+
+  it('control: with no dismissal the earlier finding is handed to the review', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const options = await optionsOfReview()
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.dismissed, undefined)
+  })
+
+  it('leaves the dismissed finding out of the earlier ones and hands its fingerprint and time to the review', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    dismiss()
+    const options = await optionsOfReview()
+    assert.equal(options.earlier, undefined)
+    assert.deepEqual(
+      [...(options.dismissed ?? [])],
+      [[KEY, { at: T0 - 30 * MIN, severity: 'major', security: false }]],
+    )
+    assert.equal(
+      options.dismissedEarlier?.length,
+      1,
+      'the dismissed earlier finding goes on to the record',
+    )
+    assert.equal(options.dismissedEarlier?.[0]?.held, 'blocking')
+  })
+
+  it('a dismissal that was undone holds again', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    dismiss()
+    store.revokeDismissal('acme/api', 1, KEY, T0 - 10 * MIN)
+    const undone = await optionsOfReview()
+    assert.equal(undone.earlier?.length, 1)
+    assert.equal(undone.dismissed, undefined)
+  })
+
+  it('a dismissal on another pull request is not applied to this one', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    store.dismissFinding({
+      repo: 'acme/api',
+      number: 2,
+      fingerprint: KEY,
+      title: 't',
+      reason: 'r',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
+      now: T0 - 30 * MIN,
+    })
+    const options = await optionsOfReview()
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.dismissed, undefined)
   })
 })

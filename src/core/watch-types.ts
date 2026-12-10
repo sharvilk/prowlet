@@ -106,6 +106,17 @@ export type QueuedJob = {
   dry: boolean
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
   rereview: boolean
+  /**
+   * GitHub listed the owner as a requested reviewer when the job was queued, or the owner asked for the review; a
+   * re-review carries it from the job it follows. Rows from before it was recorded read false.
+   */
+  ownerRequested: boolean
+  /**
+   * The review this job follows took the owner off GitHub's requested-reviewer list (it posted a Comment or approved), or
+   * the owner asked for this head directly. Only then does `ownerRequested` stand in for the list when the follow-up comes
+   * to post and approve; after a draft or a needs-you the owner is still on the list and must be there live.
+   */
+  requestSpent: boolean
   /** How many times the owner asked for this head to be reviewed again (`prowlet review` on a finished review); each ask posts its own Comment. */
   asked: number
   /** The owner asked for this review (`prowlet review`, or a head move of a job they asked for): it is claimed ahead of the ones nobody asked for. */
@@ -300,6 +311,8 @@ export type EventKind =
   | 'request_reserve'
   | 'dismissed'
   | 'posted_draft'
+  | 'finding_dismissed'
+  | 'finding_undismissed'
 
 /** One thing PRowlet did: ids and a fixed sentence, never text from a pull request or from the model. */
 export type HistoryEvent = {
@@ -355,6 +368,12 @@ export type ReviewJob = {
   via: RequestedVia
   /** How many times the owner asked for this head to be reviewed again; the review's Comment carries it in its marker. */
   asked: number
+  /**
+   * A re-review of a pull request whose earlier review the owner had asked for (GitHub's request or `prowlet review`),
+   * so it counts as requested for the review's Comment and approval although GitHub has dropped the owner from the
+   * requested reviewers. Absent means false.
+   */
+  followUp?: boolean
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */
   defaultBranch: string
 }

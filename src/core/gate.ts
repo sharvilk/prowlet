@@ -9,15 +9,18 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 
 /**
  * Whether GitHub still lists the viewer as a requested reviewer, directly or through one of their teams.
- * Teams that cannot be listed cannot prove a team request is gone, so any requested team counts as asking.
+ * Teams that cannot be listed cannot prove a team request is gone, so by default any requested team counts as asking.
+ * With `teamsMustBeListed` a team counts only when the viewer's teams are known and include it: a review that stands on
+ * the request must not be carried by a team nobody can tie to the owner.
  */
 export function stillRequested(
   pull: Pick<PullFacts, 'requestedUsers' | 'requestedTeamIds'>,
   viewer: Viewer,
+  teamsMustBeListed = false,
 ): boolean {
   if (pull.requestedUsers.some((u) => same(u, viewer.login))) return true
   const teams = viewer.teamIds
-  if (teams === null) return pull.requestedTeamIds.length > 0
+  if (teams === null) return !teamsMustBeListed && pull.requestedTeamIds.length > 0
   return pull.requestedTeamIds.some((id) => teams.includes(id))
 }
 

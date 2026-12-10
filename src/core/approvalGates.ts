@@ -59,6 +59,7 @@ export const NOT_APPROVED_WHY = [
   'stale_rule',
   'others_changes_requested',
   'state',
+  'dismissal_undone',
   'dropped',
   'lowered',
   'not_logged',
@@ -93,6 +94,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   others_changes_requested:
     "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
+  dismissal_undone: 'a finding you dismissed is no longer dismissed, so it holds the approval',
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
   lowered: 'the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you',
   not_logged: 'PRowlet could not record the approval before posting it',
@@ -139,6 +141,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   head_moved: 'author',
   unreadable: 'left_to_reviewer',
   state: 'author',
+  dismissal_undone: 'left_to_reviewer',
   not_logged: 'left_to_reviewer',
   approval_failed: 'left_to_reviewer',
 }

@@ -42,6 +42,7 @@ import {
   idleDeadlines,
   noScreen,
   scriptedRng,
+  noAppletFiles,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
@@ -267,6 +268,7 @@ function rig() {
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch
@@ -3329,6 +3331,7 @@ describe('the head-move pass in the loop', () => {
 
   it('a moved head is not re-reviewed after someone removed them from the pull request without their review', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}\n[rereview]\nquiet_minutes = 0\n`
     speak(7, sha(0xc7))
     r.gh.on(
       '/repos/acme/api/pulls/7',
@@ -3349,6 +3352,7 @@ describe('the head-move pass in the loop', () => {
 
   it('a moved head is re-reviewed end to end after the owner reviewed it themselves and GitHub dropped them from the requested reviewers', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}\n[rereview]\nquiet_minutes = 0\n`
     speak(7, sha(0xc7))
     r.gh.on(
       '/repos/acme/api/pulls/7',
@@ -4217,6 +4221,61 @@ describe('approval through the real run loop', () => {
     await r.run('run', '--once')
     assert.equal(r.writerDouble.approved().length, 1)
     assert.deepEqual(kinds(), ['approved'])
+  })
+
+  describe('a review that set a dismissed finding aside', () => {
+    const KEY = 'src/a.ts|correctness|title d1'
+    const dismiss = (): void =>
+      void store.dismissFinding({
+        repo: 'acme/api',
+        number: 1,
+        fingerprint: KEY,
+        title: 'title d1',
+        reason: 'by design',
+        severity: 'major',
+        security: false,
+        headSha: HEAD1,
+        now: T0 - 30 * MIN,
+      })
+    /** The review's result: the one finding it had is set aside as dismissed, so nothing holds. */
+    const settingAside = (): PanelReviewResult => {
+      const result = panelReview({ kept: [finding('d1')] })
+      assert.ok(result.ok)
+      const [one] = result.panel.blocking
+      assert.ok(one)
+      return {
+        ...result,
+        panel: {
+          ...result.panel,
+          blocking: [],
+          gate: 'PASS',
+          reasons: [],
+          groups: [],
+          dismissed: [{ finding: one, held: 'blocking', at: T0 - 30 * MIN }],
+        },
+      }
+    }
+
+    it('control: the approval goes out while the dismissal stands', async () => {
+      const { r } = setup()
+      dismiss()
+      r.state.reviewer = () => Promise.resolve(settingAside())
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.approved().length, 1)
+    })
+
+    it('an undo made while the review runs sends a Comment instead of the approval', async () => {
+      const { r } = setup()
+      dismiss()
+      r.state.reviewer = () => {
+        store.revokeDismissal('acme/api', 1, KEY, T0 - MIN)
+        return Promise.resolve(settingAside())
+      }
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.approved().length, 0)
+      assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+      assert.deepEqual(kinds(), ['posted'])
+    })
   })
 
   it('with lowered_holds_approval = true the same review posts a Comment and does not approve', async () => {

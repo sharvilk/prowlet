@@ -6,9 +6,11 @@
 //   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
 //   and `prowlet open` say the window cannot open.
 //
-// The window's five actions (pause, resume, review again, dismiss, post the draft) run the terminal's own command
-// handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`; `postDraftCommand` is the window's
-// own) with the same ports, each with an `Io` that keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
+// The window's seven actions (pause, resume, review again, dismiss, dismiss a finding, undo a dismissal, post the draft)
+// run the terminal's own command handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`,
+// `dismissFindingCommand`, `undismissFindingCommand`; `postDraftCommand` is the window's own) with the same ports,
+// each with an `Io` that keeps what the command printed; the answer is the command's last line, cleaned like the
+// terminal UI's notice.
 //
 // With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
 // is read when the service starts; a change made while it runs applies at the next start.
@@ -20,6 +22,7 @@
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
 import { dismissCommand } from './command-dismiss.js'
+import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { postDraftCommand } from './postDraft.js'
 import { reviewCommand } from './command-review.js'
@@ -43,10 +46,13 @@ const ANSWER_MAX = 400
  * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
  * that does nothing. This is safe because pause, resume and dismiss only read the clock and write the state
  * database, review makes one read-only GitHub call (whether PRowlet's draft is still pending), and post-draft reads the
- * pull request and its reviews and then submits the one draft, all with the
- * service's own port and stored login, which change together in `turn()`. An action therefore still runs when
- * config.toml names another account than the one the service runs with, and never pairs a new token with the old
- * login.
+ * pull request and its reviews and then submits the one draft, all with the service's own port and stored login,
+ * which change together in `turn()`.
+ *
+ * Dismissing a finding reads and writes the state database and then makes the same ask as `review`.
+ *
+ * An action therefore still runs when config.toml names another account than the one the service runs with, and never
+ * pairs a new token with the old login.
  */
 export function windowActions(serviceContext: CommandContext): WindowActions {
   const context: CommandContext = {
@@ -74,6 +80,27 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     resume: () => run(resumeCommand, []),
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
+    dismissFinding: (repo, number, id, reason, seen, includeSameTitle) =>
+      run(dismissFindingCommand, [
+        `${repo}#${number}`,
+        id,
+        '--reason',
+        reason,
+        '--head',
+        seen.head,
+        '--ref',
+        seen.ref,
+        ...(includeSameTitle ? ['--include-same-title'] : []),
+      ]),
+    undismissFinding: (repo, number, id, seen) =>
+      run(undismissFindingCommand, [
+        `${repo}#${number}`,
+        id,
+        '--head',
+        seen.head,
+        '--ref',
+        seen.ref,
+      ]),
     postDraft: (repo, number) => run(postDraftCommand, [`${repo}#${number}`]),
   }
 }
