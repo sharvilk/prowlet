@@ -240,10 +240,14 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
 }
 
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
-const splitClause = (p: Plan): string =>
-  p.splitSeverity === undefined
-    ? ''
-    : `The checks disagreed whether one finding blocks; it is counted as ${p.splitSeverity === 'minor' ? 'a minor' : `a ${p.splitSeverity}`}.`
+const splitClause = (p: Plan): string => {
+  if (p.splitSeverity === undefined) return ''
+  const count = p.splitCount ?? 1
+  const counted = p.splitSeverity === 'minor' ? 'a minor' : `a ${p.splitSeverity}`
+  return count === 1
+    ? `The checks disagreed whether one finding blocks; it is counted as ${counted}.`
+    : `The checks disagreed whether ${count} findings block; they are counted as ${p.splitSeverity === 'minor' ? 'minors' : `${p.splitSeverity}s`} at the highest of their severities.`
+}
 
 /** The summary with the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
@@ -276,6 +280,8 @@ type Plan = {
   sensitiveKind: SensitiveKind | null
   /** The checks disagreed whether one finding blocks and it was counted at this severity: the owner's notice says so once. */
   splitSeverity?: 'minor' | 'major' | 'blocker'
+  /** How many findings were split; with `splitSeverity`. */
+  splitCount?: number
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
   redactions: number
   redactionKinds: RedactionKinds
@@ -460,7 +466,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
-    ...(verdict.splitSeverity === null ? {} : { splitSeverity: verdict.splitSeverity }),
+    ...(verdict.splitSeverity === null
+      ? {}
+      : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
     ...(prState === undefined ? {} : { state: prState }),
   }
 }
@@ -754,14 +762,20 @@ function posted(
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
 ): PublishStepResult {
-  // A Comment held back from approval by the pull request's state alone, or by another reviewer's standing
+  // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
   // A change with a sensitive file never gets one (the head-move pass could not tell, and must never approve it), and
   // neither does a review the owner asked for again, which never approves.
+  // A review that lists minors (an approval with comments, or the Comment it became) never leaves one: the head-move
+  // pass could only post a plain approval, and would approve what the mode, or a setting switched on since, now refuses.
+  const listsMinors =
+    decision.reason === 'approved_with_comments' ||
+    (decision.kind === 'comment' && decision.reason === 'findings')
   const holds =
     p.sensitiveKind === null &&
     input.job.asked === 0 &&
+    !listsMinors &&
     (liftsByItself(notApprovedWhy) ||
       (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
   // The Comment words this reason neutrally for the author; the owner is told the exact one.

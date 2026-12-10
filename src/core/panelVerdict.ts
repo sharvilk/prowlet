@@ -51,6 +51,8 @@ export type PanelVerdict =
       verdict: ReviewVerdict
       /** The highest severity a finding the checks rated on both sides of the nit line is counted at; null when there was none. The owner is told once. */
       splitSeverity: 'minor' | 'major' | 'blocker' | null
+      /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
+      splitCount: number
       findings: PublishFindings
       /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
       notRead: string[]
@@ -107,9 +109,9 @@ function notOpenedOf(panel: PanelResult): string[] {
 type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
-/** What an approval mode sees in one finding: a security finding first, then one from the intent lens, then a major or blocker, then a minor. */
+/** What an approval mode sees in one finding: a security finding (one in the security category, or one the security lens reported) first, then one from the intent lens, then a major or blocker, then a minor. */
 function weightOf(finding: PanelFinding): Weight {
-  if (finding.category === 'security') return 'security'
+  if (finding.category === 'security' || finding.lens === 'security') return 'security'
   if (finding.lens === 'intent') return 'intent'
   return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
 }
@@ -136,10 +138,15 @@ function weighed(
   return counts
 }
 
+/** The surviving findings that were rated on both sides of the nit line. */
+const splitFindingsOf = (panel: PanelResult): PanelFinding[] =>
+  panel.reasons.includes('severity_split') ? panel.blocking.filter((finding) => finding.split) : []
+
 /** The highest severity among the surviving findings that were rated on both sides of the nit line. */
 function splitSeverityOf(panel: PanelResult): 'minor' | 'major' | 'blocker' | null {
-  if (!panel.reasons.includes('severity_split')) return null
-  const severities = panel.blocking.filter((finding) => finding.split).map((f) => f.severity)
+  const split = splitFindingsOf(panel)
+  if (split.length === 0) return null
+  const severities = split.map((f) => f.severity)
   if (severities.includes('blocker')) return 'blocker'
   return severities.includes('major') ? 'major' : 'minor'
 }
@@ -192,6 +199,7 @@ export function panelVerdict(
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
+    splitCount: splitFindingsOf(panel).length,
     findings,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(

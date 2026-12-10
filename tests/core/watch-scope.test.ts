@@ -288,17 +288,31 @@ describe('the allow-list', () => {
     }
   })
 
-  it('reads approval_mode per repository, "balanced" by default, and allows every value on an owner wildcard', () => {
+  it('reads approval_mode per repository, "balanced" by default, and allows only "strict" on an owner wildcard', () => {
     const config = ok({
       repos: {
         'acme/api': { approval_mode: 'strict' },
         'acme/web': { approval_mode: 'balanced' },
-        'acme/*': { approval_mode: 'lenient' },
+        'acme/*': { approval_mode: 'strict' },
       },
     })
     assert.equal(resolveRepo(config, 'acme/api').settings.approvalMode, 'strict')
     assert.equal(resolveRepo(config, 'acme/web').settings.approvalMode, 'balanced')
-    assert.equal(resolveRepo(config, 'acme/other').settings.approvalMode, 'lenient')
+    assert.equal(resolveRepo(config, 'acme/other').settings.approvalMode, 'strict')
+    // An exact entry decides for its repository; a pattern is not inherited by it.
+    assert.equal(
+      resolveRepo(
+        ok({ repos: { 'acme/*': { approval_mode: 'strict' }, 'acme/api': {} } }),
+        'acme/api',
+      ).settings.approvalMode,
+      'balanced',
+    )
+    for (const loose of ['balanced', 'lenient']) {
+      assert.match(
+        error({ repos: { 'acme/*': { approval_mode: loose } } }),
+        /repos\.acme\/\*\.approval_mode' can only be "strict" on an owner\/\* entry/,
+      )
+    }
     assert.equal(resolveRepo(ok({}), 'acme/api').settings.approvalMode, 'balanced')
     assert.equal(DEFAULT_REPO_SETTINGS.approvalMode, 'balanced')
     for (const bad of ['Strict', 'relaxed', '', true, 1, ['strict']]) {

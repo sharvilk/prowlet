@@ -18,7 +18,7 @@
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
-//   [needs_you]  lenses_disagree: a tie-break pass or a stop when the lenses split on the nit line (reviewSettings.ts)
+//   [needs_you]  lenses_disagree: a tie-break pass, or none, when the lenses split on the nit line; a split never stops the review (reviewSettings.ts)
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
 //   [publishing] nit_detail ("short": place, title and first sentence; "title": place and title; "full": the body; default "short") (publishingSettings.ts)
 //   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)

@@ -264,9 +264,14 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
       }
       const mode = value['approval_mode']
       if (mode !== undefined) {
-        // The mode is a choice about how much an approval carries, not a switch for approval itself, so any of the three is allowed on a pattern.
         if (mode !== 'strict' && mode !== 'balanced' && mode !== 'lenient') {
           return fail(`'repos.${pattern}.approval_mode' must be "strict", "balanced" or "lenient"`)
+        }
+        // Like the other approval settings, only the stricter value is allowed on a pattern.
+        if (pattern.endsWith('/*') && mode !== 'strict') {
+          return fail(
+            `'repos.${pattern}.approval_mode' can only be "strict" on an owner/* entry: a looser mode is a choice for one named repository`,
+          )
         }
         settings.approvalMode = mode
       }

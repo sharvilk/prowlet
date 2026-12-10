@@ -418,12 +418,11 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (verdict.gate === 'REVISE') {
     // Only minors survived, and the repository's approval mode lets a review carry them: it may approve, and the
     // approval lists them. Every approval gate still applies; when one does not hold, this is the Comment below.
-    if (
-      posting &&
-      approvesWithMinors(verdict, approval) &&
-      approvalWhy(input, approvalEnabled) === null
-    ) {
-      return { kind: 'approve', reason: 'approved_with_comments' }
+    if (posting && approvesWithMinors(verdict, approval)) {
+      const stoppedBy = approvalWhy(input, approvalEnabled)
+      return stoppedBy === null
+        ? { kind: 'approve', reason: 'approved_with_comments' }
+        : { kind: 'comment', reason: 'findings', notApproved: stoppedBy }
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }

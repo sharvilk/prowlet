@@ -16,7 +16,7 @@ import type {
   PolicyInput,
   ReviewVerdict,
 } from '../../src/core/publication-types.js'
-import { openApproval } from '../approvalFixtures.js'
+import { clearState, openApproval } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 
@@ -92,6 +92,9 @@ const decide = (
 const WITH_COMMENTS: Decision = { kind: 'approve', reason: 'approved_with_comments' }
 const COMMENT: Decision = { kind: 'comment', reason: 'findings' }
 const CLEAN: Decision = { kind: 'approve', reason: 'clean_pass_opted_in' }
+/** The Comment an approval with comments becomes when a gate refuses it: it says which gate. */
+const refusedBy = (why: string): Decision =>
+  ({ kind: 'comment', reason: 'findings', notApproved: why }) as Decision
 
 describe('approval modes', () => {
   describe('strict', () => {
@@ -209,21 +212,49 @@ describe('approval modes', () => {
       })
     })
 
-    it('the owner switch, the label, the unread files, the intent lens and the pull request state each hold it back as a Comment', () => {
-      assert.deepEqual(decide({ minors: 1 }, { ownerSwitch: false }), COMMENT)
-      assert.deepEqual(decide({ minors: 1 }, {}, {}, { labels: ['no-ai-approve'] }), COMMENT)
-      assert.deepEqual(decide({ minors: 1 }, {}, { unreadFiles: 2 }), COMMENT)
-      assert.deepEqual(decide({ minors: 1 }, {}, { lensesRan: ['correctness'] }), COMMENT)
-      assert.deepEqual(decide({ minors: 1 }, { state: null }), COMMENT)
+    it('the owner switch, the label, the unread files, the intent lens and the pull request state each hold it back as a Comment that says why', () => {
+      assert.deepEqual(decide({ minors: 1 }, { ownerSwitch: false }), refusedBy('owner_switch_off'))
+      assert.deepEqual(
+        decide({ minors: 1 }, {}, {}, { labels: ['no-ai-approve'] }),
+        refusedBy('label'),
+      )
+      assert.deepEqual(decide({ minors: 1 }, {}, { unreadFiles: 2 }), refusedBy('unread'))
+      assert.deepEqual(decide({ minors: 1 }, {}, { lensesRan: ['correctness'] }), refusedBy('lens'))
+      assert.deepEqual(decide({ minors: 1 }, { state: null }), refusedBy('unreadable'))
       assert.deepEqual(
         decide({ minors: 1 }, { requireFullRead: false }, { unreadFiles: 2 }),
         WITH_COMMENTS,
       )
     })
 
+    it('another reviewer’s standing request for changes holds it back, and the Comment says so', () => {
+      const state = clearState(HEAD, { changeRequestedBy: ['quinn-reviewer'] })
+      assert.deepEqual(decide({ minors: 1 }, { state }), refusedBy('others_changes_requested'))
+      assert.deepEqual(decide({ minors: 1 }, { state, holdForOthers: false }), WITH_COMMENTS)
+    })
+
+    it('a check that is not passing holds it back, and the Comment says so', () => {
+      const state = clearState(HEAD, { checks: 'pending' })
+      assert.deepEqual(decide({ minors: 1 }, { state }), refusedBy('state'))
+    })
+
+    it('an outside contributor, a fork and an unlistable team go to the owner whatever the minors', () => {
+      const facts = (over: Partial<PolicyInput['facts']>): Partial<PolicyInput> => ({
+        facts: { ...inputOf(verdictOf()).facts, ...over },
+      })
+      const reasonOf = (rest: Partial<PolicyInput>): string => {
+        const d = decide({ minors: 1 }, {}, {}, rest)
+        assert.equal(d.kind, 'needs-you')
+        return d.reason
+      }
+      assert.equal(reasonOf(facts({ authorAssociation: 'NONE' })), 'untrusted_author')
+      assert.equal(reasonOf(facts({ fork: true })), 'fork')
+      assert.equal(reasonOf(facts({ teamsListable: false })), 'teams_not_listable')
+    })
+
     it('a sensitive change is posted and never approved', () => {
       const files = [{ path: '.github/workflows/ci.yml', oldPath: null, changedLines: ['+x'] }]
-      assert.deepEqual(decide({ minors: 1 }, {}, {}, { files }), COMMENT)
+      assert.deepEqual(decide({ minors: 1 }, {}, {}, { files }), refusedBy('sensitive_files'))
     })
 
     it('a moved head, a pre-trust hit, a cut diff and a gate reason never reach the mode', () => {
@@ -242,11 +273,14 @@ describe('approval modes', () => {
         inputOf(verdictOf({ minors: 1 }), {}, { optIn: { approve: false, repositoryId: '1001' } }),
         true,
       )
-      assert.deepEqual(d, COMMENT)
+      assert.deepEqual(d, refusedBy('not_opted_in'))
     })
 
     it('with the switch in code off nothing approves', () => {
-      assert.deepEqual(decideWithSwitch(inputOf(verdictOf({ minors: 1 })), false), COMMENT)
+      assert.deepEqual(
+        decideWithSwitch(inputOf(verdictOf({ minors: 1 })), false),
+        refusedBy('switch_off'),
+      )
     })
   })
 

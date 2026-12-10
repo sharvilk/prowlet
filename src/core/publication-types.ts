@@ -26,7 +26,7 @@ export type ReviewVerdict = {
   blockingMinors: number
   /** Of `blocking`, the majors and blockers that are neither a security finding nor from the intent lens. */
   blockingMajors: number
-  /** Of `blocking`, the findings in the security category, at any severity. */
+  /** Of `blocking`, the findings in the security category or reported by the security lens (above a nit, as every `blocking` one is). */
   blockingSecurity: number
   /** Of `blocking`, the findings from the intent lens (the pull request does not do what it says) that are not security findings. */
   blockingIntent: number

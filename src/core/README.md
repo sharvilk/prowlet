@@ -129,7 +129,7 @@ hold_for_others = true               # false: approve even while another reviewe
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve, and a lens minor does not stop the top-up; true: it holds the approval, and any lens finding above a nit stops the top-up (allowed on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
-approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question or a holding dropped finding (allowed on owner/*)
+approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question or a holding dropped finding (an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
@@ -1209,7 +1209,7 @@ above a nit are minors.
    blocking (confirmed, above a nit)     blocking  = the four parts below, added up (a verdict where they differ is malformed)
    category, lens, severity, fold        blockingMinors   minors that are neither security nor from the intent lens
                                          blockingMajors   majors and blockers that are neither
-                                         blockingSecurity category security, at any severity
+                                         blockingSecurity category security, or reported by the security lens
                                          blockingIntent   from the intent lens, and not security
                                          questions, dropped, refutedTrace, lowered, unreadFiles ...
                                                            │
@@ -1222,17 +1222,18 @@ above a nit are minors.
                                    │ no ─► comment `findings` (or draft), as before
                                    ▼ yes
                            every approval gate of row 25 holds?
-                                   │ no ─► comment `findings`, no `notApproved`, no hold for the head-move pass
+                                   │ no ─► comment `findings` with `notApproved` = that gate, no hold for the head-move pass
                                    ▼ yes
                            approve `approved_with_comments`
 ```
 
 **How the parts are counted.** Each part counts the entries a review lists, after findings the cross-examiner called one
-problem (in one group) are folded into one entry, so five findings of one root cause are one minor. An entry that
+problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
 so folding never hides a security finding from the mode. A finding is a security finding when its category is
-`security`, an intent finding when its lens is `intent`; the verdict keeps the four parts apart, so a security finding
-at minor severity counts as security, not as a minor. `[publishing] fold_duplicates = false` counts every finding. A
+`security` or the security lens reported it, an intent finding when its lens is `intent`; the verdict keeps the four
+parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
+counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
 a hand-built or damaged verdict never approves.
 
@@ -1257,21 +1258,22 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a finding lowered to a nit, `lowered_holds_approval = false` | Comment | approve with comments (within the cap) | approve with comments |
 | Minors and a lowered finding, `lowered_holds_approval = true` | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
-| Any security finding, at any severity | Comment | Comment | Comment |
-| Any finding from the intent lens (the pull request does not do what it says) | Comment | Comment | Comment |
+| Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
+| Any finding above a nit from the intent lens (the pull request does not do what it says) | Comment | Comment | Comment |
 | An open question (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
 | A severity split between a nit and a major | counted as a major: Comment | Comment | Comment |
+| A severity split whose above-nit side was a trace candidate the verifier refuted | nothing holds under `refuted_holds_approval = "lens"` (a refuted trace candidate holds nothing): approve | approve | approve |
 | An unknown `approval_mode` value | as `strict` | - | - |
 | Minors, and an approval gate fails (owner switch off, label, unread files, no intent lens, a pull request state that holds, a stale-approval rule that is off, another reviewer's request for changes) | Comment | Comment | Comment |
 | Minors, and the repository leaves drafts or the queue is paused | draft | draft | draft |
 | Minors on a sensitive change (`sensitive_files = "post"`) | Comment | Comment | Comment |
 
 An approval with comments writes the same approval record as a clean one, before the request, and a later push takes it
-back the same way. A review held back from an approval with comments gets no hold of its own, so the head-move pass
-never turns it into an approval later (a clean review held back by the pull request's state alone still does, rows 23
-and 25a). Whatever the mode, the gate before a write looks at the live pull request again; when it no longer agrees
+back the same way. A review held back from an approval with comments, at the decision or at the last look before the write, gets no hold of
+its own and its Comment names the gate that stopped it, so the head-move pass never turns it into an approval later (a
+clean review held back by the pull request's state alone still does, rows 23 and 25a). Whatever the mode, the gate before a write looks at the live pull request again; when it no longer agrees
 the review goes out as the Comment that lists the findings.
 
 **A severity split is a minor, never a hand-over.** A finding whose own lens and the examiner rated it on both sides of
@@ -2042,7 +2044,7 @@ The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
 
 What does not fold: a finding the examiner did not link; a finding in no group; the verdict's counts of questions, dropped
 findings and nits, the gate, every hold and every approval check (all read the unfolded counts, so those decisions are the
-same with folding on or off, which a test proves under `approval_mode = "strict"` over many generated panels; `blocking`
+same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` (the modes with no cap on minors) over many generated panels; `blocking`
 and its four parts count the entries that are posted, so five findings of one root cause weigh once against the
 5-minor cap of `balanced`, see "Approval modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
 `group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
@@ -2743,7 +2745,7 @@ hold_for_others = true         # false lets PRowlet approve over another reviewe
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
 lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
-approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors
+approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
 sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"

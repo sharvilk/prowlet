@@ -1224,7 +1224,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     post === null ? whole(shown) : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
-  const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
+  // A review that lists findings was never approved at all when its decision already carried the gate that stopped it.
+  const notApprovedNow =
+    shown.headline === 'short'
+      ? shown.notApproved
+      : (approvalWhy ?? (input.notApproved === 'unspecified' ? null : input.notApproved))
   const notApprovedOutcome =
     notApprovedNow === null
       ? {}

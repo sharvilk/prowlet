@@ -7,12 +7,15 @@ import { describe, it } from 'node:test'
 
 import { APPROVED_WITH_COMMENTS_HEADLINE, isOwnApprovalBody } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
+import { clearState } from '../approvalFixtures.js'
 import { finding } from '../findingFixtures.js'
 import { HEAD, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import type { Finding } from '../../src/core/findings.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
+const PENDING = clearState(HEAD, { checks: 'pending' })
+const REQUESTED = clearState(HEAD, { changeRequestedBy: ['quinn-reviewer'] })
 
 const minor = (id: string, over: Partial<Finding> = {}): Finding =>
   finding(id, { severity: 'minor', ...over })
@@ -163,5 +166,65 @@ describe('an approval with comments', () => {
     )
     assert.doesNotMatch(body, /No blocking findings/)
     assert.equal(step.notification?.kind, 'posted')
+  })
+  for (const [name, later] of [
+    ['a check that is no longer passing', PENDING],
+    ['another reviewer’s request for changes', REQUESTED],
+  ] as const) {
+    it(`leaves no hold when the last look finds ${name}: the Comment that lists the minors stands`, async () => {
+      const t = build({
+        ...APPROVE,
+        prStateLater: later,
+        outcome: outcomeOf({ kept: [minor('m1', { title: 'still listed' })] }),
+      })
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+      assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 1 minor finding/)
+      assert.equal(step.outcome?.kind, 'posted')
+      assert.equal(
+        step.outcome?.holdsApproval,
+        undefined,
+        'no row for the head-move pass to approve',
+      )
+    })
+  }
+
+  for (const [name, state] of [
+    ['a check that is not passing', PENDING],
+    ['another reviewer’s request for changes', REQUESTED],
+  ] as const) {
+    it(`is a Comment that says why, and leaves no hold, when ${name} stops it at the decision`, async () => {
+      const t = build({
+        ...APPROVE,
+        prState: state,
+        outcome: outcomeOf({ kept: [minor('m1')] }),
+      })
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 1 minor finding/)
+      assert.match(step.notification?.summary ?? '', /Not approved because/)
+      assert.equal(step.outcome?.holdsApproval, undefined)
+    })
+  }
+
+  it('says in the Comment’s notice which gate stopped the approval', async () => {
+    const t = build({ ...APPROVE, ownerSwitch: false, outcome: outcomeOf({ kept: [minor('m1')] }) })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.match(step.notification?.summary ?? '', /Not approved because/)
+    assert.equal(step.outcome?.holdsApproval, undefined)
+  })
+
+  it('names how many findings the checks disagreed about, by count', async () => {
+    const run = outcomeOf({ kept: [minor('m1'), minor('m2', { line: 20 })] })
+    for (const blocking of run.panel.blocking) blocking.split = true
+    run.panel.reasons = ['severity_split', 'surviving_finding']
+    const t = build({ ...APPROVE, outcome: run })
+    const step = await t.step()
+    assert.match(
+      step.notification?.summary ?? '',
+      /The checks disagreed whether 2 findings block; they are counted as minors at the highest of their severities\./,
+    )
   })
 })
