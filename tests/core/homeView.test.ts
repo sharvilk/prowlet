@@ -11,7 +11,6 @@ import {
   GROWTH_MIN_ARRIVED,
   groupNeedsYou,
   groupOf,
-  hourStart,
   homeDocument,
   homeView,
   median,
@@ -20,10 +19,17 @@ import type { HomeGroupKey, HomeInput } from '../../src/core/homeView.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import type { NeedsYouReason } from '../../src/core/publication-types.js'
-import { INBOX_CANDIDATE_LIMIT, NO_NOTIFICATIONS, readInbox } from '../../src/core/views.js'
+import {
+  INBOX_CANDIDATE_LIMIT,
+  INBOX_VERSION,
+  inboxDocument,
+  NO_NOTIFICATIONS,
+  readInbox,
+} from '../../src/core/views.js'
 import type { InboxItem } from '../../src/core/views.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { hourStart, startOfLocalDay } from '../../src/core/zonedTime.js'
 
 const NOW = Date.parse('2026-11-25T21:20:00Z')
 const MIN = 60_000
@@ -56,7 +62,7 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   nextMore: 0,
   arrivedAt: [],
   reviewed: [],
-  last24h: NO_NOTIFICATIONS,
+  outcomes24h: NO_NOTIFICATIONS,
   today: NO_NOTIFICATIONS,
   cost: { reviews: 0, costUsd: null, partial: false },
   dailyCap: null,
@@ -110,15 +116,22 @@ describe('the group of a waiting item', () => {
     assert.equal(of(null), 'other')
   })
 
-  it('puts a draft by its worst finding: blockers, then majors, then everything lighter or unknown', () => {
+  it('puts a draft by its worst finding: blockers, then majors, then everything lighter', () => {
     const draft = (counts: InboxItem['counts']): HomeGroupKey =>
       groupOf({ kind: 'draft_ready', why: null, counts })
     assert.equal(draft({ blocker: 1, major: 4 }), 'blockers')
     assert.equal(draft({ major: 2, nit: 9 }), 'majors')
     assert.equal(draft({ minor: 1 }), 'minors')
     assert.equal(draft({ nit: 3, question: 1 }), 'minors')
-    assert.equal(draft({ blocker: 0, major: 0 }), 'minors')
-    assert.equal(draft(null), 'minors')
+    assert.equal(draft({ blocker: 0, major: 0, minor: 1 }), 'minors')
+  })
+
+  it('puts a draft with no recorded severity in its own group, not with the minor ones', () => {
+    const draft = (counts: InboxItem['counts']): HomeGroupKey =>
+      groupOf({ kind: 'draft_ready', why: null, counts })
+    assert.equal(draft({ blocker: 0, major: 0 }), 'unrated')
+    assert.equal(draft({}), 'unrated')
+    assert.equal(draft(null), 'unrated')
   })
 
   it('ignores the sentence of a draft: it is grouped by findings', () => {
@@ -250,6 +263,22 @@ describe('the five numbers', () => {
     assert.deepEqual(home.kpis.reviewed, { lastHour: 1, arrivedLastHour: 2 })
   })
 
+  it('counts the last-hour figures from just after an hour ago: exactly an hour ago is out, a millisecond later is in', () => {
+    const home = homeView(
+      input({
+        arrivedAt: [NOW - HOUR, NOW - HOUR + 1],
+        reviewed: [
+          { at: NOW - HOUR, waitMs: 1 },
+          { at: NOW - HOUR + 1, waitMs: 1 },
+        ],
+        needsYou: [item({ at: NOW - HOUR }), item({ at: NOW - HOUR + 1 })],
+      }),
+    )
+    assert.equal(home.kpis.reviewed.arrivedLastHour, 1)
+    assert.equal(home.kpis.reviewed.lastHour, 1)
+    assert.equal(home.kpis.needsYou.newLastHour, 1)
+  })
+
   it('takes the median wait of the reviews that have one, the mean of the middle two for an even count', () => {
     const odd = homeView(
       input({
@@ -313,6 +342,46 @@ describe('whether the queue is growing', () => {
     assert.equal(homeView(input({ arrivedAt: arrived(20), reviewed: [] })).growing, null)
   })
 
+  it('is set at exactly twice the reviews and not just under it', () => {
+    const atTwice = homeView(
+      input({ queuedAt: [NOW], arrivedAt: arrived(6), reviewed: finished(3) }),
+    )
+    assert.deepEqual(atTwice.growing, { arrived: 6, reviewed: 3, hours: 3 })
+    const justUnder = homeView(
+      input({ queuedAt: [NOW], arrivedAt: arrived(7), reviewed: finished(4) }),
+    )
+    assert.equal(justUnder.growing, null)
+  })
+
+  it('counts an arrival at exactly three hours ago out and one a millisecond later in', () => {
+    const base = arrived(5)
+    const out = homeView(input({ queuedAt: [NOW], arrivedAt: [...base, NOW - 3 * HOUR] }))
+    assert.equal(out.growing, null)
+    const inside = homeView(input({ queuedAt: [NOW], arrivedAt: [...base, NOW - 3 * HOUR + 1] }))
+    assert.deepEqual(inside.growing, { arrived: 6, reviewed: 0, hours: 3 })
+  })
+
+  it('counts a review finished at exactly three hours ago out and one a millisecond later in', () => {
+    const six = arrived(6)
+    const recent = finished(3)
+    const out = homeView(
+      input({
+        queuedAt: [NOW],
+        arrivedAt: six,
+        reviewed: [...recent, { at: NOW - 3 * HOUR, waitMs: 1 }],
+      }),
+    )
+    assert.deepEqual(out.growing, { arrived: 6, reviewed: 3, hours: 3 })
+    const inside = homeView(
+      input({
+        queuedAt: [NOW],
+        arrivedAt: six,
+        reviewed: [...recent, { at: NOW - 3 * HOUR + 1, waitMs: 1 }],
+      }),
+    )
+    assert.equal(inside.growing, null)
+  })
+
   it('looks at the last three hours only', () => {
     const old = Array.from({ length: 10 }, () => NOW - 4 * HOUR)
     assert.equal(homeView(input({ queuedAt: [NOW], arrivedAt: old })).growing, null)
@@ -347,6 +416,14 @@ describe('the chart', () => {
     )
   })
 
+  it('marks only the hour in progress as partial', () => {
+    const home = homeView(input())
+    assert.deepEqual(
+      home.chart.map((b) => b.partial),
+      [false, false, false, false, false, false, true],
+    )
+  })
+
   it('cuts the hours on the owner clock, so a zone with a half-hour offset has its hours at :30 UTC', () => {
     const home = homeView(input({ zone: 'Asia/Kolkata' }))
     assert.equal(home.chart.at(-1)?.label, '02:00')
@@ -361,7 +438,7 @@ describe('the counts', () => {
     const home = homeView(
       input({
         needsYou: [item(), item()],
-        last24h: {
+        outcomes24h: {
           draft_ready: 9,
           needs_you: 8,
           no_findings: 7,
@@ -379,8 +456,8 @@ describe('the counts', () => {
         },
       }),
     )
-    assert.deepEqual(home.last24h, {
-      needsYou: 2,
+    assert.equal(home.kpis.needsYou.total, 2)
+    assert.deepEqual(home.outcomes24h, {
       changesAsked: 5,
       approved: 6,
       noFindings: 7,
@@ -522,7 +599,7 @@ describe('readInbox: Home over a real store', () => {
     raise({ kind: 'approved', number: 500, counts: null, reviewId: '1' }, NOW - 30 * HOUR)
     const view = read()
     assert.equal(view.recent.length, 10)
-    assert.equal(view.home.last24h.approved, 15)
+    assert.equal(view.home.outcomes24h.approved, 15)
     assert.equal(view.home.doneToday.approved, 15)
   })
 
@@ -531,10 +608,106 @@ describe('readInbox: Home over a real store', () => {
     raise({ kind: 'approved', number: 6, counts: null }, Date.parse('2026-11-24T23:30:00Z'))
     const { home } = read()
     assert.equal(home.doneToday.approved, 1)
-    assert.equal(home.last24h.approved, 2)
+    assert.equal(home.outcomes24h.approved, 2)
   })
 
-  it('does not look at more than the candidate limit of waiting rows to group', () => {
-    assert.ok(INBOX_CANDIDATE_LIMIT > GROUP_ROWS)
+  it('does not look at more than the candidate limit of waiting rows to group, and says so', () => {
+    for (let n = 1; n <= INBOX_CANDIDATE_LIMIT + 1; n++) {
+      raise(
+        { kind: 'needs_you', counts: null, number: n, summary: NEEDS_YOU_SUMMARIES.fork },
+        NOW - 2 * HOUR - n,
+      )
+    }
+    const view = read()
+    assert.equal(view.truncated, true)
+    assert.equal(view.home.kpis.needsYou.total, INBOX_CANDIDATE_LIMIT)
+    assert.equal(
+      view.home.groups.reduce((sum, g) => sum + g.count, 0),
+      INBOX_CANDIDATE_LIMIT,
+    )
+  })
+
+  it('does not count what the first start listed as requests found, even after the owner promotes it', () => {
+    addJob(newJob({ number: 1, state: 'backlog' }), NOW - 30 * HOUR)
+    addJob(newJob({ number: 2, state: 'backlog' }), NOW - 30 * HOUR)
+    assert.equal(store.promoteBacklog('acme/api', 1, NOW - 10 * MIN), true)
+    addJob(newJob({ number: 3 }), NOW - 20 * MIN)
+    const { home } = read()
+    // Created inside the window for this test, so only what it is decides.
+    assert.equal(home.kpis.reviewed.arrivedLastHour, 1)
+    assert.equal(
+      home.chart.reduce((sum, b) => sum + b.arrived, 0),
+      1,
+    )
+  })
+
+  it('counts a job superseded before it ran as found', () => {
+    addJob(newJob({ number: 1, headSha: 'a'.repeat(40) }), NOW - 30 * MIN)
+    addJob(newJob({ number: 1, headSha: 'c'.repeat(40) }), NOW - 20 * MIN)
+    assert.deepEqual(
+      store.listJobs(['superseded']).map((j) => j.headSha[0]),
+      ['a'],
+    )
+    assert.equal(read().home.kpis.reviewed.arrivedLastHour, 2)
+  })
+
+  it('does not count a dry run as reviewed, in the number, the chart, the growth ratio or the median', () => {
+    addJob(newJob({ number: 1 }), NOW - 50 * MIN)
+    addJob(newJob({ number: 2, headSha: 'c'.repeat(40) }), NOW - 40 * MIN)
+    const wet = store.claimNext(NOW - 30 * MIN)
+    store.finish(wet!.id, 'done', NOW - 25 * MIN, 0, false)
+    const dry = store.claimNext(NOW - 20 * MIN)
+    store.finish(dry!.id, 'done', NOW - 15 * MIN, 0, true)
+    const { home } = read()
+    assert.equal(home.kpis.reviewed.lastHour, 1)
+    assert.equal(home.kpis.wait.reviews, 1)
+    assert.equal(
+      home.chart.reduce((sum, b) => sum + b.reviewed, 0),
+      1,
+    )
+  })
+
+  it('measures a promoted job from when it was promoted: not the median, and not the oldest wait or the found-ago', () => {
+    addJob(newJob({ number: 1, state: 'backlog' }), NOW - 40 * HOUR)
+    store.promoteBacklog('acme/api', 1, NOW - 10 * MIN)
+    addJob(newJob({ number: 2, headSha: 'c'.repeat(40) }), NOW - 25 * MIN)
+    const queued = read().home
+    assert.equal(queued.kpis.queue.oldestQueuedAt, NOW - 25 * MIN)
+    assert.deepEqual(
+      queued.next.map((j) => [j.number, j.at]),
+      [
+        [1, NOW - 10 * MIN],
+        [2, NOW - 25 * MIN],
+      ],
+    )
+    const claimed = store.claimNext(NOW - 5 * MIN)
+    assert.equal(claimed?.number, 1)
+    store.finish(claimed!.id, 'done', NOW - 4 * MIN, 0)
+    assert.deepEqual(read().home.kpis.wait, { medianMs: null, reviews: 0 })
+  })
+
+  it('keeps the inbox document at version 1 with the home block in it', () => {
+    assert.equal(INBOX_VERSION, 1)
+    const doc = inboxDocument(read())
+    assert.equal(doc.version, 1)
+    assert.ok(doc.home.kpis.needsYou !== undefined && doc.home.kpis.queue !== undefined)
+  })
+
+  it('starts "today" at the owner midnight on a day the clocks change', () => {
+    const LA = 'America/Los_Angeles'
+    // 2026-03-08 is 23 hours long in Los Angeles; it is 12:00 PDT.
+    const spring = Date.parse('2026-03-08T19:00:00Z')
+    raise({ kind: 'approved', number: 5, counts: null }, Date.parse('2026-03-08T08:30:00Z'))
+    raise({ kind: 'approved', number: 6, counts: null }, Date.parse('2026-03-08T07:30:00Z'))
+    const read2 = (now: number, zone: string) =>
+      readInbox(store, { held: true, pid: 1 }, zone, now, null).home
+    assert.equal(read2(spring, LA).doneToday.approved, 1)
+    assert.equal(startOfLocalDay(spring, LA), Date.parse('2026-03-08T08:00:00Z'))
+    // 2026-11-01 is 25 hours long; it is 12:00 PST.
+    const fall = Date.parse('2026-11-01T20:00:00Z')
+    raise({ kind: 'approved', number: 7, counts: null }, Date.parse('2026-11-01T07:30:00Z'))
+    raise({ kind: 'approved', number: 8, counts: null }, Date.parse('2026-11-01T06:30:00Z'))
+    assert.equal(read2(fall, LA).doneToday.approved, 1)
+    assert.equal(startOfLocalDay(fall, LA), Date.parse('2026-11-01T07:00:00Z'))
   })
 })

@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
-type Ui = { list: string; open: string[] | null }
+type Ui = { list: string; open: string[] | null; menu?: string | null }
 type Render = {
   homeView(inbox: unknown, now: number, ui?: Ui): Node[]
   kpiStrip(inbox: unknown, now: number): Node
@@ -20,6 +20,10 @@ type Render = {
   compactDuration(ms: number): string
   newHomeUi(): Ui
   chooseList(ui: Ui, name: string): Ui
+  setMenu(ui: Ui, key: unknown, open: boolean): Ui
+  tabBarView(hash: string, tabs: unknown[]): Node[]
+  step(n: number, max: number): number
+  sharedOwner(groups: unknown[]): string | null
   toggleGroup(ui: Ui, key: string, inbox: unknown): Ui
   HOME_LISTS: string[]
   HOME_GROUPS: string[]
@@ -28,7 +32,9 @@ type Render = {
 }
 let render: Render
 before(async () => {
-  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as Render
+  const shared = await import(pathToFileURL(join(FOLDER, 'render.js')).href)
+  const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
+  render = { ...shared, ...home } as Render
 })
 
 const NOW = Date.parse('2026-12-07T12:00:00.000Z')
@@ -108,7 +114,7 @@ const baseHome = () => ({
     today: { reviews: 9, costUsd: 12.345, partial: false, dailyCap: null },
   } as Kpis,
   growing: null as null | { arrived: number; reviewed: number; hours: number },
-  last24h: { needsYou: 5, changesAsked: 11, approved: 7, noFindings: 3, failed: 1 },
+  outcomes24h: { changesAsked: 11, approved: 7, noFindings: 3, failed: 1 },
   doneToday: { changesAsked: 4, approved: 3, draftsLeft: 2, noFindings: 1, yourCall: 1, failed: 0 },
   groups: [group('blockers', 3, [row(1), row(2)])],
   reviewing: [] as unknown[],
@@ -119,6 +125,7 @@ const baseHome = () => ({
     label: `${String(6 + i).padStart(2, '0')}:00`,
     arrived: 0,
     reviewed: 0,
+    partial: i === 6,
   })),
 })
 type Home = ReturnType<typeof baseHome>
@@ -236,10 +243,21 @@ describe('the five numbers', () => {
         },
       },
     )
-    assert.equal(
-      cells(none).some((c) => c.label === 'Today'),
-      false,
+    // Without a cost the reviews started still show against the cap, with no dollar figure.
+    const text2 = cells(none)[4]?.text ?? ''
+    assert.match(text2, /Today.*0.*reviews started.*cost not reported/)
+    assert.doesNotMatch(text2, /\$/)
+    const withCap = inbox(
+      {},
+      {
+        kpis: {
+          ...baseHome().kpis,
+          today: { reviews: 12, costUsd: null, partial: false, dailyCap: 40 },
+        },
+      },
     )
+    assert.match(cells(withCap)[4]?.text ?? '', /Today.*12.*of 40 allowed/)
+    assert.equal(cells(withCap).length, 5)
   })
 
   it('writes short durations', () => {
@@ -423,7 +441,7 @@ describe('the lists panel', () => {
 
   it('remembers the list and the groups opened, and ignores a name that is not one', () => {
     const ui = render.newHomeUi()
-    assert.deepEqual(ui, { list: 'needs', open: null })
+    assert.deepEqual(ui, { list: 'needs', open: null, menu: null })
     assert.equal(render.chooseList(ui, 'failed').list, 'failed')
     assert.equal(render.chooseList(ui, 'nonsense'), ui)
     const data = inbox(
@@ -442,9 +460,10 @@ describe('Needs you, grouped by reason', () => {
     blockers: 'Blockers in drafts',
     majors: 'Majors in drafts',
     minors: 'Minor, nits and questions only',
+    unrated: 'No severity recorded',
     sensitive: 'Sensitive or workflow files',
     too_big: 'Too big to review in full',
-    disagreed: 'Passes disagreed',
+    disagreed: 'Verdict and findings disagreed',
     forks: 'Forks and hidden text',
     other: 'Other',
   }
@@ -487,9 +506,40 @@ describe('Needs you, grouped by reason', () => {
     })
     const view = render.homeView(inbox({}, { groups: [g] }), NOW)
     assert.deepEqual(byClass(view, 'grp-n').map(textOf), ['7'])
+    assert.deepEqual(byClass(view, 'grp-meta cut').map(textOf), ['api 4 · web 3 · oldest 2 h'])
+  })
+
+  it('keeps the owner in a meta line when the repositories on Home do not share one', () => {
+    const g = {
+      ...group('blockers', 7),
+      repos: [
+        { repo: 'acme/api', count: 4 },
+        { repo: 'globex/web', count: 3 },
+      ],
+      oldestAt: ago(2 * HOUR),
+    }
+    const view = render.homeView(inbox({}, { groups: [g] }), NOW)
     assert.deepEqual(byClass(view, 'grp-meta cut').map(textOf), [
-      'acme/api 4 · acme/web 3 · oldest 2 h',
+      'acme/api 4 · globex/web 3 · oldest 2 h',
     ])
+  })
+
+  it('says what Other and the unrated group hold, and leaves the groups that name themselves unexplained', () => {
+    const view = render.homeView(
+      inbox({}, { groups: [group('unrated', 1), group('other', 1), group('blockers', 1)] }),
+      NOW,
+      { list: 'needs', open: ['unrated', 'other', 'blockers'], menu: null },
+    )
+    const hints = byClass(view, 'grp-hint').map(textOf)
+    assert.equal(hints.length, 2)
+    assert.match(hints[0] ?? '', /no recorded severity/)
+    assert.match(hints[1] ?? '', /Every other reason/)
+  })
+
+  it('has no breadcrumb row on Home: the title is there for a screen reader and drawn nowhere', () => {
+    const [title] = render.homeView(inbox(), NOW)
+    assert.equal(title?.attrs['class'], 'sr')
+    assert.equal(textOf(title ?? null), 'Home')
   })
 
   it('lists at most the rows the service sent and says how many more are in the group', () => {
@@ -533,7 +583,7 @@ describe('Needs you, grouped by reason', () => {
       (n) =>
         typeof n.attrs['data-key'] === 'string' && String(n.attrs['data-key']).startsWith('first-'),
     )
-    assert.equal(firsts.length, 8)
+    assert.equal(firsts.length, 9)
     assert.equal(firsts[0]?.attrs['href'], '#/pull/acme/api/101')
     assert.match(textOf(firsts[0] ?? null), /^Open first in Blockers in drafts/)
     assert.doesNotMatch(words(view), /Post all/)
@@ -589,7 +639,8 @@ describe('what is being reviewed', () => {
     const kids = (r?.children ?? []) as Node[]
     assert.equal(textOf(kids[0] ?? null), 'acme/api#7')
     assert.equal(kids[0]?.attrs['href'], '#/pull/acme/api/7')
-    assert.equal(textOf(kids[2] ?? null), 'started 4 minutes ago')
+    assert.equal(textOf(kids[1] ?? null), 'started 4 m ago')
+    assert.equal(textOf(kids[2] ?? null), 'Job 7')
     assert.match(words(view), /the pass in progress is not shown/)
     assert.doesNotMatch(words(view), /Nothing is being reviewed/)
   })
@@ -602,7 +653,7 @@ describe('what is being reviewed', () => {
     const view = render.homeView(data, NOW)
     const text = words(view)
     assert.match(text, /Next in line\. Reviews are paused\./)
-    assert.match(text, /Job 8.*found 30 minutes ago.*Job 9/)
+    assert.match(text, /acme\/api#8found 30 m agoJob 8.*acme\/api#9found 10 m agoJob 9/)
     assert.match(text, /and 5 more queued/)
     assert.doesNotMatch(
       words(render.homeView(inbox({}, { next: [job(8, ago(MIN))] }), NOW)),
@@ -618,12 +669,17 @@ describe('arrived against reviewed', () => {
       label: `${String(8 + i).padStart(2, '0')}:00`,
       arrived,
       reviewed,
+      partial: i === counts.length - 1,
     }))
 
   it('speaks each hour in words from its own counts', () => {
     assert.equal(
-      render.chartWords({ arrived: 3, reviewed: 2, label: '14:00' }),
+      render.chartWords({ arrived: 3, reviewed: 2, label: '14:00', partial: false }),
       'Arrived 3, reviewed 2 at 14:00',
+    )
+    assert.equal(
+      render.chartWords({ arrived: 1, reviewed: 0, label: '15:00', partial: true }),
+      'Arrived 1, reviewed 0 at 15:00, hour still in progress',
     )
     const view = render.homeView(
       inbox(
@@ -647,7 +703,7 @@ describe('arrived against reviewed', () => {
       .map(textOf)
     assert.equal(spoken.length, 7)
     assert.equal(spoken[0], 'Arrived 3, reviewed 2 at 08:00')
-    assert.equal(spoken[6], 'Arrived 5, reviewed 3 at 14:00')
+    assert.equal(spoken[6], 'Arrived 5, reviewed 3 at 14:00, hour still in progress')
   })
 
   it('labels the chart as a list, hides the bars from a screen reader and sets each bar by a step of the largest count', () => {
@@ -677,8 +733,44 @@ describe('arrived against reviewed', () => {
       .map((n) => n.attrs['class'])
     assert.deepEqual(classes.slice(0, 2), ['bar arr h20', 'bar rev h10'])
     assert.deepEqual(classes.slice(-2), ['bar arr h4', 'bar rev h20'])
-    assert.match(words(view), /Arrived \(requests found\)/)
-    assert.match(words(view), /Reviewed \(reviews finished\)/)
+    assert.match(words(view), /ArrivedReviewed/)
+  })
+
+  it('draws a count above zero at least one step tall, and zero as none', () => {
+    assert.equal(render.step(0, 100), 0)
+    assert.equal(render.step(1, 100), 1)
+    assert.equal(render.step(2, 100), 1)
+    assert.equal(render.step(100, 100), 20)
+    assert.equal(render.step(5, 0), 0)
+    const view = render.homeView(
+      inbox(
+        {},
+        {
+          chart: chart([
+            [1, 0],
+            [0, 0],
+            [0, 0],
+            [0, 0],
+            [0, 0],
+            [0, 0],
+            [200, 1],
+          ]),
+        },
+      ),
+      NOW,
+    )
+    const classes = flat(view)
+      .filter((n) => /^bar /.test(String(n.attrs['class'])))
+      .map((n) => n.attrs['class'])
+    assert.deepEqual(classes.slice(0, 2), ['bar arr h1', 'bar rev h0'])
+    assert.deepEqual(classes.slice(-2), ['bar arr h20', 'bar rev h1'])
+  })
+
+  it('labels every other hour, and marks the hour in progress', () => {
+    const counts: [number, number][] = Array.from({ length: 7 }, () => [1, 1])
+    const view = render.homeView(inbox({}, { chart: chart(counts) }), NOW)
+    assert.deepEqual(byClass(view, 'hr').map(textOf), ['08', '', '10', '', '12', '', '14'])
+    assert.equal(byClass(view, 'col partial').length, 1)
   })
 
   it('draws no bars, and says so, when nothing arrived and nothing was reviewed', () => {
@@ -782,5 +874,96 @@ describe('what the page may carry', () => {
     assert.match(app, /button\[data-group\]/)
     assert.match(app, /home: \(doc, now\) => homeView\(doc, now, homeUi\)/)
     assert.match(app, /JSON\.stringify\(homeUi\)/)
+    assert.match(app, /from '\.\/home\.js'/)
+  })
+})
+
+describe('the Actions menu of a row', () => {
+  const detailsOf = (view: Node[]): Node[] => flat(view).filter((n) => n.tag === 'details')
+
+  it('keeps which menu is open by its key, and closes only the one that was open', () => {
+    const ui = render.newHomeUi()
+    const open = render.setMenu(ui, 'menu-3', true)
+    assert.equal(open.menu, 'menu-3')
+    assert.equal(render.setMenu(open, 'menu-3', true), open)
+    assert.equal(
+      render.setMenu(open, 'menu-4', false),
+      open,
+      'another menu closing changes nothing',
+    )
+    assert.equal(render.setMenu(open, 'menu-3', false).menu, null)
+    assert.equal(render.setMenu(open, 'menu-4', true).menu, 'menu-4')
+    assert.equal(render.setMenu(ui, 'nonsense', true), ui)
+    assert.equal(render.setMenu(ui, undefined, true), ui)
+  })
+
+  it('is drawn open again after a redraw when the page says it was open, and only that one', () => {
+    const data = inbox({}, { groups: [group('blockers', 2, [row(1), row(2)])] })
+    const closed = detailsOf(render.homeView(data, NOW))
+    assert.equal(closed.length, 2)
+    assert.ok(closed.every((d) => d.attrs['open'] === null || d.attrs['open'] === undefined))
+    const redrawn = detailsOf(
+      render.homeView(data, NOW + MIN, { ...render.newHomeUi(), menu: 'menu-2' }),
+    )
+    assert.deepEqual(
+      redrawn.map((d) => d.attrs['open'] ?? null),
+      [null, 'open'],
+    )
+  })
+
+  it('lets the open attribute through only with its own value', () => {
+    const made: Record<string, string>[] = []
+    const doc = {
+      createTextNode: (text: string) => ({ text }),
+      createElement: () => {
+        const attrs: Record<string, string> = {}
+        made.push(attrs)
+        return {
+          setAttribute: (name: string, value: string) => {
+            attrs[name] = value
+          },
+          appendChild: () => undefined,
+        }
+      },
+    }
+    render.toDom(doc, { tag: 'details', attrs: { open: 'yes' }, children: [] })
+    render.toDom(doc, { tag: 'details', attrs: { open: 'open' }, children: [] })
+    assert.deepEqual(made, [{}, { open: 'open' }])
+  })
+
+  it('is closed by Escape with focus back on its button, and by a click outside, in the page', () => {
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(app, /event\.key !== 'Escape'/)
+    assert.match(app, /menu\.open = false\s*\n\s*menu\.querySelector\('summary'\)\?\.focus\(\)/)
+    assert.match(app, /document\.addEventListener\('click'/)
+    assert.match(app, /!menu\.contains\(event\.target\)\) menu\.open = false/)
+    assert.match(app, /'toggle'/)
+    assert.match(app, /setMenu\(homeUi,/)
+  })
+})
+
+describe('the Home tab and the Home screen do not share a class', () => {
+  it('names the tab link start, never home', () => {
+    const [first] = render.tabBarView('#/', [])
+    const link = flat([first ?? null]).find((n) => n.tag === 'a')
+    assert.equal(link?.attrs['class'], 'tab start')
+    assert.doesNotMatch(String(link?.attrs['class']), /\bhome\b/)
+  })
+
+  it('scopes the screen rule to the main element, with no rule for a bare .home', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.doesNotMatch(css, /^\.home\s*[{,]/m)
+    assert.doesNotMatch(css, /,\s*\.home\s*\{/)
+    assert.match(css, /^main > \.home \{/m)
+    assert.doesNotMatch(css, /\.tab\.home|\.tab\s+\.home/)
+  })
+
+  it('keeps Home out of render.js: the shared helpers and the frame stay, the screen is in home.js', () => {
+    const shared = readFileSync(join(FOLDER, 'render.js'), 'utf8')
+    const home = readFileSync(join(FOLDER, 'home.js'), 'utf8')
+    assert.doesNotMatch(shared, /export function homeView/)
+    assert.match(home, /export function homeView/)
+    assert.match(home, /from '\.\/render\.js'/)
+    assert.doesNotMatch(shared, /from '\.\/home\.js'/)
   })
 })

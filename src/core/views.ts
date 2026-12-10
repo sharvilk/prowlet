@@ -37,7 +37,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
-import { localDay, localParts } from './zonedTime.js'
+import { localDay, startOfLocalDay } from './zonedTime.js'
 
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
 export const INBOX_VERSION = 1
@@ -316,11 +316,11 @@ export type InboxInput = {
 /** The records behind Home's numbers (`readInbox` reads them with bounded queries). */
 export type HomeSource = {
   zone: string
-  /** When requests were found in the last day, the ones the first start listed left out. */
+  /** When requests were found in the last day; jobs that entered as backlog (the first start's listing) are left out. */
   arrivedAt: readonly number[]
-  /** The reviews finished in the last day. */
+  /** The reviews finished in the last day, dry runs left out. */
   reviewed: readonly { at: number; waitMs: number | null }[]
-  last24h: NotificationCounts
+  outcomes24h: NotificationCounts
   today: NotificationCounts
   dailyCap: number | null
   /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
@@ -469,22 +469,23 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
     title: cleanText(j.title, LIMITS.prTitle),
-    at: j.state === 'reviewing' ? j.updatedAt : j.createdAt,
+    at: j.state === 'reviewing' ? j.updatedAt : waitingSince(j),
     url: pullRequestLink(j.repo, j.number),
   })
   const queued = claimOrder(jobs)
+  const waitingSince = (j: QueuedJob): number => (j.promoted ? j.updatedAt : j.createdAt)
   const home = homeView({
     now,
     zone: source?.zone ?? 'UTC',
     needsYou,
-    queuedAt: queued.map((j) => j.createdAt),
+    queuedAt: queued.map(waitingSince),
     backlog: jobs.filter((j) => j.state === 'backlog').length,
     reviewing: jobs.filter((j) => j.state === 'reviewing').map(homeJob),
     next: queued.slice(0, NEXT_JOBS).map(homeJob),
     nextMore: Math.max(0, queued.length - NEXT_JOBS),
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
-    last24h: source?.last24h ?? NO_NOTIFICATIONS,
+    outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
     today: source?.today ?? NO_NOTIFICATIONS,
     cost: {
       reviews: health.today.reviews,
@@ -542,10 +543,7 @@ export function readInbox(
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
   const state = store.getState()
-  const clock = localParts(now, zone)
-  const dayStart =
-    now -
-    (((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + (((now % 1000) + 1000) % 1000))
+  const dayStart = startOfLocalDay(now, zone)
   return inboxView(
     {
       notifications: store.listRecent(INBOX_ROWS),
@@ -556,9 +554,9 @@ export function readInbox(
       now,
       home: {
         zone,
-        arrivedAt: store.listArrivals(now - HOME_WINDOW_MS, state.baselineAt ?? 0),
+        arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
         reviewed: store.listFinishedReviews(now - HOME_WINDOW_MS),
-        last24h: store.countNotificationsSince(now - HOME_WINDOW_MS),
+        outcomes24h: store.countNotificationsSince(now - HOME_WINDOW_MS),
         today: store.countNotificationsSince(dayStart),
         dailyCap,
         authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,

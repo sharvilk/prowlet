@@ -8,13 +8,26 @@
 
 import { engineReason, failureSentence } from './history.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { NeedsYouReason } from './publication-types.js'
 import type { NotificationCounts } from './watch-ports.js'
-import type { InboxItem } from './views.js'
-import { localParts } from './zonedTime.js'
+import { hourStart, localParts } from './zonedTime.js'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
+
+/** The part of an inbox item Home groups and lists (an `InboxItem` of views.ts has all of it). */
+export type HomeItem = {
+  id: number
+  kind: NotifyKind
+  repo: string | null
+  number: number | null
+  title: string
+  why: string | null
+  counts: FindingCounts | null
+  at: number
+  url: string | null
+}
 
 /** The hours the chart shows, the last one the hour in progress. */
 export const CHART_HOURS = 7
@@ -32,13 +45,22 @@ export const GROUP_REPOS = 3
 export const NEXT_JOBS = 3
 
 export type HomeGroupKey =
-  'blockers' | 'majors' | 'minors' | 'sensitive' | 'too_big' | 'disagreed' | 'forks' | 'other'
+  | 'blockers'
+  | 'majors'
+  | 'minors'
+  | 'unrated'
+  | 'sensitive'
+  | 'too_big'
+  | 'disagreed'
+  | 'forks'
+  | 'other'
 
 /** Groups in the order Home lists them: drafts by worst finding, then your call by reason. */
 export const GROUP_ORDER: readonly HomeGroupKey[] = [
   'blockers',
   'majors',
   'minors',
+  'unrated',
   'sensitive',
   'too_big',
   'disagreed',
@@ -51,6 +73,7 @@ export const GROUP_PART: Record<HomeGroupKey, 'draft' | 'call'> = {
   blockers: 'draft',
   majors: 'draft',
   minors: 'draft',
+  unrated: 'draft',
   sensitive: 'call',
   too_big: 'call',
   disagreed: 'call',
@@ -100,13 +123,14 @@ const SENTENCE_GROUP: ReadonlyMap<string, HomeGroupKey> = new Map([
   ]),
 ])
 
-/** The group of one waiting item: a draft by its worst finding; a needs-you item by its recorded sentence, `other` when it is not one of the known ones. */
-export function groupOf(item: Pick<InboxItem, 'kind' | 'why' | 'counts'>): HomeGroupKey {
+/** The group of one waiting item: a draft by its worst finding (`unrated` when no severity was recorded); a needs-you item by its recorded sentence, `other` when it is not one of the known ones. */
+export function groupOf(item: Pick<HomeItem, 'kind' | 'why' | 'counts'>): HomeGroupKey {
   if (item.kind === 'draft_ready') {
     const c = item.counts
     if ((c?.blocker ?? 0) > 0) return 'blockers'
     if ((c?.major ?? 0) > 0) return 'majors'
-    return 'minors'
+    if ((c?.minor ?? 0) + (c?.nit ?? 0) + (c?.question ?? 0) > 0) return 'minors'
+    return 'unrated'
   }
   return (item.why !== null ? SENTENCE_GROUP.get(item.why) : undefined) ?? 'other'
 }
@@ -136,10 +160,10 @@ export type HomeGroup = {
 
 /** The waiting items grouped; a group with nothing in it is left out. `authorOf` is asked for the listed rows only. */
 export function groupNeedsYou(
-  items: readonly InboxItem[],
+  items: readonly HomeItem[],
   authorOf: (repo: string, number: number) => string | null,
 ): HomeGroup[] {
-  const by = new Map<HomeGroupKey, InboxItem[]>()
+  const by = new Map<HomeGroupKey, HomeItem[]>()
   for (const item of items) {
     const key = groupOf(item)
     const list = by.get(key)
@@ -161,7 +185,7 @@ export function groupNeedsYou(
         .map(([repo, count]) => ({ repo, count }))
         .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1))
         .slice(0, GROUP_REPOS),
-      oldestAt: (oldest[0] as InboxItem).at,
+      oldestAt: (oldest[0] as HomeItem).at,
       rows: oldest.slice(0, GROUP_ROWS).map((m) => ({
         id: m.id,
         repo: m.repo,
@@ -200,8 +224,8 @@ export type HomeInput = {
   now: number
   zone: string
   /** The items that wait on the owner. */
-  needsYou: readonly InboxItem[]
-  /** Creation times of the queued jobs. */
+  needsYou: readonly HomeItem[]
+  /** When each queued job began waiting: its creation, or for a job the owner asked for or promoted from the backlog, the time it was last asked for. */
   queuedAt: readonly number[]
   backlog: number
   reviewing: readonly HomeJob[]
@@ -210,9 +234,9 @@ export type HomeInput = {
   nextMore: number
   /** When requests were found in the last day. */
   arrivedAt: readonly number[]
-  /** The reviews finished in the last day. */
+  /** The reviews finished in the last day (dry runs left out). */
   reviewed: readonly { at: number; waitMs: number | null }[]
-  last24h: NotificationCounts
+  outcomes24h: NotificationCounts
   today: NotificationCounts
   cost: { reviews: number; costUsd: number | null; partial: boolean }
   dailyCap: number | null
@@ -225,6 +249,8 @@ export type ChartBucket = {
   label: string
   arrived: number
   reviewed: number
+  /** True for the hour still in progress, whose figures are not final. */
+  partial: boolean
 }
 
 export type HomeView = {
@@ -238,9 +264,8 @@ export type HomeView = {
   }
   /** Requests are arriving much faster than reviews finish: the last `hours` hours' figures; null when they are not. */
   growing: { arrived: number; reviewed: number; hours: number } | null
-  /** True counts for the last 24 hours, by list. `needsYou` is how many wait now. */
-  last24h: {
-    needsYou: number
+  /** True counts of what ended in the last 24 hours, by list (what waits on the owner now is `kpis.needsYou.total`). */
+  outcomes24h: {
     changesAsked: number
     approved: number
     noFindings: number
@@ -264,12 +289,6 @@ export type HomeView = {
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-/** The start of the clock hour `now` falls in, in the zone (a zone with a half-hour offset has its hours at :30). */
-export function hourStart(now: number, zone: string): number {
-  const p = localParts(now, zone)
-  return now - (p.minute * MIN + p.second * 1000 + (((now % 1000) + 1000) % 1000))
-}
-
 function chartOf(
   arrivedAt: readonly number[],
   reviewed: readonly { at: number }[],
@@ -286,6 +305,7 @@ function chartOf(
       label: `${pad(p.hour)}:${pad(p.minute)}`,
       arrived: arrivedAt.filter((t) => t >= start && t < end).length,
       reviewed: reviewed.filter((r) => r.at >= start && r.at < end).length,
+      partial: end > now,
     }
   })
 }
@@ -295,9 +315,9 @@ export function homeView(input: HomeInput): HomeView {
   const items = input.needsYou
   const since = (ms: number) => (t: number) => t > now - ms && t <= now
   const lastHour = since(HOUR)
-  const window = since(GROWTH_HOURS * HOUR)
-  const arrivedWindow = input.arrivedAt.filter(window).length
-  const reviewedWindow = input.reviewed.filter((r) => window(r.at)).length
+  const inGrowthWindow = since(GROWTH_HOURS * HOUR)
+  const arrivedWindow = input.arrivedAt.filter(inGrowthWindow).length
+  const reviewedWindow = input.reviewed.filter((r) => inGrowthWindow(r.at)).length
   const growing =
     input.queuedAt.length > 0 &&
     arrivedWindow >= GROWTH_MIN_ARRIVED &&
@@ -305,7 +325,7 @@ export function homeView(input: HomeInput): HomeView {
       ? { arrived: arrivedWindow, reviewed: reviewedWindow, hours: GROWTH_HOURS }
       : null
   const waits = input.reviewed.flatMap((r) => (r.waitMs === null ? [] : [r.waitMs]))
-  const c = input.last24h
+  const c = input.outcomes24h
   const d = input.today
   return {
     kpis: {
@@ -328,8 +348,7 @@ export function homeView(input: HomeInput): HomeView {
       today: { ...input.cost, dailyCap: input.dailyCap },
     },
     growing,
-    last24h: {
-      needsYou: items.length,
+    outcomes24h: {
       changesAsked: c.posted,
       approved: c.approved,
       noFindings: c.no_findings,

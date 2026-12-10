@@ -990,7 +990,7 @@ dialog p {
 }
 
 /* Home */
-.home {
+main > .home {
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
@@ -1279,12 +1279,19 @@ dialog p {
 }
 .now-row {
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2) var(--space-12);
+  gap: 0 var(--space-12);
+  padding: var(--space-6) var(--space-16);
   border-top: 0;
 }
 .now-row .ttl {
   grid-column: 1 / -1;
   color: var(--text-sidebar);
+}
+.grp-hint {
+  margin: 0;
+  padding: var(--space-6) var(--space-16) var(--space-8);
+  color: var(--text-3);
+  font-size: 12px;
 }
 .next {
   border-top: 1px solid var(--line-row);
@@ -1305,7 +1312,10 @@ dialog p {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: var(--space-8);
-  padding: var(--space-8) var(--space-16) 0;
+  padding: var(--space-12) var(--space-16) 0;
+}
+.col.partial .bars {
+  opacity: 0.6;
 }
 .col {
   display: flex;
@@ -1317,7 +1327,7 @@ dialog p {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  height: 96px;
+  height: 150px;
 }
 .bar {
   flex: 1;
@@ -1532,11 +1542,10 @@ dialog p {
     border-bottom: 1px solid var(--line);
   }
   .grp-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      'ref when menu'
-      'ttl ttl ttl'
-      'who who who';
+      'ref ttl when menu'
+      'who who who who';
     gap: var(--space-2) var(--space-12);
   }
   .grp-row > :nth-child(1) {

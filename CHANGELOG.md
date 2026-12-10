@@ -15,11 +15,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The window's Home shows five numbers (Needs you, Queue, Reviewed in the last hour, Median wait, Today's cost against
   your daily cap), the one alert only when something is off (a hold, or requests arriving at twice the rate reviews
   finish), lists with their true counts for the last 24 hours, Needs you grouped by reason (drafts by worst finding;
-  your call by sensitive files, too big, passes disagreed, forks and hidden text, other), what is being reviewed and
+  your call by sensitive files, too big, verdict and findings disagreed, forks and hidden text, other; a draft with no
+  recorded severity has its own group), what is being reviewed and
   what is next, an arrived-against-reviewed chart for the last seven hours, and what was done today. Every figure comes
   from PRowlet's own records; one it cannot make is left out. `prowlet inbox --json` and `/api/inbox` gain a `home`
   object (the document stays version 1), and the sidebar counts are the true counts of the last day. The state
-  database gains three indexes (schema 18).
+  database gains three indexes and one column (schema 18).
 - A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
   code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
   still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity

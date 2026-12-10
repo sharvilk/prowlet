@@ -513,15 +513,15 @@ export type WatchStore = NotificationStore & {
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
   /**
-   * When each job was created at or after `since` and after `after`, oldest first (ms): the requests PRowlet found. `after`
-   * leaves out the pull requests the first start listed (pass the time the first search finished; 0 for none). Reads the
+   * When each job was created at or after `since`, oldest first (ms): the requests PRowlet found. A job that entered as
+   * backlog (the pull requests the first start listed) is left out, whether or not it was promoted since. Reads the
    * `created_at` index, so the cost follows the window and not the table.
    */
-  listArrivals(since: number, after: number): number[]
+  listArrivals(since: number): number[]
   /**
-   * The jobs that finished `done` at or after `since`, oldest first: when each finished, and how long it had waited (from
-   * the job's creation to its end); `waitMs` is null for a job the owner asked to be reviewed again, whose wait is not
-   * from the request. Reads the `(state, updated_at)` index.
+   * The jobs that finished `done` at or after `since`, oldest first, dry runs left out: when each finished, and how long it
+   * had waited (from the job's creation to its end); `waitMs` is null for a job the owner asked for or promoted from the
+   * backlog, whose wait is not from the request. Reads the `(state, updated_at)` index.
    */
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */

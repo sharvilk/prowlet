@@ -551,13 +551,13 @@ An item of `needsYou` or `recent`:
 | --- | --- | --- |
 | `kpis.needsYou` | object | `total` waiting, `drafts` and `yourCall` among them, and `newLastHour` (waiting items whose notice was written in the last hour; items already resolved are not subtracted) |
 | `kpis.queue` | object | `queued` jobs, `backlog` jobs (found at the first start or held back, never reviewed on their own), and `oldestQueuedAt` (null when none is queued) |
-| `kpis.reviewed` | object | `lastHour`: jobs finished `done` in the last 60 minutes; `arrivedLastHour`: jobs found in that time |
-| `kpis.wait` | object | `medianMs` from a request being found to its review ending, over the reviews finished in the last 24 hours (null when none counts; a review you asked for again has no wait), and `reviews`, how many it is over |
+| `kpis.reviewed` | object | `lastHour`: jobs finished `done` in the last 60 minutes (dry runs left out); `arrivedLastHour`: jobs found in that time (the pull requests the first start listed as backlog are never counted) |
+| `kpis.wait` | object | `medianMs` from a request being found to its review ending, over the reviews finished in the last 24 hours (null when none counts; a review you asked for again, or promoted from the backlog, has no wait), and `reviews`, how many it is over |
 | `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
 | `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
-| `last24h` | object | true counts for the last 24 hours: `needsYou` (now), `changesAsked` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out) |
+| `outcomes24h` | object | true counts of what ended in the last 24 hours: `changesAsked` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
 | `doneToday` | object | what ended each way since your calendar day began: `changesAsked`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
-| `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
+| `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
 | `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
 | `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
 | `chart` | list | seven hourly buckets on your clock, the last one the hour in progress: `start`, `label` (`HH:MM`), `arrived` and `reviewed` |

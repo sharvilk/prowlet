@@ -135,7 +135,7 @@ export function snapshot(
         nextMore: 0,
         arrivedAt: [],
         reviewed: [],
-        last24h: NO_NOTIFICATIONS,
+        outcomes24h: NO_NOTIFICATIONS,
         today: NO_NOTIFICATIONS,
         cost: { reviews: 0, costUsd: null, partial: false },
         dailyCap: null,

@@ -1909,6 +1909,8 @@ describe('the outcome columns', () => {
     delete row['rereview']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(row['entered_backlog'], 0)
+    delete row['entered_backlog']
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
     assert.deepEqual(row, before)
@@ -3366,6 +3368,8 @@ describe('the approval record and the holds', () => {
     delete row['approval_settled_at']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(row['entered_backlog'], 0)
+    delete row['entered_backlog']
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
@@ -3744,34 +3748,60 @@ describe('what Home reads of the last day (migration 18)', () => {
       created: number,
       asked: number,
       updated: number,
-      state = 'done',
+      extra: { state?: string; dry?: number; promoted?: number; backlog?: number } = {},
     ): void =>
-      raw.exec(`INSERT INTO jobs (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, dry, asked, created_at, updated_at)
-        VALUES (${id}, 'acme/api', ${id}, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', '${state}', 'search', 1, 0, ${asked}, ${created}, ${updated})`)
+      raw.exec(`INSERT INTO jobs (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, dry, asked, promoted, entered_backlog, created_at, updated_at)
+        VALUES (${id}, 'acme/api', ${id}, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', '${extra.state ?? 'done'}', 'search', 1, ${extra.dry ?? 0}, ${asked}, ${extra.promoted ?? 0}, ${extra.backlog ?? 0}, ${created}, ${updated})`)
     job(1, 1000, 0, 4000)
     job(2, 5000, 0, 8000)
-    job(3, 9000, 0, 9100, 'failed')
+    job(3, 9000, 0, 9100, { state: 'failed' })
     job(4, 9500, 1, 9900)
+    // Found at the first start, promoted by the owner and reviewed since: not a request found, and not a wait.
+    job(5, 6000, 0, 9950, { promoted: 1, backlog: 1 })
+    // A dry run is not a review.
+    job(6, 7000, 0, 9960, { dry: 1 })
     return { store, raw }
   }
 
-  it('lists when jobs were created in the window, leaving out what the first start listed', async () => {
+  it('lists when jobs were created in the window, leaving out every job that entered as backlog', async () => {
     const { store, raw } = await seed()
-    assert.deepEqual(store.listArrivals(5000, 0), [5000, 9000, 9500])
-    assert.deepEqual(store.listArrivals(0, 5000), [9000, 9500])
-    assert.deepEqual(store.listArrivals(20000, 0), [])
+    assert.deepEqual(store.listArrivals(5000), [5000, 7000, 9000, 9500])
+    assert.deepEqual(store.listArrivals(20000), [])
     raw.close()
     store.close()
   })
 
-  it('lists jobs finished done with the wait since the job was created, and no wait for one the owner asked again', async () => {
+  it('marks a job still in the backlog when an older database is upgraded, and no other', async () => {
+    const path = join(dir, 'v17.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 17)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 17')
+    for (const [id, state] of [
+      [1, 'backlog'],
+      [2, 'queued'],
+    ] as const) {
+      raw.exec(`INSERT INTO jobs (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, dry, created_at, updated_at)
+        VALUES (${id}, 'acme/api', ${id}, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', '${state}', 'search', 0, 0, 5, 5)`)
+    }
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(store.listArrivals(0), [5])
+    store.close()
+  })
+
+  it('lists jobs finished done, dry runs left out, with the wait since the job was created and none for a job asked for or promoted', async () => {
     const { store, raw } = await seed()
     assert.deepEqual(store.listFinishedReviews(0), [
       { at: 4000, waitMs: 3000 },
       { at: 8000, waitMs: 3000 },
       { at: 9900, waitMs: null },
+      { at: 9950, waitMs: null },
     ])
-    assert.deepEqual(store.listFinishedReviews(8001), [{ at: 9900, waitMs: null }])
+    assert.deepEqual(store.listFinishedReviews(8001), [
+      { at: 9900, waitMs: null },
+      { at: 9950, waitMs: null },
+    ])
     raw.close()
     store.close()
   })
@@ -3821,9 +3851,17 @@ describe('what Home reads of the last day (migration 18)', () => {
       (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[])
         .map((r) => r.detail)
         .join(' ')
-    assert.match(plan(LIST_ARRIVALS_SQL, 0, 0), /jobs_by_created/)
-    assert.match(plan(LIST_FINISHED_REVIEWS_SQL, 0), /jobs_by_finish/)
-    assert.match(plan(COUNT_NOTIFICATIONS_SQL, 0), /notifications_by_time/)
+    const arrivals = plan(LIST_ARRIVALS_SQL, 0)
+    assert.match(arrivals, /SEARCH jobs USING INDEX jobs_by_created/)
+    assert.doesNotMatch(arrivals, /TEMP B-TREE|SCAN/)
+    const finished = plan(LIST_FINISHED_REVIEWS_SQL, 0)
+    assert.match(finished, /SEARCH jobs USING INDEX jobs_by_finish/)
+    assert.doesNotMatch(finished, /TEMP B-TREE|SCAN/)
+    // The count groups by kind, so its one temporary tree is the GROUP BY's; the rows are found by the index.
+    const counted = plan(COUNT_NOTIFICATIONS_SQL, 0)
+    assert.match(counted, /SEARCH notifications USING INDEX notifications_by_time/)
+    assert.doesNotMatch(counted, /SCAN/)
+    assert.equal((counted.match(/TEMP B-TREE/g) ?? []).length, 1)
     raw.close()
     store.close()
   })

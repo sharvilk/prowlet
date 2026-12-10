@@ -146,3 +146,15 @@ export function nextLocalTime(
   }
   throw new RangeError('no matching local time in the next eight days')
 }
+
+/** The first instant of the zone's local calendar day that `ms` falls on (a day that began after a clock jump starts at the jump). */
+export function startOfLocalDay(ms: number, timeZone: string): number {
+  const { year, month, day } = localParts(ms, timeZone)
+  return wallInstants(timeZone, { year, month, day }, 0, 0)[0] as number
+}
+
+/** The start of the clock hour `ms` falls in, in the zone (a zone with a half-hour offset has its hours at :30). */
+export function hourStart(ms: number, timeZone: string): number {
+  const p = localParts(ms, timeZone)
+  return ms - (p.minute * 60_000 + p.second * 1000 + (((ms % 1000) + 1000) % 1000))
+}

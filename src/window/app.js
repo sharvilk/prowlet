@@ -22,18 +22,15 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
-  chooseList,
   closeTab,
   comesNextView,
   fetchJson,
   frameErrorView,
   hashAction,
   loadedScreen,
-  homeView,
   isPaletteKey,
   messageView,
   newActionGate,
-  newHomeUi,
   newNavigationFocus,
   newRefreshState,
   newRequestCounter,
@@ -55,13 +52,13 @@ import {
   signatureOf,
   statusBarView,
   tabAfterLoad,
-  toggleGroup,
   tabBarView,
   tabRef,
   toDom,
   topActionsView,
   usageView,
 } from './render.js'
+import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 
 const REFRESH_MS = 10000
 const NEEDS_OPEN =
@@ -429,6 +426,36 @@ document.addEventListener('keydown', (event) => {
   if (!isPaletteKey(event, { dialogOpen: dialog.open })) return
   event.preventDefault()
   openPalette()
+})
+
+/** The open row menu on Home that holds `node`, or null. */
+const openMenuOf = (node) =>
+  node instanceof window.Element ? node.closest('details.row-menu[open]') : null
+
+// A row menu's open state is kept in `homeUi` by its key, so the redraw every minute leaves an open menu open.
+screen.addEventListener(
+  'toggle',
+  (event) => {
+    const menu = event.target
+    if (!(menu instanceof HTMLElement) || !menu.matches('details.row-menu')) return
+    homeUi = setMenu(homeUi, menu.querySelector('summary')?.dataset.key, menu.open)
+  },
+  true,
+)
+// Escape closes the open menu and puts focus back on the button that opened it.
+screen.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return
+  const menu = openMenuOf(event.target)
+  if (menu === null) return
+  event.preventDefault()
+  menu.open = false
+  menu.querySelector('summary')?.focus()
+})
+// A click anywhere outside an open menu closes it.
+document.addEventListener('click', (event) => {
+  for (const menu of screen.querySelectorAll('details.row-menu[open]')) {
+    if (!menu.contains(event.target)) menu.open = false
+  }
 })
 
 screen.addEventListener('keydown', (event) => {

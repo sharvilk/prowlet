@@ -142,7 +142,9 @@ type State = {
 
 let render: Render
 before(async () => {
-  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as Render
+  const shared = await import(pathToFileURL(join(FOLDER, 'render.js')).href)
+  const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
+  render = { ...shared, ...home } as Render
 })
 
 const doc: Doc = {
@@ -258,7 +260,7 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
       today: { reviews: 3, costUsd: 1.5, partial: false, dailyCap: null },
     },
     growing: null,
-    last24h: { needsYou: needsYou.length, changesAsked: 0, approved: 0, noFindings: 0, failed: 0 },
+    outcomes24h: { changesAsked: 0, approved: 0, noFindings: 0, failed: 0 },
     doneToday: {
       changesAsked: 0,
       approved: 0,
@@ -276,6 +278,7 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
       label: `${String(8 + i).padStart(2, '0')}:00`,
       arrived: 0,
       reviewed: 0,
+      partial: i === 6,
     })),
     ...over,
   }
@@ -2005,7 +2008,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   }
   const mixed = inbox({
     home: {
-      last24h: { needsYou: 4, changesAsked: 17, approved: 42, noFindings: 8, failed: 3 },
+      outcomes24h: { changesAsked: 17, approved: 42, noFindings: 8, failed: 3 },
     },
     recentTruncated: false,
     needsYou: [

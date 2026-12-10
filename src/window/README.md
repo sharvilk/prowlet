@@ -8,13 +8,15 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
 ```
  address (home, a pull request, activity, usage or settings)
         |
-  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js) ──► nodes ──► DOM (app.js)
+  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
         └─ every 10 s while visible, on Refresh, and after each action
 ```
 
-- `render.js` holds every view and every sentence as a pure function, so a test calls it from node.
+- `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and every screen but Home as pure
+  functions, so a test calls them from node; `home.js` holds Home and imports the helpers from `render.js` (never the
+  other way). Both are page files the service serves, and both ship in the package.
 - `app.js` only connects them to the page: fetch, focus, the dialog, the timer. It has no behavioural test of its own.
   What it decides is in `render.js` and tested there: `fetchJson` (only a `fetch` that rejects is `Unreachable`; a 403 is
   `NeedsOpen`; any other status, unreadable JSON, or a reply the view cannot draw means the service answered, so the banner
@@ -77,7 +79,7 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Drafts ready | `needsYou` items of kind `draft_ready` | Home |
 | Blockers | the drafts whose `counts.blocker` is above zero | Home |
 | Your call | `needsYou` items of kind `needs_you` | Home |
-| Approved, Changes asked, No findings, Failed | `home.last24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | Home |
+| Approved, Changes asked, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | Home |
 | People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
 | Each repository | its `needsYou` items; a repository that has only finished items shows 0; at most 12 are listed, the rest in one line | Home |
 
@@ -146,10 +148,10 @@ data: a figure the records cannot give is not drawn.
 | Block | Shows | Computed from | Left out |
 | --- | --- | --- | --- |
 | Needs you | the waiting items (a plus when the list was cut at 1000), "N drafts · M your call", and "N new in the last hour" only when above zero | the waiting items; the new ones are those whose notice is under an hour old (resolved items are not subtracted, so it is not a net change) | |
-| Queue | queued jobs, the backlog as a note, and the age of the oldest queued job | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them (and their age) would drown the real queue |
-| Reviewed in the last hour | jobs finished `done` in the last 60 minutes, the jobs found in that time, and "one review at a time" (the service reviews one job at a time) | `listFinishedReviews`, `listArrivals` | |
-| Median wait | the median from a request being found to its review ending, over the last 24 hours (rolling, said in the cell) | `updated_at - created_at` of the jobs finished `done` | the whole cell when no finished review has a wait (none finished, or each was asked for again) |
-| Today | today's cost at API prices with "(some figures missing)" when partial, and the reviews started against the daily cap | `health.today`, `schedule.daily_cap` | the whole cell when no pass reported a cost; the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
+| Queue | queued jobs, the backlog as a note, and the age of the oldest queued job; the age counts from when a job was found, or for a job you asked for or promoted from the backlog, from when it was last asked for (its last update), not from its original creation | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them (and their age) would drown the real queue |
+| Reviewed in the last hour | jobs finished `done` in the last 60 minutes (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one review at a time" (the service reviews one job at a time) | `listFinishedReviews`, `listArrivals` | |
+| Median wait | the median from a request being found to its review ending, over the last 24 hours (rolling, said in the cell) | `updated_at - created_at` of the jobs finished `done`, dry runs left out | the whole cell when no finished review has a wait: none finished, or each was asked for again or promoted from the backlog (those are left out of the median, because their creation is not the request) |
+| Today | today's cost at API prices with "(some figures missing)" when partial, and the reviews started against the daily cap | `health.today`, `schedule.daily_cap` | the dollar figure when no pass reported a cost (the cell then shows the reviews started, against the cap when there is one, and says the cost was not reported); the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
 
 **The one alert.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
@@ -164,27 +166,35 @@ number waiting now). Needs you shows the groups; the others list the finished re
 until the list screens exist. The page keeps the chosen list and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
 
-**Groups.** Drafts by worst finding: Blockers in drafts, Majors in drafts, and "Minor, nits and questions only" (a draft
-whose findings are all lighter, or whose counts are unknown). Your call by the sentence PRowlet recorded: Sensitive or
+**Groups.** Drafts by worst finding: Blockers in drafts, Majors in drafts, "Minor, nits and questions only" (a draft
+whose findings are all lighter), and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
 workflow files (changes to workflows, dependencies, ownership and settings, review instructions, migrations, secrets or
 infrastructure, or files outside ordinary source), Too big to review in full (too big for one review, or too large to send
-whole), Passes disagreed (the review passed but also reported blocking findings), Forks and hidden text (a fork, hidden
+whole), Verdict and findings disagreed (a gate verdict that contradicts its own findings, so the verdict was not trusted), Forks and hidden text (a fork, hidden
 characters or steering text in the pull request or its review file, a tool call the pull request steered), and Other for
-anything else, notices about PRowlet itself included. The first group opens on its own; each header is a button
-(`aria-expanded`) that opens it in place. A group shows its count, up to three repositories with their counts, the age of
+anything else (facts PRowlet could not read, an author or viewer it could not identify or trust, a head that moved, a gate that stopped the review, and notices about PRowlet itself); Other and No severity recorded say what they hold in one line under their header. The first group opens on its own; each header is a button
+(`aria-expanded`) that opens it in place. A group shows its count, up to three repositories with their counts (the owner is left out of those names when every repository on Home shares one), the age of
 its oldest item, and up to four rows, oldest first: reference in mono (a link to that pull request's page here), title on
 one line with an ellipsis, author (from the pull request's job; empty when PRowlet has none), age, and an Actions menu with
 Open in GitHub, Review again and Dismiss. Then "N more in this group". The one group action is "Open first": the oldest
 item's pull request page. There is no "Post all": bulk posting was not chosen.
 
-**Reviewing now.** The job the service is running (reference, title, "started N minutes ago") and the next three queued in
+**Reviewing now.** The job the service is running (reference and how long ago it started on one line, the title under it) and the next three queued in
 claim order with "and N more queued" ("Reviews are paused." beside the heading while paused). PRowlet records each pass
 when a review ends, so the pass in progress is not shown and the panel says so. Empty: "Nothing is being reviewed right now."
 
 **Arrived vs reviewed.** Seven hourly bars on the owner's clock (the last hour in progress). The bars are plain elements
-with a height class in steps of 5% of the largest count (the page's content policy forbids inline styles), hidden from a
-screen reader; each hour has hidden text "Arrived 3, reviewed 2 at 14:00". A legend names both bars in words. With nothing in
-the seven hours it says so instead of drawing bars.
+with a height class in steps of 5% of the largest count (the page's content policy forbids inline styles); a count above
+zero is at least one step tall, so a small hour is still seen. The bars are hidden from a screen reader; each hour has
+hidden text "Arrived 3, reviewed 2 at 14:00", and the hour in progress adds ", hour still in progress" and is drawn
+fainter. Every other hour carries its label. The legend says "Arrived" and "Reviewed". With nothing in the seven hours it
+says so instead of drawing bars.
+
+**The Actions menu of a row.** A native `details` element. Its open state is kept by the summary's key in the page's
+Home state (`setMenu`), so the redraw each minute draws it open again; Escape closes the open menu and puts focus back on
+its Actions button, and a click anywhere outside it closes it. Home has no breadcrumb row: its title is there for a
+screen reader and is not drawn. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
+two never share a class.
 
 **Done today.** Changes asked, Approved, Drafts left, No findings, Your call and Failed with the counts of what ended each
 way since the owner's day began (not what waits now), and the total in the heading.
