@@ -104,8 +104,9 @@ gate that reads it is an approval gate) and the decision is
 | `silent / clean_pass_not_approved` | a clean PASS reaches the approve test, which only a gate outside the review fails | yes |
 | `draft / nits` | a PASS with nits only reaches the same test; nits do not block approval | yes |
 | `draft / dropped_findings`, when `dropped` equals `refutedTrace`, with no question, no blocking finding and a PASS | without a `publish` setting the policy keeps a review whose only dropped findings are refuted trace candidates as a draft, while a repository that posts goes on to the approval rows; a refuted trace candidate holds nothing under the default `refuted_holds_approval = "lens"` | yes |
+| `draft / gate_revise`, when the only findings above a nit are minors and the repository's `approval_mode` lets an approval carry them: no major or blocker, no security finding, no intent finding, no question, no dropped finding that holds, and for `balanced` (the default; the run may name `approvalMode`) at most 5 minors after folding, for `lenient` any number; `strict` never | a REVISE is a draft here (no `publish` setting); the policy's own `approvesWithMinors` answers whether a posting repository would have approved it with comments | yes |
 | any of these rows, with `unreadFiles` above 0 | the default guard would hold the approval back | no |
-| every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings` with a refuted lens finding or a question, `silent / own_pull_request` all return before the approve test | no |
+| every other row | `needs-you` (any reason), `draft / gate_revise` that the mode does not let through, `draft / dropped_findings` with a refuted lens finding or a question, `silent / own_pull_request` all return before the approve test | no |
 
 The rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
 after the approval-gates test (`approvalWhy`) only the nits row and the clean-PASS row are left. A redaction never

@@ -318,10 +318,10 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             'review.tiebreak',
             'ok',
             lensesDisagree === 'hold'
-              ? 'Findings the lenses rate on both sides of the nit line stop the review and come to you (`[needs_you] lenses_disagree = "hold"`).'
+              ? 'No tie-break pass runs (`[needs_you] lenses_disagree = "hold"`): a finding the lenses rate on both sides of the nit line counts at the higher severity it was given and never stops the review.'
               : tiebreakModel === null
                 ? 'The tie-break pass settles findings the lenses rated on both sides of the nit line, on the same model as the lenses (`[review] tiebreak_model = "review_model"`). A finding it settles as a nit is posted as a nit and never approved.'
-                : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings stop the review and come to you; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
+                : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
         const link = describeLinks(resolved.config)

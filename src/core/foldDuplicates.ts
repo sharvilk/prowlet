@@ -15,8 +15,9 @@
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
 // folds into an equal or higher section. A refuted member is folded silently and never named; a set that is all
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
-// of its first link and the two sets stay separate entries. The verdict's counts are made from every finding
-// before this runs and are never changed by it.
+// of its first link and the two sets stay separate entries. The verdict's counts of questions, dropped findings and
+// nits are made from every finding before this runs; `blocking` and its parts are counted from what is left, so one
+// problem weighs once against an approval mode's cap on minors.
 
 import type { FindingGroup } from './panelResult.js'
 import { SEVERITIES } from './findings.js'

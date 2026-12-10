@@ -6,7 +6,8 @@
 //                                   ▼
 //                      decidePublication ──► silent | needs-you | draft | comment | approve
 //
-// The rules run in order and the first that matches decides. Nothing here can approve while the switch in code
+// The rules run in order and the first that matches decides. The repository's approval mode (`strict`, `balanced`,
+// `lenient`) comes after every one of them: it only decides how much a review that is otherwise approvable may carry. Nothing here can approve while the switch in code
 // is off (approvalSwitch.ts); the approval gates themselves are in approvalGates.ts. Reasons are fixed codes,
 // never text from the model or the pull request.
 // A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
@@ -19,6 +20,7 @@ import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
+import type { ApprovalMode } from './watch-scope.js'
 
 /** Author associations GitHub gives to people the repository already trusts. */
 /** The author associations whose pull requests may be approved. */
@@ -30,6 +32,9 @@ export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
 
 /** The lens whose run a fully confident review needs. */
 const INTENT_LENS = 'intent'
+
+/** The most minors a `balanced` approval carries, after findings of one root cause are counted once. */
+export const MAX_APPROVED_MINORS = 5
 
 /** The gate reason that says the model attempted a tool call it was forbidden. */
 const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
@@ -161,6 +166,11 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
   return (
     !isObject(v) ||
     !count(v.blocking) ||
+    !count(v.blockingMinors) ||
+    !count(v.blockingMajors) ||
+    !count(v.blockingSecurity) ||
+    !count(v.blockingIntent) ||
+    v.blockingMinors + v.blockingMajors + v.blockingSecurity + v.blockingIntent !== v.blocking ||
     !count(v.dropped) ||
     !count(v.refutedTrace) ||
     v.refutedTrace > v.dropped ||
@@ -302,6 +312,53 @@ function gatesOf(
 const approvalOf = (input: PolicyInput): PolicyInput['approval'] | null =>
   isObject(input.approval) ? input.approval : null
 
+/** The repository's approval mode: absent is `balanced`, and any value that is not one of the three is `strict`. */
+function approvalModeOf(approval: PolicyInput['approval'] | null): ApprovalMode {
+  const mode: unknown = approval?.approvalMode
+  if (mode === undefined) return 'balanced'
+  return mode === 'balanced' || mode === 'lenient' ? mode : 'strict'
+}
+
+/** The verifier's dropped findings that hold an approval: with `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing, with "all" every one does; any other value takes the stricter rule. */
+function holdingDroppedOf(
+  verdict: ReviewVerdict,
+  approval: PolicyInput['approval'] | null,
+): number {
+  const refuted: unknown = approval?.refutedHoldsApproval
+  return refuted === undefined || refuted === 'lens'
+    ? verdict.dropped - verdict.refutedTrace
+    : verdict.dropped
+}
+
+/** Whether a finding lowered to a nit holds an approval: only with `lowered_holds_approval = true`; anything but an explicit off from the default is stricter. */
+function loweredHoldsOf(approval: PolicyInput['approval'] | null): boolean {
+  const lowered: unknown = approval?.loweredHoldsApproval
+  return !(lowered === undefined || lowered === false)
+}
+
+/**
+ * Whether a REVISE whose findings above a nit are all minors may still approve under the mode: no major or blocker,
+ * no security finding, no finding from the intent lens, no open question, nothing the verifier dropped that holds an
+ * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors. This
+ * is the review's part of the answer: the approval gates and the repository's other settings come before it.
+ */
+export function approvesWithMinors(
+  verdict: ReviewVerdict,
+  approval: PolicyInput['approval'] | null,
+): boolean {
+  const mode = approvalModeOf(approval)
+  if (mode === 'strict') return false
+  if (verdict.gate !== 'REVISE') return false
+  if (malformed(verdict, verdict.reviewedHead)) return false
+  if (verdict.blockingMinors === 0) return false
+  if (verdict.blockingMajors > 0 || verdict.blockingSecurity > 0 || verdict.blockingIntent > 0) {
+    return false
+  }
+  if (verdict.questions > 0 || holdingDroppedOf(verdict, approval) > 0) return false
+  if (verdict.lowered > 0 && loweredHoldsOf(approval)) return false
+  return mode === 'lenient' || verdict.blockingMinors <= MAX_APPROVED_MINORS
+}
+
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
   const { verdict } = input
@@ -338,17 +395,24 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     kind: 'comment',
     reason: standing ? 'findings' : 'no_blocking',
   })
-  // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
-  if (verdict.gate === 'REVISE') {
-    return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
-  }
   // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
   // Any other value than absent or "lens" is not recognised and takes the stricter rule.
-  const refuted: unknown = approval?.refutedHoldsApproval
-  const lensOnly = refuted === undefined || refuted === 'lens'
-  const holdingDropped = lensOnly ? verdict.dropped - verdict.refutedTrace : verdict.dropped
-  const lowered: unknown = approval?.loweredHoldsApproval
-  const loweredHolds = !(lowered === undefined || lowered === false)
+  const holdingDropped = holdingDroppedOf(verdict, approval)
+  const loweredHolds = loweredHoldsOf(approval)
+
+  // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
+  if (verdict.gate === 'REVISE') {
+    // Only minors survived, and the repository's approval mode lets a review carry them: it may approve, and the
+    // approval lists them. Every approval gate still applies; when one does not hold, this is the Comment below.
+    if (
+      posting &&
+      approvesWithMinors(verdict, approval) &&
+      approvalWhy(input, approvalEnabled) === null
+    ) {
+      return { kind: 'approve', reason: 'approved_with_comments' }
+    }
+    return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
+  }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting

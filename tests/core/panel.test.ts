@@ -404,10 +404,10 @@ describe('runPanel: the gate', () => {
     assert.equal(left(), 0)
   })
 
-  it('is STOP when the examiner and the lens disagree across the nit line on a kept finding', async () => {
+  it('is REVISE, not STOP, when the examiner and the lens disagree across the nit line on a kept finding: it counts at the higher severity', async () => {
     const { deps } = setup([major, normal, crossNit, confirmed])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(panel.gate, 'STOP')
+    assert.equal(panel.gate, 'REVISE')
     assert.deepEqual(panel.reasons, ['severity_split', 'surviving_finding'])
     assert.equal(panel.blocking[0]?.split, true)
     assert.equal(panel.blocking[0]?.severity, 'major')
@@ -432,7 +432,10 @@ describe('runPanel: the gate', () => {
     assert.deepEqual([panel.blocking.length, panel.nits.length, panel.dropped.length], [1, 1, 0])
     assert.equal(panel.blocking[0]?.lens, 'correctness')
     assert.equal(panel.nits[0]?.lens, 'intent')
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split', 'surviving_finding']])
+    assert.deepEqual(
+      [panel.gate, panel.reasons],
+      ['REVISE', ['severity_split', 'surviving_finding']],
+    )
     assert.deepEqual(panel.groups, [
       { id: 'G1', path: 'src/a.ts', members: ['F1', 'F2'], status: 'blocking', split: true },
     ])
@@ -1758,12 +1761,15 @@ describe('runPanel: a severity split across lenses', () => {
     return panelOf(await runPanel(deps, request))
   }
 
-  it('is STOP when a nit and a confirmed major overlap', async () => {
+  it('is REVISE when a nit and a confirmed major overlap: the major counts, and the split is listed as information', async () => {
     const panel = await runWith(
       { correctness: [nit()], intent: [serious({ endLine: 12 })] },
       () => 'confirmed',
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split', 'surviving_finding']])
+    assert.deepEqual(
+      [panel.gate, panel.reasons],
+      ['REVISE', ['severity_split', 'surviving_finding']],
+    )
     assert.equal(panel.groups[0]?.split, true)
     const all = [...panel.blocking, ...panel.nits]
     assert.equal(all.length, 2)
@@ -1771,18 +1777,18 @@ describe('runPanel: a severity split across lenses', () => {
     assert.equal(panel.blocking[0]?.verdict, 'confirmed')
   })
 
-  it('is still STOP when the major was refuted after a read with a reason', async () => {
+  it('is PASS when the major was refuted after a read with a reason: nothing above a nit survived, so the split lists nothing', async () => {
     const panel = await runWith(
       { correctness: [nit()], intent: [serious({ endLine: 12 })] },
       () => 'refuted',
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.dropped.length, 1)
     assert.equal(panel.groups[0]?.split, true)
     assert.equal(panel.groups[0]?.status, 'clear')
   })
 
-  it('is STOP when the examiner raises the nit, the verifier reads it and drops both members', async () => {
+  it('is PASS when the examiner raises the nit, the verifier reads it and drops both members', async () => {
     const { deps } = setup([])
     deps.processes = twoLensRun({
       correctness: [nit()],
@@ -1791,13 +1797,13 @@ describe('runPanel: a severity split across lenses', () => {
       verdict: () => 'refuted',
     }).processes
     const panel = panelOf(await runPanel(deps, request))
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.dropped.length, 2)
     assert.equal(panel.groups[0]?.split, true)
     assert.equal(panel.groups[0]?.status, 'dropped')
   })
 
-  it('stays STOP when the nit is left a nit and the major is refuted', async () => {
+  it('is PASS when the nit is left a nit and the major is refuted', async () => {
     const { deps } = setup([])
     deps.processes = twoLensRun({
       correctness: [nit()],
@@ -1806,7 +1812,7 @@ describe('runPanel: a severity split across lenses', () => {
       verdict: () => 'refuted',
     }).processes
     const panel = panelOf(await runPanel(deps, request))
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.groups[0]?.split, true)
   })
 
@@ -2093,17 +2099,15 @@ describe('runPanel: properties', () => {
       : ['correctness', 'intent']
     const lensRead = new Set(lensesRun.flatMap((lens) => draw.lensReads[lens]))
     const topupRuns = !shape.required.every((f) => lensRead.has(f))
-    const read = new Set([...lensRead, ...(topupRuns ? draw.topupReads : [])])
     const stop =
       shape.required.length === 0 ||
-      splitGroup ||
-      !shape.required.every((f) => read.has(f)) ||
-      [...blocking].some((i) => split.has(i)) ||
       (draw.forbiddenIn !== null &&
         draw.forbiddenIn <
           lensesRun.length + (topupRuns ? 1 : 0) + (crossRuns ? 1 : 0) + (verifierRuns ? 1 : 0))
     const gate = stop ? 'STOP' : blocking.size > 0 ? 'REVISE' : 'PASS'
-    return { gate, outcome }
+    // A split never stops a review: it is listed beside the surviving finding, and only when something above a nit survived.
+    const splitListed = blocking.size > 0 && (splitGroup || [...blocking].some((i) => split.has(i)))
+    return { gate, outcome, splitListed }
   }
 
   const stream = (
@@ -2312,6 +2316,12 @@ describe('runPanel: properties', () => {
     assert.ok(result.ok, `${label} ${JSON.stringify(result)}`)
     const panel = result.panel
     assert.equal(panel.gate, expected.gate, label)
+    if (!expected.splitListed) {
+      assert.ok(
+        !panel.reasons.includes('severity_split'),
+        `${label}: a split with nothing above a nit`,
+      )
+    }
     const titles = (list: { title: string }[]): number[] =>
       list.map((f) => Number(f.title.slice(1))).sort((x, y) => x - y)
     const want = (o: Outcome): number[] =>
@@ -3880,17 +3890,17 @@ describe('runPanel: the tie-break pass', () => {
     )
     assert.deepEqual(
       [stopped.gate, stopped.reasons],
-      ['STOP', ['severity_split', 'surviving_finding']],
+      ['REVISE', ['severity_split', 'surviving_finding']],
     )
   })
 
-  it('does not settle above a nit a unit whose serious member the refuter dropped: it stays split and stops', async () => {
+  it('does not settle above a nit a unit whose serious member the refuter dropped: it stays split, and with nothing above a nit left the review passes', async () => {
     const r = run({ ...split, verdict: 'refuted', judge: settledAs('minor') })
     const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
     assert.equal(r.tiebreaks().length, 1)
     assert.equal(panel.dropped.length, 1)
     assert.equal(panel.groups[0]?.split, true)
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.blocking.length, 0)
     assert.deepEqual(
       panel.nits.map((f) => [f.severity, f.lowered, f.tiebreak]),
@@ -3983,7 +3993,7 @@ describe('runPanel: the tie-break pass', () => {
       assert.equal(r.tiebreaks().length, 1)
       assert.deepEqual(
         [panel.gate, panel.reasons],
-        ['STOP', ['severity_split', 'surviving_finding']],
+        ['REVISE', ['severity_split', 'surviving_finding']],
       )
       assert.equal(panel.groups[0]?.split, true)
       assert.ok([...panel.blocking, ...panel.nits].every((f) => f.split && !f.lowered))
@@ -4176,10 +4186,10 @@ describe('runPanel: the tie-break pass', () => {
       assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     })
 
-    it('left unsettled stops the review', async () => {
+    it('left unsettled is listed as a split and still counts', async () => {
       const r = run({ ...both, judge: () => answer([]) })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
-      assert.equal(panel.gate, 'STOP')
+      assert.equal(panel.gate, 'REVISE')
       assert.ok(panel.reasons.includes('severity_split'))
     })
   })
@@ -4246,13 +4256,16 @@ describe('runPanel: the tie-break pass', () => {
     })
   })
 
-  it('does not run when `lenses_disagree` is "hold": the review stops as it always did', async () => {
+  it('does not run when `lenses_disagree` is "hold": every split stays split and counts at its higher severity', async () => {
     const r = run({ ...split, judge: settledAs('nit') })
     const panel = panelOf(
       await runPanel(r.deps, request, { ...tiebreakOn, lensesDisagree: 'hold' }),
     )
     assert.equal(r.tiebreaks().length, 0)
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split', 'surviving_finding']])
+    assert.deepEqual(
+      [panel.gate, panel.reasons],
+      ['REVISE', ['severity_split', 'surviving_finding']],
+    )
     assert.ok(panel.lenses.every((lens) => lens.lens !== 'tiebreak'))
   })
 
@@ -4262,7 +4275,7 @@ describe('runPanel: the tie-break pass', () => {
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.deepEqual(
         [panel.gate, panel.reasons],
-        ['STOP', ['severity_split', 'surviving_finding']],
+        ['REVISE', ['severity_split', 'surviving_finding']],
       )
       assert.deepEqual(
         panel.lenses.find((l) => l.lens === 'tiebreak'),
@@ -4281,7 +4294,7 @@ describe('runPanel: the tie-break pass', () => {
       const timedOut = ranOf(built('{"units":[]}', 0, ['src/a.ts']), { timedOut: true })
       const r = run({ ...split, judge: () => timedOut })
       const panel = panelOf(await runPanel(r.deps, request, { ...tiebreakOn, totalBudgetUsd: 2 }))
-      assert.equal(panel.gate, 'STOP')
+      assert.equal(panel.gate, 'REVISE')
       assert.ok(panel.costUsd > 1.9, `charged ${panel.costUsd}`)
       assert.ok(panel.passRecords.some((p) => p.pass === 'tiebreak'))
     })

@@ -6,7 +6,7 @@
 //                                            └─ every problem is an issue: the key, its line, a fixed sentence
 //
 //   [watch]      allow, safety_net_search_minutes     (watch-scope.ts)
-//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup, lowered_holds_approval, refuted_holds_approval, sensitive_files, unusual_files   (watch-scope.ts)
+//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup, lowered_holds_approval, refuted_holds_approval, approval_mode, sensitive_files, unusual_files   (watch-scope.ts)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)

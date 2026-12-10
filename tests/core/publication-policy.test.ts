@@ -26,12 +26,21 @@ import { clearState, openApproval } from '../approvalFixtures.js'
 const HEAD = 'a'.repeat(40)
 const CLEAN_SCAN = { hit: false, signals: [] }
 
+/** The parts of `blocking` for a verdict that does not care which kind they are: all of them majors. */
+const asMajors = (blocking: number) => ({
+  blocking,
+  blockingMinors: 0,
+  blockingMajors: blocking,
+  blockingSecurity: 0,
+  blockingIntent: 0,
+})
+
 const base = (): PolicyInput => ({
   verdict: {
     gate: 'PASS',
     reasons: [],
     reviewedHead: HEAD,
-    blocking: 0,
+    ...asMajors(0),
     dropped: 0,
     refutedTrace: 0,
     questions: 0,
@@ -68,7 +77,14 @@ const withVerdict = (
   rest: Partial<PolicyInput> = {},
 ): PolicyInput => {
   const b = base()
-  return { ...b, ...rest, verdict: { ...b.verdict, ...over } }
+  // a count of blocking findings given alone is a count of majors
+  const parts =
+    over.blocking !== undefined &&
+    over.blockingMajors === undefined &&
+    over.blockingMinors === undefined
+      ? asMajors(over.blocking)
+      : {}
+  return { ...b, ...rest, verdict: { ...b.verdict, ...over, ...parts } }
 }
 const withFacts = (
   over: Partial<PolicyInput['facts']>,
@@ -1143,7 +1159,7 @@ describe('property: approve only when every precondition holds', () => {
         gate: pick(['PASS', 'PASS', 'PASS', 'REVISE', 'STOP', 'pass', '']),
         reasons: pick([[], [], [], ['x']]),
         reviewedHead: pick([HEAD, HEAD, HEAD, 'z']),
-        blocking: pick([0, 0, 0, 1, -1]),
+        ...asMajors(pick([0, 0, 0, 1, -1])),
         dropped: pick([0, 0, 0, 2]),
         refutedTrace: pick([0, 0, 0, 1, 2, 3]),
         questions: pick([0, 0, 0, 1]),
@@ -1240,7 +1256,7 @@ describe('property: approve only when every precondition holds', () => {
         gate: m(g.verdict.gate, r.verdict.gate),
         reasons: m(g.verdict.reasons, r.verdict.reasons),
         reviewedHead: m(g.verdict.reviewedHead, r.verdict.reviewedHead),
-        blocking: m(g.verdict.blocking, r.verdict.blocking),
+        ...asMajors(m(g.verdict.blocking, r.verdict.blocking)),
         dropped: m(g.verdict.dropped, r.verdict.dropped),
         refutedTrace: m(g.verdict.refutedTrace, r.verdict.refutedTrace, 6),
         questions: m(g.verdict.questions, r.verdict.questions),

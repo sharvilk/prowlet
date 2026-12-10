@@ -17,6 +17,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Approval modes, `balanced` by default. A repository's `approval_mode` (`"strict"`, `"balanced"` or `"lenient"`; also
+  allowed on an `owner/*` entry) says how much a review may still carry and be approved. `strict` is the old rule: an
+  approval needs nothing above a nit. `balanced` also approves with comments when the only findings above a nit are up
+  to 5 minors (findings of one root cause count once), with no major or blocker, no security finding, no finding that
+  the pull request does not do what it says, no open question and no dropped finding that holds; `lenient` is the same
+  with any number of minors. Every other gate still applies to every mode. The approval is one request whose first line
+  is "Approved. A few things worth a look:", with the minors and nits as inline comments and in the body, and your
+  notice says "Approved with N minor findings (balanced mode)." A value PRowlet does not know acts as `strict`;
+  `config.toml` refuses it. `prowlet approvals status` and `prowlet doctor` show a mode that is not `balanced`, and the
+  would-approve measure counts the minors row. To keep the old behaviour set `approval_mode = "strict"`.
+- A finding the checks rated on both sides of the nit line is a minor (or a major, against a major), never a
+  hand-over: `severity_split` no longer makes the review stop and come to you. The finding counts at the higher of the
+  two severities, the mode decides, and your notice says once that the checks disagreed and how it was counted.
+  `[needs_you] lenses_disagree = "hold"` now only skips the judge pass.
 - An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
   window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
   window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only. The trade-off: a

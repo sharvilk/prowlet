@@ -304,10 +304,12 @@ describe('folding through the panel verdict', () => {
       v.findings.blocking.map((f) => f.id),
       ['F2'],
     )
-    assert.equal(v.verdict.blocking, 2)
+    // `blocking` and its parts count the entries that are posted, so one problem is one finding
+    assert.equal(v.verdict.blocking, 1)
     const off = panelVerdict(overlapping(), { foldDuplicates: false })
     assert.ok(off.ok)
     assert.equal(off.findings.blocking.length, 2)
+    assert.equal(off.verdict.blocking, 2)
   })
 
   it('posts both when the examiner linked nothing, even on overlapping lines', () => {
@@ -728,7 +730,27 @@ describe('the same decisions with folding on and off, over many panels', () => {
       const on = panelVerdict(panels[0] as PanelResult)
       const off = panelVerdict(panels[1] as PanelResult, { foldDuplicates: false })
       assert.ok(on.ok && off.ok, `round ${round}`)
-      assert.deepEqual(on.verdict, off.verdict, `round ${round}`)
+      // the counts of the blocking findings are of the entries posted, so folding may lower them; nothing else moves
+      const apart = ({
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+        ...rest
+      }: typeof on.verdict) => ({
+        rest,
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+      })
+      assert.deepEqual(apart(on.verdict).rest, apart(off.verdict).rest, `round ${round}`)
+      assert.equal(on.verdict.blocking, on.findings.blocking.length, `round ${round}`)
+      assert.equal(off.verdict.blocking, off.findings.blocking.length, `round ${round}`)
+      assert.ok(on.verdict.blocking <= off.verdict.blocking, `round ${round}`)
+      assert.equal(on.verdict.blocking > 0, off.verdict.blocking > 0, `round ${round}`)
       assert.ok(total(on.findings) <= total(off.findings))
       assert.equal(total(on.findings) === 0, total(off.findings) === 0)
       if (total(on.findings) < total(off.findings)) folded++
@@ -790,6 +812,8 @@ describe('the same decisions with folding on and off, over many panels', () => {
           const t = build({
             publish,
             foldDuplicates,
+            // the cap on minors counts what is posted, so only strict decides the same with folding on and off
+            approvalMode: 'strict',
             nitDetail: 'full',
             dry,
             approve: eligible,

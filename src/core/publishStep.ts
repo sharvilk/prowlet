@@ -82,7 +82,13 @@ import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
-import type { FilesHandling, PostSettings, PublishMode, RefutedHolds } from './watch-scope.js'
+import type {
+  ApprovalMode,
+  FilesHandling,
+  PostSettings,
+  PublishMode,
+  RefutedHolds,
+} from './watch-scope.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -99,6 +105,8 @@ export type ApprovalStepInput = {
   loweredHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: RefutedHolds
+  /** The repository's `approval_mode`; absent counts as `balanced`. */
+  approvalMode?: ApprovalMode
   /** The repository's `sensitive_files`; absent counts as `post`. */
   sensitiveFiles?: FilesHandling
   /** The repository's `unusual_files`; absent counts as `post`. */
@@ -231,12 +239,17 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
   return `${what} replaced with markers (${list}).`
 }
 
-/** The summary with the redaction clause after it, when the review had one. */
-const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined => {
-  const clause = redactionClause(p.redactions, p.redactionKinds)
-  if (clause === '') return summary
-  return summary === undefined ? clause : `${summary} ${clause}`
-}
+/** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
+const splitClause = (p: Plan): string =>
+  p.splitSeverity === undefined
+    ? ''
+    : `The checks disagreed whether one finding blocks; it is counted as ${p.splitSeverity === 'minor' ? 'a minor' : `a ${p.splitSeverity}`}.`
+
+/** The summary with the split sentence and the redaction clause after it, when the review had them. */
+const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
+  [summary ?? '', splitClause(p), redactionClause(p.redactions, p.redactionKinds)]
+    .filter((part) => part !== '')
+    .join(' ') || undefined
 
 const needsYou = (
   reason: 'malformed_facts' | 'malformed_verdict',
@@ -261,6 +274,8 @@ type Plan = {
   team: { slug: string | null } | undefined
   /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
   sensitiveKind: SensitiveKind | null
+  /** The checks disagreed whether one finding blocks and it was counted at this severity: the owner's notice says so once. */
+  splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
   redactions: number
   redactionKinds: RedactionKinds
@@ -410,6 +425,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.refutedHoldsApproval === undefined
         ? {}
         : { refutedHoldsApproval: input.approval.refutedHoldsApproval }),
+      ...(input.approval.approvalMode === undefined
+        ? {}
+        : { approvalMode: input.approval.approvalMode }),
       ...(input.approval.sensitiveFiles === undefined
         ? {}
         : { sensitiveFiles: input.approval.sensitiveFiles }),
@@ -442,6 +460,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
+    ...(verdict.splitSeverity === null ? {} : { splitSeverity: verdict.splitSeverity }),
     ...(prState === undefined ? {} : { state: prState }),
   }
 }
@@ -778,7 +797,14 @@ function approved(
   reviewId: number,
   note = 'posted an approval',
 ): PublishStepResult {
-  const told = withRedactionClause(undefined, p)
+  const { decision } = p
+  const minors = p.findings.blocking.length
+  const told = withRedactionClause(
+    decision.kind === 'approve' && decision.reason === 'approved_with_comments'
+      ? `Approved with ${minors} minor ${minors === 1 ? 'finding' : 'findings'} (${input.approval.approvalMode ?? 'balanced'} mode).`
+      : undefined,
+    p,
+  )
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'approved',

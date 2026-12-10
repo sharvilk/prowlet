@@ -24,7 +24,7 @@ export const HEAD_SHA = 'c'.repeat(40)
 export type PanelRun = { panel: PanelResult; diff: string }
 
 export type PanelRunSpec = {
-  /** Findings that stand; one above a nit blocks, a nit is a nit. */
+  /** Findings that stand; one above a nit blocks, a nit is a nit. One whose `source.lens` is `intent` came from the intent lens. */
   kept?: Finding[]
   /** Findings the verifier corrected from above a nit to a nit: listed with the nits, marked lowered. */
   lowered?: Finding[]
@@ -115,7 +115,9 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     head: spec.head ?? HEAD_SHA,
     blocking: kept
       .filter((f) => isAboveNit(f.severity))
-      .map((f) => asPanelFinding(f, 'confirmed', 'correctness')),
+      .map((f) =>
+        asPanelFinding(f, 'confirmed', f.source.lens === 'intent' ? 'intent' : 'correctness'),
+      ),
     nits: [
       ...kept
         .filter((f) => !isAboveNit(f.severity))

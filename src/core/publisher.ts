@@ -8,11 +8,15 @@
 //                                          └─► approve:  beforeApprove says go ─► logApproval ─► createApprovalReview
 //                                                        beforeApprove says no ─► the comment path above, with the reason
 //
+// An approval whose reason is `approved_with_comments` carries the minors and nits like a Comment does: the same inline
+// comments on the changed lines and the same lists in the body, under a neutral first line.
+//
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
 import {
   APPROVED_HEADLINE,
+  APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
   notApprovedSentence,
   publicNotApprovedSentence,
@@ -632,6 +636,9 @@ function teamLine(team: { slug: string | null }): string {
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
+  if (input.headline === 'approved_with_comments') {
+    return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
+  }
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
     const said = (posted ? publicNotApprovedSentence : notApprovedSentence)(
@@ -810,9 +817,11 @@ type ReadInput = Omit<Shared, 'readPull'> & {
   diagrams: boolean
   redacted: boolean
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
-  headline: 'approved' | 'short' | 'findings'
+  headline: 'approved' | 'approved_with_comments' | 'short' | 'findings'
   /** Why a short Comment is not an approval. */
   notApproved: NotApprovedWhy
+  /** The decision is an approval that lists minor findings. */
+  listsMinors: boolean
 }
 
 const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comment', 'approve']
@@ -1049,10 +1058,14 @@ function readInput(given: PublishInput): ReadInput | null {
             log: logger,
           }
         : null,
+      // An approval with comments that ends as a Comment is the Comment that lists the findings.
       headline:
-        kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
-          ? 'short'
-          : 'findings',
+        reason === 'approved_with_comments'
+          ? 'findings'
+          : kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
+            ? 'short'
+            : 'findings',
+      listsMinors: reason === 'approved_with_comments',
       notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'unspecified',
     }
   } catch {
@@ -1187,7 +1200,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   // A posted Comment never lists what the verifier dropped; a draft does, even one made from a Comment.
   const shown: ReadInput = {
     ...input,
-    headline: approving ? 'approved' : input.headline,
+    headline: approving
+      ? input.listsMinors
+        ? 'approved_with_comments'
+        : 'approved'
+      : input.headline,
     notApproved: approvalWhy ?? input.notApproved,
     stateNotes: notesNow ?? input.stateNotes,
   }
@@ -1262,7 +1279,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
   if (approving) {
     // The record is written, so the approval is not tried again; the review is kept as a private draft so nothing is lost.
-    const kept: ReadInput = whole({ ...input, headline: 'short', notApproved: 'approval_failed' })
+    const kept: ReadInput = whole({
+      ...input,
+      headline: input.listsMinors ? 'findings' : 'short',
+      notApproved: 'approval_failed',
+    })
     const drafted = await write(kept, plan(kept, false), marker, null)
     if (drafted.ok) {
       return {
