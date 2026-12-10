@@ -11,6 +11,7 @@ import {
   HOME_GROUPS,
   HOME_LISTS,
   kindTag,
+  LIST_HREF,
   marker,
   number,
   OLDER_NOT_SHOWN,
@@ -54,7 +55,7 @@ const GROUP_WORDS = {
   forks: 'Forks and hidden text',
   other: 'Other',
 }
-const GROUP_MARKER = {
+export const GROUP_MARKER = {
   blockers: 'coral',
   majors: 'amber',
   minors: 'green',
@@ -110,7 +111,7 @@ export function compactDuration(ms) {
 }
 
 /** How long ago, for a row: "22 m", "2 h", "3 d". */
-function rowAge(ms) {
+export function rowAge(ms) {
   const minutes = Math.floor(Math.max(0, ms) / 60000)
   if (minutes < 1) return 'now'
   if (minutes < 60) return `${minutes} m`
@@ -257,7 +258,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-function rowMenu(repo, num, id, { dismiss, menu }) {
+export function rowMenu(repo, num, id, { dismiss, menu }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(
@@ -279,7 +280,7 @@ function rowMenu(repo, num, id, { dismiss, menu }) {
 }
 
 /** A row's title; its repository and number when the pull request has none. */
-const titleOf = (row) => (row.title === '' ? pullLabel(row.repo, row.number) : row.title)
+export const titleOf = (row) => (row.title === '' ? pullLabel(row.repo, row.number) : row.title)
 
 function groupRow(row, now, menu) {
   const age = Date.parse(row.at)
@@ -468,9 +469,9 @@ function listsPanel(inbox, now, ui) {
       ),
       h(
         'a',
-        { class: 'view-all', href: '#/activity', 'data-key': 'view-all' },
+        { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
         `View all ${listCount(inbox, list)}`,
-        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}, opens Activity`),
+        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
       ),
     ),
     list === 'needs' ? needsBody(inbox, now, ui) : finishedBody(inbox, now, list, ui.menu),

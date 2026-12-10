@@ -362,7 +362,8 @@ export type InboxView = {
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 
-function itemOf(
+/** One notification as an inbox item; `jobs` and `held` add the pull request's review state. */
+export function itemOf(
   n: StoredNotification,
   now: number,
   jobs: readonly QueuedJob[] = [],

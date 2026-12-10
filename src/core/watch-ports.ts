@@ -18,6 +18,7 @@ import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
+import type { NotifyKind } from './notifyEvent.js'
 
 /** What GitHub answered. Header names are lower case. `body` is parsed JSON, or text when text was asked for. */
 export type HttpResponse = {
@@ -526,6 +527,12 @@ export type WatchStore = NotificationStore & {
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */
   countNotificationsSince(since: number): NotificationCounts
+  /**
+   * The newest `limit` notifications of one kind about a pull request written at or after `since`, newest first, dry
+   * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the
+   * `created_at` index, so a read follows its window and not the table.
+   */
+  listNotificationsOfKindSince(kind: NotifyKind, since: number, limit: number): StoredNotification[]
   /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */

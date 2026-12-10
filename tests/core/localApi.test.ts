@@ -952,6 +952,7 @@ describe('the page', () => {
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
+      ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [

@@ -1,0 +1,371 @@
+// The list screens' documents: Needs you, one group of it with a preview of each pull request, and the four lists of
+// what ended in the last 24 hours. Pure, like the rest of the views: the store reads are arguments, and every figure is
+// made from rows PRowlet holds (see `localApi.ts` for the reads and `homeView.ts` for the shared group mapping).
+//
+//   waiting items ─► groupOf (homeView.ts) ─► rows by group, oldest first ─┬─► needs-you document
+//                                                                           └─► one group's page + previews
+//   newest review record ─► kept findings, worst first ─► top finding (a row) / findings (a preview)
+//   notifications of one kind in the last day ─► rows, with the true count from the store
+
+import { GROUP_ORDER, GROUP_PART, groupOf } from './homeView.js'
+import type { HomeGroupKey } from './homeView.js'
+import type { FindingCounts, NotifyKind } from './notifyEvent.js'
+import { REASON_PREFIX } from './notifications.js'
+import type { StoredNotification } from './notifications.js'
+import { cleanText, itemOf } from './views.js'
+import type { InboxItem } from './views.js'
+import type { NotificationCounts, StoredReviewRecord } from './watch-ports.js'
+
+/** The version of every list document; it changes only when a field is removed or its meaning changes. */
+export const LISTS_VERSION = 1
+/** The most rows the Needs you list carries; the groups and repositories count every waiting item. */
+export const NEEDS_YOU_ROWS = 300
+/** The most rows one group's page carries, each with its preview. */
+export const GROUP_PAGE_ROWS = 50
+/** The most rows a list of finished reviews carries. */
+export const FINISHED_ROWS = 200
+/** The most findings a preview lists; the rest are counted. */
+export const PREVIEW_FINDINGS = 8
+/** The most repositories a chip row names. */
+export const LIST_REPOS = 30
+/** The most distinct reasons the Approved list names for a pull request kept from approval. */
+export const HELD_REASONS = 8
+
+const TITLE_MAX = 200
+const FILE_MAX = 200
+const LENS_MAX = 60
+
+const SEVERITY_RANK: Record<string, number> = {
+  blocker: 0,
+  major: 1,
+  minor: 2,
+  nit: 3,
+  question: 4,
+}
+const rankOf = (severity: string): number => SEVERITY_RANK[severity] ?? 5
+
+export type FinishedName = 'changes' | 'approved' | 'no-findings' | 'failed'
+
+/** Each finished list: the notification kind it lists and the true count of it in `outcomes24h`. */
+export const FINISHED_LISTS: Record<
+  FinishedName,
+  { kind: NotifyKind; count: keyof NotificationCounts }
+> = {
+  changes: { kind: 'posted', count: 'posted' },
+  approved: { kind: 'approved', count: 'approved' },
+  'no-findings': { kind: 'no_findings', count: 'no_findings' },
+  failed: { kind: 'failed', count: 'failed' },
+}
+
+export const isFinishedName = (name: string): name is FinishedName =>
+  Object.hasOwn(FINISHED_LISTS, name)
+
+export const isGroupKey = (key: string): key is HomeGroupKey =>
+  (GROUP_ORDER as readonly string[]).includes(key)
+
+export type TopFinding = { severity: string; title: string; file: string; line: number | null }
+export type PreviewFinding = TopFinding & { lens: string }
+export type Preview = {
+  /** The kept findings of the newest review record, worst first, at most `PREVIEW_FINDINGS`. */
+  findings: PreviewFinding[]
+  /** Kept findings not listed. */
+  more: number
+}
+
+/** The kept findings of a record, worst severity first (the record's own order within a severity). */
+function keptFindings(record: StoredReviewRecord): StoredReviewRecord['findings'] {
+  return record.findings
+    .map((finding, index) => ({ finding, index }))
+    .filter(({ finding }) => finding.kept)
+    .sort((a, b) => rankOf(a.finding.severity) - rankOf(b.finding.severity) || a.index - b.index)
+    .map(({ finding }) => finding)
+}
+
+/** A finding's title is the first line of its text. */
+const titleOf = (text: string): string => cleanText(text.split('\n', 1)[0] ?? '', TITLE_MAX)
+
+const topOf = (finding: StoredReviewRecord['findings'][number]): TopFinding => ({
+  severity: finding.severity,
+  title: titleOf(finding.text),
+  file: cleanText(finding.file, FILE_MAX),
+  line: finding.line,
+})
+
+/** The worst kept finding of a review record; null when it kept none. */
+export function topFindingOf(record: StoredReviewRecord | null): TopFinding | null {
+  const first = record === null ? undefined : keptFindings(record)[0]
+  return first === undefined ? null : topOf(first)
+}
+
+/** What a group's page shows beside a pull request: its newest record's kept findings; empty without a record. */
+export function previewOf(record: StoredReviewRecord | null): Preview {
+  const kept = record === null ? [] : keptFindings(record)
+  return {
+    findings: kept.slice(0, PREVIEW_FINDINGS).map((f) => ({
+      ...topOf(f),
+      lens: cleanText(f.lens, LENS_MAX),
+    })),
+    more: Math.max(0, kept.length - PREVIEW_FINDINGS),
+  }
+}
+
+/** What the list reads from the store for a pull request. */
+export type ListDeps = {
+  /** Who wrote the pull request, from its newest job. */
+  authorOf: (repo: string, number: number) => string | null
+  /** Its newest review record. */
+  recordOf: (repo: string, number: number) => StoredReviewRecord | null
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString()
+
+export type ListRow = {
+  id: number
+  group: HomeGroupKey
+  part: 'draft' | 'call'
+  repo: string | null
+  number: number | null
+  title: string
+  /** PRowlet's own sentence for why it needs you; null when it recorded none. */
+  why: string | null
+  counts: FindingCounts | null
+  author: string | null
+  /** The worst kept finding of a draft; null for anything else or when no record has one. */
+  top: TopFinding | null
+  at: string
+  url: string | null
+}
+
+export type GroupPageRow = ListRow & { preview: Preview }
+
+export type NeedsYouDocument = {
+  version: typeof LISTS_VERSION
+  generatedAt: string
+  /** The waiting list was cut (older candidates were not looked at). */
+  truncated: boolean
+  /** Every waiting item. */
+  total: number
+  drafts: number
+  yourCall: number
+  /** Every group that has items, in the order the page lists them, with its true count. */
+  groups: { key: HomeGroupKey; part: 'draft' | 'call'; count: number }[]
+  repos: { repo: string; count: number }[]
+  /** At most `NEEDS_YOU_ROWS` rows: group order, oldest first within a group. */
+  rows: ListRow[]
+}
+
+export type GroupPageDocument = {
+  version: typeof LISTS_VERSION
+  generatedAt: string
+  truncated: boolean
+  group: HomeGroupKey
+  part: 'draft' | 'call'
+  /** Every waiting item of the group. */
+  total: number
+  repos: { repo: string; count: number }[]
+  /** At most `GROUP_PAGE_ROWS` rows, oldest first. */
+  rows: GroupPageRow[]
+}
+
+type Entry = { item: InboxItem; group: HomeGroupKey }
+
+const oldestFirst = (a: Entry, b: Entry): number => a.item.at - b.item.at || a.item.id - b.item.id
+
+function reposOf(entries: readonly Entry[]): { repo: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const { item } of entries) {
+    if (item.repo !== null) counts.set(item.repo, (counts.get(item.repo) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([repo, count]) => ({ repo, count }))
+    .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1))
+    .slice(0, LIST_REPOS)
+}
+
+function rowOf({ item, group }: Entry, deps: ListDeps, withTop: boolean): ListRow {
+  const pull = item.repo !== null && item.number !== null
+  return {
+    id: item.id,
+    group,
+    part: GROUP_PART[group],
+    repo: item.repo,
+    number: item.number,
+    title: item.title,
+    why: item.why,
+    counts: item.counts,
+    author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
+    top:
+      withTop && pull && item.kind === 'draft_ready'
+        ? topFindingOf(deps.recordOf(item.repo as string, item.number as number))
+        : null,
+    at: iso(item.at),
+    url: item.url,
+  }
+}
+
+const entriesOf = (items: readonly InboxItem[]): Entry[] =>
+  items.map((item) => ({ item, group: groupOf(item) }))
+
+/** Everything waiting on the owner: counts of every item, and the rows of the oldest in each group. */
+export function needsYouDocument(
+  items: readonly InboxItem[],
+  truncated: boolean,
+  deps: ListDeps,
+  now: number,
+): NeedsYouDocument {
+  const entries = entriesOf(items)
+  const groups = GROUP_ORDER.flatMap((key) => {
+    const count = entries.filter((e) => e.group === key).length
+    return count === 0 ? [] : [{ key, part: GROUP_PART[key], count }]
+  })
+  const ordered = GROUP_ORDER.flatMap((key) =>
+    entries.filter((e) => e.group === key).sort(oldestFirst),
+  )
+  return {
+    version: LISTS_VERSION,
+    generatedAt: iso(now),
+    truncated,
+    total: entries.length,
+    drafts: entries.filter((e) => e.item.kind === 'draft_ready').length,
+    yourCall: entries.filter((e) => e.item.kind === 'needs_you').length,
+    groups,
+    repos: reposOf(entries),
+    rows: ordered.slice(0, NEEDS_YOU_ROWS).map((e) => rowOf(e, deps, true)),
+  }
+}
+
+/** One group of Needs you: its oldest items, each with the findings of its newest review record. */
+export function groupPageDocument(
+  group: HomeGroupKey,
+  items: readonly InboxItem[],
+  truncated: boolean,
+  deps: ListDeps,
+  now: number,
+): GroupPageDocument {
+  const entries = entriesOf(items)
+    .filter((e) => e.group === group)
+    .sort(oldestFirst)
+  return {
+    version: LISTS_VERSION,
+    generatedAt: iso(now),
+    truncated,
+    group,
+    part: GROUP_PART[group],
+    total: entries.length,
+    repos: reposOf(entries),
+    rows: entries.slice(0, GROUP_PAGE_ROWS).map((e) => {
+      const record =
+        e.item.repo !== null && e.item.number !== null
+          ? deps.recordOf(e.item.repo, e.item.number)
+          : null
+      return {
+        ...rowOf(e, deps, false),
+        top: topFindingOf(record),
+        preview: previewOf(record),
+      }
+    }),
+  }
+}
+
+export type FinishedRow = {
+  id: number
+  kind: NotifyKind
+  repo: string | null
+  number: number | null
+  title: string
+  /** What PRowlet recorded: for an approval, whether it carried comments; for a Comment, why it was not an approval; for a failure, why. */
+  why: string | null
+  counts: FindingCounts | null
+  author: string | null
+  at: string
+  url: string | null
+}
+
+export type FinishedDocument = {
+  version: typeof LISTS_VERSION
+  generatedAt: string
+  name: FinishedName
+  /** The true count of this kind in the last 24 hours (the number Home and the sidebar show). */
+  total: number
+  /** The true counts of all four lists, for the tabs between them. */
+  outcomes: { changesAsked: number; approved: number; noFindings: number; failed: number }
+  /** More rows exist than `rows` carries. */
+  truncated: boolean
+  /** Newest first, at most `FINISHED_ROWS`. */
+  rows: FinishedRow[]
+  /** Approved only: pull requests that passed review and were not approved, from the newest Comment rows. */
+  held?: { count: number; cut: boolean; reasons: { sentence: string; count: number }[] }
+}
+
+/** The reason on a Comment row whose approval was held back; null for any other row. */
+export function heldReason(row: Pick<StoredNotification, 'kind' | 'summary'>): string | null {
+  return row.kind === 'posted' && row.summary !== null && row.summary.startsWith(REASON_PREFIX)
+    ? row.summary
+    : null
+}
+
+/** What was held back from approval: how many of the newest Comment rows say so, and the distinct reasons. */
+export function heldFrom(
+  postedRows: readonly StoredNotification[],
+  postedTotal: number,
+): NonNullable<FinishedDocument['held']> {
+  const reasons = new Map<string, number>()
+  let count = 0
+  for (const row of postedRows) {
+    const reason = heldReason(row)
+    if (reason === null) continue
+    count += 1
+    const sentence = cleanText(reason, 400)
+    reasons.set(sentence, (reasons.get(sentence) ?? 0) + 1)
+  }
+  return {
+    count,
+    cut: postedTotal > postedRows.length,
+    reasons: [...reasons.entries()]
+      .map(([sentence, n]) => ({ sentence, count: n }))
+      .sort((a, b) => b.count - a.count || (a.sentence < b.sentence ? -1 : 1))
+      .slice(0, HELD_REASONS),
+  }
+}
+
+/** One list of what ended in the last day: the rows the store returned (newest first) and the true count. */
+export function finishedDocument(
+  name: FinishedName,
+  rows: readonly StoredNotification[],
+  counts: NotificationCounts,
+  authorOf: ListDeps['authorOf'],
+  now: number,
+  held?: FinishedDocument['held'],
+): FinishedDocument {
+  const total = counts[FINISHED_LISTS[name].count]
+  return {
+    version: LISTS_VERSION,
+    generatedAt: iso(now),
+    name,
+    total,
+    outcomes: {
+      changesAsked: counts.posted,
+      approved: counts.approved,
+      noFindings: counts.no_findings,
+      failed: counts.failed,
+    },
+    truncated: total > rows.length,
+    rows: rows.map((n) => {
+      const item = itemOf(n, now)
+      return {
+        id: item.id,
+        kind: item.kind,
+        repo: item.repo,
+        number: item.number,
+        title: item.title,
+        why: item.why,
+        counts: item.counts,
+        author:
+          item.repo !== null && item.number !== null ? authorOf(item.repo, item.number) : null,
+        at: iso(item.at),
+        url: item.url,
+      }
+    }),
+    ...(held === undefined ? {} : { held }),
+  }
+}

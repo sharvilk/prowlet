@@ -40,7 +40,20 @@ import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
 import {
+  FINISHED_LISTS,
+  FINISHED_ROWS,
+  finishedDocument,
+  groupPageDocument,
+  heldFrom,
+  isFinishedName,
+  isGroupKey,
+  needsYouDocument,
+} from './listsView.js'
+import type { ListDeps } from './listsView.js'
+import {
   DAY_MS,
+  HOME_WINDOW_MS,
+  cleanText,
   activityDocument,
   activityView,
   healthDocument,
@@ -58,6 +71,7 @@ import {
   usageAttemptDocument,
   usageView,
 } from './views.js'
+import type { InboxView } from './views.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
@@ -113,6 +127,8 @@ export const USAGE_ATTEMPTS_SHOWN = 100
 export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
+/** The longest author name a list row carries. */
+const LIST_AUTHOR_MAX = 100
 
 /** The bundled fonts (woff2) and their licences, by their path under the page's folder. */
 export const FONT_FILES = [
@@ -134,6 +150,7 @@ export const PAGE_FILES = [
   'app.js',
   'render.js',
   'home.js',
+  'lists.js',
   'favicon.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
@@ -163,6 +180,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/app.js', { file: 'app.js', type: JS }],
   ['/render.js', { file: 'render.js', type: JS }],
   ['/home.js', { file: 'home.js', type: JS }],
+  ['/lists.js', { file: 'lists.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
@@ -267,6 +285,8 @@ export type ApiStore = Pick<
   | 'listArrivals'
   | 'listFinishedReviews'
   | 'countNotificationsSince'
+  | 'listNotificationsOfKindSince'
+  | 'getLatestReviewRecord'
   | 'changeMark'
 >
 
@@ -331,6 +351,8 @@ const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
 const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
+const LISTS_PATH =
+  /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed)(?:\/([a-z_]{1,20}))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const ACTION_PATH = /^\/api\/(review-again|dismiss)\/([^/]+)\/([^/]+)\/([^/]+)$/
 const JSON_TYPE = /^application\/json\s*(;.*)?$/i
@@ -432,6 +454,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     mark: string
     at: number
     body: LocalApiResponse
+    view: InboxView
   } | null = null
 
   const noticed = new Map<string, number>()
@@ -616,32 +639,76 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
   }
 
+  /** The inbox as the view and as its JSON answer, reused for 1.5 s while the store's `changeMark()` is unchanged, so a polling window, a menu bar or several tabs cost one read. */
+  const inbox = async (
+    store: ApiStore,
+    zone: string,
+    now: number,
+    dailyCap: number | null,
+  ): Promise<{ body: LocalApiResponse; view: InboxView }> => {
+    const mark = store.changeMark()
+    const cached = inboxCache
+    if (
+      cached !== null &&
+      cached.store === store &&
+      cached.zone === zone &&
+      cached.mark === mark &&
+      now - cached.at < INBOX_CACHE_MS &&
+      now >= cached.at
+    ) {
+      return cached
+    }
+    const view = readInbox(store, await deps.lock.inspect(), zone, now, dailyCap)
+    const body = json(inboxDocument(view))
+    inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
+    return { body, view }
+  }
+
+  /** The list screens' answers: Needs you, one group of it, or one list of what ended in the last day. */
+  const lists = async (
+    match: RegExpExecArray,
+    store: ApiStore,
+    zone: string,
+    now: number,
+    dailyCap: number | null,
+  ): Promise<LocalApiResponse> => {
+    const [, name, group] = match as unknown as [string, string, string | undefined]
+    const listDeps: ListDeps = {
+      authorOf: (repo, number) => {
+        const author = store.listPullJobs(repo, number, 1)[0]?.author ?? null
+        return author === null ? null : cleanText(author, LIST_AUTHOR_MAX)
+      },
+      recordOf: (repo, number) => store.getLatestReviewRecord(repo, number),
+    }
+    if (name === 'needs-you') {
+      if (group !== undefined && !isGroupKey(group)) return answer(404, NOT_FOUND)
+      const { view } = await inbox(store, zone, now, dailyCap)
+      return json(
+        group === undefined
+          ? needsYouDocument(view.needsYou, view.truncated, listDeps, now)
+          : groupPageDocument(group, view.needsYou, view.truncated, listDeps, now),
+      )
+    }
+    if (group !== undefined || !isFinishedName(name)) return answer(404, NOT_FOUND)
+    const since = now - HOME_WINDOW_MS
+    const counts = store.countNotificationsSince(since)
+    const { kind } = FINISHED_LISTS[name]
+    const rows = store.listNotificationsOfKindSince(kind, since, FINISHED_ROWS)
+    let held
+    if (name === 'approved') {
+      const posted = store.listNotificationsOfKindSince('posted', since, FINISHED_ROWS)
+      held = heldFrom(posted, counts.posted)
+    }
+    return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held))
+  }
+
   const read = async (path: string): Promise<LocalApiResponse> => {
     const { config, store } = deps.read()
     const now = deps.clock.now()
     const zone = config.schedule.timeZone
     switch (path) {
-      case '/api/inbox': {
-        const mark = store.changeMark()
-        const cached = inboxCache
-        if (
-          cached !== null &&
-          cached.store === store &&
-          cached.zone === zone &&
-          cached.mark === mark &&
-          now - cached.at < INBOX_CACHE_MS &&
-          now >= cached.at
-        ) {
-          return cached.body
-        }
-        const body = json(
-          inboxDocument(
-            readInbox(store, await deps.lock.inspect(), zone, now, config.schedule.dailyCap),
-          ),
-        )
-        inboxCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
-        return body
-      }
+      case '/api/inbox':
+        return (await inbox(store, zone, now, config.schedule.dailyCap)).body
       case '/api/health':
         return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
       case '/api/usage': {
@@ -668,6 +735,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         })
       }
     }
+    const list = LISTS_PATH.exec(path)
+    if (list !== null) return lists(list, store, zone, now, config.schedule.dailyCap)
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
     const [, owner, name, digits] = pull as unknown as [string, string, string, string]

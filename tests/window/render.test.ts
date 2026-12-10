@@ -97,7 +97,7 @@ type Render = {
     url: unknown,
     writeText: ((text: string) => Promise<void>) | undefined,
   ): Promise<{ copied: boolean; say: string }>
-  sidebarView(inbox: unknown): Node[]
+  sidebarView(inbox: unknown, hash?: string): Node[]
   sideCounts(inbox: unknown): {
     needsYou: number
     drafts: number
@@ -2077,10 +2077,37 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual(render.unkeyedFocusables(view), [])
     })
 
-    it('links every row to a screen that exists: Home, or the plain page for author lists, and gives the author rows no count', () => {
+    it('links every list row to its own screen, the repositories to Home and the author rows to the plain page, and gives the author rows no count', () => {
       const links = build(render.sidebarView(mixed)).elements.filter((e) => e.name === 'a')
-      const hrefs = new Set(links.map((e) => e.attrs['href']))
-      assert.deepEqual([...hrefs].sort(), ['#/', '#/next/bots', '#/next/people'])
+      const byKey = Object.fromEntries(links.map((e) => [e.attrs['data-key'], e.attrs['href']]))
+      assert.deepEqual(
+        {
+          needs: byKey['side-needs'],
+          drafts: byKey['side-drafts'],
+          blockers: byKey['side-blockers'],
+          call: byKey['side-call'],
+          approved: byKey['side-approved'],
+          changes: byKey['side-changes'],
+          none: byKey['side-none'],
+          failed: byKey['side-failed'],
+          people: byKey['side-people'],
+          bots: byKey['side-bots'],
+        },
+        {
+          needs: '#/needs-you',
+          drafts: '#/needs-you/drafts',
+          blockers: '#/needs-you/blockers',
+          call: '#/needs-you/your-call',
+          approved: '#/posted/approved',
+          changes: '#/posted/comments',
+          none: '#/posted/no-findings',
+          failed: '#/posted/failed',
+          people: '#/next/people',
+          bots: '#/next/bots',
+        },
+      )
+      for (const e of links.filter((l) => String(l.attrs['data-key']).startsWith('side-repo-')))
+        assert.equal(e.attrs['href'], '#/')
       const people = links.find((e) => e.attrs['href'] === '#/next/people')
       assert.equal(
         people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n'),
@@ -2089,7 +2116,31 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(
         links.filter((e) => e.attrs['aria-current'] !== undefined).length,
         0,
-        'rows that open Home never claim to be the current page',
+        'with no list address on screen no row claims to be the current page',
+      )
+    })
+
+    it('marks the row of the list on screen as the current page, and no other', () => {
+      for (const [hash, key] of [
+        ['#/needs-you/blockers', 'side-blockers'],
+        ['#/posted/comments', 'side-changes'],
+        ['#/posted/approved', 'side-approved'],
+      ] as const) {
+        const current = build(render.sidebarView(mixed, hash)).elements.filter(
+          (e) => e.name === 'a' && e.attrs['aria-current'] === 'page',
+        )
+        assert.deepEqual(
+          current.map((e) => e.attrs['data-key']),
+          [key],
+          hash,
+        )
+      }
+      assert.equal(
+        build(render.sidebarView(mixed, '#/')).elements.filter(
+          (e) => e.name === 'a' && e.attrs['aria-current'] !== undefined,
+        ).length,
+        0,
+        'Home is not a list row',
       )
     })
 

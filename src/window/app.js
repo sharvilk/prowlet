@@ -59,6 +59,16 @@ import {
   usageView,
 } from './render.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
+import {
+  chooseChip,
+  finishedView,
+  groupPageView,
+  needsYouView,
+  newListsUi,
+  pressKey,
+  selectRow,
+  visibleRows,
+} from './lists.js'
 
 const REFRESH_MS = 10000
 const NEEDS_OPEN =
@@ -71,7 +81,11 @@ const VIEWS = {
   settings: (doc) => settingsView(doc),
   next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
+  needs: (doc, now) => needsYouView(doc, now, listsUi),
+  group: (doc, now) => groupPageView(doc, now, listsUi),
+  finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
 }
+const LIST_SCREENS = ['needs', 'group', 'finished']
 
 const screen = document.getElementById('screen')
 const live = document.getElementById('live')
@@ -99,8 +113,14 @@ let tabs = []
 let tab = 'detail'
 // Home's list on show and the groups opened; kept for the life of the page only.
 let homeUi = newHomeUi()
+// The list screens' chips, selected row and open menu; reset whenever the address changes, kept for the life of the page only.
+let listsUi = newListsUi(null)
 let last = null
 let state = newRefreshState()
+
+/** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
+const screenSignature = (data, now) =>
+  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
@@ -217,7 +237,7 @@ function drawFrame(inbox, now) {
   drawOwl(inbox)
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
-  redraw(sideLists, sidebarView(inbox), () => document.querySelector('#side nav a'))
+  redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
   redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))
 }
 
@@ -269,7 +289,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     if (!requests.isCurrent(id)) return
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
-    const signature = `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}`
+    const signature = screenSignature(data, now)
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
     if (moveFocus || signature !== shown) {
@@ -310,6 +330,7 @@ function schedule() {
 async function navigate() {
   shown = null
   last = null
+  listsUi = newListsUi(parseRoute(location.hash))
   copyField.hidden = true
   showNotice(null)
   await render({ moveFocus: navigation.next(), manual: false })
@@ -378,7 +399,21 @@ function changeHome(change) {
   homeUi = next
   const now = Date.now()
   show(VIEWS.home(last.data, now), { moveFocus: false })
-  shown = `${signatureOf(last.data, now)}|${tab}|${JSON.stringify(homeUi)}`
+  shown = screenSignature(last.data, now)
+  return true
+}
+
+/** Chooses a chip or a row on a list screen from the data already read; nothing is requested. */
+function changeLists(change) {
+  if (last === null || !LIST_SCREENS.includes(last.route.name) || last.hash !== location.hash)
+    return false
+  const next = change(listsUi, last.data)
+  if (next === listsUi) return false
+  listsUi = next
+  const now = Date.now()
+  show(VIEWS[last.route.name](last.data, now, last.route), { moveFocus: false })
+  shown = screenSignature(last.data, now)
+  screen.querySelector('[data-row][aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
   return true
 }
 
@@ -439,6 +474,7 @@ screen.addEventListener(
     const menu = event.target
     if (!(menu instanceof HTMLElement) || !menu.matches('details.row-menu')) return
     homeUi = setMenu(homeUi, menu.querySelector('summary')?.dataset.key, menu.open)
+    listsUi = setMenu(listsUi, menu.querySelector('summary')?.dataset.key, menu.open)
   },
   true,
 )
@@ -458,6 +494,27 @@ document.addEventListener('click', (event) => {
   }
 })
 
+// A group's page: j and k (or the arrows) move the selection, Enter opens the selected pull request.
+document.addEventListener('keydown', (event) => {
+  if (last === null || last.route.name !== 'group' || last.hash !== location.hash) return
+  if (dialog.open || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const target = event.target
+  const typing =
+    target instanceof HTMLElement &&
+    target.closest('input, textarea, select, [contenteditable]') !== null
+  const control = target instanceof HTMLElement && target.closest('a, button, summary') !== null
+  if (typing || (event.key === 'Enter' && control)) return
+  const result = pressKey(listsUi, visibleRows(last.data, listsUi), event.key)
+  if (result.open !== null) {
+    event.preventDefault()
+    location.hash = result.open
+  } else if (result.ui !== listsUi) {
+    event.preventDefault()
+    changeLists(() => result.ui)
+  } else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault()
+  }
+})
 screen.addEventListener('keydown', (event) => {
   const target = event.target
   if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'tab') return
@@ -479,6 +536,16 @@ screen.addEventListener('click', (event) => {
   const groupButton = target?.closest('button[data-group]')
   if (groupButton instanceof HTMLElement) {
     changeHome((ui, inbox) => toggleGroup(ui, groupButton.dataset.group, inbox))
+    return
+  }
+  const chipButton = target?.closest('button[data-chip]')
+  if (chipButton instanceof HTMLElement) {
+    changeLists((ui, doc) => chooseChip(ui, chipButton.dataset.chip, doc))
+    return
+  }
+  const listRow = target?.closest('[data-row]')
+  if (listRow instanceof HTMLElement && target?.closest('a, button, summary, details') === null) {
+    changeLists((ui, doc) => selectRow(ui, visibleRows(doc, ui), Number(listRow.dataset.row)))
     return
   }
   const copyButton = target?.closest('button[data-copy]')

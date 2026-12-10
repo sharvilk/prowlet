@@ -38,6 +38,8 @@ const ATTRIBUTES = new Set([
   'data-copy',
   'data-list',
   'data-group',
+  'data-row',
+  'data-chip',
   'open',
   'aria-expanded',
   'aria-pressed',
@@ -49,7 +51,7 @@ export function h(tag, attrs, ...children) {
   return {
     tag,
     attrs: attrs ?? {},
-    children: children.flat().filter((c) => c !== null && c !== undefined && c !== false),
+    children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
   }
 }
 
@@ -733,13 +735,18 @@ export function sideCounts(inbox) {
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
  * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
  */
-function sideRow(key, href, words, count, level, { marker = null, mono = false } = {}) {
+function sideRow(key, href, words, count, level, { marker = null, mono = false, hash = '' } = {}) {
   return h(
     'li',
     {},
     h(
       'a',
-      { class: `side-row l${level}`, href, 'data-key': key },
+      {
+        class: `side-row l${level}`,
+        href,
+        'data-key': key,
+        'aria-current': href !== '#/' && href === hash ? 'page' : null,
+      },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
       h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
@@ -747,17 +754,31 @@ function sideRow(key, href, words, count, level, { marker = null, mono = false }
   )
 }
 
+/** The screen of each list: Needs you (whole, or the drafts or your-call part of it), a group of it, or a list of what ended in the last day. */
+export const LIST_HREF = {
+  needs: '#/needs-you',
+  drafts: '#/needs-you/drafts',
+  blockers: '#/needs-you/blockers',
+  call: '#/needs-you/your-call',
+  approved: '#/posted/approved',
+  changes: '#/posted/comments',
+  none: '#/posted/no-findings',
+  failed: '#/posted/failed',
+}
+
 /** The route of a list that has no screen yet; its page says so. */
 export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
- * built yet), and the repositories. A list that has no screen of its own links to Home, which draws the same items.
+ * built yet), and the repositories. Each list opens its own screen; a repository opens Home.
  * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
  * inbox returns, so a waiting count whose list was cut shows a plus.
  */
-export function sidebarView(inbox) {
+export function sidebarView(inbox, hash = '') {
   const c = sideCounts(inbox)
+  const row = (key, href, words, count, level, options = {}) =>
+    sideRow(key, href, words, count, level, { ...options, hash })
   const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
@@ -769,26 +790,36 @@ export function sidebarView(inbox) {
     ...group(
       'side-wait-h',
       'Waiting on you',
-      sideRow('side-needs', '#/', 'Needs you', `${c.needsYou}${waitCut}`, 0, { marker: 'amber' }),
-      sideRow('side-drafts', '#/', 'Drafts ready', `${c.drafts}${waitCut}`, 1, { marker: 'green' }),
-      sideRow('side-blockers', '#/', 'Blockers', `${c.blockers}${waitCut}`, 2, { marker: 'coral' }),
-      sideRow('side-call', '#/', 'Your call', `${c.yourCall}${waitCut}`, 1, { marker: 'amber' }),
+      row('side-needs', LIST_HREF.needs, 'Needs you', `${c.needsYou}${waitCut}`, 0, {
+        marker: 'amber',
+      }),
+      row('side-drafts', LIST_HREF.drafts, 'Drafts ready', `${c.drafts}${waitCut}`, 1, {
+        marker: 'green',
+      }),
+      row('side-blockers', LIST_HREF.blockers, 'Blockers', `${c.blockers}${waitCut}`, 2, {
+        marker: 'coral',
+      }),
+      row('side-call', LIST_HREF.call, 'Your call', `${c.yourCall}${waitCut}`, 1, {
+        marker: 'amber',
+      }),
     ),
     ...group(
       'side-posted-h',
       'Posted, last 24 hours',
-      sideRow('side-approved', '#/', 'Approved', String(c.approved), 0, { marker: 'green' }),
-      sideRow('side-changes', '#/', 'Changes asked', String(c.changesAsked), 0, {
+      row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
+        marker: 'green',
+      }),
+      row('side-changes', LIST_HREF.changes, 'Changes asked', String(c.changesAsked), 0, {
         marker: 'blue',
       }),
-      sideRow('side-none', '#/', 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
-      sideRow('side-failed', '#/', 'Failed', String(c.failed), 0, { marker: 'coral' }),
+      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
+      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, { marker: 'coral' }),
     ),
     ...group(
       'side-author-h',
       'Needs you, by author',
-      sideRow('side-people', NEXT_HREF.people, 'People', null, 0, { marker: 'blue' }),
-      sideRow('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
+      row('side-people', NEXT_HREF.people, 'People', null, 0, { marker: 'blue' }),
+      row('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
     ),
     h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
     shown.length === 0
@@ -797,7 +828,7 @@ export function sidebarView(inbox) {
           'ul',
           { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
           shown.map((r) =>
-            sideRow(`side-repo-${r.repo}`, '#/', r.repo, `${r.count}${waitCut}`, 0, { mono: true }),
+            row(`side-repo-${r.repo}`, '#/', r.repo, `${r.count}${waitCut}`, 0, { mono: true }),
           ),
         ),
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
@@ -1419,6 +1450,56 @@ export function hashAction(hash) {
   return code === null ? { kind: 'show' } : { kind: 'signIn', code }
 }
 
+/** The titles of Needs you's groups, as a group's own page names them. */
+export const GROUP_TITLES = {
+  blockers: 'Blockers',
+  majors: 'Majors',
+  minors: 'Minor, nits and questions',
+  unrated: 'No severity recorded',
+  sensitive: 'Sensitive or workflow files',
+  too_big: 'Too big to review in full',
+  disagreed: 'Verdict and findings disagreed',
+  forks: 'Forks and hidden text',
+  other: 'Other',
+}
+
+/** The finished lists: the address part, the name of the list in the API, and its title. */
+export const FINISHED_ROUTES = {
+  approved: { api: 'approved', title: 'Approved' },
+  comments: { api: 'changes', title: 'Changes asked' },
+  'no-findings': { api: 'no-findings', title: 'No findings' },
+  failed: { api: 'failed', title: 'Failed' },
+}
+
+const NEEDS_PRESETS = { drafts: 'draft', 'your-call': 'call' }
+const LIST_HASH = /^#\/(needs-you|posted)(?:\/([a-z_-]{1,20}))?$/
+
+/** The screen of a list address (`#/needs-you`, `#/needs-you/<group>`, `#/posted/<list>`); null for any other address. */
+function listRoute(hash) {
+  const match = LIST_HASH.exec(hash)
+  if (match === null) return null
+  const [, area, part] = match
+  if (area === 'posted') {
+    if (part === undefined || !Object.hasOwn(FINISHED_ROUTES, part)) return null
+    const list = FINISHED_ROUTES[part]
+    return { name: 'finished', title: list.title, api: `/api/lists/${list.api}`, list: part }
+  }
+  if (part === undefined || Object.hasOwn(NEEDS_PRESETS, part))
+    return {
+      name: 'needs',
+      title: 'Needs you',
+      api: '/api/lists/needs-you',
+      preset: part === undefined ? null : NEEDS_PRESETS[part],
+    }
+  if (!Object.hasOwn(GROUP_TITLES, part)) return null
+  return {
+    name: 'group',
+    title: GROUP_TITLES[part],
+    api: `/api/lists/needs-you/${part}`,
+    group: part,
+  }
+}
+
 /**
  * The screen an address names: `name` (which view draws it), `title`, and `api`, the one path it reads. Anything that
  * is not exactly one of the screens is Home; a pull request whose owner or name is `.` or `..` is not a screen, so
@@ -1443,6 +1524,8 @@ export function parseRoute(hash) {
       api: '/api/inbox',
       what: hash === '#/next/bots' ? 'bots' : 'people',
     }
+  const list = listRoute(hash)
+  if (list !== null) return list
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
   if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
   if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }
