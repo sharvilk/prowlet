@@ -218,7 +218,7 @@ const finDoc = (rows: unknown[], over: Record<string, unknown> = {}) => ({
   generatedAt: ago(0),
   name: 'changes',
   total: rows.length,
-  outcomes: { changesAsked: rows.length, approved: 27, noFindings: 15, failed: 6 },
+  outcomes: { commented: rows.length, approved: 27, noFindings: 15, failed: 6 },
   truncated: false,
   rows,
   ...over,
@@ -533,16 +533,16 @@ describe('the lists of the last 24 hours', () => {
   it('shows the count in a focusable title, the four tabs with the true counts, and the sentence of the list', () => {
     const doc = finDoc([fin(1), fin(2)], {
       total: 38,
-      outcomes: { changesAsked: 38, approved: 27, noFindings: 15, failed: 6 },
+      outcomes: { commented: 38, approved: 27, noFindings: 15, failed: 6 },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('comments'))
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Changes asked 38')
+    assert.equal(textOf(h1 ?? null), 'Commented 38')
     assert.equal(h1?.attrs['tabindex'], '-1')
     const tabs = byClass(view, 'ftab').map((t) => [t.attrs['href'], textOf(t)])
     assert.deepEqual(tabs, [
       ['#/posted/approved', 'Approved27'],
-      ['#/posted/comments', 'Changes asked38'],
+      ['#/posted/comments', 'Commented38'],
       ['#/posted/no-findings', 'No findings15'],
       ['#/posted/failed', 'Failed6'],
     ])
@@ -710,7 +710,7 @@ describe('the routes of the list screens', () => {
       'Too big to review in full',
       '/api/lists/needs-you/too_big',
     ])
-    assert.deepEqual(at('#/posted/comments'), ['finished', 'Changes asked', '/api/lists/changes'])
+    assert.deepEqual(at('#/posted/comments'), ['finished', 'Commented', '/api/lists/changes'])
     assert.deepEqual(at('#/posted/approved'), ['finished', 'Approved', '/api/lists/approved'])
     assert.deepEqual(at('#/posted/no-findings'), [
       'finished',
@@ -1062,7 +1062,7 @@ describe('one source for the names', () => {
     const all = ['render.js', 'home.js', 'lists.js', 'app.js'].map(read).join('\n')
     for (const phrase of ['Sensitive or workflow files', 'Too big to review in full'])
       assert.equal(all.split(`'${phrase}'`).length - 1, 1, phrase)
-    for (const title of ['Changes asked', 'No findings', 'Failed'])
+    for (const title of ['Commented', 'No findings', 'Failed'])
       assert.equal(read('lists.js').includes(`'${title}'`), false, title)
   })
 
@@ -1070,7 +1070,7 @@ describe('one source for the names', () => {
     const route = (name: string) => render.parseRoute(`#/posted/${name}`)
     for (const [name, list] of Object.entries(render.FINISHED_ROUTES)) {
       const view = lists.finishedView(
-        finDoc([fin(1)], { outcomes: { changesAsked: 1, approved: 2, noFindings: 3, failed: 4 } }),
+        finDoc([fin(1)], { outcomes: { commented: 1, approved: 2, noFindings: 3, failed: 4 } }),
         NOW,
         lists.newListsUi(null),
         route(name),

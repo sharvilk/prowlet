@@ -6,7 +6,7 @@
 // exception (a flow that breaks the connection on purpose says which browser-side network errors it expects).
 
 import assert from 'node:assert/strict'
-import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,7 +19,8 @@ import { startServer } from './server.js'
 import type { Server } from './server.js'
 
 const ONLY = process.env['PROWLET_FLOWS_ONLY'] ?? ''
-const SHOTS = process.env['PROWLET_FLOWS_SHOTS'] ?? join(tmpdir(), 'prowlet-window-flows')
+// Each run writes into a fresh folder made under this one, so nothing already in it is touched.
+const SHOTS_ROOT = process.env['PROWLET_FLOWS_SHOTS'] ?? join(tmpdir(), 'prowlet-window-flows')
 const FAVICON = fileURLToPath(new URL('../../../../src/window/favicon.svg', import.meta.url))
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
@@ -160,7 +161,7 @@ flow('open', async ({ page }, step) => {
       (await page.eval<string>('getComputedStyle(document.body).fontFamily')).startsWith('Inter'),
     )
   })
-  await step('the colour tokens are the handoff tokens', async () => {
+  await step("the colour tokens are the window's palette", async () => {
     const want: Record<string, string> = {
       '--bg': '#060707',
       '--chrome': '#030404',
@@ -277,7 +278,7 @@ flow('lists', async ({ page }, step) => {
     await side('Blockers', '#/needs-you/blockers', 'Blockers')
     await side('Your call', '#/needs-you/your-call', 'Needs you')
     await side('Approved', '#/posted/approved', 'Approved')
-    await side('Changes asked', '#/posted/comments', 'Changes asked')
+    await side('Commented', '#/posted/comments', 'Commented')
     await side('No findings', '#/posted/no-findings', 'No findings')
     await side('Failed', '#/posted/failed', 'Failed')
   })
@@ -763,8 +764,8 @@ flow(
 // ---------------------------------------------------------------------------------------------------------------------
 
 async function main(): Promise<number> {
-  await mkdir(SHOTS, { recursive: true })
-  for (const old of await readdir(SHOTS)) if (old.endsWith('.png')) await rm(join(SHOTS, old))
+  await mkdir(SHOTS_ROOT, { recursive: true })
+  const SHOTS = await mkdtemp(join(SHOTS_ROOT, 'run-'))
   let server: Server | null = null
   let chrome: Chrome | null = null
   let steps = 0
@@ -780,6 +781,14 @@ async function main(): Promise<number> {
   }
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
+  // An error thrown outside the flow (a late event from Chrome, a rejected promise nobody awaited) must not leave
+  // Chrome or the server running.
+  const onCrash = (error: unknown): void => {
+    console.log(`crashed: ${error instanceof Error ? error.message : String(error)}`)
+    void stop().then(() => process.exit(1))
+  }
+  process.once('uncaughtException', onCrash)
+  process.once('unhandledRejection', onCrash)
   try {
     server = await startServer()
     chrome = await startChrome()

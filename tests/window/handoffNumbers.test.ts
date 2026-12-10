@@ -1,7 +1,8 @@
 // The window's design mockups carry sample figures: exact costs, token counts, commit ids and pull request numbers.
 // None of them may appear in this repository as a fixture or an expectation, so a test never passes only because it
 // copies a picture. The values are kept here as SHA-256 hashes (the lower-case text of each), so this file cannot be
-// read as the list it guards. What is looked for in every file of src/, tests/, scripts/ and the markdown at the root:
+// read as the list it guards. What is looked for in every file of src/, tests/, scripts/, the markdown at the root, and .github/, .githooks/, bin/,
+// NOTICE and the other root files:
 //
 //   a commit id of 7 to 40 hex digits (the first seven digits too), a dollar amount, a number written with thousands
 //   separators, and a number of exactly five digits.
@@ -14,6 +15,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+
+import { extraScanFiles } from './scanPaths.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const FOLDERS = ['src', 'tests', 'scripts']
@@ -147,14 +150,22 @@ function files(dir: string): string[] {
 }
 
 describe('the design handoff sample figures stay out of the repository', () => {
-  it('finds none in source, tests, scripts or the markdown at the root', () => {
+  it('finds none in source, tests, scripts, the markdown at the root, CI, bin or the root config files', () => {
     const all = [
       ...FOLDERS.flatMap((folder) => files(join(ROOT, folder))),
       ...readdirSync(ROOT)
         .filter((name) => name.endsWith('.md'))
         .map((name) => join(ROOT, name)),
+      ...extraScanFiles(ROOT),
     ]
     assert.ok(all.length > 100, 'the scan found too few files to mean anything')
+    const names = extraScanFiles(ROOT).map((file) => file.slice(ROOT.length + 1))
+    for (const must of ['NOTICE', 'package.json', 'bin/prowlet.mjs', '.nvmrc'])
+      assert.ok(names.includes(must), `${must} is scanned`)
+    assert.ok(
+      names.some((name) => name.startsWith('.github/')),
+      'CI files are scanned',
+    )
     const hits = all.flatMap((file) =>
       sampleValues(readFileSync(file, 'utf8')).map(() => file.slice(ROOT.length + 1)),
     )

@@ -70,7 +70,7 @@ Refresh stays.
 **Sidebar.** The four screens (the one on screen is an inset rounded pill in the active-panel colour), then lists whose
 counts all come from the one inbox reply (`sideCounts` in `render.js`). Each list row has a small coloured square before
 its words, aria-hidden because the words carry the meaning: amber Needs you and Your call, green Drafts ready and
-Approved, coral Blockers and Failed, blue Changes asked and People, grey No findings and Bots; a repository has none and
+Approved, coral Blockers and Failed, blue Commented and People, grey No findings and Bots; a repository has none and
 is written in mono. Counts are tabular figures. When the inbox cut its waiting list (`truncated`) every waiting count and
 every repository count shows a plus; the outcome counts are true counts and never do:
 
@@ -80,7 +80,7 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Drafts ready | `needsYou` items of kind `draft_ready` | Needs you, with the Drafts ready chip chosen (`#/needs-you/drafts`) |
 | Blockers | the drafts whose `counts.blocker` is above zero | the Blockers page (`#/needs-you/blockers`) |
 | Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
-| Approved, Changes asked, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
+| Approved, Commented, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
 | People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
 | Each repository | its `needsYou` items; a repository that has only finished items shows 0; at most 12 are listed, the rest in one line | Home |
 
@@ -130,7 +130,7 @@ still reads their licences.
 +------------------------------------------------------------------------------------------+
 | Needs you | Queue | Reviewed in the last hour | Median wait | Today        five numbers    |
 | [ the one alert, only when something is off                    [action] [action] ]       |
-| +- lists: Needs you . Changes asked . Approved . No findings . Failed   View all -+ +----+ |
+| +- lists: Needs you . Commented . Approved . No findings . Failed   View all -+ +----+ |
 | | v Blockers in drafts  7  repos . oldest        [Open first]                      | |Rev.| |
 | |     ref   title ...........  author   age  [Actions]                             | |now | |
 | |     N more in this group                                                         | +----+ |
@@ -195,7 +195,7 @@ its Actions button, and a click anywhere outside it closes it. Home has no bread
 screen reader and is not drawn. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
 two never share a class.
 
-**Done today.** Changes asked, Approved, Drafts left, No findings, Your call and Failed with the counts of what ended each
+**Done today.** Commented, Approved, Drafts left, No findings, Your call and Failed with the counts of what ended each
 way since the owner's day began (not what waits now), and the total in the heading.
 
 ## The list screens
@@ -219,7 +219,7 @@ not drawn.
 | --- | --- | --- | --- | --- |
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
 | A group's page | the rows of one group with their severities, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
-| Changes asked, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Approved adds "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
+| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Approved adds "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 
 - **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
   (`countNotificationsSince`), and the list is read with the same predicate, so a list shorter than its count says
@@ -231,7 +231,7 @@ not drawn.
   not recorded yet, so no column, tab or total for it is drawn. There is no bulk selection and no "Post all". "Most common
   findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index
   by time, so reading a window of records would scan the table and parse every record's findings on each refresh. It
-  would need a migration and its own query plan; that is left for a phase that asks for it.
+  would need a migration and its own query plan; that is left until something needs it.
 - **What the page remembers** while it is open: the chosen chips, the groups folded to their heading, the selected row and
   the open Actions menu (`newListsUi`); a new address starts again (Needs you opens with the chip its address names).
   A chosen repository or group that the next read no longer lists (its last item left) is dropped (`settleUi`), so the
@@ -246,7 +246,7 @@ not drawn.
 - **Whose findings.** A preview says "Findings from this review" when the newest review record is the one that wrote the
   draft, "Findings from the newest review" when it is another review's (or the draft names none), and "No record kept of a
   review of this pull request." when no record exists, which is different from a record that recorded no findings.
-- **Built from the design in this phase, because the data was there:** the "All repositories" chip on Needs you, folding a
+- **Built beyond the design, because the data was there:** the "All repositories" chip on Needs you, folding a
   group to its heading (a Hide or Show button in each group's heading; the group's count and "Open group" stay), and the
   "and K more reasons" line under Kept from approval.
 - **Left out of the design, and why.** Each of these needs a record or a control the store or the page does not have yet,
@@ -317,7 +317,7 @@ page changes a setting: "Change settings in the terminal." and "This window only
 **The command palette.** The search button or ⌘K (Ctrl+K off macOS) opens a dialog with a search box. Results come in
 sections, built from what the page already holds (no request): *Pull requests* (what waits on you, what finished recently,
 then the open tabs, each once, up to 8; matched on repository, number and title), *For <ref>* (the actions on the
-target), and *Go to* (Home, Needs you, Drafts ready, Blockers, Your call, Approved, Changes asked, No findings, Failed,
+target), and *Go to* (Home, Needs you, Drafts ready, Blockers, Your call, Approved, Commented, No findings, Failed,
 Activity, Usage, Settings). The target is the pull request on screen, else the selected row of a group's page, else
 (when something is typed) the first matching pull request: what is typed never moves the target off the page or row you are
 on, it only narrows the list and the actions (so the heading "For <ref>" always names the pull request the actions act on).
@@ -400,7 +400,7 @@ cannot give is left out, not guessed.
 | Action | Facts |
 | --- | --- |
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
-| Review again | Latest commit (and when it was reviewed), Starts ("when a lane is free"), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
+| Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
 | Pause, Resume | none |
 
@@ -441,16 +441,20 @@ reply, a session that ended, a 700 px window and keyboard-only use), saves a scr
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 
-Where the window differs from the design handoff and was left so (found by comparing the flow screenshots with the
-handoff's; the reasons below are the likely ones, not each checked against the code):
+Where the window differs from the design it was built from, each a decision checked against the code:
 
-- Repositories are written as `owner/name` in the tabs and the sidebar, where the handoff shows the name alone: two
-  owners can share a repository name.
-- The pull request page has no code excerpt, no changed-file counts or line totals, no per-pass durations and no "From a
-  person" or "From a bot" tag, because the store keeps findings and counts, not the diff.
-- The palette has no per-action key hints and no "Copy link" action; Copy link stays on the pull request page.
-- The Ask tab is marked "next version", the "By author" rows have no counts, and Copy as Markdown is not offered.
-- A keyboard focus ring shows on the palette's search box.
+- Repositories are written as `owner/name` in the tabs and the sidebar (`pullTag`, the sidebar rows); the list chips
+  leave the owner out only when every listed repository shares one (`repoChips`). Two owners can share a repository
+  name, so the full name is the safe default.
+- The pull request page has no code excerpt, no changed-file counts or line totals and no "From a person" or "From a
+  bot" tag, because the store keeps findings and counts, not the diff or who wrote a comment. It does show each pass's
+  result, time and cost, from the stored pass rows.
+- The command palette lists views, pull requests and the actions that exist for the selected pull request (Open in
+  GitHub and the confirmed actions); it has no per-action key hints and no "Copy link" action. Copy link stays on the
+  pull request page.
+- The Ask tab is marked "next version", "Needs you, by author" and the People and Bots lists say they come in a later
+  version, and Copy as Markdown is not offered.
+- A keyboard focus ring (a 2 px accent outline) shows on the palette's search box.
 
 ## Known gaps
 

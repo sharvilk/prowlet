@@ -255,7 +255,7 @@ const inboxFor = (over: Row = {}) => ({
 })
 
 describe('Usage', () => {
-  it("says what the figures are, in the handoff's words", () => {
+  it("says what the figures are, in the page's words", () => {
     assert.ok(
       said(screens.usageView(usageDoc(), NOW)).includes(
         'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',

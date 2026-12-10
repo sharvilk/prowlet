@@ -108,7 +108,7 @@ type Render = {
     blockers: number
     yourCall: number
     approved: number
-    changesAsked: number
+    commented: number
     noFindings: number
     failed: number
     repos: { repo: string; count: number }[]
@@ -266,9 +266,9 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
       today: { reviews: 3, costUsd: 1.5, partial: false, dailyCap: null },
     },
     growing: null,
-    outcomes24h: { changesAsked: 0, approved: 0, noFindings: 0, failed: 0 },
+    outcomes24h: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
     doneToday: {
-      changesAsked: 0,
+      commented: 0,
       approved: 0,
       draftsLeft: 0,
       noFindings: 0,
@@ -1640,7 +1640,7 @@ describe('what an action asks and says', () => {
     )
     assert.equal(again.confirm, 'Review again')
     // With no document for this pull request the facts that need one are left out, never guessed.
-    assert.deepEqual(again.facts, [['Starts', 'when a lane is free']])
+    assert.deepEqual(again.facts, [['Starts', 'after the reviews ahead of it']])
     assert.match(
       render.confirmView({ kind: 'pause' }).text,
       /^Pause PRowlet\? No review starts until you resume/,
@@ -2065,7 +2065,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   }
   const mixed = inbox({
     home: {
-      outcomes24h: { changesAsked: 17, approved: 42, noFindings: 8, failed: 3 },
+      outcomes24h: { commented: 17, approved: 42, noFindings: 8, failed: 3 },
     },
     recentTruncated: false,
     needsYou: [
@@ -2092,7 +2092,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         blockers: 2,
         yourCall: 1,
         approved: 42,
-        changesAsked: 17,
+        commented: 17,
         noFindings: 8,
         failed: 3,
         repos: [
@@ -2108,7 +2108,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        ['Waiting on you', 'Posted, last 24 hours', 'Needs you, by author', 'Repositories'],
+        ['Waiting on you', 'Finished, last 24 hours', 'Needs you, by author', 'Repositories'],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(

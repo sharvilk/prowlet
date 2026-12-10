@@ -314,6 +314,13 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
     doc !== undefined && doc !== null && doc.repo === action.repo && doc.number === action.number
   const detail = mine && doc.detail !== undefined && doc.detail !== null ? doc.detail : null
   const commit = detail === null ? null : detail.headSha.slice(0, 7)
+  const draft = mine && doc.draft !== undefined && doc.draft !== null ? doc.draft : null
+  // the draft's own commit, and findings that may be those of a newer review than the one that left it
+  const draftCommit = draft === null ? commit : draft.headSha.slice(0, 7)
+  const findingsOf = (d) => {
+    const n = String(d.findings.filter((f) => f.kept).length)
+    return draft !== null && draft.jobId !== d.jobId ? `${n} (from the newest review)` : n
+  }
   const facts = (list) => list.filter((row) => row[1] !== null)
   switch (action.kind) {
     case 'dismiss':
@@ -335,7 +342,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
             'Latest commit',
             commit === null ? null : `${commit} · reviewed ${agoWords(detail.reviewedAt, now)}`,
           ],
-          ['Starts', 'when a lane is free'],
+          ['Starts', 'after the reviews ahead of it'],
           [
             'Uses',
             today === null || today.dailyCap === null
@@ -354,13 +361,10 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
     case 'post-draft':
       return {
         title: 'Post the draft?',
-        text: `Post this draft review on ${name}? It posts the findings as a Comment review from your account; it never approves.`,
+        text: `Post this draft review on ${name}? It posts PRowlet's draft and any comments you added to it on GitHub, as a Comment review from your account; it never approves.`,
         facts: facts([
-          ['Commit', commit],
-          [
-            'Findings',
-            detail === null ? null : String(detail.findings.filter((f) => f.kept).length),
-          ],
+          ['Commit', draftCommit],
+          ['Findings', detail === null ? null : findingsOf(detail)],
           ['Posts as', 'a Comment review, from your GitHub account'],
           ['Checked first', 'the pull request is open at this commit and the draft is still there'],
         ]),
@@ -748,7 +752,7 @@ export function sideCounts(inbox) {
       .length,
     yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
     approved: day.approved,
-    changesAsked: day.changesAsked,
+    commented: day.commented,
     noFindings: day.noFindings,
     failed: day.failed,
     repos: [...repos.entries()]
@@ -831,11 +835,11 @@ export function sidebarView(inbox, hash = '') {
     ),
     ...group(
       'side-posted-h',
-      'Posted, last 24 hours',
+      'Finished, last 24 hours',
       row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
         marker: 'green',
       }),
-      row('side-changes', LIST_HREF.changes, 'Changes asked', String(c.changesAsked), 0, {
+      row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
         marker: 'blue',
       }),
       row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
@@ -1080,7 +1084,7 @@ export const GROUP_TITLES = {
  */
 export const FINISHED_ROUTES = {
   approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
-  comments: { api: 'changes', title: 'Changes asked', tone: 'blue', outcome: 'changesAsked' },
+  comments: { api: 'changes', title: 'Commented', tone: 'blue', outcome: 'commented' },
   'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
   failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }

@@ -486,7 +486,8 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     url: pullRequestLink(j.repo, j.number),
   })
   const queued = claimOrder(jobs)
-  const waitingSince = (j: QueuedJob): number => (j.promoted ? j.updatedAt : j.createdAt)
+  // A promoted job, and a dry-run job queued again for a live run (still marked dry), wait from when they were last put in the queue.
+  const waitingSince = (j: QueuedJob): number => (j.promoted || j.dry ? j.updatedAt : j.createdAt)
   const home = homeView({
     now,
     zone: source?.zone ?? 'UTC',

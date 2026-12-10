@@ -459,13 +459,13 @@ describe('the counts', () => {
     )
     assert.equal(home.kpis.needsYou.total, 2)
     assert.deepEqual(home.outcomes24h, {
-      changesAsked: 5,
+      commented: 5,
       approved: 6,
       noFindings: 7,
       failed: 4,
     })
     assert.deepEqual(home.doneToday, {
-      changesAsked: 11,
+      commented: 11,
       approved: 12,
       draftsLeft: 3,
       noFindings: 1,
@@ -549,6 +549,17 @@ describe('readInbox: Home over a real store', () => {
   }
   const read = (dailyCap: number | null = null) =>
     readInbox(store, { held: true, pid: 1 }, 'UTC', NOW, dailyCap)
+
+  it('counts the oldest waiting review of a dry-run job put back in the queue from its revival', () => {
+    addJob(newJob(), NOW - 3 * 24 * HOUR)
+    const claimed = store.claimNext(NOW - 3 * 24 * HOUR + MIN)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', NOW - 3 * 24 * HOUR + 2 * MIN, 1, true)
+    assert.equal(store.requeueDryReviews(NOW - 5 * MIN), 1)
+    const { home } = read()
+    assert.equal(home.kpis.queue.queued, 1)
+    assert.equal(home.kpis.queue.oldestQueuedAt, NOW - 5 * MIN)
+  })
 
   it('is empty on an empty store, with no number made up', () => {
     const { home } = read()

@@ -31,7 +31,7 @@ export const ALERT_BUTTON_KEY = 'action-alert'
 
 const LIST_WORDS = {
   needs: 'Needs you',
-  changes: 'Changes asked',
+  changes: 'Commented',
   approved: 'Approved',
   none: 'No findings',
   failed: 'Failed',
@@ -424,7 +424,7 @@ function listCount(inbox, name) {
   const c = inbox.home.outcomes24h
   const n = {
     needs: inbox.home.kpis.needsYou.total,
-    changes: c.changesAsked,
+    changes: c.commented,
     approved: c.approved,
     none: c.noFindings,
     failed: c.failed,
@@ -601,7 +601,7 @@ function chartPanel(inbox) {
 }
 
 const DONE_ROWS = [
-  ['changesAsked', 'Changes asked', 'blue'],
+  ['commented', 'Commented', 'blue'],
   ['approved', 'Approved', 'green'],
   ['draftsLeft', 'Drafts left', 'green'],
   ['noFindings', 'No findings', 'grey'],

@@ -8,7 +8,7 @@ pnpm window:flows
 ```
 
 It runs every flow and exits 0 only when every step passed. To run the flows whose name contains some text, or to choose
-where the screenshots go (by default a folder in the system temp folder):
+where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-` folder inside it and never touches files already there):
 
 ```
 PROWLET_FLOWS_ONLY=palette pnpm window:flows

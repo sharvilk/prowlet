@@ -112,6 +112,8 @@ export async function startChrome(): Promise<Chrome> {
       '--disable-extensions',
       '--disable-background-networking',
       '--mute-audio',
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--force-device-scale-factor=1',
       'about:blank',
     ],

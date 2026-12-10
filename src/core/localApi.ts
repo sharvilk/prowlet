@@ -76,7 +76,7 @@ import {
   usageView,
 } from './views.js'
 import type { InboxView } from './views.js'
-import { DETAIL_USAGE_LOOKBACK_MS, pullDetail, waitingDraft } from './pullDetail.js'
+import { pullDetail, waitingDraft } from './pullDetail.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
@@ -283,6 +283,7 @@ export type ApiStore = Pick<
   | 'listJobs'
   | 'reviewsOn'
   | 'listUsage'
+  | 'listJobUsage'
   | 'listRecent'
   | 'listInboxCandidates'
   | 'listSupersedingNotifications'
@@ -829,9 +830,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
       detail: pullDetail({
         record,
-        usage: record === null ? [] : store.listUsage(record.createdAt - DETAIL_USAGE_LOOKBACK_MS),
+        usage: record === null ? [] : store.listJobUsage(record.jobId),
       }),
-      draft: waiting === null ? null : { reviewId: waiting.reviewId, headSha: waiting.headSha },
+      draft:
+        waiting === null
+          ? null
+          : { reviewId: waiting.reviewId, headSha: waiting.headSha, jobId: waiting.jobId },
       truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }

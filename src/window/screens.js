@@ -684,7 +684,7 @@ export const PALETTE_VIEWS = [
   ['Blockers', LIST_HREF.blockers],
   ['Your call', LIST_HREF.call],
   ['Approved', LIST_HREF.approved],
-  ['Changes asked', LIST_HREF.changes],
+  ['Commented', LIST_HREF.changes],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
   ['Activity', '#/activity'],

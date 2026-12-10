@@ -3,7 +3,8 @@
 // this file cannot be read as the list it guards. A text is cut into word pieces at spaces, dots, underscores, hyphens
 // and camelCase humps; every run of one to three adjacent pieces, joined with nothing, a hyphen, an underscore, a dot or
 // a space, is hashed and compared, and so is each whole word as written. So `name-k`, `nameK`, `name k`, `name.k` and
-// `name_k` are one name. The scan reads src/, tests/, scripts/ and the markdown files at the repository root.
+// `name_k` are one name. The scan reads src/, tests/, scripts/, the markdown files at the repository root, and .github/, .githooks/, bin/,
+// NOTICE and the other root files.
 // Fixtures stay synthetic: acme/api, acme/web, octocat.
 
 import assert from 'node:assert/strict'
@@ -11,6 +12,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+
+import { extraScanFiles } from './scanPaths.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const FOLDERS = ['src', 'tests', 'scripts']
@@ -98,13 +101,17 @@ function* textFiles(folder: string): Generator<string> {
 }
 
 describe('the design mockups sample names', () => {
-  it('appear nowhere in src/, tests/, scripts/ or the root markdown files', () => {
+  it('appear nowhere in src/, tests/, scripts/, the root markdown files, CI, bin or the root config files', () => {
     const hits: string[] = []
     let scanned = 0
     const rootDocs = readdirSync(ROOT, { withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
       .map((entry) => join(ROOT, entry.name))
-    const paths = [...FOLDERS.flatMap((folder) => [...textFiles(join(ROOT, folder))]), ...rootDocs]
+    const paths = [
+      ...FOLDERS.flatMap((folder) => [...textFiles(join(ROOT, folder))]),
+      ...rootDocs,
+      ...extraScanFiles(ROOT),
+    ]
     for (const path of paths) {
       scanned++
       const found = deniedWords(readFileSync(path, 'utf8'))

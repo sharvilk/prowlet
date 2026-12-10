@@ -1352,8 +1352,9 @@ describe('the endpoints', () => {
     )
     const body = parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
       author: string
-      draft: { reviewId: number; headSha: string }
+      draft: { reviewId: number; headSha: string; jobId: number }
       detail: {
+        jobId: number
         gate: string
         findings: { title: string; body: string; line: number }[]
         passes: { pass: string; result: string; durationMs: number; costUsd: number }[]
@@ -1361,7 +1362,12 @@ describe('the endpoints', () => {
       }
     }
     assert.equal(body.author, 'sam')
-    assert.deepEqual(body.draft, { reviewId: 5150, headSha: claimed.headSha })
+    assert.deepEqual(body.draft, {
+      reviewId: 5150,
+      headSha: claimed.headSha,
+      jobId: claimed.id,
+    })
+    assert.equal(body.detail.jobId, claimed.id, 'the draft and the review block name one job')
     assert.equal(body.detail.gate, 'REVISE')
     assert.deepEqual(
       [
