@@ -8,6 +8,7 @@ import type { Finding } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { foldDuplicates } from '../../src/core/foldDuplicates.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import type { FindingGroup, LensName, PanelResult } from '../../src/core/panelResult.js'
 import { asCleanedFinding } from '../../src/core/publisher.js'
 import type { PublishFindings } from '../../src/core/publisher.js'
@@ -348,10 +349,45 @@ describe('folding through the panel verdict', () => {
       v.findings.blocking.map((f) => f.id),
       ['F2'],
     )
-    assert.equal(v.verdict.blocking, 2)
+    // `blocking` and its parts count the entries that are posted, so one problem is one finding
+    assert.equal(v.verdict.blocking, 1)
     const off = panelVerdict(overlapping(), { foldDuplicates: false })
     assert.ok(off.ok)
     assert.equal(off.findings.blocking.length, 2)
+    assert.equal(off.verdict.blocking, 2)
+  })
+
+  it('counts a finding the security lens reported as a security finding in any category, alone or folded', () => {
+    const alone = outcomeOf({
+      kept: [onLens(finding('F1', { severity: 'minor', category: 'concurrency' }), 'security')],
+    }).panel
+    const v = panelVerdict(alone)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blockingSecurity, 1)
+    assert.equal(v.verdict.blockingMinors, 0)
+    assert.equal(approvesWithMinors(v.verdict, null), false, 'a balanced approval stops')
+
+    const joined = link(
+      grouped(
+        outcomeOf({
+          kept: [
+            onLens(finding('F1', { severity: 'minor', line: 11 }), 'correctness'),
+            onLens(
+              finding('F2', { severity: 'minor', line: 12, category: 'reliability' }),
+              'security',
+            ),
+          ],
+        }).panel,
+        [['F1', 'F2']],
+      ),
+      'F1',
+      'F2',
+    )
+    const folded = panelVerdict(joined)
+    assert.ok(folded.ok)
+    assert.equal(folded.verdict.blocking, 1)
+    assert.equal(folded.verdict.blockingSecurity, 1)
+    assert.equal(folded.verdict.blockingMinors, 0)
   })
 
   it('posts both when the examiner linked nothing, even on overlapping lines', () => {
@@ -797,7 +833,27 @@ describe('the same decisions with folding on and off, over many panels', () => {
       const on = panelVerdict(panels[0] as PanelResult)
       const off = panelVerdict(panels[1] as PanelResult, { foldDuplicates: false })
       assert.ok(on.ok && off.ok, `round ${round}`)
-      assert.deepEqual(on.verdict, off.verdict, `round ${round}`)
+      // the counts of the blocking findings are of the entries posted, so folding may lower them; nothing else moves
+      const apart = ({
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+        ...rest
+      }: typeof on.verdict) => ({
+        rest,
+        blocking,
+        blockingMinors,
+        blockingMajors,
+        blockingSecurity,
+        blockingIntent,
+      })
+      assert.deepEqual(apart(on.verdict).rest, apart(off.verdict).rest, `round ${round}`)
+      assert.equal(on.verdict.blocking, on.findings.blocking.length, `round ${round}`)
+      assert.equal(off.verdict.blocking, off.findings.blocking.length, `round ${round}`)
+      assert.ok(on.verdict.blocking <= off.verdict.blocking, `round ${round}`)
+      assert.equal(on.verdict.blocking > 0, off.verdict.blocking > 0, `round ${round}`)
       assert.ok(total(on.findings) <= total(off.findings))
       assert.equal(total(on.findings) === 0, total(off.findings) === 0)
       if (total(on.findings) < total(off.findings)) folded++
@@ -854,10 +910,17 @@ describe('the same decisions with folding on and off, over many panels', () => {
       }
 
       for (const publish of ['draft', 'post'] as const) {
-        const run = async (foldDuplicates: boolean, panel: PanelResult, dry: boolean) => {
+        const run = async (
+          foldDuplicates: boolean,
+          panel: PanelResult,
+          dry: boolean,
+          approvalMode: 'strict' | 'lenient',
+        ) => {
           const t = build({
             publish,
             foldDuplicates,
+            // balanced caps the minors it counts after folding, so only the modes without a cap decide the same
+            approvalMode,
             nitDetail: 'full',
             dry,
             approve: eligible,
@@ -890,16 +953,18 @@ describe('the same decisions with folding on and off, over many panels', () => {
             written: t.w.calls.map((c) => c.method),
           }
         }
-        assert.deepEqual(
-          await run(true, panels[2] as PanelResult, false),
-          await run(false, panels[3] as PanelResult, false),
-          `round ${round} ${publish}`,
-        )
-        assert.deepEqual(
-          await run(true, make(), true),
-          await run(false, make(), true),
-          `round ${round} ${publish} dry`,
-        )
+        for (const mode of ['strict', 'lenient'] as const) {
+          assert.deepEqual(
+            await run(true, panels[2] as PanelResult, false, mode),
+            await run(false, panels[3] as PanelResult, false, mode),
+            `round ${round} ${publish} ${mode}`,
+          )
+          assert.deepEqual(
+            await run(true, make(), true, mode),
+            await run(false, make(), true, mode),
+            `round ${round} ${publish} ${mode} dry`,
+          )
+        }
       }
     }
     assert.ok(folded > 20, `the panels folded something in ${folded} rounds`)

@@ -17,8 +17,9 @@
 // set's members that are not refuted, so a minor that outranks a question by section does not hide that the set
 // holds a major; a nit entry keeps its own severity. A refuted member is folded silently and never named; a set that is all
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
-// of its first link and the two sets stay separate entries. The verdict's counts are made from every finding
-// before this runs and are never changed by it.
+// of its first link and the two sets stay separate entries. The verdict's counts of questions, dropped findings and
+// nits are made from every finding before this runs; `blocking` and its parts are counted from what is left, so one
+// problem weighs once against an approval mode's cap on minors.
 
 import { SEVERITIES } from './findings.js'
 import { asCleanedFinding } from './publisher.js'

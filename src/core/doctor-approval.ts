@@ -92,6 +92,17 @@ function refutedHoldsResult(repo: string): CheckResult {
   )
 }
 
+/** The repository's `approval_mode`, shown only when it is not `balanced` (the default). */
+function approvalModeResult(repo: string, mode: 'strict' | 'lenient'): CheckResult {
+  return result(
+    `approval.mode.${repo}`,
+    'ok',
+    mode === 'strict'
+      ? `${repo}: approval_mode is strict; PRowlet approves only a review with nothing above a nit (the default, balanced, also approves with comments when only up to 5 minors remain).`
+      : `${repo}: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a security finding, an intent finding or an open question.`,
+  )
+}
+
 /** The repository's `sensitive_files`, shown only when `hold` (the default is `post`). */
 function sensitiveHoldResult(repo: string): CheckResult {
   return result(
@@ -141,6 +152,9 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
     if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
     if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
+    if (settings.approvalMode === 'strict' || settings.approvalMode === 'lenient') {
+      out.push(approvalModeResult(pattern, settings.approvalMode))
+    }
     if (settings.sensitiveFiles === 'hold') out.push(sensitiveHoldResult(pattern))
     if (settings.unusualFiles === 'hold') out.push(unusualHoldResult(pattern))
   }

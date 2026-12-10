@@ -17,6 +17,26 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Approval modes, `balanced` by default. A repository's `approval_mode` (`"strict"`, `"balanced"` or `"lenient"`; an
+  `owner/*` entry accepts only `"strict"`, and an exact entry does not inherit it) says how much a review may still carry and be approved. `strict` is the old rule: an
+  approval needs nothing above a nit. `balanced` also approves with comments when the only findings above a nit are up
+  to 5 minors (findings of one root cause count once), with no major or blocker, no security finding, no finding that
+  the pull request does not do what it says, no open question and no dropped finding that holds; `lenient` is the same
+  with any number of minors. Every other gate still applies to every mode. The approval is one request whose first line
+  is "Approved. A few things worth a look:", with the minors and nits as inline comments and in the body, and your
+  notice says "Approved with N minor findings (balanced mode)." A value PRowlet does not know acts as `strict`;
+  `config.toml` refuses it. `prowlet approvals status` and `prowlet doctor` show a mode that is not `balanced`, and the
+  would-approve measure counts the minors row. To keep the old behaviour set `approval_mode = "strict"`. A finding from
+  the security lens counts as a security finding whatever its category, and a nit never holds an approval. An approval
+  with comments that a gate refuses (or that the last look before the write no longer allows) is the Comment that lists
+  the findings, says which gate stopped it, and leaves nothing for the head-move pass to approve later.
+- A finding the checks rated on both sides of the nit line is a minor (or a major, against a major), never a
+  hand-over: `severity_split` no longer makes the review stop and come to you. The finding counts at the higher of the
+  two severities, the mode decides, and your notice says once that the checks disagreed and how it was counted.
+  `[needs_you] lenses_disagree = "hold"` now only skips the judge pass.
+  A severity split whose above-nit side was a trace candidate the verifier refuted no longer stops the review: under the
+  default `refuted_holds_approval = "lens"` it holds nothing, in every mode, like any refuted trace candidate (a refuted
+  finding a lens reported still holds).
 - Fewer over-flagged findings. A change the pull request's title, description or commit messages describe counts as a
   nit only when it is a deliberate choice about what users see (wording, layout, a format, a default), the code does
   exactly what the text says and it breaks no caller; a disclosure never lowers a security weakness, a loss of data, a

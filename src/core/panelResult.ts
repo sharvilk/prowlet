@@ -8,11 +8,15 @@
 //
 //   STOP    the diff is over the cap, the diff is cut, git's file list and the diff disagree
 //           (no pass ran, so nothing below is looked at), or: files changed but none is readable
-//           (every changed file is deleted or an exempt media or font file), a severity split (a finding's lens and its
-//           examiner, or two lenses on overlapping lines, on both sides of the nit line), a forbidden-tool attempt
+//           (every changed file is deleted or an exempt media or font file), a forbidden-tool attempt
 //   REVISE  a finding above a nit survived the verifier (or was never put to it: past the `max_verified_findings` most severe, when set, or the
 //           verifier would have dropped it without reading the file it names or without a reason)
 //   PASS    anything else
+//
+// A severity split (a finding's lens and its examiner, or two lenses on overlapping lines, on both sides of the nit
+// line) never stops a review: the finding counts at the higher of the two severities, which is the one it is kept at,
+// and `severity_split` is listed beside `surviving_finding` as information. A split whose above-nit side did not
+// survive the verifier leaves nothing above a nit, so it lists nothing.
 
 import type { Coverage } from './coverage.js'
 import type { PassName } from './budget.js'
@@ -179,7 +183,7 @@ export type GateInput = {
   forbiddenRefused: number
   /** Findings above a nit that were confirmed or never put to the verifier. */
   blocking: readonly { split: boolean }[]
-  /** Overlapping findings of different lenses disagree on which side of the nit line they fall. */
+  /** Overlapping findings of different lenses disagree on which side of the nit line they fall, and a member of the group survived the verifier. */
   splitGroup: boolean
 }
 
@@ -191,11 +195,15 @@ export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[
 
   const stops: GateReason[] = []
   if (input.changedFiles === 0 || input.nothingToRead) stops.push(NOTHING_TO_READ)
-  if (input.splitGroup || input.blocking.some((finding) => finding.split))
-    stops.push('severity_split')
   if (input.forbiddenRefused > 0) stops.push('forbidden_tool_attempt')
   const reasons = [...stops]
-  if (input.blocking.length > 0) reasons.push('surviving_finding')
+  // A split finding is one of `blocking`, counted at its higher severity; the reason is information only.
+  if (input.blocking.length > 0) {
+    if (input.splitGroup || input.blocking.some((finding) => finding.split)) {
+      reasons.push('severity_split')
+    }
+    reasons.push('surviving_finding')
+  }
   if (stops.length > 0) return { gate: 'STOP', reasons }
   return { gate: reasons.length > 0 ? 'REVISE' : 'PASS', reasons }
 }
@@ -219,7 +227,7 @@ export function makePanelResult(parts: PanelParts): PanelResult {
       !rest.coverage.notOpened.some((file) => file.reason === 'deleted'),
     forbiddenRefused: rest.forbiddenRefused,
     blocking: rest.blocking,
-    splitGroup: rest.groups.some((group) => group.split),
+    splitGroup: rest.groups.some((group) => group.split && group.status === 'blocking'),
   })
   return { ...rest, binaryFiles, gate, reasons }
 }
@@ -238,7 +246,8 @@ export function inconsistencies(result: PanelResult): string[] {
       !result.coverage.notOpened.some((file) => file.reason === 'deleted')
     )
       problems.push('PASS with nothing to read')
-    if (result.groups.some((group) => group.split)) problems.push('PASS with a severity split')
+    if (result.groups.some((group) => group.split && group.status === 'blocking'))
+      problems.push('PASS with a severity split')
     if (result.forbiddenRefused > 0) problems.push('PASS after a forbidden-tool attempt')
     if (result.passes < 2) problems.push('PASS with fewer than two passes')
   }

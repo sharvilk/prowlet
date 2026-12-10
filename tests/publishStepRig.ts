@@ -5,7 +5,7 @@ import type { Finding } from '../src/core/findings.js'
 import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../src/core/publishStep.js'
-import type { PublishMode } from '../src/core/watch-scope.js'
+import type { ApprovalMode, PublishMode } from '../src/core/watch-scope.js'
 import type { ReviewJob } from '../src/core/watch-types.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
@@ -127,6 +127,8 @@ export type Setup = {
   requireFullReadLater?: boolean
   /** The repository's `lowered_holds_approval` when the review was decided (absent counts as false). */
   loweredHoldsApproval?: boolean
+  /** The repository's `approval_mode` when the review was decided (absent counts as "balanced"). */
+  approvalMode?: ApprovalMode
   /** The repository's `sensitive_files` and `unusual_files` when the review was decided (absent counts as "post"). */
   sensitiveFiles?: 'post' | 'hold'
   unusualFiles?: 'post' | 'hold'
@@ -250,6 +252,7 @@ export function build(over: Setup = {}) {
       ...(over.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: over.loweredHoldsApproval }),
+      ...(over.approvalMode === undefined ? {} : { approvalMode: over.approvalMode }),
       ...(over.sensitiveFiles === undefined ? {} : { sensitiveFiles: over.sensitiveFiles }),
       ...(over.unusualFiles === undefined ? {} : { unusualFiles: over.unusualFiles }),
       ownerSwitch: over.ownerSwitch ?? true,

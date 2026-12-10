@@ -26,6 +26,15 @@ import type { PostSettings } from './watch-scope.js'
 /** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
 export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
 
+/** The first line of an approval that lists minor findings; PRowlet's own approval like the one above. */
+export const APPROVED_WITH_COMMENTS_HEADLINE = 'Approved. A few things worth a look:'
+
+/** Whether a review's body opens PRowlet's own approval, with or without comments. */
+export const isOwnApprovalBody = (body: string): boolean => {
+  const start = body.trimStart()
+  return start.startsWith(APPROVED_HEADLINE) || start.startsWith(APPROVED_WITH_COMMENTS_HEADLINE)
+}
+
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 

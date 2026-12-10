@@ -13,7 +13,7 @@ import { linkAfter, rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
-import { APPROVED_HEADLINE } from './approvalGates.js'
+import { isOwnApprovalBody } from './approvalGates.js'
 import { asciiLower, readMarker, readMarkerFull } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -345,7 +345,7 @@ export async function findViewerReviews(
         if (
           entry.state === 'APPROVED' &&
           entry.id !== exclude &&
-          (entry.body ?? '').includes(APPROVED_HEADLINE)
+          isOwnApprovalBody(entry.body ?? '')
         ) {
           approvedForHead = entry.id
         }

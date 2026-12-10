@@ -4,21 +4,32 @@ import type { NotApprovedWhy } from './approvalGates.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
 import type { RedactionKinds } from './redact.js'
-import type { PublishMode } from './watch-scope.js'
+import type { ApprovalMode, PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
   /** Compared exactly; anything but PASS, REVISE or STOP is treated as unknown. */
   gate: string
   /**
    * Why the review could not be fully confident apart from its findings (coverage, a cut diff, a
-   * severity split, a forbidden tool call); never the surviving finding that makes a REVISE, which
-   * is `blocking`. A PASS is only clean when this is empty.
+   * forbidden tool call); never the surviving finding that makes a REVISE, which is `blocking`, and never a
+   * severity split, which only says that a finding counted in `blocking` was rated on both sides of the nit line. A PASS is only clean when this is empty.
    */
   reasons: string[]
   /** The commit the review read. */
   reviewedHead: string
-  /** Findings that block. */
+  /**
+   * Findings that block, counted as the review lists them: findings the cross-examiner called one problem are one,
+   * and the four counts below add up to this one (a verdict where they do not is malformed).
+   */
   blocking: number
+  /** Of `blocking`, the minors that are neither a security finding nor from the intent lens. */
+  blockingMinors: number
+  /** Of `blocking`, the majors and blockers that are neither a security finding nor from the intent lens. */
+  blockingMajors: number
+  /** Of `blocking`, the findings in the security category or reported by the security lens (above a nit, as every `blocking` one is). */
+  blockingSecurity: number
+  /** Of `blocking`, the findings from the intent lens (the pull request does not do what it says) that are not security findings. */
+  blockingIntent: number
   /**
    * Findings above a nit that the verifier dropped (refuted) and that are not questions: shown
    * in a draft, never posted in a Comment.
@@ -109,6 +120,8 @@ export type ApprovalInput = {
   loweredHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: 'lens' | 'all'
+  /** The repository's `approval_mode`; absent counts as `balanced`, and any value that is not one of the three counts as `strict`. */
+  approvalMode?: ApprovalMode
   /** The repository's `sensitive_files`: `post` (absent counts as `post`) posts the review but never approves; any other value hands it to the owner. */
   sensitiveFiles?: 'post' | 'hold'
   /** The repository's `unusual_files`: `post` (absent counts as `post`) posts the review as for any pull request; any other value hands it to the owner (with a draft when the review has findings). */
@@ -162,7 +175,11 @@ export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings
  */
 export type CommentReason = 'findings' | 'no_blocking'
 
-export type ApproveReason = 'clean_pass_opted_in'
+/**
+ * `clean_pass_opted_in`: nothing above a nit survived. `approved_with_comments`: only minors survived, and the
+ * repository's approval mode allows approving with them, which the approval lists.
+ */
+export type ApproveReason = 'clean_pass_opted_in' | 'approved_with_comments'
 
 export type Decision =
   | {
