@@ -28,13 +28,14 @@ describe('moving', () => {
     assert.equal(selectedRow(at('down'))?.item.id, 43)
     assert.equal(selectedRow(at('j', 'j'))?.item.id, 40)
     assert.equal(selectedRow(at('down', 'down', 'down', 'down', 'down', 'down'))?.item.id, 39)
-    assert.equal(selectedRow(at('up'))?.item.id, 42)
+    assert.equal(selectedRow(at('up')), undefined, 'the group header is above the first item')
+    assert.equal(at('up').cursor, 0)
     assert.equal(selectedRow(at('j', 'k'))?.item.id, 42)
   })
 
   it('pages the selection', () => {
     assert.equal(selectedRow(at('pagedown'))?.item.id, 39)
-    assert.equal(selectedRow(at('pagedown', 'pageup'))?.item.id, 42)
+    assert.equal(at('pagedown', 'pageup').cursor, 0)
   })
 
   it('has nothing to select on an empty inbox, and Enter does nothing there', () => {
@@ -58,7 +59,7 @@ describe('screens', () => {
     const detail = at('enter')
     const down = reduce(detail, 'j').state
     assert.equal(down.scroll, 1)
-    assert.equal(down.cursor, 0)
+    assert.equal(down.cursor, 1)
     assert.equal(reduce(down, 'k').state.scroll, 0)
     assert.equal(reduce(detail, 'up').state.scroll, 0)
   })
@@ -257,7 +258,7 @@ describe('unknown keys and notices', () => {
     const step = reduce(noticed, 'x')
     assert.equal(step.action, undefined)
     assert.equal(step.state.notice, null)
-    assert.equal(step.state.cursor, 0)
+    assert.equal(step.state.cursor, 1)
   })
 })
 

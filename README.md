@@ -578,19 +578,52 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
  PRowlet  inbox                                                      2 need you
 --------------------------------------------------------------------------------
   needs you
- > acme/api#412  needs you  2 h ago  “Add retry to the uploader”
-     The pull request comes from a fork, so it needs your own review.
-   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …
+   ▾ majors in drafts  2  oldest 5 h
+   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”
+     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky sessio…
+
+  reviewing now
+    acme/api#77  for 4 min
 
   recent (last 24 h)
    acme/auth#31  approved  12 min ago  “Bump the session library”
    acme/auth#30  review posted  3 h ago  “Drop the old login route”
 
-
 --------------------------------------------------------------------------------
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
  j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit
 ```
+
+What needs you is grouped by why, each group with its count and the age of its oldest item, and a group opens and folds
+in place (`enter` on its header, or `space` on any item in it). The groups, in this order, appear only when something is
+in them: drafts whose worst finding is a blocker, a major, or only minors and nits (a draft with no severity recorded
+has its own group); items that need your own call because they touch sensitive files, are too big to review in full,
+or come from a fork or carry hidden text; any other reason PRowlet gave; and notices about PRowlet itself. "Passes
+disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
+that needs you, so no record carries it. Under it, `reviewing now` lists the review being run (PRowlet reviews one pull
+request at a time), then the results of the last 24 hours.
+
+`t` switches to a dashboard of boxes made from the same records, `t` again goes back:
+
+```text
+ PRowlet  dashboard                                                  2 need you
+--------------------------------------------------------------------------------
+┌─ queue ──────────────────────────────┐┌─ today ──────────────────────────────┐
+│ reviewing  1                         ││ reviews    7 of 20                   │
+│ queued     2                         ││ attempts   8                         │
+│ backlog    0                         ││ output     95,954 tokens             │
+│ failed     0                         ││ cost       $7.66                     │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+┌─ outcomes today ─────────────────────┐┌─ arrived and reviewed, last 12 h ────┐
+│ approved       3 ████████████        ││ arrived    ·········▄█▂  8           │
+│ comment        2 ████████            ││ reviewed   ·········▂▅▄  6           │
+│ no findings    1 ████                ││            12 h ago now              │
+│ failed         1 ████                ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+```
+
+The boxes sit two by two from 80 columns, stack below that (and scroll), and under 40 columns the dashboard says it needs
+a bigger window. The figures are an example; the real ones come from your records.
 
 Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
 (from PRowlet's own records), its history, and its link. `a` shows the recent history of everything.
@@ -598,7 +631,9 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | Key | What it does |
 | --- | --- |
 | arrows, `j` / `k` | move; scroll on the detail, activity and help screens |
-| Enter | open the selected pull request |
+| Enter | open the selected pull request; on a group header, fold or open the group |
+| `space` | fold or open the group the selection is in |
+| `t` | the dashboard (queue, today, outcomes, arrivals per hour); `t` again goes back |
 | Esc, Backspace | go back |
 | `a` | the activity screen |
 | `?` | the key list |
@@ -615,7 +650,7 @@ the way `prowlet inbox` does, and the keys that change something run the same co
 GitHub and never reads your token. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
 ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
-green palette; `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
+green palette (key hints in a lighter green than the rules, so they stay readable); `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
 say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
 
 ## The window

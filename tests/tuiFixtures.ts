@@ -1,6 +1,7 @@
 // Hand-made data for the terminal UI's pure functions: a snapshot with two items that need you and two recent ones,
 // at a fixed instant, so renders and key presses are the same on every run.
 
+import type { DashboardData } from '../src/core/tui-data.js'
 import type { Snapshot } from '../src/core/tui-state.js'
 import type { HealthView, InboxItem, PullView } from '../src/core/views.js'
 
@@ -23,6 +24,20 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
   ...over,
 })
 
+export const dashboard = (over: Partial<DashboardData> = {}): DashboardData => ({
+  reviewing: [{ repo: 'acme/api', number: 77, since: NOW - 4 * MIN }],
+  dailyCap: 20,
+  outcomes: { approved: 3, comment: 2, noFindings: 1, failed: 1 },
+  outcomesPartial: false,
+  hours: [
+    ...Array.from({ length: 9 }, () => ({ arrived: 0, reviewed: 0 })),
+    { arrived: 2, reviewed: 1 },
+    { arrived: 5, reviewed: 3 },
+    { arrived: 1, reviewed: 2 },
+  ],
+  ...over,
+})
+
 export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxItem => ({
   kind: 'needs_you',
   repo: 'acme/api',
@@ -37,7 +52,12 @@ export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxIte
   ...over,
 })
 
-export const NEEDS_FIRST = item({ id: 42 })
+export const NEEDS_FIRST = item({
+  id: 42,
+  kind: 'draft_ready',
+  why: null,
+  counts: { major: 2 },
+})
 export const NEEDS_SECOND = item({
   id: 43,
   kind: 'draft_ready',
@@ -103,7 +123,12 @@ const pull = (repo: string, number: number, title: string): PullView => ({
 })
 
 export function snapshot(
-  over: { needsYou?: InboxItem[]; recent?: InboxItem[]; health?: HealthView } = {},
+  over: {
+    needsYou?: InboxItem[]
+    recent?: InboxItem[]
+    health?: HealthView
+    dashboard?: DashboardData
+  } = {},
 ): Snapshot {
   const needsYou = over.needsYou ?? [NEEDS_FIRST, NEEDS_SECOND]
   const recent = over.recent ?? [RECENT_FIRST, RECENT_SECOND]
@@ -152,6 +177,7 @@ export function snapshot(
     activityTruncated: false,
     pulls,
     pullsTruncated: {},
+    dashboard: over.dashboard ?? dashboard(),
   }
 }
 

@@ -29,34 +29,38 @@ const strip = stripEscapes
 
 describe('the inbox screen, plain', () => {
   it('at 80 columns', () => {
-    assert.deepEqual(render(inbox(), plainView(80, 16)), [
+    assert.deepEqual(render(inbox(), plainView(80, 17)), [
       ' PRowlet  inbox                                                      2 need you',
-      '--------------------------------------------------------------------------------',
+      '-'.repeat(80),
       '  needs you',
-      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
-      '     The pull request comes from a fork, so it needs your own review.',
-      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …',
+      '   ▾ majors in drafts  2  oldest 5 h',
+      '   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”',
+      '     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky sessio…',
+      '',
+      '  reviewing now',
+      '    acme/api#77  for 4 min',
       '',
       '  recent (last 24 h)',
       '   acme/auth#31  approved  12 min ago  “Bump the session library”',
       '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
       '',
-      '',
-      '',
-      '--------------------------------------------------------------------------------',
+      '-'.repeat(80),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
       ' j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit',
     ])
   })
 
   it('at 120 columns', () => {
-    assert.deepEqual(render(inbox(), plainView(120, 14)), [
+    assert.deepEqual(render(inbox(), plainView(120, 17)), [
       ' PRowlet  inbox                                                                                              2 need you',
       '-'.repeat(120),
       '  needs you',
-      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
-      '     The pull request comes from a fork, so it needs your own review.',
-      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session test”',
+      '   ▾ majors in drafts  2  oldest 5 h',
+      '   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”',
+      '     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session test”',
+      '',
+      '  reviewing now',
+      '    acme/api#77  for 4 min',
       '',
       '  recent (last 24 h)',
       '   acme/auth#31  approved  12 min ago  “Bump the session library”',
@@ -64,7 +68,7 @@ describe('the inbox screen, plain', () => {
       '',
       '-'.repeat(120),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  t dashboard  ? help  q quit',
     ])
   })
 
@@ -290,7 +294,7 @@ describe('the other screens, plain', () => {
   })
 
   it('the help screen lists every key and scrolls', () => {
-    const text = render(keys(inbox(), '?'), plainView(80, 24)).join('\n')
+    const text = render(keys(inbox(), '?'), plainView(80, 32)).join('\n')
     for (const word of [
       'enter',
       'esc backspace',
@@ -377,7 +381,7 @@ describe('colour', () => {
   })
 
   it('shows the selection as a bar of the dim green background across the line', () => {
-    const selected = lines('truecolor').find((l) => strip(l).startsWith(' > acme/api#412'))
+    const selected = lines('truecolor').find((l) => strip(l).startsWith('   > acme/api#412'))
     assert.ok(selected?.includes(`48;2;23;112;47`))
     assert.ok(
       selected?.endsWith(

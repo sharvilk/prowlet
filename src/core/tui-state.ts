@@ -5,9 +5,12 @@
 //   key ──► reduce(state, key) ──► { state, action? }      runner: draws the state, runs the action
 //   data ─► withData(state, snapshot)                      runner: after every refresh
 //
-// Screens: inbox (the list), detail (one pull request), activity (the history), help.
+// Screens: inbox (needs you grouped by reason, reviews running, recent results), dashboard (boxes of figures),
+// detail (one pull request), activity (the history), help.
 
 import type { Key } from './tui-keys.js'
+import { groupsOf } from './tui-data.js'
+import type { DashboardData, Group } from './tui-data.js'
 import type { ActivityRow, InboxItem, InboxView, PullView } from './views.js'
 
 /** What one refresh reads from the store. */
@@ -20,11 +23,16 @@ export type Snapshot = {
   pulls: Record<string, PullView>
   /** Which of those pull requests have more records than were read: their older ones are not shown. */
   pullsTruncated: Record<string, boolean>
+  /** What the dashboard and the "reviewing now" lines are made from. */
+  dashboard: DashboardData
 }
 
-export type ScreenName = 'inbox' | 'detail' | 'activity' | 'help'
+export type ScreenName = 'inbox' | 'dashboard' | 'detail' | 'activity' | 'help'
 
 export type Row = { section: 'needs' | 'recent'; item: InboxItem }
+
+/** A line the inbox cursor can stand on: a group's header, or one item. */
+export type Entry = { kind: 'group'; group: Group; open: boolean } | { kind: 'row'; row: Row }
 
 export type Confirm = { action: 'dismiss' | 'review'; item: InboxItem }
 
@@ -33,10 +41,14 @@ export type UiState = {
   /** Where Esc leaves help to. */
   back: ScreenName
   snapshot: Snapshot
-  /** The selected row of the inbox, over the needs-you rows then the recent ones. */
+  /** The selected line of the inbox, over `entriesOf`. */
   cursor: number
-  /** The selected row's id, so a refresh keeps the selection on the same item. */
+  /** The selected item's id, so a refresh keeps the selection on the same item; null on a group header. */
   selectedId: number | null
+  /** The selected group's id when the cursor is on a header. */
+  selectedGroup: string | null
+  /** The groups that are open (their items listed). */
+  open: readonly string[]
   /** How far detail or activity is scrolled, in lines. */
   scroll: number
   confirm: Confirm | null
@@ -64,31 +76,69 @@ const MAX_SCROLL = 500
 
 export const pullKey = (repo: string, number: number): string => `${repo}#${number}`
 
+/** Every item row, in the order the inbox lists them: the groups' items, then the recent results. */
 export function rowsOf(snapshot: Snapshot): Row[] {
   return [
-    ...snapshot.inbox.needsYou.map((item): Row => ({ section: 'needs', item })),
+    ...groupsOf(snapshot.inbox.needsYou).flatMap((g) =>
+      g.items.map((item): Row => ({ section: 'needs', item })),
+    ),
     ...snapshot.inbox.recent.map((item): Row => ({ section: 'recent', item })),
   ]
 }
 
-export function selectedRow(state: UiState): Row | undefined {
-  return rowsOf(state.snapshot)[state.cursor]
+/** The lines the cursor can stand on: each group's header, the items of the open groups, then the recent results. */
+export function entriesOf(snapshot: Snapshot, open: readonly string[]): Entry[] {
+  return [
+    ...groupsOf(snapshot.inbox.needsYou).flatMap((group): Entry[] => {
+      const isOpen = open.includes(group.id)
+      return [
+        { kind: 'group', group, open: isOpen },
+        ...(isOpen
+          ? group.items.map((item): Entry => ({ kind: 'row', row: { section: 'needs', item } }))
+          : []),
+      ]
+    }),
+    ...snapshot.inbox.recent.map((item): Entry => ({
+      kind: 'row',
+      row: { section: 'recent', item },
+    })),
+  ]
 }
 
+export function selectedEntry(state: UiState): Entry | undefined {
+  return entriesOf(state.snapshot, state.open)[state.cursor]
+}
+
+/** The selected item's row; undefined when nothing is selected or the cursor is on a group header. */
+export function selectedRow(state: UiState): Row | undefined {
+  const entry = selectedEntry(state)
+  return entry?.kind === 'row' ? entry.row : undefined
+}
+
+const selection = (entry: Entry | undefined): Pick<UiState, 'selectedId' | 'selectedGroup'> => ({
+  selectedId: entry?.kind === 'row' ? entry.row.item.id : null,
+  selectedGroup: entry?.kind === 'group' ? entry.group.id : null,
+})
+
 export function initialState(snapshot: Snapshot): UiState {
-  return withData(
-    {
-      screen: 'inbox',
-      back: 'inbox',
-      snapshot,
-      cursor: 0,
-      selectedId: null,
-      scroll: 0,
-      confirm: null,
-      notice: null,
-    },
-    snapshot,
+  const open = groupsOf(snapshot.inbox.needsYou).map((g) => g.id)
+  const entries = entriesOf(snapshot, open)
+  // the cursor starts on the first item, the way the list always opened
+  const cursor = Math.max(
+    0,
+    entries.findIndex((e) => e.kind === 'row'),
   )
+  return {
+    screen: 'inbox',
+    back: 'inbox',
+    snapshot,
+    cursor,
+    ...selection(entries[cursor]),
+    open,
+    scroll: 0,
+    confirm: null,
+    notice: null,
+  }
 }
 
 /**
@@ -96,17 +146,15 @@ export function initialState(snapshot: Snapshot): UiState {
  * its item is gone, with a notice, unless `keepNotice` (the notice already shown is a command's answer, which stays).
  */
 export function withData(state: UiState, snapshot: Snapshot, keepNotice = false): UiState {
-  const rows = rowsOf(snapshot)
-  const found =
-    state.selectedId === null ? -1 : rows.findIndex((r) => r.item.id === state.selectedId)
-  const cursor = found >= 0 ? found : Math.min(state.cursor, Math.max(0, rows.length - 1))
+  const entries = entriesOf(snapshot, state.open)
+  const found = entries.findIndex((e) =>
+    state.selectedId !== null
+      ? e.kind === 'row' && e.row.item.id === state.selectedId
+      : state.selectedGroup !== null && e.kind === 'group' && e.group.id === state.selectedGroup,
+  )
+  const cursor = found >= 0 ? found : Math.min(state.cursor, Math.max(0, entries.length - 1))
   const gone = found < 0 && state.selectedId !== null
-  const next: UiState = {
-    ...state,
-    snapshot,
-    cursor,
-    selectedId: rows[cursor]?.item.id ?? null,
-  }
+  const next: UiState = { ...state, snapshot, cursor, ...selection(entries[cursor]) }
   if (!gone) return next
   // detail, or help opened over a detail, is about the item that is gone: both go back to the inbox
   const onItem = next.screen === 'detail' || (next.screen === 'help' && next.back === 'detail')
@@ -128,15 +176,32 @@ export function withNotice(state: UiState, notice: string | null): UiState {
 const clamp = (n: number, low: number, high: number): number => Math.max(low, Math.min(high, n))
 
 function moveCursor(state: UiState, by: number): UiState {
-  const rows = rowsOf(state.snapshot)
-  const cursor = clamp(state.cursor + by, 0, Math.max(0, rows.length - 1))
-  return { ...state, cursor, selectedId: rows[cursor]?.item.id ?? null }
+  const entries = entriesOf(state.snapshot, state.open)
+  const cursor = clamp(state.cursor + by, 0, Math.max(0, entries.length - 1))
+  return { ...state, cursor, ...selection(entries[cursor]) }
+}
+
+/** Opens or folds a group; the cursor goes to its header, so it never stands on a line that disappeared. */
+function toggleGroup(state: UiState, id: string): UiState {
+  const open = state.open.includes(id) ? state.open.filter((o) => o !== id) : [...state.open, id]
+  const entries = entriesOf(state.snapshot, open)
+  const cursor = Math.max(
+    0,
+    entries.findIndex((e) => e.kind === 'group' && e.group.id === id),
+  )
+  return { ...state, open, cursor, ...selection(entries[cursor]) }
 }
 
 function scrolled(state: UiState, by: number): UiState {
   const limit =
     state.screen === 'activity' ? Math.max(0, state.snapshot.activity.length - 1) : MAX_SCROLL
   return { ...state, scroll: clamp(state.scroll + by, 0, limit) }
+}
+
+/** The id of the group that holds an item of the needs-you list. */
+function groupOfRow(state: UiState, itemId: number): string | undefined {
+  return groupsOf(state.snapshot.inbox.needsYou).find((g) => g.items.some((i) => i.id === itemId))
+    ?.id
 }
 
 const goTo = (state: UiState, screen: ScreenName): UiState => ({ ...state, screen, scroll: 0 })
@@ -212,6 +277,20 @@ export function reduce(before: UiState, key: Key): Step {
       }
     case 'a':
       return { state: { ...goTo(state, 'activity'), back: 'inbox' } }
+    case 't':
+      return { state: goTo(state, state.screen === 'dashboard' ? 'inbox' : 'dashboard') }
+    case ' ': {
+      if (state.screen !== 'inbox') return { state }
+      const entry = selectedEntry(state)
+      if (entry === undefined) return { state }
+      const id =
+        entry.kind === 'group'
+          ? entry.group.id
+          : entry.row.section === 'needs'
+            ? groupOfRow(state, entry.row.item.id)
+            : undefined
+      return id === undefined ? { state } : { state: toggleGroup(state, id) }
+    }
     case 'escape':
     case 'backspace':
       return { state: state.screen === 'inbox' ? state : goTo(state, 'inbox') }
@@ -225,12 +304,14 @@ export function reduce(before: UiState, key: Key): Step {
       return { state: state.screen === 'inbox' ? moveCursor(state, -PAGE) : scrolled(state, -PAGE) }
     case 'pagedown':
       return { state: state.screen === 'inbox' ? moveCursor(state, PAGE) : scrolled(state, PAGE) }
-    case 'enter':
-      return state.screen === 'inbox' && selectedRow(state) !== undefined
-        ? { state: goTo(state, 'detail') }
-        : { state }
+    case 'enter': {
+      if (state.screen !== 'inbox') return { state }
+      const entry = selectedEntry(state)
+      if (entry?.kind === 'group') return { state: toggleGroup(state, entry.group.id) }
+      return entry === undefined ? { state } : { state: goTo(state, 'detail') }
+    }
     default:
-      if (state.screen === 'activity') return { state }
+      if (state.screen === 'activity' || state.screen === 'dashboard') return { state }
       return onItem(state, key) ?? { state }
   }
 }

@@ -33,9 +33,11 @@ import type { ColorMode } from './tui-render.js'
 import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
+import { dashboardData } from './tui-data.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
 import {
   PULL_EVENT_ROWS,
+  INBOX_ROWS,
   PULL_NOTIFICATION_ROWS,
   activityView,
   newestWithCut,
@@ -137,6 +139,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
       pullsTruncated,
+      dashboard: dashboardData({
+        jobs,
+        notifications: store.listRecent(INBOX_ROWS),
+        rowLimit: INBOX_ROWS,
+        dailyCap: config.schedule.dailyCap,
+        zone: config.schedule.timeZone,
+        now,
+      }),
     }
     return 0
   })
