@@ -102,7 +102,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   let snapshot: Snapshot | undefined
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
-    const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
+    const rows = store.listRecent(INBOX_ROWS)
+    const inbox = readInbox(
+      store,
+      await ports.app.lock.inspect(),
+      config.schedule.timeZone,
+      now,
+      rows,
+    )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
@@ -141,7 +148,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       pullsTruncated,
       dashboard: dashboardData({
         jobs,
-        notifications: store.listRecent(INBOX_ROWS),
+        notifications: rows,
         rowLimit: INBOX_ROWS,
         dailyCap: config.schedule.dailyCap,
         zone: config.schedule.timeZone,

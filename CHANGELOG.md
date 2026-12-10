@@ -16,7 +16,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sensitive files, a change too big to review, or a fork or hidden text), each group with its count and opening or
   folding in place with `enter` or `space`, then shows the review being run and the recent results. `t` switches to a
   dashboard of boxes made from your records: the queue, today (reviews against your daily cap, attempts, tokens, cost),
-  today's outcomes, and what arrived against what was reviewed per hour. Key hints are drawn in a lighter green that
+  today's outcomes (approved, comment, no findings, failed; drafts and items that need you are counted under needs
+  you), what needs you by reason, and what arrived against what was reviewed per hour. Each group header names the
+  repositories in it. Key hints are drawn in a lighter green that
   reads at 5.5:1 instead of the 3.1:1 dim green, which stays for rules and borders.
 - A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
   code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),

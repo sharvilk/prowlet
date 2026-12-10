@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
+import { entriesOf, initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
 import type { Step, UiState } from '../../src/core/tui-state.js'
 import {
   NEEDS_FIRST,
@@ -186,6 +186,19 @@ describe('dismiss (d)', () => {
   })
 })
 
+describe('item keys on a group header', () => {
+  it('say to choose a pull request first, and act on nothing', () => {
+    const onHeader = press(initialState(snapshot()), 'k').state
+    assert.equal(selectedRow(onHeader), undefined, 'control: the cursor is on the header')
+    for (const key of ['d', 'R', 'c', 'o']) {
+      const step = reduce(onHeader, key)
+      assert.equal(step.action, undefined, key)
+      assert.equal(step.state.confirm, null, key)
+      assert.equal(step.state.notice, 'choose a pull request first', key)
+    }
+  })
+})
+
 describe('review again (R)', () => {
   it('asks first, and y runs it', () => {
     const asking = reduce(at(), 'R')
@@ -272,6 +285,46 @@ describe('new data', () => {
     )
     assert.equal(selectedRow(next)?.item.id, 43)
     assert.equal(next.cursor, 2)
+  })
+
+  it('opens a group that was not in the previous snapshot and leaves the folded ones folded', () => {
+    const folded = press(initialState(snapshot()), 'k', 'enter').state
+    assert.deepEqual(folded.open, [])
+    const blocker = item({
+      id: 90,
+      number: 90,
+      kind: 'draft_ready',
+      why: null,
+      counts: { blocker: 1 },
+    })
+    const next = withData(folded, snapshot({ needsYou: [blocker, NEEDS_FIRST, NEEDS_SECOND] }))
+    assert.deepEqual(next.open, ['blockers'])
+    assert.equal(
+      entriesOf(next.snapshot, next.open).filter(
+        (e) => e.kind === 'row' && e.row.section === 'needs',
+      ).length,
+      1,
+      'the new group lists its item, the folded one does not',
+    )
+  })
+
+  it('forgets a group that vanished, so one that empties and returns comes back open', () => {
+    const blocker = item({
+      id: 90,
+      number: 90,
+      kind: 'draft_ready',
+      why: null,
+      counts: { blocker: 1 },
+    })
+    const both = snapshot({ needsYou: [blocker, NEEDS_FIRST, NEEDS_SECOND] })
+    const open = initialState(both)
+    assert.deepEqual(open.open, ['blockers', 'majors'])
+    const folded = press(open, 'k', 'enter').state
+    assert.deepEqual(folded.open, ['majors'], 'control: the blockers group is folded')
+    const gone = withData(folded, snapshot({ needsYou: [NEEDS_FIRST, NEEDS_SECOND] }))
+    assert.deepEqual(gone.open, ['majors'])
+    const back = withData(gone, both)
+    assert.deepEqual(back.open, ['blockers', 'majors'])
   })
 
   it('clamps the selection when the list shrinks, and closes a detail whose item is gone', () => {

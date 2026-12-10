@@ -120,6 +120,10 @@ const selection = (entry: Entry | undefined): Pick<UiState, 'selectedId' | 'sele
   selectedGroup: entry?.kind === 'group' ? entry.group.id : null,
 })
 
+/**
+ * Every group starts open, so what needs you is all in view at once. The board this screen follows starts its groups
+ * folded; that difference is deliberate.
+ */
 export function initialState(snapshot: Snapshot): UiState {
   const open = groupsOf(snapshot.inbox.needsYou).map((g) => g.id)
   const entries = entriesOf(snapshot, open)
@@ -142,10 +146,22 @@ export function initialState(snapshot: Snapshot): UiState {
 }
 
 /**
+ * The open groups after a refresh: a group that was not in the previous snapshot opens like a new one, and a group
+ * that vanished leaves the list, so one that empties and comes back is open again. The rest keep their state.
+ */
+function openAfter(state: UiState, snapshot: Snapshot): string[] {
+  const before = new Set(groupsOf(state.snapshot.inbox.needsYou).map((g) => g.id))
+  const now = groupsOf(snapshot.inbox.needsYou).map((g) => g.id)
+  return now.filter((id) => (before.has(id) ? state.open.includes(id) : true))
+}
+
+/**
  * Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when
  * its item is gone, with a notice, unless `keepNotice` (the notice already shown is a command's answer, which stays).
  */
-export function withData(state: UiState, snapshot: Snapshot, keepNotice = false): UiState {
+export function withData(prior: UiState, snapshot: Snapshot, keepNotice = false): UiState {
+  const open = openAfter(prior, snapshot)
+  const state: UiState = { ...prior, open }
   const entries = entriesOf(snapshot, state.open)
   const found = entries.findIndex((e) =>
     state.selectedId !== null
@@ -206,10 +222,17 @@ function groupOfRow(state: UiState, itemId: number): string | undefined {
 
 const goTo = (state: UiState, screen: ScreenName): UiState => ({ ...state, screen, scroll: 0 })
 
+const ITEM_KEYS: readonly Key[] = ['d', 'R', 'c', 'o']
+
 /** What a key does on the list or on the detail screen, where an item is selected. */
 function onItem(state: UiState, key: Key): Step | undefined {
   const row = selectedRow(state)
-  if (row === undefined) return undefined
+  if (row === undefined) {
+    // a group header is not a pull request: these keys have nothing to act on
+    return ITEM_KEYS.includes(key) && selectedEntry(state)?.kind === 'group'
+      ? { state: withNotice(state, 'choose a pull request first') }
+      : undefined
+  }
   const { item } = row
   switch (key) {
     case 'd':

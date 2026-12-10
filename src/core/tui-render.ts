@@ -16,7 +16,7 @@
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
 import { cleanLine, describeCounts, headline, quoteTitle } from './notifyEvent.js'
-import { CHART_HOURS } from './tui-data.js'
+import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
 import { entriesOf, pullKey, selectedRow } from './tui-state.js'
 import { formatCount, formatUsd } from './usage.js'
@@ -205,6 +205,19 @@ function headerLines(state: UiState, width: number): Line[] {
   return [clipLine(head, width), [span(RULE.repeat(width), 'dim')]]
 }
 
+/** The repositories of a group's items with how many items each has, the most first: `acme/api 2, acme/auth 1`. */
+function repositoriesOf(items: readonly InboxItem[]): string {
+  const counts = new Map<string, number>()
+  for (const i of items) {
+    const name = i.repo === null ? 'PRowlet' : safe(i.repo)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([name, n]) => `${name} ${n}`)
+    .join(', ')
+}
+
 const ARROW_OPEN = '▾'
 const ARROW_FOLDED = '▸'
 
@@ -265,11 +278,19 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
       selectedAt = lines.length
       selectedLength = 1
     }
+    const lead = selected ? ` ${MARKER} ` : '   '
+    const title = `${entry.open ? ARROW_OPEN : ARROW_FOLDED} ${entry.group.title}  `
+    const count = `${entry.group.items.length}`
+    const age = `oldest ${formatAge(oldest)}`
+    // the repositories give way to the window's width, so the age at the end stays
+    const room = width - 1 - widthOf(`${lead}${title}${count}`) - widthOf(`  ${age}`) - 2
+    const repos = room < 4 ? '' : clip(repositoriesOf(entry.group.items), room)
     lines.push([
-      span(selected ? ` ${MARKER} ` : '   ', tone('bright')),
-      span(`${entry.open ? ARROW_OPEN : ARROW_FOLDED} ${entry.group.title}  `, tone('text')),
-      span(`${entry.group.items.length}`, tone('bright')),
-      span(`  oldest ${formatAge(oldest)}`, tone('normal')),
+      span(lead, tone('bright')),
+      span(title, tone('text')),
+      span(count, tone('bright')),
+      span(repos === '' ? '' : `  ${repos}`, tone('normal')),
+      span(`  ${age}`, tone('normal')),
     ])
   }
   let needsStarted = false
@@ -328,7 +349,7 @@ function reviewingLines(state: UiState): Line[] {
   return [
     [span(`${MARGIN}reviewing now`, 'normal')],
     ...(reviewing.length === 0
-      ? [[span(`${MARGIN}  nothing is being reviewed`, 'hint')] as Line]
+      ? [[span(`${MARGIN}  nothing is being reviewed`, 'normal')] as Line]
       : reviewing.map((job): Line => [
           span(`${MARGIN}  ${safe(pullKey(job.repo, job.number))}`, 'text'),
           span(`  for ${formatAge(Math.max(0, now - job.since))}`, 'normal'),
@@ -359,6 +380,9 @@ function box(title: string, content: Line[], width: number, height: number): Lin
     [span(`└${'─'.repeat(inner)}┘`, 'dim')],
   ]
 }
+
+const OUTCOMES_LEGEND =
+  'counts reviews that ended approved, as a comment, with no findings or failed; drafts and items that need you are counted in needs you'
 
 const metric = (label: string, value: string, tone: Tone = 'text'): Line => [
   span(label.padEnd(11), 'normal'),
@@ -454,7 +478,23 @@ function dashboardLines(state: UiState, width: number): Line[] {
         ...(dashboard.outcomesPartial
           ? [[span('at least: older rows not read', 'hint')] as Line]
           : []),
+        ...wrap(OUTCOMES_LEGEND, Math.max(1, w - 4)).map((t): Line => [span(t, 'hint')]),
       ],
+      w,
+      h,
+    )
+  }
+  const reasonsBox = (w: number, h: number): Line[] => {
+    const groups = groupsOf(state.snapshot.inbox.needsYou)
+    const label = Math.max(0, ...groups.map((g) => widthOf(g.title)))
+    return box(
+      'needs you by reason',
+      groups.length === 0
+        ? [[span('nothing needs you', 'normal')]]
+        : groups.map((g): Line => [
+            span(g.title.padEnd(label), 'normal'),
+            span(String(g.items.length).padStart(4), 'bright'),
+          ]),
       w,
       h,
     )
@@ -503,7 +543,7 @@ function dashboardLines(state: UiState, width: number): Line[] {
 
   type Maker = (w: number, h: number) => Line[]
   if (!wide) {
-    return [queueBox, todayBox, outcomesBox, flowBox].flatMap((make) => make(width, 0))
+    return [queueBox, todayBox, outcomesBox, reasonsBox, flowBox].flatMap((make) => make(width, 0))
   }
   // the two boxes of a row are as tall as the taller one
   const rowOf = (left: Maker, right: Maker): Line[] => {
@@ -512,7 +552,7 @@ function dashboardLines(state: UiState, width: number): Line[] {
     const r = right(other, tall)
     return l.map((line, i) => [...line, ...(r[i] ?? [])])
   }
-  return [...rowOf(queueBox, todayBox), ...rowOf(outcomesBox, flowBox)]
+  return [...rowOf(queueBox, todayBox), ...rowOf(outcomesBox, reasonsBox), ...flowBox(width, 0)]
 }
 
 const OUTCOMES: Record<string, string> = {

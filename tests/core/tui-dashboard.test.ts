@@ -4,16 +4,31 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import type { FailureKind as EngineFailureKind } from '../../src/core/engineTypes.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import type { NeedsYouReason } from '../../src/core/publication-types.js'
 import { engineReason, failureSentence } from '../../src/core/history.js'
+import { MAX_SUMMARY_CHARS } from '../../src/core/notifications.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import { dashboardData, groupsOf } from '../../src/core/tui-data.js'
+import type { GroupId } from '../../src/core/tui-data.js'
 import { render } from '../../src/core/tui-render.js'
 import type { View } from '../../src/core/tui-render.js'
 import { entriesOf, initialState, reduce, selectedRow } from '../../src/core/tui-state.js'
 import type { UiState } from '../../src/core/tui-state.js'
+import { inboxView } from '../../src/core/views.js'
+import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { QueuedJob } from '../../src/core/watch-types.js'
-import { NOW, dashboard, escapesOf, item, snapshot, stripEscapes } from '../tuiFixtures.js'
+import {
+  NOW,
+  dashboard,
+  escapesOf,
+  hasControl,
+  health,
+  item,
+  snapshot,
+  stripEscapes,
+} from '../tuiFixtures.js'
 
 const HOUR = 3_600_000
 const plain = (columns: number, rows: number): View => ({ columns, rows, color: 'none' })
@@ -26,6 +41,146 @@ const needs = (id: number, why: string | null): ReturnType<typeof item> => item(
 
 const idsOf = (items: ReturnType<typeof item>[]): Record<string, number[]> =>
   Object.fromEntries(groupsOf(items).map((g) => [g.id, g.items.map((i) => i.id)]))
+
+const waiting = (id: number, summary: string): StoredNotification => ({
+  id,
+  kind: 'needs_you',
+  jobId: 1,
+  repo: 'acme/api',
+  number: 100 + id,
+  headSha: 'a'.repeat(40),
+  title: 'A synthetic title',
+  summary,
+  counts: null,
+  reviewId: null,
+  condition: null,
+  episode: null,
+  dry: false,
+  createdAt: NOW - HOUR,
+  notifiedAt: NOW - HOUR,
+  attempts: 0,
+  retryAt: null,
+  lastTouchedAt: null,
+  reminded: false,
+  reminderOf: null,
+  touchRetryAt: null,
+})
+
+/** The group a stored summary lands in after the inbox has cleaned and cut it, the way the screen sees it. */
+function groupThroughInbox(summary: string): string | undefined {
+  const row = waiting(1, summary)
+  const view = inboxView(
+    {
+      notifications: [],
+      waiting: [row],
+      superseding: [row],
+      jobs: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    },
+    health(),
+  )
+  assert.equal(view.needsYou.length, 1, 'control: the row is on the inbox')
+  return groupsOf(view.needsYou)[0]?.id
+}
+
+// Every reason PRowlet can give an item that needs the owner, and the group it must land in. A reason added later
+// fails to compile here until it is placed; "other" is a choice made here, never a default nobody looked at.
+const SUMMARY_GROUPS: Record<NeedsYouReason, GroupId> = {
+  malformed_facts: 'other',
+  no_lenses: 'other',
+  files_unknown: 'other',
+  malformed_verdict: 'other',
+  unknown_gate: 'other',
+  unknown_author: 'other',
+  unknown_viewer: 'other',
+  untrusted_author: 'other',
+  fork: 'untrusted',
+  teams_not_listable: 'other',
+  repository_mismatch: 'other',
+  head_moved: 'other',
+  pretrust_hit: 'untrusted',
+  too_big: 'big',
+  gate_reasons: 'other',
+  inconsistent_verdict: 'other',
+  gate_stop: 'other',
+  steered_tool_call: 'other',
+  sensitive_files: 'sensitive',
+  files_not_ordinary: 'other',
+}
+
+const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {
+  timeout: 'other',
+  aborted: 'other',
+  truncated: 'other',
+  'killed-by-signal': 'other',
+  'exit-code': 'other',
+  'not-json': 'other',
+  'forbidden-tool': 'other',
+  'bad-envelope': 'other',
+  'engine-error': 'other',
+  budget: 'other',
+  'usage-limit': 'other',
+  throttle: 'other',
+  'admin-pause': 'other',
+  'bad-findings': 'other',
+  'bad-verdicts': 'other',
+  'bad-cross': 'other',
+  'checkout-failed': 'other',
+  'pull-request-moved': 'other',
+  'too-big': 'big',
+  'prompt-too-large': 'big',
+  'sanitize-failed': 'other',
+  'unreadable-tree': 'other',
+  'spawn-failed': 'other',
+  'pull-unreadable': 'other',
+  'review-md-hit': 'untrusted',
+  'outside-read': 'other',
+}
+
+describe('the reason of an item through the real inbox path', () => {
+  it('places every needs-you sentence in its group after cleaning and cutting', () => {
+    const keys = Object.keys(SUMMARY_GROUPS) as NeedsYouReason[]
+    assert.deepEqual(keys.sort(), Object.keys(NEEDS_YOU_SUMMARIES).sort())
+    for (const key of keys) {
+      assert.equal(groupThroughInbox(NEEDS_YOU_SUMMARIES[key]), SUMMARY_GROUPS[key], key)
+    }
+  })
+
+  it('places the sensitive-files sentence in its group with a note after it', () => {
+    const note = ' (this change touches a lockfile).'
+    const summary = `${NEEDS_YOU_SUMMARIES.sensitive_files.replace(/\.$/, '')}${note}`
+    assert.equal(groupThroughInbox(summary), 'sensitive')
+  })
+
+  it('places every engine sentence in its group', () => {
+    const kinds = Object.keys(ENGINE_GROUPS) as EngineFailureKind[]
+    for (const kind of kinds) {
+      assert.equal(
+        groupThroughInbox(failureSentence(engineReason(kind))),
+        ENGINE_GROUPS[kind],
+        kind,
+      )
+    }
+    assert.ok(
+      kinds.every((kind) => failureSentence(engineReason(kind)) !== failureSentence(null)),
+      'control: every kind has a sentence of its own',
+    )
+  })
+
+  it('keeps every reason sentence within the cleaning cap, so none is cut', () => {
+    const sentences = [
+      ...Object.values(NEEDS_YOU_SUMMARIES),
+      ...(Object.keys(ENGINE_GROUPS) as EngineFailureKind[]).map((k) =>
+        failureSentence(engineReason(k)),
+      ),
+    ]
+    assert.ok(sentences.length > 40, 'control: the lists are read')
+    for (const sentence of sentences) {
+      assert.ok(sentence.length <= MAX_SUMMARY_CHARS, sentence)
+    }
+  })
+})
 
 describe('the groups of the inbox', () => {
   it('puts a draft in the group of its worst finding', () => {
@@ -83,7 +238,7 @@ describe('the groups of the inbox', () => {
   it('shows each group with its count and opens or folds it in place', () => {
     let state = initialState(snapshot())
     const text = (): string => render(state, plain(100, 20)).join('\n')
-    assert.match(text(), /▾ majors in drafts {2}2 {2}oldest 5 h/)
+    assert.match(text(), /▾ majors in drafts {2}2 {2}acme\/api 2 {2}oldest 5 h/)
     assert.ok(text().includes('acme/api#9'))
     state = press(state, 'k', 'enter')
     assert.match(text(), /▸ majors in drafts/)
@@ -105,6 +260,122 @@ describe('the groups of the inbox', () => {
     assert.ok(text.includes('recent (last 24 h)'))
     const idle = initialState(snapshot({ dashboard: dashboard({ reviewing: [] }) }))
     assert.ok(render(idle, plain(100, 20)).join('\n').includes('nothing is being reviewed'))
+  })
+})
+
+describe('the summary on a group header', () => {
+  const many = snapshot({
+    needsYou: [
+      item({
+        id: 1,
+        kind: 'draft_ready',
+        why: null,
+        counts: { major: 1 },
+        repo: 'acme/web',
+        ageMs: 3 * HOUR,
+      }),
+      item({
+        id: 2,
+        kind: 'draft_ready',
+        why: null,
+        counts: { major: 1 },
+        repo: 'acme/api',
+        ageMs: 7 * HOUR,
+      }),
+      item({
+        id: 3,
+        kind: 'draft_ready',
+        why: null,
+        counts: { major: 1 },
+        repo: 'acme/web',
+        ageMs: HOUR,
+      }),
+    ],
+    recent: [],
+  })
+
+  it('lists the repositories with their counts, most first, then the oldest age', () => {
+    const text = render(initialState(many), plain(100, 20)).join('\n')
+    assert.match(text, /▾ majors in drafts {2}3 {2}acme\/web 2, acme\/api 1 {2}oldest 7 h/)
+  })
+
+  it('is clipped to the width and keeps the age', () => {
+    for (const columns of [60, 50, 40, 30]) {
+      const lines = render(initialState(many), plain(columns, 20))
+      const header = lines.find((l) => l.includes('majors in drafts'))
+      assert.ok(header !== undefined, `${columns}: the header is drawn`)
+      assert.ok([...header].length <= columns, `${columns}: fits`)
+      if (columns >= 50) assert.ok(header.includes('oldest 7 h'), `${columns}: the age stays`)
+    }
+  })
+})
+
+describe('the dashboard boxes added for reasons and outcomes', () => {
+  const dash = (state: UiState, columns = 120): string =>
+    render(press(state, 't'), plain(columns, 40)).join('\n')
+
+  it('counts the groups in a needs you by reason box', () => {
+    const text = dash(initialState(snapshot()))
+    assert.match(text, /needs you by reason/)
+    assert.match(text, /majors in drafts {2,}2 /)
+    assert.ok(dash(initialState(snapshot({ needsYou: [] }))).includes('nothing needs you'))
+  })
+
+  it('says what the outcomes box counts, wide and stacked', () => {
+    for (const columns of [120, 60]) {
+      const text = dash(initialState(snapshot()), columns)
+        .replace(/[│┌┐└┘─]/g, ' ')
+        .replace(/\s+/g, ' ')
+      assert.ok(
+        text.includes(
+          'counts reviews that ended approved, as a comment, with no findings or failed',
+        ),
+        `${columns}`,
+      )
+      assert.ok(
+        text.includes('drafts and items that need you are counted in needs you'),
+        `${columns}`,
+      )
+    }
+  })
+
+  it('draws the idle line in the body tone', () => {
+    const idle = initialState(snapshot({ dashboard: dashboard({ reviewing: [] }) }))
+    const lines = render(idle, { columns: 100, rows: 20, color: 'truecolor' })
+    const line = lines.find((l) => l.includes('nothing is being reviewed')) ?? ''
+    assert.ok(line.includes('38;2;47;184;74'), 'the normal tone')
+    assert.ok(!line.includes('38;2;62;154;85'), 'not the hint tone')
+  })
+})
+
+describe('text from outside in the new rows', () => {
+  const ESC = String.fromCharCode(27)
+  const BEL = String.fromCharCode(7)
+  const RLO = String.fromCharCode(0x202e)
+  const link = `${ESC}]8;;https://evil.example${BEL}click${ESC}]8;;${BEL}`
+  const repo = `acme${RLO}/${link}api`
+  const title = `${ESC}[2J${link} Fix${RLO} the${BEL} bug`
+  const bad = (id: number, over: Partial<ReturnType<typeof item>> = {}): ReturnType<typeof item> =>
+    item({ id, number: id, repo, title, url: null, ...over })
+
+  const hostile = snapshot({
+    needsYou: [bad(1, { kind: 'draft_ready', why: null, counts: { major: 1 } }), bad(2)],
+    recent: [bad(3, { kind: 'approved', why: null }), bad(4, { kind: 'posted', why: null })],
+    dashboard: dashboard({ reviewing: [{ repo, number: 7, since: NOW - 60_000 }] }),
+  })
+
+  it('reaches no frame as a raw control character, in plain text or in colour', () => {
+    const state = initialState(hostile)
+    for (const view of [plain(120, 40), plain(80, 24)]) {
+      const text = render(state, view).join('\n')
+      assert.ok(text.includes('acme'), 'control: the rows are drawn')
+      assert.ok(text.includes('reviewing now'), 'control: the running review is drawn')
+      assert.ok(!text.includes(ESC) && !hasControl(text))
+    }
+    for (const line of render(state, { columns: 120, rows: 40, color: 'truecolor' })) {
+      for (const e of escapesOf(line)) assert.match(e, /^\[0(;(48|38);(2;\d+;\d+;\d+|5;\d+))*m$/)
+      assert.ok(!hasControl(stripEscapes(line)))
+    }
   })
 })
 

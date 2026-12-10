@@ -578,7 +578,7 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
  PRowlet  inbox                                                      2 need you
 --------------------------------------------------------------------------------
   needs you
-   ▾ majors in drafts  2  oldest 5 h
+   ▾ majors in drafts  2  acme/api 2  oldest 5 h
    > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”
      acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky sessio…
 
@@ -594,13 +594,15 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
  j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit
 ```
 
-What needs you is grouped by why, each group with its count and the age of its oldest item, and a group opens and folds
-in place (`enter` on its header, or `space` on any item in it). The groups, in this order, appear only when something is
+What needs you is grouped by why, each group with its count, the repositories its items are in (with how many each) and the
+age of its oldest item, and a group opens and folds in place (`enter` on its header, or `space` on any item in it). The groups, in this order, appear only when something is
 in them: drafts whose worst finding is a blocker, a major, or only minors and nits (a draft with no severity recorded
 has its own group); items that need your own call because they touch sensitive files, are too big to review in full,
 or come from a fork or carry hidden text; any other reason PRowlet gave; and notices about PRowlet itself. "Passes
 disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
-that needs you, so no record carries it. Under it, `reviewing now` lists the review being run (PRowlet reviews one pull
+that needs you, so no record carries it. Every group starts open (the board this screen follows starts them folded; that
+difference is deliberate), a group that appears after a refresh opens, and one that empties and comes back opens again. `d`,
+`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the review being run (PRowlet reviews one pull
 request at a time), then the results of the last 24 hours.
 
 `t` switches to a dashboard of boxes made from the same records, `t` again goes back:
@@ -614,15 +616,25 @@ request at a time), then the results of the last 24 hours.
 │ backlog    0                         ││ output     95,954 tokens             │
 │ failed     0                         ││ cost       $7.66                     │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
-┌─ outcomes today ─────────────────────┐┌─ arrived and reviewed, last 12 h ────┐
-│ approved       3 ████████████        ││ arrived    ·········▄█▂  8           │
-│ comment        2 ████████            ││ reviewed   ·········▂▅▄  6           │
-│ no findings    1 ████                ││            12 h ago now              │
+┌─ outcomes today ─────────────────────┐┌─ needs you by reason ────────────────┐
+│ approved       3 ████████████        ││ majors in drafts   2                 │
+│ comment        2 ████████            ││                                      │
+│ no findings    1 ████                ││                                      │
 │ failed         1 ████                ││                                      │
+│ counts reviews that ended approved,  ││                                      │
+│ as a comment, with no findings or    ││                                      │
+│ failed; drafts and items that need   ││                                      │
+│ you are counted in needs you         ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
+┌─ arrived and reviewed, last 12 h ────────────────────────────────────────────┐
+│ arrived    ·········▄█▂  8                                                   │
+│ reviewed   ·········▂▅▄  6                                                   │
+│            12 h ago now                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The boxes sit two by two from 80 columns, stack below that (and scroll), and under 40 columns the dashboard says it needs
+The outcomes box counts the reviews that ended approved, as a Comment, with no findings or failed; drafts and items that
+need you are counted in the needs you box, not there. The boxes sit two by two from 80 columns, stack below that (and scroll), and under 40 columns the dashboard says it needs
 a bigger window. The figures are an example; the real ones come from your records.
 
 Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
@@ -630,12 +642,12 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 
 | Key | What it does |
 | --- | --- |
-| arrows, `j` / `k` | move; scroll on the detail, activity and help screens |
+| arrows, `j` / `k`, page up / page down | move; scroll on the detail, activity, dashboard and help screens |
 | Enter | open the selected pull request; on a group header, fold or open the group |
 | `space` | fold or open the group the selection is in |
-| `t` | the dashboard (queue, today, outcomes, arrivals per hour); `t` again goes back |
+| `t` | the dashboard (queue, today, outcomes, needs you by reason, arrivals per hour); `t` again goes back |
 | Esc, Backspace | go back |
-| `a` | the activity screen |
+| `a` | the activity screen (also from the dashboard) |
 | `?` | the key list |
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |

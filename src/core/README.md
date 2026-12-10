@@ -3001,9 +3001,9 @@ screen is three pure pieces and a thin runner:
 ### The screens
 
 ```text
- inbox        needs you grouped by reason (a header per group: fold marker, title, count, oldest age; its items under it when open;
+ inbox        needs you grouped by reason (a header per group: fold marker, title, count, the repositories with their counts, oldest age; its items under it when open;
               the selected item shows why under it) · reviewing now · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
- dashboard    `t`: boxes (queue · today · outcomes today · arrived and reviewed per hour); `t` or Esc goes back
+ dashboard    `t`: boxes (queue · today · outcomes today · needs you by reason · arrived and reviewed per hour); `t` or Esc goes back
  detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
               what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
  activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
@@ -3027,8 +3027,16 @@ screen is three pure pieces and a thin runner:
 | about PRowlet itself | no pull request (the usage-limit, breaker and account notices) | the item has no link |
 
 The reason of an item that needs you is not a stored field: it is the fixed sentence PRowlet wrote, so the match is an
-exact comparison with the sentence constants (the sensitive one by its start). A sentence that changes without its
-constant changing cannot slip through unseen: the item falls into "other reasons". The design also offers a "passes
+exact comparison with the sentence constants (the sensitive one by its start), made on the sentence as the inbox shows it,
+after `cleanText` and its 300-character cap. An item whose sentence matches no constant falls into "other reasons". The
+real guard is a test (`tui-dashboard.test.ts`): it builds a notification from every needs-you sentence and every engine
+failure sentence, runs it through `inboxView`, and asserts the group, with "other" an explicit choice per reason; a
+reason added later fails to compile there until it is placed, and a second test fails if any such sentence is longer
+than the cleaning cap. The header of a group carries a one-line summary from the items: the repositories with how many
+items each (the most first), clipped to the window so the oldest age after it stays. Every group starts open (the board
+this screen follows starts them folded; that difference is deliberate). After a refresh a group that was not in the
+previous snapshot opens, and the ids of groups that vanished leave the open list, so a group that empties and returns
+opens like a new one. The design also offers a "passes
 disagreed" group; no record carries that reason (a disagreement between passes is settled by the tie-break or noted in
 the draft), so there is no such group.
 
@@ -3038,7 +3046,8 @@ the draft), so there is no such group.
 | --- | --- | --- |
 | queue | reviewing, queued, backlog, failed | `health.queue`, the jobs in those states |
 | today | reviews (of `max_reviews_per_day` when set, else "no daily cap"), attempts, output tokens, cost (`*` when a figure is partial) | `health.today` (the review days row and today's usage rows), `config.schedule.dailyCap` |
-| outcomes today | approved, comment (a posted Comment review), no findings, failed | the notifications that are not dry runs, sent today in the owner's time zone, among the newest 500; "at least" is shown when those 500 may not reach back to the start of today |
+| outcomes today | approved, comment (a posted Comment review), no findings, failed; a legend in the box says it counts those four, and that drafts and needs-you items are counted in the needs you box | the notifications that are not dry runs, sent today in the owner's time zone, among the newest 500; "at least" is shown when those 500 may not reach back to the start of today |
+| needs you by reason | each inbox group and how many items it holds (`groupsOf` over the needs-you items) | the same groups as the inbox |
 | arrived and reviewed, last 12 h | per hour, oldest first: jobs that arrived (`createdAt`) and reviews that finished (`done`, not a dry run, `updatedAt`) | all jobs, in rolling hours ending now |
 
 The "reviewing now" lines are the jobs in state `reviewing`. A box the records could not fill is left out rather than
@@ -3046,7 +3055,7 @@ filled with an example: the design's lane meter, spend history, GitHub request m
 not drawn, because the store has no lanes (one review runs at a time), no per-day spend history, and no author or
 repository counts for today's results. A refresh keeps the screen the person is on.
 
-The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too; the refresh reads the newest 500 notification rows once and hands them to both `readInbox` and the dashboard), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
 test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
 is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
@@ -3065,14 +3074,15 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | --- | --- | --- |
 | up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
 | up, down, `j`, `k` | detail, activity, dashboard, help | scroll |
-| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, dashboard, help) ten |
 | Enter | inbox | open the detail of the selected row; on a group header, fold or open the group |
 | `space` | inbox | fold or open the group the selection is in (the cursor goes to its header) |
 | `t` | every screen but help | the dashboard; from the dashboard back to the inbox |
 | Esc, Backspace | detail, activity, dashboard | back to the inbox; from help back to where it came from |
-| `a` | inbox, detail, activity, dashboard | the activity screen |
+| `a` | inbox, detail, activity, dashboard | the activity screen (it leaves the dashboard) |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
+| `d`, `R`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
