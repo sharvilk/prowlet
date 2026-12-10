@@ -70,6 +70,7 @@ import {
   PULL_NOTIFICATION_ROWS,
   newestWithCut,
   usageAttemptDocument,
+  usageExtras,
   usageView,
 } from './views.js'
 import type { InboxView } from './views.js'
@@ -154,6 +155,7 @@ export const PAGE_FILES = [
   'home.js',
   'lists.js',
   'pull.js',
+  'screens.js',
   'favicon.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
@@ -185,6 +187,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/home.js', { file: 'home.js', type: JS }],
   ['/lists.js', { file: 'lists.js', type: JS }],
   ['/pull.js', { file: 'pull.js', type: JS }],
+  ['/screens.js', { file: 'screens.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
@@ -753,9 +756,16 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       case '/api/health':
         return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
       case '/api/usage': {
-        const view = usageView(store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS), zone, now)
+        const rows = store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS)
+        const view = usageView(rows, zone, now)
+        const extras = usageExtras(rows, zone, now)
         return json({
           windowDays: USAGE_WINDOW_DAYS,
+          zone,
+          reviews: extras.reviews,
+          daily: extras.daily,
+          passes: extras.passes,
+          reviewBudgetUsd: config.schedule.reviewBudgetUsd,
           truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
           attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
           totals: {
@@ -771,6 +781,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         // One row past the cap tells whether older rows were left out.
         const events = store.listEvents(ACTIVITY_ROWS + 1)
         return json({
+          zone,
           activity: activityDocument(activityView(events, ACTIVITY_ROWS)),
           truncated: events.length > ACTIVITY_ROWS,
         })

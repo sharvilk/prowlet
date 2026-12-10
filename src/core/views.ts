@@ -14,7 +14,7 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
-import { describeLinks, describeSettings } from './config.js'
+import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
 import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
@@ -31,6 +31,7 @@ import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
 import type { NotificationCounts, StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
+  EventKind,
   QueuedJob,
   QueueState,
   StoredEvent,
@@ -748,6 +749,8 @@ export function pullDocument(view: PullView): PullDocument {
 export type ActivityRow = {
   id: number
   at: number
+  /** What kind of thing happened; the window sorts rows into its filter chips by it. */
+  kind: EventKind
   repo: string | null
   number: number | null
   headSha: string | null
@@ -763,6 +766,7 @@ export function activityView(events: readonly StoredEvent[], limit: number): Act
     .map((e) => ({
       id: e.id,
       at: e.at,
+      kind: e.kind,
       repo: e.repo,
       number: e.number,
       headSha: e.headSha,
@@ -799,6 +803,80 @@ export function usageView(rows: readonly StoredPassUsage[], zone: string, now: n
       last7Days: totalsOf(all.filter((a) => a.at >= now - 7 * DAY_MS)),
       allTime: totalsOf(all),
     },
+  }
+}
+
+/** One owner-local calendar day of the Usage chart. */
+export type UsageDay = {
+  /** `YYYY-MM-DD` in the owner's zone. */
+  day: string
+  attempts: number
+  /** Attempts that ran to their end. */
+  reviews: number
+  outputTokens: number | null
+  costUsd: number | null
+  /** A figure is missing or understated, or the day is not over. */
+  partial: boolean
+}
+
+/** The days shown in the cost chart. */
+export const USAGE_CHART_DAYS = 30
+
+/** What the Usage screen draws beyond the totals: reviews per period, the cost per local day and the tokens by pass. */
+export type UsageExtras = {
+  reviews: { today: number; last7Days: number; last30Days: number }
+  daily: UsageDay[]
+  passes: { pass: string; outputTokens: number }[]
+}
+
+const isPartialAttempt = (a: UsageAttempt): boolean =>
+  a.totals.costUsd === null || a.totals.partialPasses > 0 || a.totals.unreportedPasses > 0
+
+/**
+ * Reviews per period, cost per owner-local day for the last `USAGE_CHART_DAYS` days (oldest first, today last) and the
+ * output tokens per pass; all from the pass rows read, which must reach back that many days.
+ */
+export function usageExtras(
+  rows: readonly StoredPassUsage[],
+  zone: string,
+  now: number,
+): UsageExtras {
+  const attempts = attemptsOf(rows)
+  const today = localDay(now, zone)
+  const noon = startOfLocalDay(now, zone) + DAY_MS / 2
+  const days: UsageDay[] = []
+  for (let back = USAGE_CHART_DAYS - 1; back >= 0; back--) {
+    const day = localDay(noon - back * DAY_MS, zone)
+    const mine = attempts.filter((a) => localDay(a.at, zone) === day)
+    const total = totalsOf(mine)
+    days.push({
+      day,
+      attempts: mine.length,
+      reviews: mine.filter((a) => a.outcome === 'done').length,
+      outputTokens: total.outputTokens,
+      costUsd: mine.length === 0 ? 0 : total.costUsd,
+      partial: day === today || mine.some(isPartialAttempt),
+    })
+  }
+  const reviewsIn = (from: number): number =>
+    attempts.filter((a) => a.outcome === 'done' && a.at >= from).length
+  const byPass = new Map<string, number>()
+  for (const row of rows) {
+    if (row.outputTokens === null) continue
+    const name = cleanText(row.pass, LIMITS.repo)
+    byPass.set(name, (byPass.get(name) ?? 0) + row.outputTokens)
+  }
+  return {
+    reviews: {
+      today: attempts.filter((a) => a.outcome === 'done' && localDay(a.at, zone) === today).length,
+      last7Days: reviewsIn(now - 7 * DAY_MS),
+      last30Days: reviewsIn(0),
+    },
+    daily: days,
+    passes: [...byPass]
+      .map(([pass, outputTokens]) => ({ pass, outputTokens }))
+      .filter((p) => p.outputTokens > 0)
+      .sort((a, b) => b.outputTokens - a.outputTokens || a.pass.localeCompare(b.pass)),
   }
 }
 
@@ -846,6 +924,8 @@ export function settingsDocument(config: ProwletConfig): {
   clonesMaxGib: number | null
   windowPort: number
   other: string[]
+  /** The `config.toml` keys, written as the file writes them, whose value is not the default. */
+  changed: string[]
 } {
   const { watch, schedule } = config
   const quiet = schedule.quietHours
@@ -880,5 +960,40 @@ export function settingsDocument(config: ProwletConfig): {
     other: [describeLinks(config) ?? [], describeSettings(config)]
       .flat()
       .map((line) => cleanText(line, LIMITS.repo)),
+    changed: changedKeys(config),
   }
+}
+
+/** The settings the window lists one by one, by `config.toml` key, as plain values to compare with the defaults. */
+function listedValues(
+  config: Pick<ProwletConfig, 'watch' | 'schedule' | 'notify' | 'clones' | 'window'>,
+): Record<string, unknown> {
+  const { watch, schedule } = config
+  return {
+    'watch.allow': watch.allow,
+    'watch.safety_net_search_minutes': watch.safetyNetMinutes,
+    repos: watch.repos.map((r) => [r.pattern, r.settings]),
+    'skip.labels': watch.skipLabels,
+    'skip.authors': watch.skipAuthors,
+    'schedule.time_zone': schedule.timeZone,
+    'schedule.max_reviews_per_day': schedule.dailyCap,
+    'schedule.quiet_hours': schedule.quietHours,
+    'schedule.wait_for_interactive': schedule.waitForInteractive,
+    'schedule.interactive_unknown': schedule.whenInteractiveUnknown,
+    'schedule.review_budget_usd': schedule.reviewBudgetUsd,
+    'schedule.review_model': schedule.reviewModel,
+    'notify.macos': config.notify.macos,
+    'notify.webhook': config.notify.webhook !== '',
+    'clones.max_gib': config.clones.maxGib,
+    'window.port': config.window.port,
+  }
+}
+
+/** The listed keys whose value differs from what an empty `config.toml` gives (the time zone is compared with the zone in force's own default, the system's). */
+function changedKeys(config: ProwletConfig): string[] {
+  const empty = resolveUnpinnedConfig('', Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const mine = listedValues(config)
+  if (!empty.ok) return Object.keys(mine)
+  const base = listedValues(empty.config)
+  return Object.keys(mine).filter((key) => JSON.stringify(mine[key]) !== JSON.stringify(base[key]))
 }
