@@ -10,14 +10,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-### Fixed
-
-- The window's row menu button ("Actions") now shows the keyboard focus ring like every other control, and the tabs keep
-  their whole text (the tab bar scrolls instead of shortening each tab).
-- The window's Usage chart and strip: a nonzero share is never drawn as an empty bar, the 30-day figures cover the same
-  local days as the chart and count an attempt by its start, and Settings no longer lists a key twice. In the command
-  palette, Dismiss is offered for a selected row only when it waits on you, a second action while one runs says so,
-  and the shortcut typed in the open box no longer reaches the browser.
+## [0.1.0-beta.11] - 2026-12-10
 
 ### Added
 
@@ -152,6 +145,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The window's row menu button ("Actions") now shows the keyboard focus ring like every other control, and the tabs keep
+  their whole text (the tab bar scrolls instead of shortening each tab).
+- The window's Usage chart and strip: a nonzero share is never drawn as an empty bar, the 30-day figures cover the same
+  local days as the chart and count an attempt by its start, and Settings no longer lists a key twice. In the command
+  palette, Dismiss is offered for a selected row only when it waits on you, a second action while one runs says so,
+  and the shortcut typed in the open box no longer reaches the browser.
 - A list that was cut now says so: Recent on Home (more than 10 finished reviews in a day), Activity (200 rows) and the
   attempts list on Usage (100 rows, with a note that the totals count all of them) say "Older entries are not shown."; the
   terminal's activity screen and Recent say it too.
