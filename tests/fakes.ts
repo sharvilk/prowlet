@@ -7,6 +7,7 @@ import type {
   WindowActions,
 } from '../src/core/localApi.js'
 import type {
+  AppletFiles,
   BrowserPort,
   FilePort,
   LinkOutcome,
@@ -295,6 +296,39 @@ export function fakeLinks(): LinkPort & {
   return links
 }
 
+/** Applet files that must never be touched: a test that is not about the menu bar hands these over. */
+export const noAppletFiles: AppletFiles = {
+  addResources: () => Promise.reject(new Error('no applet files may be written in this test')),
+  removeBundle: () => Promise.reject(new Error('no applet files may be removed in this test')),
+}
+
+/** Applet files in memory: the bundle becomes a folder holding the marker and a few tiles, and removing it clears everything under it. */
+export function memoryAppletFiles(
+  files: MemoryFiles,
+): AppletFiles & { added: string[]; removed: string[] } {
+  const fake = {
+    added: [] as string[],
+    removed: [] as string[],
+    addResources(bundle: string) {
+      fake.added.push(bundle)
+      files.dirs.set(bundle, 0o755)
+      const resources = `${bundle}/Contents/Resources`
+      files.files.set(`${resources}/written-by-prowlet`, { text: 'x', mode: 0o644 })
+      files.files.set(`${resources}/tiles/idle-36.png`, { text: 'png', mode: 0o644 })
+      return Promise.resolve()
+    },
+    removeBundle(bundle: string) {
+      fake.removed.push(bundle)
+      files.dirs.delete(bundle)
+      for (const name of [...files.files.keys()]) {
+        if (name.startsWith(`${bundle}/`)) files.files.delete(name)
+      }
+      return Promise.resolve()
+    },
+  }
+  return fake
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -313,6 +347,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     app: {
       paths: {
         folder: '/home/test/.prowlet',

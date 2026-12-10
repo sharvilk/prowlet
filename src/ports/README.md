@@ -16,6 +16,16 @@ implementations that touch the machine. The older ports (clock, random, process,
  watch-runner.ts: pass ─► wait (GitHub's interval, or back-off) ─► pass ...   until told to stop
 ```
 
+## menubar.ts: the menu bar applet's files
+
+`nodeAppletFiles({ tiles })` is the file side of the macOS menu bar (how it all works: [../core/README.md](../core/README.md),
+"The menu bar"). `addResources(bundle)` copies the owl pictures (the built package's `dist/menubar-tiles`, a folder the build
+puts beside `dist/ports`; `src/menubar-tiles` in a test) into `<bundle>/Contents/Resources/tiles` and writes the marker
+`written-by-prowlet`; it rejects when the pictures are missing. `removeBundle(bundle)` is the only deletion of a folder in
+PRowlet and refuses everything but its own app: the path must be `PRowlet.app` directly inside a folder named `menubar`, a real
+folder (a link is refused, so what it points at is never touched) that holds the marker. A bundle that is not there is not an
+error.
+
 ## github-http.ts
 
 `githubHttp({ tokens })` returns the read-only port. It sends `GET` to `https://api.github.com` with

@@ -8,6 +8,7 @@ import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
+import { menubarCommand } from './command-menubar.js'
 import { openCommand } from './command-open.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { queueCommand } from './command-queue.js'
@@ -56,9 +57,9 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'init',
     summary: 'set up GitHub, Claude and the repositories, then run in the background',
     options: {
-      synopsis: '--no-service | --yes | --repos <l> | --webhook <url>|-',
+      synopsis: '--no-service | --no-menubar | --yes | --repos <l> | --webhook <url>|-',
       summary:
-        'configure only · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
+        'configure only · no menu bar owl · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
     },
     handler: initCommand,
   },
@@ -156,6 +157,14 @@ export const COMMANDS: readonly Command[] = [
       'sign every open PRowlet window out at once (a window stays signed in across a restart for 12 hours of disuse)',
     choices: ['sign-out'],
     handler: windowCommand,
+  },
+  {
+    name: 'menubar',
+    synopsis: 'menubar install|remove|status',
+    summary:
+      'the owl in the macOS menu bar: how many pull requests need you, and two clicks to each one (init offers it)',
+    choices: ['install', 'remove', 'status', 'model', 'link'],
+    handler: menubarCommand,
   },
   {
     name: 'queue',

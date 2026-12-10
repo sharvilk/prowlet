@@ -29,6 +29,7 @@ import {
   idleDeadlines,
   noScreen,
   scriptedRng,
+  noAppletFiles,
 } from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -201,6 +202,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     setup: fakeSetup(),
   }
   return {

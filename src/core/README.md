@@ -2602,6 +2602,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
@@ -3125,7 +3126,7 @@ service started with and what config.toml says now:
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
 resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
-that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
+that the same server serves (below); the menu bar owl reads the same records through `prowlet menubar model --json`, not through this server (see "The menu bar", below). It runs inside `prowlet start`, beside the loop.
 
 ```text
   prowlet start ──► openWindow (command-window.ts)
@@ -4308,3 +4309,117 @@ Known gaps:
 ## Fixtures and tests
 
 `tests/` mirrors this folder; fixtures are synthetic (see [../../tests/fixtures/README.md](../../tests/fixtures/README.md)).
+
+## The menu bar (`menubar-model.ts`, `menubar-applet.ts`, `menubar-install.ts`, `command-menubar.ts`, `doctor-menubar.ts`, `ports/menubar.ts`, `src/menubar-tiles/`)
+
+The owl in the macOS menu bar: how many pull requests need the owner, and two clicks to each. It is a bonus, never a
+dependency: `prowlet status`, the window and the terminal work the same without it, and quitting it never stops a review.
+It is built on the owner's own Mac from tools macOS already has; nothing is downloaded, and no developer account or
+external integration is involved. Only macOS has it; Windows and Linux answer "the menu bar is not built yet on this
+system" and change nothing.
+
+```text
+  every 30 s                         PRowlet.app  (AppleScriptObjC, stay-open, an agent app: no Dock tile)
+ ┌────────────────────────────┐        │  runs, as a file and an argument list (NSTask), never through a shell:
+ │ launchd user agent         │        │     node <prowlet> menubar model --json     ◄── the poll; one JSON line
+ │ dev.prowlet.menubar        │ login  │     node <prowlet> open | pause | resume    ◄── a click on those rows
+ │ RunAtLoad, KeepAlive off   ├───────►│     node <prowlet> menubar link <url>       ◄── a click on a pull request row
+ └────────────────────────────┘        │  draws: the tile picture, the count as text, the menu rows, VoiceOver names
+                                        ▼
+   prowlet menubar model --json ──► withState ──► readInbox (the view `prowlet inbox --json` prints)
+                                        └──► buildMenuModel (menubar-model.ts, pure)
+                                                 { icon, countText, spoken, rows[ { title, spoken, action } ] }
+
+   prowlet menubar link <url> ──► isPullPageUrl? ──no──► one line, exit 1, nothing started
+                                        └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
+```
+
+**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words, the count and what each
+row does all come from the model, which is rebuilt from the state database at every poll. On disk there are only the files
+`install` writes, all PRowlet's own:
+
+| Path | What |
+| --- | --- |
+| `<state folder>/menubar/PRowlet.applescript` | the generated source (private folder, 0600) |
+| `<state folder>/menubar/PRowlet.app` | the compiled applet, ad-hoc signed; the owl pictures are in its `Contents/Resources/tiles`, and `written-by-prowlet` marks it as built here |
+| `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries `PATH`, `HOME`, the user name and `PROWLET_HOME` when set, never a token |
+
+**The model (`menubar-model.ts`).** Pure, fixed wording: `buildMenuModel({ inbox, windowEnabled, dailyCap, drawCount })`.
+
+- *Icon:* one of 15 tile states (`ICON_STATES`, one picture each in `src/menubar-tiles/`). A problem (the service is not
+  running, Claude switched off for the account, reviews failing in a row) wins over a pause (by the owner, by PRowlet, or the
+  Claude usage limit), which wins over what needs the owner, which wins over a review in progress. `needs-1` to `needs-9`
+  and `needs-9plus` draw the count in the tile; macOS writes the count as text beside the plain `needs` tile (`99+` above 99).
+- *Spoken name:* made with the icon from the same facts, so they cannot drift ("PRowlet, 2 pull requests need you", "PRowlet,
+  paused by you, 2 need you", "PRowlet, problem: service is not running"). Rows say "pull request 412", never "#412".
+- *Rows:* a status line that opens the window ("Running · 7 of 10 reviews today", or "Window is off", "Paused by you",
+  "PRowlet isn't running", ...), "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h",
+  then "See all N in PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause reviewing"
+  or "Resume reviewing", and "Quit (reviews keep running)". A reason is PRowlet's own sentence shortened to its phrase
+  (`SHORT_REASONS`, one per needs-you reason; a sentence it does not know loses only its "so it needs your own review" tail).
+  Pull request titles are the author's text and are not shown in a row.
+- *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
+  `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
+  the address appears nowhere in the model.
+- *`[window] enabled = false`:* the status line says "Window is off" and no row opens the window; the rest still works.
+- Text from outside is cleaned (`cleanLine`): control, bidirectional and invisible characters are dropped.
+
+**The applet (`menubar-applet.ts`).** `appletSource` writes the AppleScriptObjC text; the only values in it are two absolute
+paths that PRowlet found (node and the `prowlet` command), written as escaped string literals, a fixed fallback menu and
+the poll interval. It sets the accessory activation policy from inside (`setActivationPolicy:` accessory), so no Dock tile
+appears, builds the status item and its menu, and on every poll replaces the menu with the model's rows. It never rebuilds
+a menu while one is open (the poll runs in the application's idle slot, which does not run during menu tracking). A
+`prowlet` command that does not finish in 20 seconds is ended. Launching the applet again (Finder, Spotlight) runs
+`prowlet open`. `plistEdits` are the `plutil` edits that make it an agent app named PRowlet (`LSUIElement`), and the bundle is
+signed after the last edit, so the signature covers the edited file.
+
+**Install, remove, status (`menubar-install.ts`).**
+
+```text
+ install  refuse a foreign agent file or app ─► stop a loaded agent ─► remove the old app ─► write the source
+          ─► osacompile -s ─► copy the pictures in ─► plutil edits ─► codesign -s - ─► write the agent ─► launchctl bootstrap gui/<uid>
+ remove   stop the agent ─► delete the agent file (only one with PRowlet's marker as its second line)
+          ─► delete the app (ports/menubar.ts: only PRowlet.app directly in a folder named menubar, a real folder with the marker)
+ status   what is on disk ─► launchd's view (loaded, process id) ─► was the source built by this PRowlet and this Node
+```
+
+Every tool is started through the process port as a file and an argument list. `prowlet init` offers it on a Mac once the
+service runs (default yes at a terminal, `--yes` installs, `--no-menubar` skips, no terminal without `--yes` prints the
+command for later); a failure there is printed to stderr and never changes init's exit code. `prowlet doctor` reports a
+`menubar` check on macOS: not installed is fine (it is optional); installed is checked for being whole, built by this
+PRowlet and this Node (a different one is a warning with `prowlet menubar install` as the fix). A quit owl is not a fault.
+
+**Errors, and what the owner sees:**
+
+| Situation | What the owner sees |
+| --- | --- |
+| Not macOS | `the menu bar is not built yet on this system`, exit 0, nothing changed |
+| An agent file or an app PRowlet did not write | `<path> exists and PRowlet did not write it; move it aside, then run again`, exit 1, nothing touched |
+| `osacompile`, `plutil` or `codesign` fails | `<tool> failed: exit N: <first line of its complaint>`, exit 1; no agent is loaded |
+| The pictures cannot be added | `the owl pictures could not be added to the menu bar app`, exit 1 |
+| `launchctl` will not load it | `launchctl could not start the menu bar (...); it needs a logged-in Mac desktop session`, exit 1 |
+| `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
+| `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
+| The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
+| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
+| The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
+
+**Alerts:** none; the owl is not a service. A stale one shows in `prowlet doctor`.
+
+**Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
+
+```text
+ prowlet menubar model --json ─► {"version":1,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+   "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
+            {"kind":"heading","title":"Needs you (1)"},
+            {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},
+            {"kind":"heading","title":"Recent"}, {"title":"Approved · acme/auth #31 · 12 min", ...}, ... ]}
+```
+
+A click on the "acme/api #412" row runs `prowlet menubar link https://github.com/acme/api/pull/412`, which opens it as
+`open_links_with` says.
+
+The pictures are PRowlet's own artwork ([../menubar-tiles/README.md](../menubar-tiles/README.md)); `scripts/copy-window.mjs`
+copies them into the built package, and the package gate allows no other binary file there and refuses a picture that
+carries a text chunk.

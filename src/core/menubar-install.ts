@@ -1,0 +1,331 @@
+// `prowlet menubar install|remove|status`: build the menu bar's applet on this Mac, start it at login, take it out,
+// and say where it stands. macOS only; everywhere else it says it is not built yet and nothing is done.
+//
+//   install ─► refuse an agent file PRowlet did not write ─► stop a loaded agent ─► write the source (private folder)
+//     ─► osacompile -s ─► copy the tiles ─► plutil (agent app, name) ─► codesign -s - ─► write the launchd agent ─► load it
+//   remove  ─► stop the agent ─► delete the agent file (only PRowlet's own) ─► delete the applet (only one PRowlet built)
+//   status  ─► what is on disk, whether launchd has it loaded, whether it was built by this PRowlet
+//
+//   <state folder>/menubar/PRowlet.applescript   the source
+//   <state folder>/menubar/PRowlet.app           the applet (the tiles are inside it)
+//   ~/Library/LaunchAgents/dev.prowlet.menubar.plist
+//
+// Every program is started through the process port as a file and an argument vector. The service and the reviews never
+// depend on any of this: a failure here is reported and nothing else changes.
+
+import type { Ports } from './ports.js'
+import type { SetupPorts } from './ports.js'
+import {
+  LAUNCHCTL,
+  SYSTEM_FOLDERS,
+  domain,
+  folderOf,
+  runTool,
+  serviceEnvironment,
+  stableNodePath,
+} from './service.js'
+import type { ServicePorts } from './service.js'
+import {
+  AGENT_LABEL,
+  BUNDLE_MARKER,
+  BUNDLE_NAME,
+  MENUBAR_FOLDER,
+  agentPlist,
+  appletSource,
+  hasControl,
+  isOurAgent,
+  plistEdits,
+} from './menubar-applet.js'
+
+export type MenubarPorts = ServicePorts & Pick<Ports, 'appletFiles'>
+
+const OSACOMPILE = '/usr/bin/osacompile'
+const PLUTIL = '/usr/bin/plutil'
+const CODESIGN = '/usr/bin/codesign'
+const COMPILE_TIMEOUT_MS = 120_000
+
+/** What a command says on a system that has no menu bar yet. */
+export const NOT_BUILT_HERE = 'the menu bar is not built yet on this system'
+
+export type Outcome =
+  | { ok: true; message: string }
+  | { ok: 'unsupported'; message: string }
+  | { ok: false; reason: string }
+
+export type Paths = {
+  folder: string
+  source: string
+  bundle: string
+  executable: string
+  infoPlist: string
+  agent: string
+}
+
+export function menubarPaths(setup: SetupPorts, stateFolder: string): Paths {
+  const folder = `${stateFolder}/${MENUBAR_FOLDER}`
+  const bundle = `${folder}/${BUNDLE_NAME}`
+  return {
+    folder,
+    source: `${folder}/PRowlet.applescript`,
+    bundle,
+    executable: `${bundle}/Contents/MacOS/applet`,
+    infoPlist: `${bundle}/Contents/Info.plist`,
+    agent: `${setup.home}/Library/LaunchAgents/${AGENT_LABEL}.plist`,
+  }
+}
+
+const absolute = (value: string | undefined): value is string =>
+  value !== undefined && value.startsWith('/') && !hasControl(value)
+
+/**
+ * What the applet's commands run with: Node's folder, then the owner's own absolute PATH entries (so an
+ * `open_links_with` command is found as it is in a terminal), then the system's; the account names; and the state
+ * folder when the owner moved it.
+ */
+export async function appletEnvironment(
+  setup: SetupPorts,
+  nodePath: string,
+): Promise<[string, string][]> {
+  const owners = (setup.env['PATH'] ?? '').split(':').filter(absolute)
+  const path = [...new Set([folderOf(nodePath), ...owners, ...SYSTEM_FOLDERS])].join(':')
+  const prowletHome = setup.env['PROWLET_HOME']
+  return [
+    ['PATH', path],
+    ['HOME', setup.home],
+    ...serviceEnvironment(setup.env, setup.user).map(([k, v]): [string, string] => [k, v]),
+    ...(absolute(prowletHome) ? ([['PROWLET_HOME', prowletHome]] as [string, string][]) : []),
+  ]
+}
+
+async function inputs(
+  ports: ServicePorts,
+): Promise<{ nodePath: string; cliPath: string; paths: Paths } | { reason: string }> {
+  const { setup, app } = ports
+  const nodePath = await stableNodePath(setup)
+  const cliPath = setup.cliPath
+  const paths = menubarPaths(setup, app.paths.folder)
+  const values = [nodePath, cliPath, paths.folder, paths.agent, app.paths.log, setup.home]
+  if (!values.every((v) => absolute(v)))
+    return { reason: 'a path is not absolute or holds a control character' }
+  return { nodePath, cliPath, paths }
+}
+
+/** The source this PRowlet would build, for comparing with what is on disk. */
+export async function currentSource(ports: ServicePorts): Promise<string | null> {
+  const made = await inputs(ports)
+  return 'reason' in made ? null : appletSource({ nodePath: made.nodePath, cliPath: made.cliPath })
+}
+
+async function bundleThere(setup: SetupPorts, paths: Paths): Promise<'ours' | 'foreign' | 'none'> {
+  const found = await setup.files.stat(paths.bundle)
+  if (found === undefined) return 'none'
+  return found.kind === 'dir' &&
+    (await setup.files.exists(`${paths.bundle}/Contents/Resources/${BUNDLE_MARKER}`))
+    ? 'ours'
+    : 'foreign'
+}
+
+async function agentFile(setup: SetupPorts, paths: Paths): Promise<'ours' | 'foreign' | 'none'> {
+  const text = await setup.files.read(paths.agent)
+  if (text === undefined) return 'none'
+  return isOurAgent(text) ? 'ours' : 'foreign'
+}
+
+const foreignFile = (file: string): Outcome => ({
+  ok: false,
+  reason: `${file} exists and PRowlet did not write it; move it aside, then run again`,
+})
+
+async function agentLoaded(ports: ServicePorts): Promise<{ loaded: boolean; pid: number | null }> {
+  const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(ports.setup)}/${AGENT_LABEL}`])
+  if (!shown.ok) return { loaded: false, pid: null }
+  const pid = /^\s*pid = ([1-9]\d{0,9})\s*$/m.exec(shown.stdout)?.[1]
+  return { loaded: true, pid: pid === undefined ? null : Number(pid) }
+}
+
+async function unload(ports: ServicePorts): Promise<string | null> {
+  if (!(await agentLoaded(ports)).loaded) return null
+  const stopped = await runTool(ports, LAUNCHCTL, [
+    'bootout',
+    `${domain(ports.setup)}/${AGENT_LABEL}`,
+  ])
+  return stopped.ok ? null : `launchctl could not stop the menu bar (${stopped.why})`
+}
+
+export async function installMenubar(ports: MenubarPorts): Promise<Outcome> {
+  const { setup, app, appletFiles } = ports
+  if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
+  const made = await inputs(ports)
+  if ('reason' in made) return { ok: false, reason: made.reason }
+  const { nodePath, cliPath, paths } = made
+
+  if ((await agentFile(setup, paths)) === 'foreign') return foreignFile(paths.agent)
+  if ((await bundleThere(setup, paths)) === 'foreign') return foreignFile(paths.bundle)
+  const failed = (step: string, why: string): Outcome => ({
+    ok: false,
+    reason: `${step} failed: ${why}`,
+  })
+
+  const stopped = await unload(ports)
+  if (stopped !== null) return { ok: false, reason: stopped }
+  try {
+    await appletFiles.removeBundle(paths.bundle)
+    await setup.files.writeAtomic(paths.source, appletSource({ nodePath, cliPath }), 0o600, true)
+  } catch {
+    return { ok: false, reason: `the menu bar's folder ${paths.folder} could not be written` }
+  }
+
+  const compiled = await runTool(
+    ports,
+    OSACOMPILE,
+    ['-s', '-o', paths.bundle, paths.source],
+    COMPILE_TIMEOUT_MS,
+  )
+  if (!compiled.ok) return failed('osacompile', compiled.why)
+  try {
+    await appletFiles.addResources(paths.bundle)
+  } catch {
+    return { ok: false, reason: 'the owl pictures could not be added to the menu bar app' }
+  }
+  for (const edit of plistEdits()) {
+    const edited = await runTool(ports, PLUTIL, [...edit, paths.infoPlist])
+    if (!edited.ok) return failed('plutil', edited.why)
+  }
+  const signed = await runTool(ports, CODESIGN, ['--force', '--deep', '-s', '-', paths.bundle])
+  if (!signed.ok) return failed('codesign', signed.why)
+
+  try {
+    await setup.files.writeAtomic(
+      paths.agent,
+      agentPlist({
+        executable: paths.executable,
+        env: await appletEnvironment(setup, nodePath),
+        logPath: app.paths.log,
+        home: setup.home,
+      }),
+      0o644,
+    )
+  } catch {
+    return { ok: false, reason: `${paths.agent} could not be written` }
+  }
+  const loaded = await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), paths.agent])
+  if (!loaded.ok) {
+    return {
+      ok: false,
+      reason: `launchctl could not start the menu bar (${loaded.why}); it needs a logged-in Mac desktop session`,
+    }
+  }
+  return {
+    ok: true,
+    message:
+      'Menu bar installed: the owl is in your menu bar and starts at login. If it does not show, allow PRowlet under System Settings > Menu Bar.',
+  }
+}
+
+export async function removeMenubar(ports: MenubarPorts): Promise<Outcome> {
+  const { setup, appletFiles } = ports
+  if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
+  const made = await inputs(ports)
+  if ('reason' in made) return { ok: false, reason: made.reason }
+  const { paths } = made
+  const agent = await agentFile(setup, paths)
+  const bundle = await bundleThere(setup, paths)
+  if (agent === 'foreign') return foreignFile(paths.agent)
+  if (bundle === 'foreign') return foreignFile(paths.bundle)
+
+  const stopped = await unload(ports)
+  if (stopped !== null) return { ok: false, reason: stopped }
+  try {
+    if (agent === 'ours') await setup.files.remove(paths.agent)
+    if (bundle === 'ours') await appletFiles.removeBundle(paths.bundle)
+    await setup.files.remove(paths.source)
+  } catch {
+    return { ok: false, reason: 'the menu bar app could not be removed' }
+  }
+  return {
+    ok: true,
+    message:
+      agent === 'none' && bundle === 'none'
+        ? 'The menu bar was not installed; nothing to remove.'
+        : 'Menu bar removed. Reviews were not affected.',
+  }
+}
+
+export type MenubarStatus =
+  | { kind: 'unsupported' }
+  | { kind: 'not-installed' }
+  | {
+      kind: 'installed'
+      /** The applet and the agent file are both there and are PRowlet's. */
+      complete: boolean
+      loaded: boolean
+      pid: number | null
+      /** The applet was built by this PRowlet, from the same node and `prowlet` command. */
+      current: boolean
+    }
+
+export async function menubarStatus(ports: ServicePorts): Promise<MenubarStatus> {
+  const { setup } = ports
+  if (setup.platform !== 'darwin') return { kind: 'unsupported' }
+  const made = await inputs(ports)
+  if ('reason' in made) return { kind: 'not-installed' }
+  const { paths } = made
+  const agent = await agentFile(setup, paths)
+  const bundle = await bundleThere(setup, paths)
+  if (agent === 'none' && bundle === 'none') return { kind: 'not-installed' }
+  const { loaded, pid } = await agentLoaded(ports)
+  const wanted = await currentSource(ports)
+  const built = await setup.files.read(paths.source)
+  return {
+    kind: 'installed',
+    complete: agent === 'ours' && bundle === 'ours',
+    loaded,
+    pid,
+    current: wanted !== null && built === wanted,
+  }
+}
+
+/** One sentence for `prowlet menubar status`, and whether it counts as healthy. */
+export function describeStatus(status: MenubarStatus): {
+  ok: boolean
+  line: string
+  fix: string | null
+} {
+  const reinstall = 'Run `prowlet menubar install`.'
+  switch (status.kind) {
+    case 'unsupported':
+      return { ok: true, line: `Menu bar: ${NOT_BUILT_HERE}.`, fix: null }
+    case 'not-installed':
+      return {
+        ok: true,
+        line: 'Menu bar: not installed. It is optional; `prowlet menubar install` adds it.',
+        fix: null,
+      }
+    case 'installed': {
+      if (!status.complete) {
+        return {
+          ok: false,
+          line: 'Menu bar: installed, but part of it is missing.',
+          fix: reinstall,
+        }
+      }
+      if (!status.current) {
+        return {
+          ok: false,
+          line: 'Menu bar: built by another PRowlet or another Node than this one.',
+          fix: reinstall,
+        }
+      }
+      return {
+        ok: true,
+        line:
+          status.pid !== null
+            ? `Menu bar: installed and running (process ${status.pid}).`
+            : status.loaded
+              ? 'Menu bar: installed; not running now (it starts again at login).'
+              : 'Menu bar: installed; not loaded (it starts at login).',
+        fix: null,
+      }
+    }
+  }
+}

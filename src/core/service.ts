@@ -63,8 +63,8 @@ export const TOKEN_ENV_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN'] as const
 export type EnvPair = readonly [string, string]
 
 const TOOLS = ['claude', 'gh', 'git'] as const
-const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
-const LAUNCHCTL = '/bin/launchctl'
+export const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+export const LAUNCHCTL = '/bin/launchctl'
 const TOOL_TIMEOUT_MS = 30_000
 const THROTTLE_SECONDS = 30
 /**
@@ -111,7 +111,7 @@ export type ServicePlan = {
 export type Failure = { ok: false; reason: string }
 export type Outcome = { ok: true; message: string } | Failure
 
-const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
+export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
 
 function xml(text: string): string {
   return text
@@ -253,7 +253,7 @@ function firstLine(text: string): string {
   return line.trim().slice(0, 160)
 }
 
-async function runTool(
+export async function runTool(
   ports: ServicePorts,
   file: string,
   args: readonly string[],
@@ -409,7 +409,7 @@ export function serviceFile(setup: SetupPorts, kind: ServiceKind): string {
     : `${setup.home}/.config/systemd/user/${SYSTEMD_UNIT}`
 }
 
-const domain = (setup: SetupPorts): string => `gui/${setup.uid}`
+export const domain = (setup: SetupPorts): string => `gui/${setup.uid}`
 
 /** systemd's ActiveState values that mean the unit is up or about to be (auto-restart shows as `activating`). */
 const SYSTEMD_UP = new Set(['active', 'activating', 'reloading'])

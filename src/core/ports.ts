@@ -331,6 +331,20 @@ export type LinkPort = {
   open(url: string, setting: OpenLinksWith): Promise<LinkOutcome>
 }
 
+/**
+ * The menu bar's applet bundle, which PRowlet builds in its own state folder (`<state folder>/menubar/PRowlet.app`).
+ * The two things a compiler cannot do for it: put the packaged owl pictures inside, and delete the bundle.
+ */
+export type AppletFiles = {
+  /** Copies the packaged tile pictures into the bundle's resources and marks the bundle as PRowlet's; rejects when they are missing or cannot be written. */
+  addResources(bundle: string): Promise<void>
+  /**
+   * Deletes a bundle PRowlet built, and only that: the path must be `PRowlet.app` directly inside a folder named
+   * `menubar`, a real folder (not a link) that holds PRowlet's marker. Nothing there is not an error; anything else rejects.
+   */
+  removeBundle(bundle: string): Promise<void>
+}
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
@@ -354,6 +368,8 @@ export type Ports = {
   /** Opens a pull request's link where `open_links_with` says. */
   links: LinkPort
   setup: SetupPorts
+  /** Builds and removes the menu bar's applet bundle (macOS). */
+  appletFiles: AppletFiles
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
   approvalSwitchOverride?: boolean | undefined
 }

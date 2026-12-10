@@ -30,6 +30,7 @@ import {
   fakeWindow,
   fakeWindowClient,
   noScreen,
+  noAppletFiles,
 } from '../fakes.js'
 import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
@@ -284,6 +285,7 @@ describe('the commands over the real files', () => {
         windowClient: fakeWindowClient(),
         browser: fakeBrowser(),
         links: fakeLinks(),
+        appletFiles: noAppletFiles,
         setup: fakeSetup(),
       },
       { version: '0' },

@@ -1,0 +1,476 @@
+// The menu bar's model: the icon for every state, the count, the spoken names, the rows and their words, and the one
+// rule about clicks: only a GitHub pull request page is ever opened.
+
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import {
+  ICON_STATES,
+  NEEDS_ROWS_MAX,
+  RECENT_ROWS_MAX,
+  SHORT_REASONS,
+  ageShort,
+  ageSpoken,
+  buildMenuModel,
+  shortReason,
+  unreachableModel,
+} from '../../src/core/menubar-model.js'
+import type { IconState, MenuInput, MenuModel, MenuRow } from '../../src/core/menubar-model.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import { health, inbox, item, waiting } from '../menubarFixtures.js'
+
+const ROOT = join(import.meta.dirname, '..', '..', '..')
+
+const model = (parts: Parameters<typeof inbox>[0] = {}, rest: Partial<MenuInput> = {}): MenuModel =>
+  buildMenuModel({
+    inbox: inbox(parts),
+    windowEnabled: true,
+    dailyCap: 10,
+    drawCount: true,
+    ...rest,
+  })
+
+const titles = (m: MenuModel): string[] =>
+  m.rows.map((r) => (r.kind === 'separator' ? '---' : r.title))
+const itemRow = (m: MenuModel, title: string): Extract<MenuRow, { kind: 'item' }> => {
+  const found = m.rows.find((r) => r.kind === 'item' && r.title === title)
+  assert.ok(found !== undefined && found.kind === 'item', `a row titled ${title}`)
+  return found
+}
+
+describe('the icon state', () => {
+  it('is one of the fifteen tiles, and each has its pictures at every size', () => {
+    assert.equal(ICON_STATES.length, 15)
+    for (const state of ICON_STATES) {
+      for (const size of [16, 18, 22, 32, 36, 44]) {
+        assert.ok(
+          existsSync(join(ROOT, 'src', 'menubar-tiles', `${state}-${size}.png`)),
+          `${state}-${size}.png`,
+        )
+      }
+    }
+  })
+
+  it('is idle when nothing waits and nothing runs', () => {
+    assert.equal(model().icon, 'idle')
+  })
+
+  it('shows the count drawn in for 1 to 9, and 9plus beyond, where the count is drawn', () => {
+    for (let n = 1; n <= 9; n++) assert.equal(model({ needsYou: waiting(n) }).icon, `needs-${n}`)
+    assert.equal(model({ needsYou: waiting(10) }).icon, 'needs-9plus')
+    assert.equal(model({ needsYou: waiting(3), total: 120 }).icon, 'needs-9plus')
+  })
+
+  it('shows the plain needs tile where the count is written as text beside it', () => {
+    for (const n of [1, 2, 9, 10, 150]) {
+      assert.equal(
+        model({ needsYou: waiting(Math.min(n, 5)), total: n }, { drawCount: false }).icon,
+        'needs',
+      )
+    }
+  })
+
+  it('shows reviewing while a review runs and nothing waits', () => {
+    assert.equal(
+      model({ health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } }).icon,
+      'reviewing',
+    )
+  })
+
+  it('lets what needs you win over a review in progress', () => {
+    const m = model({
+      needsYou: waiting(2),
+      health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } },
+    })
+    assert.equal(m.icon, 'needs-2')
+    assert.equal(m.spoken, 'PRowlet, 2 need you, reviewing a pull request')
+  })
+
+  it('shows paused for a pause by you, a pause PRowlet made and the usage limit', () => {
+    const paused = (by: 'you' | 'prowlet'): Partial<ReturnType<typeof health>> => ({
+      paused: { by, since: null },
+    })
+    assert.equal(model({ health: paused('you') }).icon, 'paused')
+    assert.equal(model({ health: paused('prowlet') }).icon, 'paused')
+    assert.equal(
+      model({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }).icon,
+      'paused',
+    )
+  })
+
+  it('shows problem for each hold that needs the owner, and it wins over a pause and a count', () => {
+    const holds: Partial<ReturnType<typeof health>>[] = [
+      { service: { running: false, pid: null } },
+      { adminSwitchedOff: true },
+      { breaker: { until: null } },
+    ]
+    for (const hold of holds) {
+      assert.equal(model({ health: hold }).icon, 'problem', JSON.stringify(hold))
+      assert.equal(
+        model({ needsYou: waiting(2), health: { ...hold, paused: { by: 'you', since: null } } })
+          .icon,
+        'problem',
+      )
+    }
+  })
+
+  it('does not call a throttle or a waiting reserve a problem', () => {
+    assert.equal(
+      model({ health: { throttle: { until: '2026-12-09T11:00:00.000Z' } } }).icon,
+      'idle',
+    )
+  })
+})
+
+describe('the count and the spoken name', () => {
+  const spoken = (parts: Parameters<typeof inbox>[0]): string => model(parts).spoken
+
+  it('writes the count beside the icon, capped at 99+', () => {
+    assert.equal(model().countText, '')
+    assert.equal(model({ needsYou: waiting(2) }).countText, '2')
+    assert.equal(model({ needsYou: waiting(5), total: 99 }).countText, '99')
+    assert.equal(model({ needsYou: waiting(5), total: 100 }).countText, '99+')
+  })
+
+  it('names the icon in words, the count included', () => {
+    assert.equal(spoken({}), 'PRowlet, all clear')
+    assert.equal(spoken({ needsYou: waiting(1) }), 'PRowlet, 1 pull request needs you')
+    assert.equal(spoken({ needsYou: waiting(2) }), 'PRowlet, 2 pull requests need you')
+    assert.equal(
+      spoken({ health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } }),
+      'PRowlet, reviewing a pull request',
+    )
+    assert.equal(
+      spoken({ health: { paused: { by: 'you', since: null } } }),
+      'PRowlet, paused by you',
+    )
+    assert.equal(
+      spoken({ needsYou: waiting(2), health: { paused: { by: 'you', since: null } } }),
+      'PRowlet, paused by you, 2 need you',
+    )
+    assert.equal(
+      spoken({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }),
+      'PRowlet, paused, usage limit reached',
+    )
+    assert.equal(
+      spoken({ health: { service: { running: false, pid: null } } }),
+      'PRowlet, problem: service is not running',
+    )
+    assert.equal(
+      spoken({ needsYou: waiting(2), health: { service: { running: false, pid: null } } }),
+      'PRowlet, problem: service is not running, 2 need you',
+    )
+  })
+
+  it('has the visible count in the spoken name', () => {
+    for (const n of [1, 2, 7, 9]) {
+      const m = model({ needsYou: waiting(n) })
+      assert.ok(m.spoken.includes(m.countText), m.spoken)
+    }
+  })
+
+  it('says "pull request 412" in a row, never "#412"', () => {
+    const m = model({ needsYou: [item({ number: 412, why: NEEDS_YOU_SUMMARIES.too_big })] })
+    const row = itemRow(m, 'acme/api #412 · Too big to review in full · 2 h')
+    assert.equal(
+      row.spoken,
+      'Needs you: acme/api, pull request 412, Too big to review in full, waiting 2 hours',
+    )
+    assert.ok(m.rows.every((r) => r.kind === 'separator' || !r.spoken.includes('#')))
+  })
+})
+
+describe('the rows', () => {
+  it('lay out the approved menu: status, needs you, recent, then the actions', () => {
+    const m = model({
+      needsYou: [
+        item({ number: 412, why: NEEDS_YOU_SUMMARIES.too_big, ageMs: 7_200_000 }),
+        item({
+          number: 58,
+          repo: 'acme/web',
+          kind: 'draft_ready',
+          counts: { minor: 1 },
+          ageMs: 1_200_000,
+        }),
+      ],
+      recent: [item({ number: 31, repo: 'acme/auth', kind: 'approved', ageMs: 720_000 })],
+    })
+    assert.deepEqual(titles(m), [
+      'Running · 7 of 10 reviews today',
+      '---',
+      'Needs you (2)',
+      'acme/api #412 · Too big to review in full · 2 h',
+      'acme/web #58 · 1 finding · draft ready · 20 min',
+      'Recent',
+      'Approved · acme/auth #31 · 12 min',
+      '---',
+      'Open PRowlet',
+      'Pause reviewing',
+      'Quit (reviews keep running)',
+    ])
+  })
+
+  it('give each row its action: the window, the pull request, pause, quit', () => {
+    const m = model({ needsYou: [item({ number: 412, why: NEEDS_YOU_SUMMARIES.fork })] })
+    assert.deepEqual(itemRow(m, 'Running · 7 of 10 reviews today').action, { type: 'open' })
+    assert.deepEqual(itemRow(m, 'acme/api #412 · From a fork · 2 h').action, {
+      type: 'link',
+      url: 'https://github.com/acme/api/pull/412',
+    })
+    assert.deepEqual(itemRow(m, 'Open PRowlet').action, { type: 'open' })
+    assert.equal(itemRow(m, 'Open PRowlet').key, 'o')
+    assert.deepEqual(itemRow(m, 'Pause reviewing').action, { type: 'pause' })
+    assert.deepEqual(itemRow(m, 'Quit (reviews keep running)').action, { type: 'quit' })
+  })
+
+  it('offers Resume reviewing while paused, and Pause reviewing otherwise', () => {
+    const paused = model({ health: { paused: { by: 'you', since: null } } })
+    assert.deepEqual(itemRow(paused, 'Resume reviewing').action, { type: 'resume' })
+    assert.ok(!titles(paused).includes('Pause reviewing'))
+    assert.ok(titles(model()).includes('Pause reviewing'))
+  })
+
+  it('says so when nothing needs you, and hides an empty Recent', () => {
+    const t = titles(model())
+    assert.ok(t.includes('Nothing needs you'))
+    assert.ok(!t.includes('Recent'))
+    assert.ok(!t.some((x) => x.startsWith('Needs you')))
+  })
+
+  it('caps the needs-you rows and points at the window for the rest', () => {
+    const m = model({ needsYou: waiting(8) })
+    const rows = m.rows.filter((r) => r.kind === 'item' && r.title.startsWith('acme/api #'))
+    assert.equal(rows.length, NEEDS_ROWS_MAX)
+    assert.ok(titles(m).includes('Needs you (8)'))
+    assert.deepEqual(itemRow(m, 'See all 8 in PRowlet').action, { type: 'open' })
+    assert.ok(
+      !titles(model({ needsYou: waiting(NEEDS_ROWS_MAX) })).some((t) => t.startsWith('See all')),
+    )
+  })
+
+  it('counts the pull requests that wait, even when fewer are listed', () => {
+    const m = model({ needsYou: waiting(3), total: 40 })
+    assert.ok(titles(m).includes('Needs you (40)'))
+    assert.equal(m.countText, '40')
+  })
+
+  it('caps Recent at three rows and uses plain words', () => {
+    const kinds = ['approved', 'posted', 'no_findings', 'draft_ready', 'failed'] as const
+    const m = model({ recent: kinds.map((kind, i) => item({ number: 200 + i, kind })) })
+    const recent = m.rows.filter((r) => r.kind === 'item' && / · acme\/api #2\d\d · /.test(r.title))
+    assert.equal(recent.length, RECENT_ROWS_MAX)
+    assert.ok(titles(m).includes('Approved · acme/api #200 · 2 h'))
+    assert.ok(titles(m).includes('Commented · acme/api #201 · 2 h'))
+    assert.ok(titles(m).includes('No findings · acme/api #202 · 2 h'))
+    const more = model({
+      recent: [item({ number: 5, kind: 'failed' }), item({ number: 6, kind: 'draft_ready' })],
+    })
+    assert.ok(titles(more).includes('Failed · acme/api #5 · 2 h'))
+    assert.ok(titles(more).includes('Draft ready · acme/api #6 · 2 h'))
+  })
+
+  it('keeps every row to one short line', () => {
+    const m = model({
+      needsYou: waiting(5).map((i) => ({ ...i, why: 'x'.repeat(500) })),
+      recent: [item({ number: 9, repo: 'a'.repeat(39) + '/' + 'b'.repeat(100) })],
+    })
+    for (const row of m.rows) {
+      if (row.kind !== 'separator') assert.ok([...row.title].length <= 60, row.title)
+    }
+  })
+})
+
+describe('the status line', () => {
+  const status = (parts: Parameters<typeof inbox>[0], rest: Partial<MenuInput> = {}): string =>
+    titles(model(parts, rest))[0] as string
+
+  it('says how many reviews ran today, against the daily cap when there is one', () => {
+    assert.equal(status({}), 'Running · 7 of 10 reviews today')
+    assert.equal(status({}, { dailyCap: null }), 'Running · 7 reviews today')
+    assert.equal(
+      status({ health: { today: { ...health().today, reviews: 1 } } }, { dailyCap: null }),
+      'Running · 1 review today',
+    )
+  })
+
+  it('says reviewing while a review runs', () => {
+    assert.equal(
+      status({ health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } }),
+      'Reviewing · 7 of 10 reviews today',
+    )
+  })
+
+  it('says what holds reviews, in the deck words', () => {
+    assert.equal(status({ health: { paused: { by: 'you', since: null } } }), 'Paused by you')
+    assert.equal(
+      status({ health: { paused: { by: 'prowlet', since: null } } }),
+      'Paused · usage limit keeps coming back',
+    )
+    assert.equal(
+      status({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }),
+      'Paused · Claude usage limit',
+    )
+    assert.equal(
+      status({ health: { service: { running: false, pid: null } } }),
+      "PRowlet isn't running",
+    )
+    assert.equal(
+      status({ health: { adminSwitchedOff: true } }),
+      'Paused · Claude is off for this account',
+    )
+    assert.equal(status({ health: { breaker: { until: null } } }), 'Paused · reviews keep failing')
+  })
+
+  it('names the way to the fix on the row that opens the window', () => {
+    const down = model({ health: { service: { running: false, pid: null } } })
+    assert.ok(titles(down).includes('Open PRowlet to fix it'))
+    assert.ok(
+      titles(model({ health: { breaker: { until: null } } })).includes('Open PRowlet to see why'),
+    )
+  })
+})
+
+describe('the window switched off ([window] enabled = false)', () => {
+  const off = (parts: Parameters<typeof inbox>[0] = {}): MenuModel =>
+    model(parts, { windowEnabled: false })
+
+  it('says so in the status line and opens no window from any row', () => {
+    const m = off({ needsYou: waiting(8) })
+    assert.equal(titles(m)[0], 'Window is off · 7 of 10 reviews today')
+    assert.equal((m.rows[0] as { action?: unknown }).action, undefined)
+    assert.ok(!titles(m).includes('Open PRowlet'))
+    assert.ok(!titles(m).some((t) => t.startsWith('See all')))
+    for (const row of m.rows) {
+      if (row.kind === 'item') assert.notDeepEqual(row.action, { type: 'open' }, row.title)
+    }
+  })
+
+  it('still opens a pull request and still pauses', () => {
+    const m = off({ needsYou: [item({ number: 412, why: NEEDS_YOU_SUMMARIES.fork })] })
+    assert.deepEqual(itemRow(m, 'acme/api #412 · From a fork · 2 h').action, {
+      type: 'link',
+      url: 'https://github.com/acme/api/pull/412',
+    })
+    assert.deepEqual(itemRow(m, 'Pause reviewing').action, { type: 'pause' })
+  })
+
+  it('does not offer a window it cannot open for a notice with no pull request', () => {
+    const m = off({ needsYou: [item({ number: 1, repo: null, title: 'PRowlet notice' })] })
+    const row = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('PRowlet notice'))
+    assert.ok(row !== undefined && row.kind === 'item')
+    assert.equal(row.action, undefined)
+  })
+})
+
+describe('what a click may open', () => {
+  const urlOf = (url: string | null): MenuRow | undefined =>
+    model({ needsYou: [item({ number: 412, url })] }).rows.find(
+      (r) => r.kind === 'item' && r.title.startsWith('acme/api #412'),
+    )
+
+  it('is a GitHub pull request page', () => {
+    const row = urlOf('https://github.com/acme/api/pull/412')
+    assert.ok(row?.kind === 'item')
+    assert.deepEqual(row.action, { type: 'link', url: 'https://github.com/acme/api/pull/412' })
+  })
+
+  it('is never anything else: the row opens the window instead', () => {
+    const refused = [
+      'http://github.com/acme/api/pull/412',
+      'https://evil.example/acme/api/pull/412',
+      'https://github.com.evil.example/acme/api/pull/412',
+      'https://github.com/acme/api/pull/412?x=1',
+      'https://github.com/acme/api/pull/412#files',
+      'https://github.com/acme/api/issues/412',
+      'https://user@github.com/acme/api/pull/412',
+      'https://github.com:444/acme/api/pull/412',
+      'https://github.com/acme/api/pull/0',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'x-apple.systempreferences:',
+      '',
+      null,
+    ]
+    for (const url of refused) {
+      const row = urlOf(url)
+      assert.ok(row?.kind === 'item', String(url))
+      assert.deepEqual(row.action, { type: 'open' }, String(url))
+    }
+  })
+
+  it('never puts a refused address anywhere in the model', () => {
+    const text = JSON.stringify(
+      model({ needsYou: [item({ number: 412, url: 'https://evil.example/x' })] }),
+    )
+    assert.ok(!text.includes('evil.example'))
+  })
+})
+
+describe('the words', () => {
+  it('give every reason PRowlet has a short phrase, and the sentences it knows map to it', () => {
+    for (const [reason, sentence] of Object.entries(NEEDS_YOU_SUMMARIES)) {
+      const short = SHORT_REASONS[reason as keyof typeof SHORT_REASONS]
+      assert.ok(short !== undefined && short.length <= 36, reason)
+      assert.equal(shortReason(sentence), short)
+      assert.ok(!/needs your own review/.test(short), reason)
+    }
+  })
+
+  it('shortens a sentence it does not know by dropping the tail, never inventing words', () => {
+    assert.equal(
+      shortReason('A new thing happened, so it needs your own review.'),
+      'A new thing happened',
+    )
+    assert.equal(shortReason('Nothing special.'), 'Nothing special')
+    assert.ok([...shortReason('y'.repeat(200))].length <= 36)
+  })
+
+  it('writes waits as the deck does', () => {
+    const minute = 60_000
+    const cases: [number, string][] = [
+      [0, 'now'],
+      [59_000, 'now'],
+      [minute, '1 min'],
+      [59 * minute, '59 min'],
+      [60 * minute, '1 h'],
+      [23 * 60 * minute, '23 h'],
+      [24 * 60 * minute, 'yesterday'],
+      [3 * 24 * 60 * minute, '3 d'],
+      [14 * 24 * 60 * minute, '2 wk'],
+    ]
+    for (const [ms, text] of cases) assert.equal(ageShort(ms), text, String(ms))
+    assert.equal(ageShort(-5), 'now')
+  })
+
+  it('spells the same waits for a screen reader', () => {
+    assert.equal(ageSpoken(30_000), 'less than a minute')
+    assert.equal(ageSpoken(60_000), '1 minute')
+    assert.equal(ageSpoken(12 * 60_000), '12 minutes')
+    assert.equal(ageSpoken(60 * 60_000), '1 hour')
+    assert.equal(ageSpoken(2 * 60 * 60_000), '2 hours')
+    assert.equal(ageSpoken(50 * 60 * 60_000), '2 days')
+  })
+
+  it('cleans text from outside: control, bidirectional and invisible characters never reach a row', () => {
+    const hostile = `acme/${String.fromCharCode(0x202e)}api${String.fromCharCode(0x200b)}${String.fromCharCode(10)}`
+    const why = `Bad${String.fromCharCode(0x202e, 7)} reason, so it needs your own review.`
+    const m = model({ needsYou: [item({ number: 3, repo: hostile, why })] })
+    const invisible = /[\p{Cc}\u202a-\u202e\u2066-\u2069\u200b-\u200f]/u
+    const rows = m.rows.filter((r) => r.kind === 'item' && r.title.startsWith('acme/api #3'))
+    assert.equal(rows.length, 1, 'the control: the cleaned row is there')
+    for (const row of m.rows) {
+      if (row.kind === 'separator') continue
+      assert.ok(!invisible.test(row.title), row.title)
+      assert.ok(!invisible.test(row.spoken), row.spoken)
+    }
+  })
+
+  it('has a fixed menu for when the applet cannot read the model', () => {
+    const m = unreachableModel()
+    assert.equal(m.icon, 'problem')
+    assert.deepEqual(titles(m), ["Can't reach PRowlet", '---', 'Quit (reviews keep running)'])
+    assert.ok((ICON_STATES as readonly IconState[]).includes(m.icon))
+  })
+})

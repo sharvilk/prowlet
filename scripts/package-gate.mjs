@@ -14,6 +14,8 @@
 // What it enforces, one rule per problem name:
 //   path        a packed path outside bin/, dist/, README.md, LICENSE, NOTICE and package.json
 //   dist        a source map, type declaration, .ts or .md file inside dist/
+//   binary      a binary file other than the menu bar's pictures (dist/menubar-tiles/*.png), or a picture that is not a
+//               plain PNG: only the image chunks are allowed, so no text chunk can carry metadata or a private string
 //   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
@@ -22,6 +24,7 @@
 //   readme-link a relative link in the README (npm shows the page away from the repository, so it is dead)
 //   license     the LICENSE is not the Apache License 2.0, or lacks the copyright line
 //   manifest    package.json is private (only the repository root is; the staged copy must not be), lacks the exact repository, homepage and bugs values below, has another licence, or has an author that is not exactly the owner's plain name
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,6 +37,31 @@ const REPOSITORY_FIELDS = {
   repository: { type: 'git', url: 'git+https://github.com/sharvilk/prowlet.git' },
   homepage: 'https://github.com/sharvilk/prowlet#readme',
   bugs: { url: 'https://github.com/sharvilk/prowlet/issues' },
+}
+
+/** The only binary files a package may hold: the menu bar's owl pictures. */
+const PICTURE = /^dist\/menubar-tiles\/[a-z0-9-]+\.png$/
+/** The chunks of a plain picture. A text chunk (tEXt, iTXt, zTXt) or an unknown one could carry anything, so it is refused. */
+const PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'sRGB', 'gAMA', 'pHYs'])
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/** A file is binary when a NUL byte shows in its first 8000 bytes: the rule `leak-scan.mjs` uses to skip one. */
+const isBinary = (text) => text.slice(0, 8000).includes('\0')
+
+/** What is wrong with a picture's bytes, as a sentence; null when it is a plain PNG that ends where its chunks end. */
+export function pictureProblem(bytes) {
+  if (bytes.length < 20 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'is not a PNG'
+  let at = 8
+  let last = ''
+  while (at + 12 <= bytes.length) {
+    const size = bytes.readUInt32BE(at)
+    last = bytes.toString('latin1', at + 4, at + 8)
+    if (!PNG_CHUNKS.has(last)) return `has a ${JSON.stringify(last)} chunk, which could carry text`
+    at += 12 + size
+    if (last === 'IEND') break
+  }
+  if (last !== 'IEND' || at !== bytes.length) return 'does not end with its IEND chunk'
+  return null
 }
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
@@ -298,10 +326,10 @@ export function leakFindings(path, rawText, { omit = [], strip = [] } = {}) {
 }
 
 /**
- * @param {{ files: string[], read: (path: string) => string, manifest: Record<string, unknown>, needles?: string[] }} input
+ * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[] }} input
  * @returns {string[]} one line per problem; empty when the package may ship
  */
-export function checkPackage({ files, read, manifest, needles = [] }) {
+export function checkPackage({ files, read, readBytes, manifest, needles = [] }) {
   const problems = []
   const live = needles.filter(
     (needle) => !(needle.startsWith('=') && needle.slice(1).trim() === ''),
@@ -323,6 +351,22 @@ export function checkPackage({ files, read, manifest, needles = [] }) {
     const hits = matcher(path, text)
     for (let i = 0; i < hits.pathHits; i++) {
       add('needle', `packed path ${path} matches a private needle`)
+    }
+    if (isBinary(raw)) {
+      // A picture's bytes are not text, so the text rules (which would read them as random lines) do not apply;
+      // its structure is judged instead, and nothing else may be binary.
+      if (!PICTURE.test(path)) {
+        add(
+          'binary',
+          `${path} is a binary file; only the menu bar's pictures in dist/menubar-tiles may be`,
+        )
+      } else {
+        const problem = pictureProblem(
+          readBytes === undefined ? Buffer.from(raw, 'latin1') : readBytes(path),
+        )
+        if (problem !== null) add('binary', `${path} ${problem}`)
+      }
+      continue
     }
     for (const line of hits.lines) add('needle', `${path}:${line} matches a private needle`)
     for (const message of leakFindings(path, text)) add('leak', message)
@@ -401,13 +445,14 @@ export function checkFolder(folder, env = process.env, options = {}) {
     return [`pack: ${error.message}`]
   }
   const read = (path) => readFileSync(join(folder, path), 'utf8')
+  const readBytes = (path) => readFileSync(join(folder, path))
   let manifest
   try {
     manifest = JSON.parse(read('package.json'))
   } catch {
     return ['manifest: package.json is not valid JSON']
   }
-  return checkPackage({ files, read, manifest, needles })
+  return checkPackage({ files, read, readBytes, manifest, needles })
 }
 
 /** The one line a run without needles prints, so a skipped private check is never silent. */

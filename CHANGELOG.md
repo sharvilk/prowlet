@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The menu bar, on macOS: an owl in the menu bar with the number of pull requests that need you beside it, a menu with the
+  ones that wait (two clicks to any of them, opened where `open_links_with` says), the latest finished reviews, "Open
+  PRowlet", "Pause reviewing" or "Resume reviewing", and "Quit (reviews keep running)". `prowlet init` offers it (default
+  yes; `--no-menubar` skips it) and `prowlet menubar install`, `remove` and `status` manage it. PRowlet builds it on your
+  Mac with the tools macOS already has (`osacompile` and an ad-hoc signature): nothing to download, no developer account.
+  It reads the same data as `prowlet inbox`, stores nothing, opens only GitHub pull request pages, shows each state with its
+  own owl picture and its own spoken name for VoiceOver, says "Window is off" when `[window] enabled = false`, and never
+  affects reviews. `prowlet doctor` reports it. On Windows and Linux the commands say it is not built yet.
+- The package check now refuses any binary file except the menu bar's pictures, and a picture that carries a text chunk.
 - A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
   code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
   still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity
