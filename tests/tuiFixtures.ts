@@ -26,6 +26,7 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
 })
 
 export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxItem => ({
+  jobId: null,
   kind: 'needs_you',
   repo: 'acme/api',
   number: 412,

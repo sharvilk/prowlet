@@ -299,6 +299,39 @@ const inbox = (over: Record<string, unknown> = {}) => {
   }
 }
 
+describe('h builds one flat list of children', () => {
+  it('flattens arrays nested two and three deep, and drops nulls, undefined and false at every depth', () => {
+    const node = render.h(
+      'p',
+      null,
+      'a',
+      ['b', ['c', null, ['d', undefined, false]], null],
+      null,
+      [[['e']]],
+      false,
+    )
+    assert.deepEqual(node.children, ['a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('keeps element children in order through the same nesting', () => {
+    const one = render.h('i', null, 'x')
+    const two = render.h('b', null, 'y')
+    const node = render.h('p', { class: 'k' }, [[one], [[two]]], 'z')
+    assert.deepEqual(node.children, [one, two, 'z'])
+    assert.deepEqual(node.attrs, { class: 'k' })
+  })
+})
+
+describe('the fold attribute', () => {
+  it('is kept only for a name that is a group of Needs you', () => {
+    const attrs = (value: string) =>
+      (render.toDom(doc, render.h('button', { 'data-fold': value })) as Fake).attrs
+    assert.deepEqual(attrs('forks'), { 'data-fold': 'forks' })
+    assert.deepEqual(attrs('evil'), {})
+    assert.deepEqual(attrs('constructor'), {})
+  })
+})
+
 describe('outside text is text', () => {
   it('shows a hostile title, reason and repository name as text nodes, never as elements', () => {
     const view = render.homeView(

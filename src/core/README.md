@@ -2994,7 +2994,7 @@ reads (`localApi.ts`, `lists`):
 ```text
  /api/inbox's cached InboxView ─ needsYou items ─► groupOf (homeView.ts) ─┬─► needsYouDocument      /api/lists/needs-you
                                                                            └─► groupPageDocument     /api/lists/needs-you/<group>
- getLatestReviewRecord(repo, number) ─► kept findings, worst first ──────────► top (a row), preview (a group page)
+ getLatestRecordFindings(repo, number) ─► kept findings, worst first ───────────► top (a draft's row), preview (a group page)
  countNotificationsSince(since) + listNotificationsOfKindSince(kind, since, 200) ─► finishedDocument  /api/lists/<name>
 ```
 
@@ -3004,17 +3004,28 @@ reads (`localApi.ts`, `lists`):
   so the list and the sidebar cannot disagree. The row cap is 300 (`NEEDS_YOU_ROWS`), the group page's 50
   (`GROUP_PAGE_ROWS`), a finished list's 200 (`FINISHED_ROWS`); totals count everything.
 - **Finished lists** read `listNotificationsOfKindSince` (`LIST_KIND_SINCE_SQL`): `created_at >= since`, not a dry run,
-  with a repository, of one kind, newest first, `LIMIT`ed. It follows the `notifications_by_time` index in its own
+  with a repository (so no notice about PRowlet itself), of one kind, newest first, `LIMIT`ed. It follows the `notifications_by_time` index in its own
   order, so there is no sort and no scan (a query-plan test in `tests/ports/watch-store.test.ts` pins that); the total
   is the same `countNotificationsSince` Home uses, with the same predicate.
-- **Records.** A draft's `top` and a group page's `preview` come from the pull request's newest review record
-  (`getLatestReviewRecord`, the `review_records_by_pull` index): only findings the record kept (a finding the verifier
-  refuted is not shown), worst severity first, a finding's title being the first line of its stored text. A row costs one
-  record read, so Needs you does at most 300 and a group page at most 50 per refresh. A pull request with no record shows
-  no finding.
+- **Records.** A draft's `top` and a group page's `preview` come from the pull request's newest review record, read with
+  `getLatestRecordFindings` (`LATEST_RECORD_FINDINGS_SQL`: the `review_records_by_pull` index, and only the `job_id` and
+  `findings` columns, so the draft text, the reasons and the coverage of the record are never read): only findings the
+  record kept (a finding the verifier refuted is not shown), worst severity first, a finding's title being the first
+  line of its stored text. A row costs one such read, so Needs you does at most 300 and a group page at most 50 per
+  document. `top` is set on a draft's row only, the same rows on Needs you and on a group page; a Your call row has none.
+- **Whose review.** The preview's `from` says `review` when the newest record's job is the one that wrote the draft (the
+  notification's `jobId`, which an inbox item carries but `/api/inbox` does not show), `newest` when the newest record is
+  another job's or the draft names no job, and `none` when no record was kept; the page words each differently.
+- **The document cache.** Each list document is kept under its address for `INBOX_CACHE_MS` (1.5 s) while `changeMark()`
+  is unchanged, with the same checks as the inbox (same store, same time zone, a clock not behind it), and every action
+  clears them together with the inbox. A window polling every 10 seconds, a second tab and a menu bar therefore cost
+  one read per document, not one record and one author read per row each time. Only a 200 answer is kept.
 - **Approved's held count** reads the newest 200 `posted` rows and counts those whose summary starts with "Not approved
   because: " (the sentence the publisher records when a clean review was held back); `cut` says more Comment reviews
-  fell in the day than were read.
+  fell in the day than were read. `reasons` lists the commonest eight (`HELD_REASONS`), each cut to 400 characters, and
+  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons".
+- **Approved with comments** is the row's `withComments` flag, true for an approval whose summary starts with
+  `APPROVED_WITH_PREFIX` (the constant the publisher builds the sentence from), so the page never matches a sentence.
 - **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
   No alert watches these endpoints: they are read by a person with the window open.
 - **Left out.** What happened to a pull request after PRowlet posted (new commits, merged, closed, approval taken back)

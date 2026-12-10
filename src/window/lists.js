@@ -4,9 +4,12 @@
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
   absoluteTime,
+  FINISHED_ROUTES,
   findingWords,
   githubLink,
+  GROUP_TITLES,
   h,
+  HOME_GROUPS,
   kindTag,
   LIST_HREF,
   marker,
@@ -15,9 +18,8 @@ import {
   plural,
   pullActions,
   pullHref,
+  pullLabel,
   pullName,
-  GROUP_TITLES,
-  HOME_GROUPS,
 } from './render.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
@@ -45,31 +47,25 @@ const FINISHED_INTRO = {
     'These reviews found nothing to say, so PRowlet wrote no draft and posted nothing. Nothing here waits on you.',
   failed: 'These reviews did not finish: PRowlet gave up after its attempts ran out.',
 }
-const FINISHED_TABS = [
-  ['approved', 'Approved', 'green', 'approved'],
-  ['comments', 'Changes asked', 'blue', 'changesAsked'],
-  ['no-findings', 'No findings', 'grey', 'noFindings'],
-  ['failed', 'Failed', 'coral', 'failed'],
-]
-const FINISHED_MARKER = {
-  approved: 'green',
-  comments: 'blue',
-  'no-findings': 'grey',
-  failed: 'coral',
-}
 
 /** The words of the keys the group page answers to. */
-export const GROUP_KEYS_HINT = 'Keys: j and k (or the arrows) move, Enter opens the pull request.'
+export const GROUP_KEYS_HINT =
+  'Keys: j and k (or the arrows) move the selection, Enter opens the selected pull request.'
+
+const severityMarker = (severity) =>
+  Object.hasOwn(SEVERITY_MARKER, severity) ? SEVERITY_MARKER[severity] : 'grey'
+const severityWord = (severity) =>
+  Object.hasOwn(SEVERITY_WORDS, severity) ? SEVERITY_WORDS[severity] : severity
 
 /**
  * What a list screen remembers between refreshes: the group chip (`all`, `draft`, `call` or a group's key), the
  * repository chip (null for all), the selected row on a group's page (its id, null for the first) and the row menu
- * open. Needs you starts on the part its address names.
+ * open, and the groups of Needs you folded to their heading (`folded`). Needs you starts on the part its address names.
  */
 export function newListsUi(route) {
   const preset =
     route !== undefined && route !== null && route.name === 'needs' ? route.preset : null
-  return { group: preset ?? 'all', repo: null, selected: null, menu: null }
+  return { group: preset ?? 'all', repo: null, selected: null, menu: null, folded: [] }
 }
 
 const isGroupChip = (value) =>
@@ -91,6 +87,23 @@ export function chooseChip(ui, value, doc) {
   return ui
 }
 
+/**
+ * The state with a chosen repository or group dropped when the document no longer lists it (its last item left): the
+ * chip would otherwise be gone and the list empty with no way to see why. Finished lists have no chips; `ui` stays.
+ */
+export function settleUi(ui, doc) {
+  if (!Array.isArray(doc.repos)) return ui
+  const repo = ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo) ? null : ui.repo
+  const group = Array.isArray(doc.groups) && !groupListed(ui.group, doc) ? 'all' : ui.group
+  return repo === ui.repo && group === ui.group ? ui : { ...ui, repo, group }
+}
+
+const groupListed = (chip, doc) =>
+  chip === 'all' ||
+  (chip === 'draft' && doc.drafts > 0) ||
+  (chip === 'call' && doc.yourCall > 0) ||
+  doc.groups.some((g) => g.key === chip)
+
 const inGroup = (row, chip) =>
   chip === 'all' || (chip === 'draft' || chip === 'call' ? row.part === chip : row.group === chip)
 
@@ -102,6 +115,18 @@ export function filterRows(rows, ui) {
 /** The rows a group's page lists: all of them, or the chosen repository's. */
 export const visibleRows = (doc, ui) =>
   ui.repo === null ? doc.rows : doc.rows.filter((r) => r.repo === ui.repo)
+
+const isFolded = (ui, key) => Array.isArray(ui.folded) && ui.folded.includes(key)
+
+/** The state after a group of Needs you is folded to its heading or opened again; a name that is not a group changes nothing. */
+export function toggleFold(ui, key) {
+  if (!HOME_GROUPS.includes(key)) return ui
+  const folded = Array.isArray(ui.folded) ? ui.folded : []
+  return {
+    ...ui,
+    folded: folded.includes(key) ? folded.filter((k) => k !== key) : [...folded, key],
+  }
+}
 
 /** The state after a row is chosen (clicked); unchanged when the page has no such row. */
 export function selectRow(ui, rows, id) {
@@ -130,6 +155,50 @@ export function pressKey(ui, rows, key) {
     ui: next === undefined || next.id === current.id ? ui : { ...ui, selected: next.id },
     open: null,
   }
+}
+
+const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+const CONTROL = 'a, button, summary'
+const MOVE_KEYS = ['j', 'k', 'ArrowDown', 'ArrowUp']
+
+const within = (target, selector) =>
+  target !== null &&
+  target !== undefined &&
+  typeof target.closest === 'function' &&
+  target.closest(selector) !== null
+
+/**
+ * What a key does on a group's page, given the event (`key`, the modifier flags, `target`), the state, the rows on show
+ * and whether the confirmation dialog is open. Nothing happens, and the browser keeps the key, while a field has focus,
+ * the dialog is open, a modifier is held, or (for Enter) a link, button or summary has focus and keeps its own meaning.
+ * `handled` says the key was ours, so the page must stop the browser acting on it (scrolling on j or Down).
+ */
+export function keyAction(event, ui, rows, { dialogOpen }) {
+  const ignored = { ui, open: null, handled: false }
+  if (dialogOpen || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return ignored
+  if (within(event.target, TYPING)) return ignored
+  if (event.key === 'Enter' && within(event.target, CONTROL)) return ignored
+  const result = pressKey(ui, rows, event.key)
+  return {
+    ...result,
+    handled: result.open !== null || result.ui !== ui || MOVE_KEYS.includes(event.key),
+  }
+}
+
+/** The row a click chose: the id on its `data-row`, unless the click was on a link, button, summary or menu in it. */
+export function clickedRowId(target) {
+  if (target === null || target === undefined || typeof target.closest !== 'function') return null
+  if (target.closest('a, button, summary, details') !== null) return null
+  const row = target.closest('[data-row]')
+  const id = row === null ? Number.NaN : Number(row.dataset.row)
+  return Number.isInteger(id) ? id : null
+}
+
+/** What the page's live region says when the selection moves: which pull request, where it stands, and that Enter opens it. */
+export function selectionWords(rows, selected) {
+  const row = selectedRow(rows, selected)
+  if (row === null) return null
+  return `${pullLabel(row.repo, row.number)}, ${titleOf(row)}, ${rows.indexOf(row) + 1} of ${rows.length}. Press Enter to open it.`
 }
 
 const heading = (text, count, tone) =>
@@ -192,7 +261,7 @@ function subLine(row) {
     return h(
       'span',
       { class: 'sub cut', title: `${row.top.title} ${where(row.top)}` },
-      marker(SEVERITY_MARKER[row.top.severity] ?? 'grey'),
+      marker(severityMarker(row.top.severity)),
       `${row.top.title} `,
       h('span', { class: 'mono' }, where(row.top)),
     )
@@ -223,6 +292,7 @@ const cutLine = (shown, total) =>
 
 function groupSection(key, rows, count, now, ui) {
   const name = GROUP_TITLES[key]
+  const folded = isFolded(ui, key)
   const first = rows[0]
   const oldest = first === undefined ? null : compactDuration(now - Date.parse(first.at))
   return h(
@@ -236,17 +306,31 @@ function groupSection(key, rows, count, now, ui) {
       h('span', { class: 'grp-n' }, String(count)),
       oldest === null ? null : h('span', { class: 'grp-meta cut' }, `oldest ${oldest}`),
       h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn small',
+          'data-fold': key,
+          'data-key': `fold-${key}`,
+          'aria-expanded': folded ? 'false' : 'true',
+        },
+        folded ? 'Show' : 'Hide',
+        h('span', { class: 'sr' }, `: ${name}`),
+      ),
+      h(
         'a',
         { class: 'btn small', href: `#/needs-you/${key}`, 'data-key': `open-${key}` },
         'Open group',
         h('span', { class: 'sr' }, `: ${name}`),
       ),
     ),
-    h(
-      'ul',
-      { class: 'lrows', 'aria-label': name },
-      rows.map((r) => waitingRow(r, now, ui)),
-    ),
+    folded
+      ? null
+      : h(
+          'ul',
+          { class: 'lrows', 'aria-label': name },
+          rows.map((r) => waitingRow(r, now, ui)),
+        ),
   )
 }
 
@@ -314,6 +398,9 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
               { class: 'chips', role: 'group', 'aria-label': 'Filter by group and repository' },
               chips,
               doc.repos.length > 0 ? h('span', { class: 'chip-sep', 'aria-hidden': 'true' }) : null,
+              doc.repos.length > 0
+                ? chip('All repositories', doc.total, 'repo:', ui.repo === null)
+                : null,
               repoChips(doc, ui),
             ),
             parts.length === 0
@@ -339,8 +426,8 @@ function findingBlock(finding) {
     h(
       'p',
       { class: 'pf-h' },
-      marker(SEVERITY_MARKER[finding.severity] ?? 'grey'),
-      h('span', { class: 'pf-sev' }, SEVERITY_WORDS[finding.severity] ?? finding.severity),
+      marker(severityMarker(finding.severity)),
+      h('span', { class: 'pf-sev' }, severityWord(finding.severity)),
       h('span', { class: 'mono pf-where' }, where(finding)),
     ),
     h('p', { class: 'pf-title' }, finding.title),
@@ -348,7 +435,13 @@ function findingBlock(finding) {
   )
 }
 
-/** The preview of one pull request: its findings from the newest review record, the reason, and its links. */
+const PREVIEW_HEAD = {
+  review: 'Findings from this review',
+  newest: 'Findings from the newest review',
+}
+
+/** The preview of one pull request: the findings of its newest review record (and whose review that is), the reason, and its links. */
+
 function previewPanel(row) {
   if (row === null) return null
   const name = row.repo === null ? 'PRowlet' : `${row.repo}#${row.number}`
@@ -365,9 +458,18 @@ function previewPanel(row) {
     h('h2', { id: 'pv-h', class: 'pv-title' }, titleOf(row)),
     row.author === null ? null : h('p', { class: 'pv-meta' }, row.author),
     row.why === null ? null : h('p', { class: 'pv-why' }, row.why),
-    p.findings.length === 0
-      ? h('p', { class: 'quiet' }, 'PRowlet has no findings recorded for this pull request.')
-      : h('ul', { class: 'pfindings', 'aria-label': 'Findings' }, p.findings.map(findingBlock)),
+    p.from === 'none'
+      ? h('p', { class: 'quiet' }, 'No record kept of a review of this pull request.')
+      : [
+          h('p', { class: 'pv-meta' }, PREVIEW_HEAD[p.from]),
+          p.findings.length === 0
+            ? h('p', { class: 'quiet' }, 'That review recorded no findings.')
+            : h(
+                'ul',
+                { class: 'pfindings', 'aria-label': 'Findings' },
+                p.findings.map(findingBlock),
+              ),
+        ],
     p.more > 0
       ? h('p', { class: 'quiet' }, `${plural(p.more, 'more finding', 'more findings')} not shown`)
       : null,
@@ -439,7 +541,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
             h(
               'div',
               { class: 'chips', role: 'group', 'aria-label': 'Filter by repository' },
-              chip('All', doc.total, 'repo:', ui.repo === null),
+              chip('All repositories', doc.total, 'repo:', ui.repo === null),
               repoChips(doc, ui),
             ),
             h(
@@ -469,7 +571,7 @@ function finishedTabs(current, outcomes) {
   return h(
     'nav',
     { class: 'ftabs', 'aria-label': 'Lists of the last 24 hours' },
-    FINISHED_TABS.map(([name, words, tone, key]) =>
+    Object.entries(FINISHED_ROUTES).map(([name, list]) =>
       h(
         'a',
         {
@@ -478,9 +580,9 @@ function finishedTabs(current, outcomes) {
           'data-key': `ftab-${name}`,
           'aria-current': name === current ? 'page' : null,
         },
-        marker(tone),
-        h('span', { class: 'ltab-name' }, words),
-        h('span', { class: 'ltab-n' }, String(outcomes[key])),
+        marker(list.tone),
+        h('span', { class: 'ltab-name' }, list.title),
+        h('span', { class: 'ltab-n' }, String(outcomes[list.outcome])),
       ),
     ),
   )
@@ -491,7 +593,7 @@ function postedCell(row) {
   const severities = severityParts(row.counts)
   const lead =
     row.kind === 'approved'
-      ? row.why !== null && row.why.startsWith('Approved with')
+      ? row.withComments
         ? 'Approved with comments'
         : 'Approved'
       : row.kind === 'posted'
@@ -508,6 +610,7 @@ function postedCell(row) {
       'span',
       { class: 'cut' },
       lead,
+      lead === null || severities.length === 0 ? null : ' ',
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
     row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, row.why),
@@ -559,19 +662,21 @@ function heldPanel(held) {
         ),
       ),
     ),
+    held.reasonCount > held.reasons.length
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `and ${plural(held.reasonCount - held.reasons.length, 'more reason', 'more reasons')}`,
+        )
+      : null,
   )
 }
 
 /** One of the lists of what ended in the last 24 hours, from `/api/lists/<name>`; `route.list` says which. */
 export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'comments' }) {
-  const title = {
-    approved: 'Approved',
-    comments: 'Changes asked',
-    'no-findings': 'No findings',
-    failed: 'Failed',
-  }[route.list]
+  const { title, tone } = FINISHED_ROUTES[route.list]
   return [
-    heading(title, number(doc.total), FINISHED_MARKER[route.list]),
+    heading(title, number(doc.total), tone),
     h(
       'div',
       { class: 'lists-screen' },

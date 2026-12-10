@@ -4,17 +4,17 @@
 //
 //   waiting items ─► groupOf (homeView.ts) ─► rows by group, oldest first ─┬─► needs-you document
 //                                                                           └─► one group's page + previews
-//   newest review record ─► kept findings, worst first ─► top finding (a row) / findings (a preview)
+//   newest review record's findings ─► kept findings, worst first ─► top finding (a draft's row) / findings (a preview)
 //   notifications of one kind in the last day ─► rows, with the true count from the store
 
 import { GROUP_ORDER, GROUP_PART, groupOf } from './homeView.js'
 import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
-import { REASON_PREFIX } from './notifications.js'
+import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
 import { cleanText, itemOf } from './views.js'
 import type { InboxItem } from './views.js'
-import type { NotificationCounts, StoredReviewRecord } from './watch-ports.js'
+import type { NotificationCounts, RecordFindings } from './watch-ports.js'
 
 /** The version of every list document; it changes only when a field is removed or its meaning changes. */
 export const LISTS_VERSION = 1
@@ -42,7 +42,8 @@ const SEVERITY_RANK: Record<string, number> = {
   nit: 3,
   question: 4,
 }
-const rankOf = (severity: string): number => SEVERITY_RANK[severity] ?? 5
+const rankOf = (severity: string): number =>
+  Object.hasOwn(SEVERITY_RANK, severity) ? (SEVERITY_RANK[severity] as number) : 5
 
 export type FinishedName = 'changes' | 'approved' | 'no-findings' | 'failed'
 
@@ -65,16 +66,21 @@ export const isGroupKey = (key: string): key is HomeGroupKey =>
 
 export type TopFinding = { severity: string; title: string; file: string; line: number | null }
 export type PreviewFinding = TopFinding & { lens: string }
+/** Whose findings a preview shows: the review that wrote the draft, the pull request's newest review (a later one, or a draft that names no job), or none (no record was kept). */
+export type PreviewFrom = 'review' | 'newest' | 'none'
 export type Preview = {
-  /** The kept findings of the newest review record, worst first, at most `PREVIEW_FINDINGS`. */
+  /** The kept findings of the pull request's newest review record, worst first, at most `PREVIEW_FINDINGS`. */
   findings: PreviewFinding[]
   /** Kept findings not listed. */
   more: number
+  from: PreviewFrom
 }
 
-/** The kept findings of a record, worst severity first (the record's own order within a severity). */
-function keptFindings(record: StoredReviewRecord): StoredReviewRecord['findings'] {
-  return record.findings
+type Found = RecordFindings['findings']
+
+/** The kept findings, worst severity first (the record's own order within a severity). */
+function keptFindings(findings: Found): Found {
+  return findings
     .map((finding, index) => ({ finding, index }))
     .filter(({ finding }) => finding.kept)
     .sort((a, b) => rankOf(a.finding.severity) - rankOf(b.finding.severity) || a.index - b.index)
@@ -84,7 +90,7 @@ function keptFindings(record: StoredReviewRecord): StoredReviewRecord['findings'
 /** A finding's title is the first line of its text. */
 const titleOf = (text: string): string => cleanText(text.split('\n', 1)[0] ?? '', TITLE_MAX)
 
-const topOf = (finding: StoredReviewRecord['findings'][number]): TopFinding => ({
+const topOf = (finding: Found[number]): TopFinding => ({
   severity: finding.severity,
   title: titleOf(finding.text),
   file: cleanText(finding.file, FILE_MAX),
@@ -92,15 +98,22 @@ const topOf = (finding: StoredReviewRecord['findings'][number]): TopFinding => (
 })
 
 /** The worst kept finding of a review record; null when it kept none. */
-export function topFindingOf(record: StoredReviewRecord | null): TopFinding | null {
-  const first = record === null ? undefined : keptFindings(record)[0]
+export function topFindingOf(record: RecordFindings | null): TopFinding | null {
+  const first = record === null ? undefined : keptFindings(record.findings)[0]
   return first === undefined ? null : topOf(first)
 }
 
-/** What a group's page shows beside a pull request: its newest record's kept findings; empty without a record. */
-export function previewOf(record: StoredReviewRecord | null): Preview {
-  const kept = record === null ? [] : keptFindings(record)
+/** Whose findings the newest record holds, for an item written by `jobId`. */
+export function previewFrom(record: RecordFindings | null, jobId: number | null): PreviewFrom {
+  if (record === null) return 'none'
+  return jobId !== null && jobId === record.jobId ? 'review' : 'newest'
+}
+
+/** What a group's page shows beside a pull request: its newest record's kept findings, and whose review they are from. */
+export function previewOf(record: RecordFindings | null, jobId: number | null): Preview {
+  const kept = record === null ? [] : keptFindings(record.findings)
   return {
+    from: previewFrom(record, jobId),
     findings: kept.slice(0, PREVIEW_FINDINGS).map((f) => ({
       ...topOf(f),
       lens: cleanText(f.lens, LENS_MAX),
@@ -113,8 +126,8 @@ export function previewOf(record: StoredReviewRecord | null): Preview {
 export type ListDeps = {
   /** Who wrote the pull request, from its newest job. */
   authorOf: (repo: string, number: number) => string | null
-  /** Its newest review record. */
-  recordOf: (repo: string, number: number) => StoredReviewRecord | null
+  /** The job and findings of its newest review record. */
+  recordOf: (repo: string, number: number) => RecordFindings | null
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -130,7 +143,7 @@ export type ListRow = {
   why: string | null
   counts: FindingCounts | null
   author: string | null
-  /** The worst kept finding of a draft; null for anything else or when no record has one. */
+  /** The worst kept finding of a draft, from the pull request's newest review record; null for anything else or when it kept none. */
   top: TopFinding | null
   at: string
   url: string | null
@@ -182,7 +195,14 @@ function reposOf(entries: readonly Entry[]): { repo: string; count: number }[] {
     .slice(0, LIST_REPOS)
 }
 
-function rowOf({ item, group }: Entry, deps: ListDeps, withTop: boolean): ListRow {
+const recordFor = (item: InboxItem, deps: ListDeps): RecordFindings | null =>
+  item.repo !== null && item.number !== null ? deps.recordOf(item.repo, item.number) : null
+
+/** A draft's row says its worst finding; no other kind of row does, on any screen. */
+const topFor = (item: InboxItem, record: RecordFindings | null): TopFinding | null =>
+  item.kind === 'draft_ready' ? topFindingOf(record) : null
+
+function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | null): ListRow {
   const pull = item.repo !== null && item.number !== null
   return {
     id: item.id,
@@ -194,10 +214,7 @@ function rowOf({ item, group }: Entry, deps: ListDeps, withTop: boolean): ListRo
     why: item.why,
     counts: item.counts,
     author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
-    top:
-      withTop && pull && item.kind === 'draft_ready'
-        ? topFindingOf(deps.recordOf(item.repo as string, item.number as number))
-        : null,
+    top: topFor(item, record),
     at: iso(item.at),
     url: item.url,
   }
@@ -230,11 +247,11 @@ export function needsYouDocument(
     yourCall: entries.filter((e) => e.item.kind === 'needs_you').length,
     groups,
     repos: reposOf(entries),
-    rows: ordered.slice(0, NEEDS_YOU_ROWS).map((e) => rowOf(e, deps, true)),
+    rows: ordered.slice(0, NEEDS_YOU_ROWS).map((e) => rowOf(e, deps, recordFor(e.item, deps))),
   }
 }
 
-/** One group of Needs you: its oldest items, each with the findings of its newest review record. */
+/** One group of Needs you: its oldest items, each with the findings of its pull request's newest review record. */
 export function groupPageDocument(
   group: HomeGroupKey,
   items: readonly InboxItem[],
@@ -254,15 +271,8 @@ export function groupPageDocument(
     total: entries.length,
     repos: reposOf(entries),
     rows: entries.slice(0, GROUP_PAGE_ROWS).map((e) => {
-      const record =
-        e.item.repo !== null && e.item.number !== null
-          ? deps.recordOf(e.item.repo, e.item.number)
-          : null
-      return {
-        ...rowOf(e, deps, false),
-        top: topFindingOf(record),
-        preview: previewOf(record),
-      }
+      const record = recordFor(e.item, deps)
+      return { ...rowOf(e, deps, record), preview: previewOf(record, e.item.jobId) }
     }),
   }
 }
@@ -276,6 +286,8 @@ export type FinishedRow = {
   /** What PRowlet recorded: for an approval, whether it carried comments; for a Comment, why it was not an approval; for a failure, why. */
   why: string | null
   counts: FindingCounts | null
+  /** An approval that carried comments. */
+  withComments: boolean
   author: string | null
   at: string
   url: string | null
@@ -294,7 +306,13 @@ export type FinishedDocument = {
   /** Newest first, at most `FINISHED_ROWS`. */
   rows: FinishedRow[]
   /** Approved only: pull requests that passed review and were not approved, from the newest Comment rows. */
-  held?: { count: number; cut: boolean; reasons: { sentence: string; count: number }[] }
+  held?: {
+    count: number
+    cut: boolean
+    /** How many distinct reasons there are; `reasons` lists at most `HELD_REASONS` of them, the commonest first. */
+    reasonCount: number
+    reasons: { sentence: string; count: number }[]
+  }
 }
 
 /** The reason on a Comment row whose approval was held back; null for any other row. */
@@ -321,6 +339,7 @@ export function heldFrom(
   return {
     count,
     cut: postedTotal > postedRows.length,
+    reasonCount: reasons.size,
     reasons: [...reasons.entries()]
       .map(([sentence, n]) => ({ sentence, count: n }))
       .sort((a, b) => b.count - a.count || (a.sentence < b.sentence ? -1 : 1))
@@ -360,6 +379,8 @@ export function finishedDocument(
         title: item.title,
         why: item.why,
         counts: item.counts,
+        withComments:
+          item.kind === 'approved' && (item.why?.startsWith(APPROVED_WITH_PREFIX) ?? false),
         author:
           item.repo !== null && item.number !== null ? authorOf(item.repo, item.number) : null,
         at: iso(item.at),

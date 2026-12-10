@@ -566,6 +566,10 @@ export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ?
   ORDER BY created_at DESC, id DESC LIMIT ?`
 
+/** The statement behind `getLatestRecordFindings`; exported so a test can read its query plan. */
+export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_records
+  WHERE repo = ? AND number = ? ORDER BY created_at DESC, job_id DESC LIMIT 1`
+
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
@@ -1632,6 +1636,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         number,
       )
       return row === undefined ? null : toReviewRecord(row)
+    },
+
+    getLatestRecordFindings(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      const row = get(LATEST_RECORD_FINDINGS_SQL, repo, number)
+      return row === undefined
+        ? null
+        : {
+            jobId: row['job_id'] as number,
+            findings: readJson<KeptFinding[]>(row['findings'], [], isArray),
+          }
     },
 
     listReviewRecords(repo, number) {

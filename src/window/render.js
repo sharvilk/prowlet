@@ -38,6 +38,7 @@ const ATTRIBUTES = new Set([
   'data-copy',
   'data-list',
   'data-group',
+  'data-fold',
   'data-row',
   'data-chip',
   'open',
@@ -70,6 +71,7 @@ export function toDom(doc, node) {
     if (name === 'data-copy' && text !== 'link') continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
+    if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -1463,12 +1465,15 @@ export const GROUP_TITLES = {
   other: 'Other',
 }
 
-/** The finished lists: the address part, the name of the list in the API, and its title. */
+/**
+ * The finished lists, by the part of their address: the name of the list in the API, its title, the colour of its marker
+ * and the key of its true count in the document's `outcomes`.
+ */
 export const FINISHED_ROUTES = {
-  approved: { api: 'approved', title: 'Approved' },
-  comments: { api: 'changes', title: 'Changes asked' },
-  'no-findings': { api: 'no-findings', title: 'No findings' },
-  failed: { api: 'failed', title: 'Failed' },
+  approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
+  comments: { api: 'changes', title: 'Changes asked', tone: 'blue', outcome: 'changesAsked' },
+  'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
+  failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }
 
 const NEEDS_PRESETS = { drafts: 'draft', 'your-call': 'call' }

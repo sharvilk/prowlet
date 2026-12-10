@@ -10,8 +10,22 @@ import { pathToFileURL } from 'node:url'
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
-type Ui = { group: string; repo: string | null; selected: number | null; menu: string | null }
+type Ui = {
+  group: string
+  repo: string | null
+  selected: number | null
+  menu: string | null
+  folded?: string[]
+}
 type Row = Record<string, unknown> & { id: number; repo: string; number: number }
+type KeyLike = {
+  key: string
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+  target?: unknown
+}
 type Lists = {
   newListsUi(route: unknown): Ui
   chooseChip(ui: Ui, value: unknown, doc: unknown): Ui
@@ -20,12 +34,23 @@ type Lists = {
   selectedRow(rows: Row[], selected: number | null): Row | null
   visibleRows(doc: unknown, ui: Ui): Row[]
   pressKey(ui: Ui, rows: Row[], key: string): { ui: Ui; open: string | null }
+  keyAction(
+    event: KeyLike,
+    ui: Ui,
+    rows: Row[],
+    context: { dialogOpen: boolean },
+  ): { ui: Ui; open: string | null; handled: boolean }
+  clickedRowId(target: unknown): number | null
+  selectionWords(rows: Row[], selected: number | null): string | null
+  settleUi(ui: Ui, doc: unknown): Ui
+  toggleFold(ui: Ui, key: unknown): Ui
   needsYouView(doc: unknown, now: number, ui?: Ui): Node[]
   groupPageView(doc: unknown, now: number, ui?: Ui): Node[]
   finishedView(doc: unknown, now: number, ui?: Ui, route?: unknown): Node[]
   severityParts(counts: unknown): Node[]
 }
 type Render = {
+  FINISHED_ROUTES: Record<string, { title: string; tone: string; outcome: string }>
   parseRoute(hash: string): Record<string, unknown>
   unkeyedFocusables(nodes: Node[]): unknown[]
   sidebarView(inbox: unknown, hash?: string): Node[]
@@ -156,17 +181,18 @@ const pageDoc = (over: Record<string, unknown> = {}) => {
             finding('major', 'The 429 has no Retry-After header', 'src/b.ts', null),
           ],
           more: 2,
+          from: 'review',
         },
       },
       {
         ...waiting(2, { group: 'blockers', repo: 'acme/web', counts: { blocker: 1 } }),
         top: null,
-        preview: { findings: [], more: 0 },
+        preview: { findings: [], more: 0, from: 'none' },
       },
       {
         ...waiting(3, { group: 'blockers', counts: { blocker: 1 } }),
         top: null,
-        preview: { findings: [], more: 0 },
+        preview: { findings: [], more: 0, from: 'none' },
       },
     ],
     ...over,
@@ -181,6 +207,7 @@ const fin = (id: number, over: Record<string, unknown> = {}) => ({
   title: `Done ${id}`,
   why: null,
   counts: { major: 1, minor: 2 },
+  withComments: false,
   author: null,
   at: ago(id * 5 * MIN),
   url: `https://github.com/acme/api/pull/${200 + id}`,
@@ -246,22 +273,23 @@ describe('Needs you', () => {
         'Blockers2',
         'Majors1',
         'Sensitive or workflow files1',
+        'All repositories4',
         'api3',
         'web1',
       ],
     )
     assert.deepEqual(
       chips.filter((c) => c.attrs['aria-pressed'] === 'true').map((c) => c.attrs['data-chip']),
-      ['group:all'],
+      ['group:all', 'repo:'],
     )
     const chosen = lists.needsYouView(needsDoc(), NOW, { ...lists.newListsUi(null), group: 'call' })
     assert.deepEqual(
       byClass(chosen, 'chip')
         .filter((c) => c.attrs['aria-pressed'] === 'true')
         .map((c) => c.attrs['data-chip']),
-      ['group:call'],
+      ['group:call', 'repo:'],
     )
-    assert.ok(byClass(chosen, 'chip on').length === 0 && byClass(chosen, 'chip').length === 8)
+    assert.ok(byClass(chosen, 'chip on').length === 0 && byClass(chosen, 'chip').length === 9)
   })
 
   it('shows only the rows a chip leaves, and says so when none match', () => {
@@ -407,7 +435,7 @@ describe("a group's page", () => {
     const second = lists.groupPageView(pageDoc(), NOW, { ...lists.newListsUi(null), selected: 2 })
     const preview = flat(second).find((n) => n.tag === 'aside') as Node
     assert.match(textOf(preview), /acme\/web#102/)
-    assert.match(textOf(preview), /PRowlet has no findings recorded for this pull request\./)
+    assert.match(textOf(preview), /No record kept of a review of this pull request\./)
     const rows = byClass(second, 'lrow')
     assert.deepEqual(
       rows.map((r) => r.attrs['aria-current'] ?? null),
@@ -453,7 +481,7 @@ describe("a group's page", () => {
   it('states its keys', () => {
     assert.match(
       words(lists.groupPageView(pageDoc(), NOW)),
-      /j and k .* Enter opens the pull request/,
+      /j and k .* Enter opens the selected pull request/,
     )
   })
 })
@@ -563,10 +591,11 @@ describe('the lists of the last 24 hours', () => {
         fin(1, {
           kind: 'approved',
           counts: { minor: 1 },
+          withComments: true,
           why: 'Approved with 1 minor finding (balanced mode).',
         }),
       ),
-      /Approved with comments.*1 minor/,
+      /Approved with comments 1 minor/,
     )
     assert.match(
       at('no-findings', fin(1, { kind: 'no_findings', counts: null })),
@@ -727,11 +756,377 @@ describe('the file', () => {
       'group: (doc, now) => groupPageView',
       'finished: (doc, now, route) => finishedView',
       'button[data-chip]',
-      "closest('[data-row]')",
-      'pressKey(',
+      'clickedRowId(',
+      'keyAction(',
+      'settleUi(',
+      'toggleFold(',
+      'button[data-fold]',
+      'selectionWords(',
       'listsUi = newListsUi(parseRoute(location.hash))',
       'sidebarView(inbox, location.hash)',
     ])
       assert.ok(app.includes(needle), needle)
+  })
+})
+
+// A stand-in for an element: `closest` answers for the selectors a guard asks, by the tag, role or attribute it is.
+const element = (...names: string[]) => ({
+  dataset: {} as Record<string, string>,
+  closest: (selector: string) =>
+    selector
+      .split(',')
+      .map((part) => part.trim().replace(/:not\(.*$/, ''))
+      .some((part) => names.includes(part))
+      ? element(...names)
+      : null,
+})
+
+describe('which keys the group page takes', () => {
+  const rows = pageDoc().rows as unknown as Row[]
+  let ui: Ui
+  before(() => {
+    ui = lists.newListsUi(null)
+  })
+  const press = (event: KeyLike, dialogOpen = false) =>
+    lists.keyAction(event, ui, rows, { dialogOpen })
+
+  it('moves the selection on j and the arrows, opens on Enter, and says it handled each', () => {
+    const down = press({ key: 'j', target: element() })
+    assert.deepEqual([down.ui.selected, down.open, down.handled], [2, null, true])
+    const open = press({ key: 'Enter', target: element() })
+    assert.deepEqual([open.open, open.handled], ['#/pull/acme/api/101', true])
+    const end = lists.keyAction({ key: 'k', target: element() }, ui, rows, { dialogOpen: false })
+    assert.deepEqual([end.ui === ui, end.handled], [true, true], 'the key is still taken at an end')
+  })
+
+  it('leaves a key typed into an input, a textarea, a select or an editable element to the browser', () => {
+    for (const tag of ['input', 'textarea', 'select', '[contenteditable]']) {
+      for (const key of ['j', 'k', 'ArrowDown', 'Enter']) {
+        const result = press({ key, target: element(tag) })
+        assert.deepEqual([result.ui === ui, result.open, result.handled], [true, null, false], tag)
+      }
+    }
+  })
+
+  it('leaves every key alone while the confirmation dialog is open', () => {
+    const result = press({ key: 'j', target: element() }, true)
+    assert.deepEqual([result.ui === ui, result.open, result.handled], [true, null, false])
+    assert.equal(press({ key: 'Enter', target: element() }, true).open, null)
+  })
+
+  it('leaves Enter on a link, a button or a summary to that control, but still moves on j', () => {
+    for (const tag of ['a', 'button', 'summary']) {
+      const enter = press({ key: 'Enter', target: element(tag) })
+      assert.deepEqual([enter.open, enter.handled], [null, false], tag)
+    }
+    assert.equal(press({ key: 'j', target: element('button') }).ui.selected, 2)
+  })
+
+  it('leaves a key pressed with Control, Meta, Alt or Shift to the browser', () => {
+    for (const flag of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey'])
+      for (const key of ['j', 'ArrowUp', 'Enter']) {
+        const result = press({ key, [flag]: true, target: element() })
+        assert.deepEqual([result.ui === ui, result.open, result.handled], [true, null, false], flag)
+      }
+  })
+
+  it('leaves other keys alone, and copes with an event that has no target', () => {
+    assert.equal(press({ key: 'x', target: element() }).handled, false)
+    assert.equal(press({ key: 'j' }).ui.selected, 2)
+    assert.equal(press({ key: 'j', target: null }).ui.selected, 2)
+  })
+})
+
+describe('a click on a row', () => {
+  const row = (id: string) => ({ dataset: { row: id } })
+  const click = (inside: string[], id = '2') => ({
+    closest: (selector: string) => {
+      if (inside.includes('control') && selector.startsWith('a, button')) return {}
+      return selector === '[data-row]' ? row(id) : null
+    },
+  })
+
+  it('chooses the row it was on', () => {
+    assert.equal(lists.clickedRowId(click([])), 2)
+  })
+
+  it('chooses nothing when it was on a link, a button, a summary or an open menu in the row', () => {
+    assert.equal(lists.clickedRowId(click(['control'])), null)
+  })
+
+  it('chooses nothing outside a row, on a row with no number, or with no target', () => {
+    assert.equal(lists.clickedRowId({ closest: () => null }), null)
+    assert.equal(lists.clickedRowId(click([], 'x')), null)
+    assert.equal(lists.clickedRowId(null), null)
+    assert.equal(lists.clickedRowId(undefined), null)
+  })
+})
+
+describe('what the live region says when the selection moves', () => {
+  const rows = pageDoc().rows as unknown as Row[]
+
+  it('names the pull request, its place, and that Enter opens it', () => {
+    assert.equal(
+      lists.selectionWords(rows, 2),
+      'acme/web#102, Change 2, 2 of 3. Press Enter to open it.',
+    )
+    assert.match(lists.selectionWords(rows, null) ?? '', /^acme\/api#101, Change 1, 1 of 3\./)
+  })
+
+  it('says nothing without rows', () => {
+    assert.equal(lists.selectionWords([], null), null)
+  })
+})
+
+describe('a chosen filter that the document no longer lists', () => {
+  let ui: Ui
+  before(() => {
+    ui = lists.newListsUi(null)
+  })
+
+  it('drops a repository whose last item left, and keeps one that is still listed', () => {
+    assert.equal(lists.settleUi({ ...ui, repo: 'acme/gone' }, needsDoc()).repo, null)
+    const kept = { ...ui, repo: 'acme/web' }
+    assert.equal(lists.settleUi(kept, needsDoc()), kept)
+  })
+
+  it('drops a group, or the Drafts ready or Your call part, that has nothing left', () => {
+    assert.equal(lists.settleUi({ ...ui, group: 'forks' }, needsDoc()).group, 'all')
+    const noCalls = needsDoc({ yourCall: 0 })
+    assert.equal(lists.settleUi({ ...ui, group: 'call' }, noCalls).group, 'all')
+    const noDrafts = needsDoc({ drafts: 0 })
+    assert.equal(lists.settleUi({ ...ui, group: 'draft' }, noDrafts).group, 'all')
+    const kept = { ...ui, group: 'blockers' }
+    assert.equal(lists.settleUi(kept, needsDoc()), kept)
+    const keptPart = { ...ui, group: 'call' }
+    assert.equal(lists.settleUi(keptPart, needsDoc()), keptPart)
+  })
+
+  it('leaves the rest of the state, and a group page or a finished list, as it was', () => {
+    const state = { ...ui, selected: 3, menu: 'gh-3', repo: 'acme/gone' }
+    const settled = lists.settleUi(state, needsDoc())
+    assert.deepEqual([settled.selected, settled.menu, settled.group], [3, 'gh-3', 'all'])
+    assert.equal(lists.settleUi({ ...ui, group: 'blockers' }, pageDoc()).group, 'blockers')
+    assert.equal(lists.settleUi({ ...ui, repo: 'acme/gone' }, pageDoc()).repo, null)
+    const finished = { ...ui, group: 'forks' }
+    assert.equal(lists.settleUi(finished, finDoc([fin(1)])), finished)
+  })
+
+  it('lets the owner leave a repository chip with All repositories on Needs you and on a group page', () => {
+    const doc = needsDoc()
+    const chosen = lists.chooseChip(ui, 'repo:acme/web', doc)
+    assert.equal(chosen.repo, 'acme/web')
+    assert.equal(lists.chooseChip(chosen, 'repo:', doc).repo, null)
+    const labelled = (view: Node[]) =>
+      byClass(view, 'chip')
+        .filter((c) => c.attrs['data-chip'] === 'repo:')
+        .map(textOf)
+    assert.deepEqual(labelled(lists.needsYouView(doc, NOW, chosen)), ['All repositories4'])
+    assert.deepEqual(labelled(lists.groupPageView(pageDoc(), NOW, chosen)), ['All repositories3'])
+    const pressed = (view: Node[]) =>
+      byClass(view, 'chip')
+        .filter((c) => c.attrs['data-chip'] === 'repo:')
+        .map((c) => c.attrs['aria-pressed'])
+    assert.deepEqual(pressed(lists.needsYouView(doc, NOW, chosen)), ['false'])
+    assert.deepEqual(pressed(lists.needsYouView(doc, NOW, ui)), ['true'])
+  })
+
+  it('draws no repository chips on Needs you when no repository is listed', () => {
+    const view = lists.needsYouView(needsDoc({ repos: [] }), NOW)
+    assert.equal(byClass(view, 'chip').filter((c) => c.attrs['data-chip'] === 'repo:').length, 0)
+  })
+})
+
+describe('whose findings the preview shows', () => {
+  const previewText = (preview: unknown) => {
+    const doc = pageDoc()
+    ;(doc.rows[0] as Row)['preview'] = preview
+    return textOf(flat(lists.groupPageView(doc, NOW)).find((n) => n.tag === 'aside') ?? null)
+  }
+  const finding = { severity: 'major', title: 'A title', file: 'src/a.ts', line: 1, lens: 'trace' }
+
+  it("says the findings are from this review when the record is the draft's", () => {
+    const text = previewText({ findings: [finding], more: 0, from: 'review' })
+    assert.match(text, /Findings from this review/)
+    assert.doesNotMatch(text, /newest review/)
+  })
+
+  it('says the findings are from the newest review when the record may be another one', () => {
+    assert.match(
+      previewText({ findings: [finding], more: 0, from: 'newest' }),
+      /Findings from the newest review.*A title/,
+    )
+  })
+
+  it('says no record was kept, and not that the review found nothing', () => {
+    const text = previewText({ findings: [], more: 0, from: 'none' })
+    assert.match(text, /No record kept of a review of this pull request\./)
+    assert.doesNotMatch(text, /recorded no findings/)
+  })
+
+  it('says a record with no kept finding recorded none', () => {
+    assert.match(
+      previewText({ findings: [], more: 0, from: 'review' }),
+      /Findings from this review.*That review recorded no findings\./,
+    )
+  })
+})
+
+describe('a severity word that is not one of the five', () => {
+  it('is drawn grey and as it is, and a name from the object prototype is not a severity', () => {
+    for (const odd of ['constructor', '__proto__', 'toString']) {
+      const doc = pageDoc()
+      ;(doc.rows[0] as Row)['preview'] = {
+        findings: [{ severity: odd, title: 'T', file: 'f.ts', line: null, lens: '' }],
+        more: 0,
+        from: 'review',
+      }
+      ;(doc.rows[0] as Row)['top'] = { severity: odd, title: 'T', file: 'f.ts', line: null }
+      const view = lists.groupPageView(doc, NOW)
+      const preview = flat(view).find((n) => n.tag === 'aside') as Node
+      const finding = byClass([preview], 'pf-h')[0] as Node
+      assert.equal(textOf(byClass([finding], 'pf-sev')[0] ?? null), odd)
+      assert.ok(byClass([finding], 'mk').every((m) => String(m.attrs['class']).endsWith(' grey')))
+      const row = byClass(view, 'sub')[0] as Node
+      assert.ok(byClass([row], 'mk').every((m) => String(m.attrs['class']).endsWith(' grey')))
+    }
+  })
+})
+
+describe('the reasons kept from approval', () => {
+  const approvedView = (held: unknown) =>
+    lists.finishedView(
+      finDoc([fin(1, { kind: 'approved' })], { held }),
+      NOW,
+      lists.newListsUi(null),
+      render.parseRoute('#/posted/approved'),
+    )
+  const reasons = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      sentence: `Not approved because: reason ${i}.`,
+      count: 1,
+    }))
+
+  it('says how many more reasons there are when the list was cut', () => {
+    const text = words(
+      approvedView({ count: 12, cut: false, reasonCount: 11, reasons: reasons(8) }),
+    )
+    assert.match(text, /Kept from approval.*12/)
+    assert.match(text, /and 3 more reasons/)
+  })
+
+  it('says "1 more reason" for one, and nothing when every reason is listed', () => {
+    assert.match(
+      words(approvedView({ count: 9, cut: false, reasonCount: 9, reasons: reasons(8) })),
+      /and 1 more reason(?!s)/,
+    )
+    assert.doesNotMatch(
+      words(approvedView({ count: 8, cut: false, reasonCount: 8, reasons: reasons(8) })),
+      /more reason/,
+    )
+  })
+})
+
+describe('an approval that carried comments', () => {
+  it('is known by the flag of the document, not by the words of its sentence', () => {
+    const at = (row: unknown) =>
+      textOf(
+        byClass(
+          lists.finishedView(
+            finDoc([row]),
+            NOW,
+            lists.newListsUi(null),
+            render.parseRoute('#/posted/approved'),
+          ),
+          'lrow',
+        )[0] ?? null,
+      )
+    const sentence = 'Approved with 1 minor finding (balanced mode).'
+    assert.doesNotMatch(
+      at(fin(1, { kind: 'approved', counts: null, why: sentence, withComments: false })),
+      /Approved with comments/,
+    )
+    assert.match(
+      at(
+        fin(1, { kind: 'approved', counts: null, why: 'Words that changed.', withComments: true }),
+      ),
+      /Approved with comments/,
+    )
+  })
+})
+
+describe('one source for the names', () => {
+  const read = (name: string) => readFileSync(join(FOLDER, name), 'utf8')
+
+  it("keeps each group name in render.js, and the finished lists' titles out of lists.js", () => {
+    const all = ['render.js', 'home.js', 'lists.js', 'app.js'].map(read).join('\n')
+    for (const phrase of ['Sensitive or workflow files', 'Too big to review in full'])
+      assert.equal(all.split(`'${phrase}'`).length - 1, 1, phrase)
+    for (const title of ['Changes asked', 'No findings', 'Failed'])
+      assert.equal(read('lists.js').includes(`'${title}'`), false, title)
+  })
+
+  it('draws the tabs, the title and the marker of a finished list from the shared table', () => {
+    const route = (name: string) => render.parseRoute(`#/posted/${name}`)
+    for (const [name, list] of Object.entries(render.FINISHED_ROUTES)) {
+      const view = lists.finishedView(
+        finDoc([fin(1)], { outcomes: { changesAsked: 1, approved: 2, noFindings: 3, failed: 4 } }),
+        NOW,
+        lists.newListsUi(null),
+        route(name),
+      )
+      const h1 = flat(view).find((n) => n.tag === 'h1') as Node
+      assert.match(textOf(h1), new RegExp(`^${list.title} `))
+      assert.ok(String(byClass([h1], 'lh-n')[0]?.attrs['class']).endsWith(` ${list.tone}`))
+    }
+  })
+})
+
+describe('folding a group of Needs you to its heading', () => {
+  let ui: Ui
+  before(() => {
+    ui = lists.newListsUi(null)
+  })
+  const groupRows = (view: Node[], key: string): Node[] =>
+    byClass(
+      flat(view).filter((n) => n.attrs['aria-labelledby'] === `lg-${key}`),
+      'lrow',
+    )
+  const foldButton = (view: Node[], key: string): Node =>
+    flat(view).find((n) => n.attrs['data-fold'] === key) as Node
+
+  it('starts with every group open, each with a Hide button that says it is expanded', () => {
+    assert.deepEqual(ui.folded, [])
+    const view = lists.needsYouView(needsDoc(), NOW, ui)
+    assert.equal(groupRows(view, 'blockers').length, 2)
+    const button = foldButton(view, 'blockers')
+    assert.equal(button.attrs['aria-expanded'], 'true')
+    assert.match(textOf(button), /^Hide: Blockers$/)
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+  })
+
+  it('hides the rows of a folded group and keeps its heading, count and Open group link', () => {
+    const folded = lists.toggleFold(ui, 'blockers')
+    assert.deepEqual(folded.folded, ['blockers'])
+    const view = lists.needsYouView(needsDoc(), NOW, folded)
+    assert.equal(groupRows(view, 'blockers').length, 0)
+    assert.equal(groupRows(view, 'majors').length, 1, 'the other groups stay open')
+    const button = foldButton(view, 'blockers')
+    assert.equal(button.attrs['aria-expanded'], 'false')
+    assert.match(textOf(button), /^Show: Blockers$/)
+    assert.deepEqual(byClass(view, 'lgroup-name').map(textOf).slice(0, 1), ['Blockers'])
+    assert.ok(flat(view).some((n) => n.attrs['href'] === '#/needs-you/blockers'))
+    assert.ok(words(view).includes('Blockers'))
+  })
+
+  it('opens it again when pressed twice, and ignores a name that is not a group', () => {
+    const once = lists.toggleFold(ui, 'blockers')
+    assert.deepEqual(lists.toggleFold(once, 'blockers').folded, [])
+    assert.equal(lists.toggleFold(ui, 'nonsense'), ui)
+    assert.equal(lists.toggleFold(ui, undefined), ui)
+    assert.deepEqual(
+      lists.toggleFold({ group: 'all', repo: null, selected: null, menu: null }, 'majors').folded,
+      ['majors'],
+    )
   })
 })
