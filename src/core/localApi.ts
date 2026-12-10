@@ -52,6 +52,9 @@ import {
   readInbox,
   settingsDocument,
   INBOX_CANDIDATE_LIMIT,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
+  newestWithCut,
   usageAttemptDocument,
   usageView,
 } from './views.js'
@@ -110,8 +113,6 @@ export const USAGE_ATTEMPTS_SHOWN = 100
 export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
-export const PULL_NOTIFICATION_ROWS = 500
-export const PULL_EVENT_ROWS = 500
 
 /** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
 export const PAGE_FILES = [
@@ -636,26 +637,29 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const number = Number(digits)
     const key = repo.toLowerCase()
     // This pull request's own rows, one past each cap to tell whether older ones were left out; oldest first.
-    const notifications = store.listPullNotifications(key, number, PULL_NOTIFICATION_ROWS + 1)
-    const events = store.listPullEvents(key, number, PULL_EVENT_ROWS + 1)
+    const notifications = newestWithCut(
+      store.listPullNotifications(key, number, PULL_NOTIFICATION_ROWS + 1),
+      PULL_NOTIFICATION_ROWS,
+    )
+    const events = newestWithCut(
+      store.listPullEvents(key, number, PULL_EVENT_ROWS + 1),
+      PULL_EVENT_ROWS,
+    )
     const jobs = store.listPullJobs(key, number, PULL_JOBS + 1)
     const view = pullView({
       repo: key,
       number,
-      notifications: notifications.slice(-PULL_NOTIFICATION_ROWS),
+      notifications: notifications.rows,
       jobs: jobs.slice(0, PULL_JOBS),
       queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes(key, number),
-      events: events.slice(-PULL_EVENT_ROWS),
+      events: events.rows,
       state: store.getState(),
       now,
     })
     return json({
       ...pullDocument(view),
-      truncated:
-        notifications.length > PULL_NOTIFICATION_ROWS ||
-        events.length > PULL_EVENT_ROWS ||
-        jobs.length > PULL_JOBS,
+      truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }
 

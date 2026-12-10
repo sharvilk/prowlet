@@ -26,7 +26,7 @@ type Render = {
   pullHref(repo: unknown, number: unknown): string | null
   durationWords(ms: number): string
   agoWords(iso: unknown, now: number): string
-  absoluteTime(iso: unknown, zone?: string, withZoneName?: boolean): string
+  absoluteTime(iso: unknown, options?: { zone?: string; withZoneName?: boolean }): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number): Node[]
   statusStrip(health: unknown, now: number): Node
@@ -59,6 +59,16 @@ type Render = {
     now: number,
     options?: { manual?: boolean; answered?: boolean },
   ): { state: State; say: string[] }
+  NeedsOpen: new () => Error
+  Unreachable: new () => Error
+  fetchJson(
+    fetchFn: (
+      path: string,
+      init: unknown,
+    ) => Promise<{ status: number; ok: boolean; json(): Promise<unknown> }>,
+    path: string,
+  ): Promise<unknown>
+  answeredBadly(error: unknown): boolean
   newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
   unkeyedFocusables(nodes: Node[]): Node[]
   ACTION_KINDS: string[]
@@ -97,7 +107,7 @@ type Render = {
 }
 type State = {
   failedSince: number | null
-  failedHow: string | null
+  failedAnswered: boolean
   needs: number | null
   service: string | null
 }
@@ -460,7 +470,10 @@ describe('words, not glyphs', () => {
     assert.equal(render.agoWords(ago(5 * 60_000), NOW), '5 minutes ago')
     assert.equal(render.agoWords('yesterday', NOW), '')
     assert.equal(render.agoWords(5, NOW), '')
-    assert.equal(render.absoluteTime('2026-12-07T15:04:00.000Z', 'UTC'), 'Dec 7, 2026, 3:04 PM')
+    assert.equal(
+      render.absoluteTime('2026-12-07T15:04:00.000Z', { zone: 'UTC' }),
+      'Dec 7, 2026, 3:04 PM',
+    )
   })
 
   it('puts the exact time on each time element for programs, and the date beside the words in lists', () => {
@@ -879,15 +892,12 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(pressed.say.length, 1)
   })
 
-  it('recovers by itself after a refused connection: the service restarting is "could not reach", never "needs a new link"', () => {
-    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    // only a 403 answer stops the window; a fetch that rejects (connection refused) goes to the failed-refresh path
-    assert.equal((script.match(/new NeedsOpen\(\)/g) ?? []).length, 1)
-    assert.match(script, /if \(reply\.status === 403\) throw new NeedsOpen\(\)/)
-    assert.match(
-      script,
-      /if \(error instanceof NeedsOpen\) return stop\(NEEDS_OPEN\)\n\s+const result = refreshFailed\(/,
-    )
+  it('recovers by itself after a refused connection: the service restarting is "could not reach", never "needs a new link"', async () => {
+    // only a 403 answer stops the window; a fetch that rejects (connection refused) is a failed refresh
+    const refused = await render
+      .fetchJson(() => Promise.reject(new TypeError('connection refused')), '/api/inbox')
+      .catch((error: unknown) => error)
+    assert.ok(refused instanceof render.Unreachable && !(refused instanceof render.NeedsOpen))
     let state = render.newRefreshState()
     for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
     assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
@@ -2294,18 +2304,14 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('says once that items were replaced by a newer commit, and nothing when none were', () => {
+  it('says that items were replaced by a newer commit, and nothing when none were', () => {
     const one = said(render.homeView(inbox({ counts: { needsYou: 1, superseded: 1 } }), NOW))
     assert.ok(
-      one.includes(
-        '1 older item was replaced by a newer commit or result, so it is no longer listed.',
-      ),
+      one.includes('1 older item was replaced by a newer commit, so it is no longer listed.'),
     )
     const many = said(render.homeView(inbox({ counts: { needsYou: 1, superseded: 3 } }), NOW))
     assert.ok(
-      many.includes(
-        '3 older items were replaced by a newer commit or result, so they are no longer listed.',
-      ),
+      many.includes('3 older items were replaced by a newer commit, so they are no longer listed.'),
     )
     assert.ok(!said(render.homeView(inbox(), NOW)).includes('replaced by a newer commit'))
   })
@@ -2338,7 +2344,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     for (const words of [
       'An administrator switched Claude off for this account.',
       'Reviews are held after failing several times in a row.',
-      `Reviews wait for the Claude usage limit to end (${render.absoluteTime(until, undefined, true)}).`,
+      `Reviews wait for the Claude usage limit to end (${render.absoluteTime(until, { withZoneName: true })}).`,
       'Reviews wait out a rate limit.',
       'Background checks wait for GitHub requests to come back.',
       'The service stopped while a review was running.',
@@ -2350,9 +2356,15 @@ describe('what each state says, in words (the case map in src/window/README.md)'
 
   it("names the time zone of an absolute time, so a browser zone that differs from the owner's is visible", () => {
     const iso = '2026-12-09T17:00:00.000Z'
-    assert.match(render.absoluteTime(iso, 'America/Los_Angeles', true), /9:00.AM PST$/)
-    assert.match(render.absoluteTime(iso, 'Asia/Kolkata', true), /10:30.PM GMT\+5:30$/)
-    assert.doesNotMatch(render.absoluteTime(iso, 'America/Los_Angeles'), /PST/)
+    assert.match(
+      render.absoluteTime(iso, { zone: 'America/Los_Angeles', withZoneName: true }),
+      /9:00.AM PST$/,
+    )
+    assert.match(
+      render.absoluteTime(iso, { zone: 'Asia/Kolkata', withZoneName: true }),
+      /10:30.PM GMT\+5:30$/,
+    )
+    assert.doesNotMatch(render.absoluteTime(iso, { zone: 'America/Los_Angeles' }), /PST/)
   })
 
   it('says a review is queued with its place, held, or running, and nothing otherwise', () => {
@@ -2417,7 +2429,16 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       pullDoc({ notifications: [{ ...item({ kind: 'reminder', why: null }), waiting: false }] }),
       NOW,
     )
-    assert.ok(said(view).includes('Reminder'))
+    const text = said(view)
+    const notices = text.indexOf('Notices')
+    assert.ok(notices >= 0, 'the page has a Notices section')
+    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed under Notices')
+    assert.ok(!text.includes('Needs you'), 'there is no Needs you section for it')
+    assert.deepEqual(
+      build(view).elements.filter((e) => e.attrs['data-action'] === 'dismiss'),
+      [],
+      'no Dismiss is offered for it',
+    )
   })
 
   it('says "Older records are not shown." on a pull request page only when its own records were cut', () => {
@@ -2447,7 +2468,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       T0 + 1000,
     )
     assert.equal(render.bannerText(back.state), null)
-    assert.equal(back.state.failedHow, null)
+    assert.equal(back.state.failedAnswered, false)
   })
 
   it('keeps Pause and Resume on one key, so focus stays on the strip button when one becomes the other', () => {
@@ -2459,9 +2480,70 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     assert.equal(keyOf(true), render.STRIP_BUTTON_KEY)
   })
 
-  it('words a reply that is not the data apart from a lost connection in the page source', () => {
-    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    assert.match(script, /throw new ReplyError\(`status \$\{reply\.status\}`\)/)
-    assert.match(script, /answered: error instanceof ReplyError/)
+  describe('which failures are "could not reach"', () => {
+    type Reply = { status: number; ok: boolean; json(): Promise<unknown> }
+    const reply = (status: number, json: () => Promise<unknown>): Reply => ({
+      status,
+      ok: status >= 200 && status < 300,
+      json,
+    })
+    const failure = async (fetchFn: () => Promise<Reply>): Promise<unknown> => {
+      try {
+        await render.fetchJson(fetchFn, '/api/inbox')
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+
+    it('counts only a fetch that rejects as unreachable', async () => {
+      const error = await failure(() => Promise.reject(new TypeError('fetch failed')))
+      assert.ok(error instanceof render.Unreachable)
+      assert.equal(render.answeredBadly(error), false)
+    })
+
+    it('counts a status that is not ok as an answer', async () => {
+      const error = await failure(() => Promise.resolve(reply(500, () => Promise.resolve({}))))
+      assert.ok(error instanceof Error && !(error instanceof render.Unreachable))
+      assert.equal(render.answeredBadly(error), true)
+    })
+
+    it('counts a 200 with a body that is not JSON as an answer', async () => {
+      const error = await failure(() =>
+        Promise.resolve(reply(200, () => Promise.reject(new SyntaxError('Unexpected token')))),
+      )
+      assert.ok(error instanceof SyntaxError)
+      assert.equal(render.answeredBadly(error), true)
+    })
+
+    it('counts a 200 that the page then cannot draw as an answer', async () => {
+      const data = await render.fetchJson(
+        () => Promise.resolve(reply(200, () => Promise.resolve({ unexpected: true }))),
+        '/api/inbox',
+      )
+      let thrown: unknown
+      try {
+        render.homeView(data, NOW)
+      } catch (error) {
+        thrown = error
+      }
+      assert.ok(thrown instanceof TypeError, 'the view cannot draw the wrong shape')
+      assert.equal(render.answeredBadly(thrown), true)
+    })
+
+    it('stops the window only on a 403, and returns the JSON otherwise', async () => {
+      const refused = await failure(() => Promise.resolve(reply(403, () => Promise.resolve({}))))
+      assert.ok(refused instanceof render.NeedsOpen)
+      const body = await render.fetchJson(
+        () => Promise.resolve(reply(200, () => Promise.resolve({ ok: 1 }))),
+        '/api/inbox',
+      )
+      assert.deepEqual(body, { ok: 1 })
+    })
+
+    it('is wired: app.js classes the failure with the helper', () => {
+      const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+      assert.match(script, /answered: answeredBadly\(error\)/)
+    })
   })
 })

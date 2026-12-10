@@ -34,7 +34,14 @@ import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
-import { activityView, pullView, readInbox } from './views.js'
+import {
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
+  activityView,
+  newestWithCut,
+  pullView,
+  readInbox,
+} from './views.js'
 import type { PullView } from './views.js'
 
 const SYNOPSIS = 'tui [--plain]'
@@ -48,8 +55,6 @@ export const REFRESH_MS = 7_000
 
 /** The newest history rows the activity screen and each pull request's history are made from. */
 export const ACTIVITY_ROWS = 200
-/** The newest notification rows and history rows of one pull request the detail screen reads. */
-const PULL_ROWS = 500
 
 const NOTICE_MAX = 400
 const ANSWER_HINT = 'press y or n'
@@ -101,25 +106,37 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
     const jobs = store.listJobs()
     const state = store.getState()
     const pulls: Record<string, PullView> = {}
+    const pullsTruncated: Record<string, boolean> = {}
     for (const item of [...inbox.needsYou, ...inbox.recent]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
-      pulls[key] ??= pullView({
+      if (pulls[key] !== undefined) continue
+      const notifications = newestWithCut(
+        store.listPullNotifications(item.repo, item.number, PULL_NOTIFICATION_ROWS + 1),
+        PULL_NOTIFICATION_ROWS,
+      )
+      const pullEvents = newestWithCut(
+        store.listPullEvents(item.repo, item.number, PULL_EVENT_ROWS + 1),
+        PULL_EVENT_ROWS,
+      )
+      pulls[key] = pullView({
         repo: item.repo,
         number: item.number,
-        notifications: store.listPullNotifications(item.repo, item.number, PULL_ROWS),
+        notifications: notifications.rows,
         jobs,
         outcomes: store.listOutcomes(item.repo, item.number),
-        events: store.listPullEvents(item.repo, item.number, PULL_ROWS),
+        events: pullEvents.rows,
         state,
         now,
       })
+      pullsTruncated[key] = notifications.cut || pullEvents.cut
     }
     snapshot = {
       inbox,
       activity: activityView(events, ACTIVITY_ROWS),
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
+      pullsTruncated,
     }
     return 0
   })

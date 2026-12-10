@@ -112,6 +112,26 @@ describe('the inbox screen, plain', () => {
     assert.ok(!text(false).some((l) => l.includes('older entries')))
   })
 
+  it('says older entries are not shown under Recent only when the last 24 hours held more', () => {
+    const cut = snapshot()
+    const text = (recentTruncated: boolean): string[] =>
+      render(initialState({ ...cut, inbox: { ...cut.inbox, recentTruncated } }), plainView(100, 20))
+    assert.ok(text(true).some((l) => l.includes('older entries are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older entries')))
+  })
+
+  it("says older records are not shown on a pull request's detail only when its records were cut", () => {
+    const cut = snapshot()
+    const key = Object.keys(cut.pulls)[0] ?? ''
+    const text = (truncated: boolean): string[] =>
+      render(
+        keys(initialState({ ...cut, pullsTruncated: { [key]: truncated } }), 'enter'),
+        plainView(100, 40),
+      )
+    assert.ok(text(true).some((l) => l.includes('older records are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older records')))
+  })
+
   it('says there is no history yet on an empty activity screen', () => {
     const lines = render(
       keys(initialState({ ...snapshot(), activity: [] }), 'a'),

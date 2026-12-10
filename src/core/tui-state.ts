@@ -18,6 +18,8 @@ export type Snapshot = {
   activityTruncated: boolean
   /** The record of each pull request on the inbox, by `owner/name#number`. */
   pulls: Record<string, PullView>
+  /** Which of those pull requests have more records than were read: their older ones are not shown. */
+  pullsTruncated: Record<string, boolean>
 }
 
 export type ScreenName = 'inbox' | 'detail' | 'activity' | 'help'

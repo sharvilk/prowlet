@@ -49,6 +49,17 @@ export const RECENT_WINDOW_MS = DAY_MS
 export const RECENT_MAX = 10
 /** How many of the newest notification rows `recent` reads; older rows are not looked at. */
 export const INBOX_ROWS = 500
+/** What a pull request's own page reads: its newest notification rows and its newest history rows. */
+export const PULL_NOTIFICATION_ROWS = 500
+export const PULL_EVENT_ROWS = 500
+
+/**
+ * Rows read one past `cap` (oldest first, as the store lists them): the newest `cap` of them, and whether the extra
+ * row shows that older ones were left out.
+ */
+export function newestWithCut<T>(rows: T[], cap: number): { rows: T[]; cut: boolean } {
+  return { rows: rows.slice(-cap), cut: rows.length > cap }
+}
 /**
  * The most waiting rows the inbox looks at: the newest 1000 untouched draft-ready and needs-you rows. Older
  * ones are not shown, and `truncated` says so. Rows that no longer wait on the owner still take a place: a
@@ -298,8 +309,8 @@ export type InboxView = {
   counts: {
     needsYou: number
     /**
-     * Items that wait on nobody any more: their pull request has a newer head or a newer notice, or a newer
-     * notice for the same condition stands.
+     * Items that wait on nobody any more because their pull request has a newer head or a newer notice. A condition
+     * raised twice shows once and is not counted here: nothing replaced it.
      */
     superseded: number
   }
@@ -409,9 +420,8 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .slice(0, INBOX_CANDIDATE_LIMIT)
     .filter((n) => isWaiting(n, state))
     .sort(newestFirst)
-  const live = dropRepeatedConditions(waiting).filter(
-    (n) => !isSuperseded(n, input.superseding, jobs),
-  )
+  const deduped = dropRepeatedConditions(waiting)
+  const live = deduped.filter((n) => !isSuperseded(n, input.superseding, jobs))
   const recentAll = notifications
     .filter((n) => !n.dry && RECENT_KINDS.includes(n.kind) && now - stamp(n) <= RECENT_WINDOW_MS)
     .sort(newestFirst)
@@ -419,7 +429,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
   return {
     version: INBOX_VERSION,
     generatedAt: now,
-    counts: { needsYou: live.length, superseded: waiting.length - live.length },
+    counts: { needsYou: live.length, superseded: deduped.length - live.length },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
     needsYou: live.map((n) => itemOf(n, now, jobs, hold)),

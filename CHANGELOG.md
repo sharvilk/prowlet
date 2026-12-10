@@ -14,17 +14,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A list that was cut now says so: Recent on Home (more than 10 finished reviews in a day), Activity (200 rows) and the
   attempts list on Usage (100 rows, with a note that the totals count all of them) say "Older entries are not shown."; the
-  terminal's activity screen says it too.
-- When a newer commit or result replaces an item that needed you, Home says once that it was replaced and is no longer
-  listed, instead of the card disappearing with no word.
+  terminal's activity screen and Recent say it too.
+- When a newer commit replaces an item that needed you, Home says that it was replaced and is no longer listed (on every
+  refresh while the count is above zero), instead of the card disappearing with no word. A condition raised twice is not
+  counted as replaced.
 - A pull request's page now sees every item waiting on you, as Home does: Dismiss no longer goes missing on a busy
   store, and "Older records are not shown." appears only when that pull request's own records were cut (its jobs
-  included), not because other pull requests are busy. The terminal's detail screen reads the same way.
+  included), not because other pull requests are busy. The terminal's detail screen reads the same way and says when its
+  own records were cut. Both read a pull request's rows through new indexes, so a long history does not slow a refresh.
 - In the terminal UI, dismissing or reviewing again from the detail screen keeps the command's answer on screen instead of
   replacing it with "that item is no longer on the list".
 - Pause and Resume keep keyboard focus on the strip button when one becomes the other.
-- The window tells a reply with an error ("PRowlet answered with an error since 15:05") apart from a service that cannot
-  be reached.
+- The window tells a reply with an error ("PRowlet answered with an error since 15:05"), including a reply it cannot
+  draw, apart from a service that cannot be reached (only a connection that never answers is "Could not reach").
 - The usage-limit wait on Home names its time zone, so a browser zone that differs from yours is visible.
 - Singular counts read right: "1 attempt" on Usage and in a given-up review's history, "1 review" in `prowlet status`.
 - `prowlet inbox` and the terminal UI's health line now say when the service stopped while a review was running, as

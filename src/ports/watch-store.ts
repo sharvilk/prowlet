@@ -418,6 +418,11 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 17: one pull request's own notification and history rows, newest first, without walking the table.
+  `
+  CREATE INDEX notifications_by_pull ON notifications (repo, number, id);
+  CREATE INDEX events_by_pull ON events (repo, number, id);
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -542,6 +547,11 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+
+/** The statements behind `listPullNotifications` and `listPullEvents`; exported so a test can read their query plans. */
+export const LIST_PULL_NOTIFICATIONS_SQL =
+  'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+export const LIST_PULL_EVENTS_SQL = `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`
 
 export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
@@ -1827,12 +1837,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listPullNotifications(repo, number, limit) {
-      return all(
-        'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?',
-        repo,
-        number,
-        Math.max(0, Math.floor(limit)),
-      )
+      return all(LIST_PULL_NOTIFICATIONS_SQL, repo, number, Math.max(0, Math.floor(limit)))
         .map(toNotification)
         .reverse()
     },
@@ -2056,12 +2061,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listPullEvents(repo: string, number: number, limit: number): StoredEvent[] {
-      return all(
-        `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
-        repo,
-        number,
-        Math.max(0, Math.floor(limit)),
-      ).map(toEvent)
+      return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
     releaseInterrupted(now, dayOf) {

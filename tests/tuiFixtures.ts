@@ -151,6 +151,7 @@ export function snapshot(
     ],
     activityTruncated: false,
     pulls,
+    pullsTruncated: {},
   }
 }
 

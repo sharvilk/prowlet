@@ -17,10 +17,13 @@ import {
   activityView,
   bannerText,
   confirmView,
+  NeedsOpen,
+  answeredBadly,
   copyLink,
   copyTarget,
   canSelectTab,
   escapeAction,
+  fetchJson,
   frameErrorView,
   hashAction,
   loadedScreen,
@@ -81,10 +84,6 @@ let tab = 'detail'
 let last = null
 let state = newRefreshState()
 
-class NeedsOpen extends Error {}
-/** The service answered, but not with the data. */
-class ReplyError extends Error {}
-
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
   const reply = await fetch(path, {
@@ -110,17 +109,7 @@ async function load(route) {
   return [own.value, inbox.status === 'fulfilled' ? inbox.value : null]
 }
 
-async function api(path) {
-  const reply = await fetch(path, {
-    credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
-  })
-  if (reply.status === 403) throw new NeedsOpen()
-  if (!reply.ok) throw new ReplyError(`status ${reply.status}`)
-  return reply.json().catch(() => {
-    throw new ReplyError('unreadable')
-  })
-}
+const api = (path) => fetchJson(fetch, path)
 
 /** Removes the code from the address, then posts it to the service as a form; the page is replaced by the answer. */
 function signIn(code) {
@@ -266,7 +255,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
     const result = refreshFailed(state, Date.now(), {
       manual,
-      answered: error instanceof ReplyError,
+      answered: answeredBadly(error),
     })
     state = result.state
     say(result.say)

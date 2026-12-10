@@ -400,7 +400,7 @@ describe('inboxView: a condition raised twice', () => {
       ...over,
     })
 
-  it('shows one notice per condition, the newest, and counts the other as superseded', () => {
+  it('shows one notice per condition, the newest, and does not count the repeat as replaced', () => {
     const state = {
       ...INITIAL_WATCH_STATE,
       breaker: { ...INITIAL_BREAKER, raised: true },
@@ -416,7 +416,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 0 })
   })
 
   it('lists the account notice while GitHub still answers as another account, once, and drops it when that clears', () => {
@@ -443,7 +443,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 0 })
     const cleared = inbox([older, newer], [], INITIAL_WATCH_STATE)
     assert.deepEqual(cleared.needsYou, [], 'no longer standing, though never marked touched')
   })
@@ -472,7 +472,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 0 })
     assert.deepEqual(inbox([newer], [], INITIAL_WATCH_STATE).needsYou, [], 'a pass worked')
     const mismatch = {
       ...down,

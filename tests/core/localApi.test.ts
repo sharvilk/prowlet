@@ -14,9 +14,7 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import {
   ACTIVITY_ROWS,
   INBOX_CACHE_MS,
-  PULL_EVENT_ROWS,
   PULL_JOBS,
-  PULL_NOTIFICATION_ROWS,
   MAX_RESPONSE_CHARS,
   MAX_SESSION_BODY_BYTES,
   CODE_TTL_MS,
@@ -56,6 +54,8 @@ import {
   pullDocument,
   pullView,
   readHealth,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
   readInbox,
   settingsDocument,
   usageView,

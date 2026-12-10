@@ -104,7 +104,7 @@ export function agoWords(iso, now) {
 }
 
 /** A date and time for people, in the zone given (the browser's own when absent). */
-export function absoluteTime(iso, zone, withZoneName = false) {
+export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
   if (typeof iso !== 'string' || !ISO.test(iso)) return ''
   // `dateStyle` cannot be combined with a zone name, so the same look is spelled out when the zone is named.
   const look = withZoneName
@@ -125,7 +125,7 @@ export function absoluteTime(iso, zone, withZoneName = false) {
 export function timeNode(iso, now, zone, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
-  const text = withDate ? `${words} (${absoluteTime(iso, zone)})` : words
+  const text = withDate ? `${words} (${absoluteTime(iso, { zone })})` : words
   return h('time', { datetime: iso }, text)
 }
 
@@ -469,7 +469,7 @@ export function statusStrip(health, now) {
   if (health.breaker !== null) holds.push('Reviews are held after failing several times in a row.')
   if (health.usageLimit !== null)
     holds.push(
-      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until, undefined, true)}).`,
+      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until, { withZoneName: true })}).`,
     )
   if (health.throttle !== null) holds.push('Reviews wait out a rate limit.')
   if (health.reserve !== null)
@@ -597,14 +597,14 @@ function recentRow(item, now) {
 /** What a list says when its cap cut older entries off. */
 export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
 
-/** One quiet line for the items that left Needs you because a newer commit or result replaced them; null when none did. */
+/** One quiet line for the items that left Needs you because a newer commit replaced them; null when none did. */
 function replacedLine(count) {
   if (!Number.isInteger(count) || count < 1) return null
   const [which, verb] = count === 1 ? ['item was', 'it is'] : ['items were', 'they are']
   return h(
     'p',
     { class: 'panel-text quiet' },
-    `${count} older ${which} replaced by a newer commit or result, so ${verb} no longer listed.`,
+    `${count} older ${which} replaced by a newer commit, so ${verb} no longer listed.`,
   )
 }
 
@@ -1353,14 +1353,14 @@ export function clockWords(ms, zone) {
 
 /** What the page remembers between refreshes: when contact was lost, and the last Home figures it announced against. */
 export function newRefreshState() {
-  return { failedSince: null, failedHow: null, needs: null, service: null }
+  return { failedSince: null, failedAnswered: false, needs: null, service: null }
 }
 
 /** The text of the persistent banner while PRowlet cannot be reached; null when it can. */
 export function bannerText(state, zone) {
   if (state.failedSince === null) return null
   const since = clockWords(state.failedSince, zone)
-  return state.failedHow === 'answered'
+  return state.failedAnswered
     ? `PRowlet answered with an error since ${since}. The figures shown are the last it gave.`
     : `Could not reach PRowlet since ${since}`
 }
@@ -1375,7 +1375,7 @@ const serviceWord = (inbox) => stateLine(inbox.health).word
  */
 export function refreshSucceeded(state, route, data, now, { manual, zone } = {}) {
   const say = []
-  const next = { ...state, failedSince: null, failedHow: null }
+  const next = { ...state, failedSince: null, failedAnswered: false }
   if (state.failedSince !== null) say.push('PRowlet is reachable again.')
   if (route.name === 'home') {
     const needs = data.needsYou.length
@@ -1400,6 +1400,36 @@ export function refreshSucceeded(state, route, data, now, { manual, zone } = {})
   return { state: next, say }
 }
 
+/** The service did not answer at all: the connection was refused or lost. */
+export class Unreachable extends Error {}
+
+/** The service answered 403: the window's session is no longer accepted. */
+export class NeedsOpen extends Error {}
+
+/**
+ * One GET of JSON from the service. Only a `fetch` that rejects is `Unreachable`; a refusal (`NeedsOpen`), any other
+ * status, and a body that is not JSON all mean the service answered.
+ */
+export async function fetchJson(fetchFn, path) {
+  let reply
+  try {
+    reply = await fetchFn(path, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+  } catch {
+    throw new Unreachable('no answer')
+  }
+  if (reply.status === 403) throw new NeedsOpen()
+  if (!reply.ok) throw new Error(`status ${reply.status}`)
+  return reply.json()
+}
+
+/** Whether a failed refresh was the service answering badly: anything but a connection that never answered. */
+export function answeredBadly(error) {
+  return !(error instanceof Unreachable)
+}
+
 /** A refresh that failed: the banner stays until one works, and the live region hears of it once (or when the button asks). */
 export function refreshFailed(state, now, { manual, answered = false } = {}) {
   const first = state.failedSince === null
@@ -1410,7 +1440,7 @@ export function refreshFailed(state, now, { manual, answered = false } = {}) {
     state: {
       ...state,
       failedSince: state.failedSince ?? now,
-      failedHow: answered ? 'answered' : 'unreachable',
+      failedAnswered: answered,
     },
     say: first || manual ? [words] : [],
   }
