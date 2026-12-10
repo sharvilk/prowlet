@@ -34,7 +34,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   (Running, Paused, Stopped, Usage limit until a time, Failing in a row), the queue, the usage-limit state, the GitHub
   requests left while PRowlet holds checks back for them, and today's cost. The owl blinks when idle, scans while
   reviewing, pulses when something needs you, closes its eyes when paused and holds still for a problem; nothing moves
-  when the system asks for reduced motion. The Inter and JetBrains Mono fonts are bundled with their licences and
+  when the system asks for reduced motion. The Inter (copyright The Inter Project Authors) and JetBrains Mono (copyright The JetBrains Mono Project
+  Authors) fonts, both under the SIL Open Font License 1.1, are bundled with their licence texts and
   served by the window itself, so the page still asks no other host for anything. The Menu button is gone: below about
   900 pixels the sidebar sits above the content. The screens keep their content for now and are redrawn in later steps.
 - A review you asked for again is now a second opinion that may approve: it runs the same check at the same commit, and

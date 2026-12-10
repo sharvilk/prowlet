@@ -28,6 +28,7 @@ const ATTRIBUTES = new Set([
   'tabindex',
   'data-key',
   'aria-label',
+  'aria-hidden',
   'aria-current',
   'aria-live',
   'aria-labelledby',
@@ -768,6 +769,30 @@ export function topActionsView(health) {
 }
 export const TOP_BUTTON_KEY = 'action-top'
 
+/**
+ * Whether a key press opens the command palette: K with Meta on macOS or Ctrl elsewhere, nothing else held, no dialog
+ * open, and not while typing in a field (input, textarea, select or editable content).
+ */
+export function isPaletteKey(event, { dialogOpen = false, mac = isMac() } = {}) {
+  if (dialogOpen) return false
+  if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'k') return false
+  if (event.altKey || event.shiftKey) return false
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false
+  const target = event.target
+  if (target !== null && typeof target === 'object') {
+    const tag = String(target.tagName ?? '').toLowerCase()
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return false
+    if (target.isContentEditable === true) return false
+  }
+  return true
+}
+
+/** Whether the page runs on macOS (where the shortcut is the Command key); false when the browser does not say. */
+function isMac() {
+  const nav = globalThis.navigator
+  return typeof nav?.platform === 'string' && /^mac/i.test(nav.platform)
+}
+
 /** What the search button and the keyboard shortcut say until the command palette exists. */
 export const PALETTE_SOON =
   'Jumping to a pull request and running a command from here comes in a later version.'
@@ -828,16 +853,20 @@ export function sideCounts(inbox) {
   }
 }
 
-/** One sidebar row: a link, its words, and a count (or none) in mono on the right. `level` indents nested rows. */
-function sideRow(key, href, words, count, level) {
+/**
+ * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
+ * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
+ */
+function sideRow(key, href, words, count, level, { marker = null, mono = false } = {}) {
   return h(
     'li',
     {},
     h(
       'a',
       { class: `side-row l${level}`, href, 'data-key': key },
-      h('span', { class: 'cut grow' }, words),
-      count === null ? null : h('span', { class: 'n mono' }, count),
+      marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
+      h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      count === null ? null : h('span', { class: 'n' }, count),
     ),
   )
 }
@@ -848,11 +877,13 @@ export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
  * built yet), and the repositories. A list that has no screen of its own links to Home, which draws the same items.
- * The counts of the outcomes are of the newest finished reviews the inbox returns, so one that is cut shows a plus.
+ * The counts of the outcomes are of the newest finished reviews the inbox returns, and the waiting counts are of the
+ * waiting items it returns, so a count whose list was cut shows a plus.
  */
 export function sidebarView(inbox) {
   const c = sideCounts(inbox)
   const cut = inbox.recentTruncated ? '+' : ''
+  const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
     h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
@@ -863,24 +894,26 @@ export function sidebarView(inbox) {
     ...group(
       'side-wait-h',
       'Waiting on you',
-      sideRow('side-needs', '#/', 'Needs you', String(c.needsYou), 0),
-      sideRow('side-drafts', '#/', 'Drafts ready', String(c.drafts), 1),
-      sideRow('side-blockers', '#/', 'Blockers', String(c.blockers), 2),
-      sideRow('side-call', '#/', 'Your call', String(c.yourCall), 1),
+      sideRow('side-needs', '#/', 'Needs you', `${c.needsYou}${waitCut}`, 0, { marker: 'amber' }),
+      sideRow('side-drafts', '#/', 'Drafts ready', `${c.drafts}${waitCut}`, 1, { marker: 'green' }),
+      sideRow('side-blockers', '#/', 'Blockers', `${c.blockers}${waitCut}`, 2, { marker: 'coral' }),
+      sideRow('side-call', '#/', 'Your call', `${c.yourCall}${waitCut}`, 1, { marker: 'amber' }),
     ),
     ...group(
       'side-posted-h',
       'Posted, last 24 hours',
-      sideRow('side-approved', '#/', 'Approved', `${c.approved}${cut}`, 0),
-      sideRow('side-changes', '#/', 'Changes asked', `${c.changesAsked}${cut}`, 0),
-      sideRow('side-none', '#/', 'No findings', `${c.noFindings}${cut}`, 0),
-      sideRow('side-failed', '#/', 'Failed', `${c.failed}${cut}`, 0),
+      sideRow('side-approved', '#/', 'Approved', `${c.approved}${cut}`, 0, { marker: 'green' }),
+      sideRow('side-changes', '#/', 'Changes asked', `${c.changesAsked}${cut}`, 0, {
+        marker: 'blue',
+      }),
+      sideRow('side-none', '#/', 'No findings', `${c.noFindings}${cut}`, 0, { marker: 'grey' }),
+      sideRow('side-failed', '#/', 'Failed', `${c.failed}${cut}`, 0, { marker: 'coral' }),
     ),
     ...group(
       'side-author-h',
       'Needs you, by author',
-      sideRow('side-people', NEXT_HREF.people, 'People', null, 0),
-      sideRow('side-bots', NEXT_HREF.bots, 'Bots', null, 0),
+      sideRow('side-people', NEXT_HREF.people, 'People', null, 0, { marker: 'blue' }),
+      sideRow('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
     ),
     h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
     shown.length === 0
@@ -888,7 +921,9 @@ export function sidebarView(inbox) {
       : h(
           'ul',
           { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
-          shown.map((r) => sideRow(`side-repo-${r.repo}`, '#/', r.repo, String(r.count), 0)),
+          shown.map((r) =>
+            sideRow(`side-repo-${r.repo}`, '#/', r.repo, `${r.count}${waitCut}`, 0, { mono: true }),
+          ),
         ),
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
   ].filter((n) => n !== null)
@@ -933,14 +968,15 @@ function barState(health) {
 }
 
 /**
- * The status bar, from the health reply: the state in words, the queue, failures, the GitHub requests left (only while
- * PRowlet holds background checks back for them: it records the figure only then), the usage-limit state and today's cost.
+ * The status bar, from the health reply: the state in words, the queue and failures on the left; on the right the GitHub
+ * requests left (only while PRowlet holds background checks back for them: it records the figure only then), the
+ * usage-limit state and today's cost. Narrow windows drop the queue and the requests, never the usage-limit state or the cost.
  */
 export function statusBarView(health) {
   const state = barState(health)
   const q = health.queue
   const cost = health.today.costUsd
-  const seg = (text) => h('span', { class: 'sb-seg' }, text)
+  const seg = (text, cls = 'sb-seg') => h('span', { class: cls }, text)
   return [
     h(
       'span',
@@ -948,19 +984,19 @@ export function statusBarView(health) {
       h('span', { class: 'dot' }),
       h('span', {}, state.word),
     ),
-    seg(`${q.reviewing} reviewing`),
-    seg(`${q.queued} queued`),
-    seg(`${q.backlog} backlog`),
-    seg(`${q.failed} failed`),
+    seg(`${q.reviewing} reviewing`, 'sb-seg q'),
+    seg(`${q.queued} queued`, 'sb-seg q'),
+    seg(`${q.backlog} backlog`, 'sb-seg q'),
+    seg(`${q.failed} failed`, 'sb-seg q'),
+    h('span', { class: 'sp' }),
     health.reserve === null
       ? null
-      : seg(`GitHub requests left: ${number(health.reserve.remaining)}`),
+      : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
         : `Usage limit: until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
     ),
-    h('span', { class: 'sp' }),
     cost === null
       ? null
       : h(

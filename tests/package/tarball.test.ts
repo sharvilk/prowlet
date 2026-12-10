@@ -141,15 +141,19 @@ describe('the tarball gate rules', () => {
     assert.deepEqual(gate.checkPackage(pkg({ files: { 'dist/core/help.js': '// ok\n' } })), [])
   })
 
-  it('does not read a bundled font as text, and still reads a licence, a font anywhere else and a font whose name is not plain', () => {
-    const bytes = '\u0000R3 P6 D-020 \u00ff'
-    assert.deepEqual(
-      gate.checkPackage(pkg({ files: { 'dist/window/fonts/Mono-Bold.woff2': bytes } })),
-      [],
-    )
+  it('does not read a bundled font as text when it has the woff2 signature, and reads everything else', () => {
+    const bytes = 'wOF2\u0000R3 P6 D-020 \u00ff'
+    for (const font of FONT_FILES) {
+      assert.deepEqual(
+        gate.checkPackage(pkg({ files: { [`dist/window/${font}`]: bytes } })),
+        [],
+        font,
+      )
+    }
     for (const path of [
       'dist/window/other.woff2',
       'dist/window/fonts/sub/a.woff2',
+      'dist/window/fonts/Mono-Bold.woff2',
       'dist/core/a.woff2',
       'dist/window/fonts/LICENSE-Inter.txt',
     ]) {
@@ -159,6 +163,26 @@ describe('the tarball gate rules', () => {
         path,
       )
     }
+  })
+
+  it('reads a font name that does not start with the woff2 signature, and refuses it', () => {
+    for (const font of FONT_FILES) {
+      const path = `dist/window/${font}`
+      const planted = gate.checkPackage(pkg({ files: { [path]: '// see D-020\n' } }))
+      assert.ok(
+        planted.some((p) => p.startsWith('font:') && p.includes(path)),
+        `${path}: refused`,
+      )
+      assert.ok(
+        planted.some((p) => p.startsWith('leak:') && p.includes(path)),
+        `${path}: read as text`,
+      )
+    }
+  })
+
+  it('keeps its list of fonts equal to the one the window serves', async () => {
+    const gateList = (await load<{ FONT_FILES: string[] }>('package-gate.mjs')).FONT_FILES
+    assert.deepEqual([...gateList], [...FONT_FILES])
   })
 
   it('rejects a planning id or a private pointer in any packed text file', () => {

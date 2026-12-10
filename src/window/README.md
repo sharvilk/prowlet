@@ -28,7 +28,9 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
 Every screen sits in the same frame, drawn from one `/api/inbox` reply (the screen's own data comes from its own
 request; on Home they are the same reply). The frame is OLED black only (`color-scheme: dark`): its colour, type,
 spacing and radius tokens are CSS custom properties at the top of `window.css`, and the older names the screens use
-are aliases of them. Every control has a 2 px accent focus ring offset by 2 px; code and references turn ligatures off.
+are aliases of them. Every control has a 2 px accent focus ring offset by 2 px (inside the edge for a tab and its close
+button, so the tab bar does not clip it), and focus moved by a script, to the page or its heading, shows it too; code and
+references turn ligatures off.
 
 ```
 +---------------------------------------------------------------------------------------------+
@@ -51,15 +53,23 @@ are aliases of them. Every control has a 2 px accent focus ring offset by 2 px; 
 ```
 
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
-opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). Tabs live in the page only
-(nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago, so the bar never needs to
-scroll. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
-on screen. The search button ("Jump to a pull request or run a command", ⌘K or Ctrl+K) is the hook for the command
-palette: `openPalette()` in `app.js` is the one place to build it, and until then it says that the feature comes in a
-later version. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
+opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
+as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
+only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. Below 900 px the tab
+bar scrolls sideways, and the browser brings a tab that takes focus into view. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
+on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) is the hook for
+the command palette: `openPalette()` in `app.js` is the one place to build it, and until then it says that the feature
+comes in a later version. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
+held (not Alt or Shift), no confirmation dialog open, and the key not typed into an input, a textarea, a select or
+editable text. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
 Refresh stays.
 
-**Sidebar.** The four screens, then lists whose counts all come from the one inbox reply (`sideCounts` in `render.js`):
+**Sidebar.** The four screens (the one on screen is an inset rounded pill in the active-panel colour), then lists whose
+counts all come from the one inbox reply (`sideCounts` in `render.js`). Each list row has a small coloured square before
+its words, aria-hidden because the words carry the meaning: amber Needs you and Your call, green Drafts ready and
+Approved, coral Blockers and Failed, blue Changes asked and People, grey No findings and Bots; a repository has none and
+is written in mono. Counts are tabular figures. When the inbox cut its waiting list (`truncated`) every waiting count and
+every repository count shows a plus, as the outcome counts do when `recentTruncated` is set:
 
 | Row | Count is | Opens |
 | --- | --- | --- |
@@ -74,14 +84,15 @@ Refresh stays.
 A row for a list that has no screen yet opens Home, which draws the same waiting and finished items. No count is ever
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
-**Status bar.** From `health`, in this order: the state word, then reviewing, queued, backlog and failed counts (the
-failed count is the jobs now in the failed state, not a count for today), GitHub requests left (only while PRowlet holds
-background checks back for them: it records the figure only then, so it is left out otherwise), the usage-limit state
-("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API prices ("(partial)" when a figure is
-missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
+**Status bar.** From `health`, in this order: the state word (regular weight), then reviewing, queued, backlog and failed counts
+(the failed count is the jobs now in the failed state, not a count for today); then, aligned to the right, GitHub
+requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
+out otherwise), the usage-limit state ("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API
+prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
 **Usage limit until HH:MM zone**, **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
-counts are hidden and the state word and cost stay.
+counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
+cost stay.
 
 **The owl.** The logo is the favicon's owl drawn inline so it can move. `owlState` picks its state from the inbox, and
 `app.js` writes it to `data-state`; the stylesheet does the rest. Every state is also said in words: beside the owl for a
@@ -99,8 +110,10 @@ problem or a pause, and always in the status bar.
 Animations are CSS only. Under `prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none`
 for everything, so the owl does not move at all (closed eyes for a pause is a still pose, not an animation).
 
-**Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, each family
-with the licence file it came with (`LICENSE-Inter.txt`, the SIL Open Font License 1.1; `LICENSE-JetBrainsMono.txt`) beside it, and served by the local API from fixed paths
+**Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
+Open Font License 1.1: Inter, copyright The Inter Project Authors (`LICENSE-Inter.txt`), and JetBrains Mono, copyright
+The JetBrains Mono Project Authors (`LICENSE-JetBrainsMono.txt`), each licence text beside its font and named in the
+NOTICE, and served by the local API from fixed paths
 (`/fonts/<name>`, see `PAGE_ROUTES` in `src/core/localApi.ts`). The Content-Security-Policy is `default-src 'self'`
 with `font-src 'self'`: the page never asks another host for a font or anything else. A woff2 file is held in memory as a
 latin1 string and sent as its bytes (`binary` in the response); the package gate does not read the font files as text but

@@ -152,7 +152,7 @@ const TEXT = 'text/plain; charset=utf-8'
 
 /** The only paths that serve a page file: each maps to one file and its content type. */
 type PageRoute = { file: PageFile; type: string }
-const fontRoute = (file: PageFile, type: string): [string, PageRoute] => [
+const fileRoute = (file: PageFile, type: string): [string, PageRoute] => [
   `/${file}`,
   { file, type },
 ]
@@ -162,8 +162,8 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/app.js', { file: 'app.js', type: JS }],
   ['/render.js', { file: 'render.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
-  ...FONT_FILES.map((file) => fontRoute(file, WOFF2)),
-  ...FONT_LICENCES.map((file) => fontRoute(file, TEXT)),
+  ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
+  ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
 ])
 
 /** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, only this origin (fonts included). */

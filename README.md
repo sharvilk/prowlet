@@ -866,5 +866,6 @@ remove` deletes it.
 
 Apache-2.0, as in the LICENSE file in this package.
 
-The window bundles two fonts, Inter (SIL Open Font License 1.1, copyright The Inter Project Authors) and JetBrains
-Mono, each with the licence file it came with, kept beside it in the package (`dist/window/fonts/`).
+The window bundles two fonts, both under the SIL Open Font License 1.1: Inter (copyright The Inter Project Authors) and
+JetBrains Mono (copyright The JetBrains Mono Project Authors). The licence text of each is kept beside the fonts in the
+package (`dist/window/fonts/`) and named in the NOTICE.

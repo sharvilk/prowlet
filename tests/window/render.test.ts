@@ -2,10 +2,12 @@
 // builds, words stand for glyphs, and the page's own source holds no way to write markup.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { FONT_FILES } from '../../src/core/localApi.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
@@ -108,6 +110,10 @@ type Render = {
     repos: { repo: string; count: number }[]
   }
   statusBarView(health: unknown): Node[]
+  isPaletteKey(
+    event: Record<string, unknown>,
+    options?: { dialogOpen?: boolean; mac?: boolean },
+  ): boolean
   tabBarView(hash: string, tabs?: Ref[]): Node[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
@@ -1982,7 +1988,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
     })
 
-    it('draws the groups and rows in order, nested rows one level deeper, with the counts in mono on the right', () => {
+    it('draws the groups and rows in order, nested rows one level deeper, with the counts on the right', () => {
       const view = render.sidebarView(mixed)
       const { elements, texts } = build(view)
       assert.deepEqual(
@@ -2004,7 +2010,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         ],
       )
       const counts = elements
-        .filter((e) => e.name === 'span' && e.attrs['class'] === 'n mono')
+        .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
       assert.deepEqual(counts, ['4', '3', '2', '1', '2', '1', '1', '2', '2', '2', '0'])
       for (const word of ['Needs you', 'Drafts ready', 'Blockers', 'Your call', 'Approved']) {
@@ -2019,7 +2025,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual([...hrefs].sort(), ['#/', '#/next/bots', '#/next/people'])
       const people = links.find((e) => e.attrs['href'] === '#/next/people')
       assert.equal(
-        people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n mono'),
+        people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n'),
         false,
       )
       assert.equal(
@@ -2178,10 +2184,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /function openPalette\(\) \{\s*showNotice\(PALETTE_SOON/)
       assert.match(app, /searchButton\.addEventListener\('click', openPalette\)/)
-      assert.match(
-        app,
-        /event\.key\.toLowerCase\(\) !== 'k' \|\| !\(event\.metaKey \|\| event\.ctrlKey\)/,
-      )
+      assert.match(app, /isPaletteKey\(event, \{ dialogOpen: dialog\.open \}\)/)
       assert.match(render.PALETTE_SOON, /later version/)
     })
   })
@@ -2192,10 +2195,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('says Running, with the queue, failures, an open usage limit and the cost in mono', () => {
       const text = words({})
-      assert.ok(
-        text.startsWith('Running|1 reviewing|2 queued|0 backlog|0 failed|Usage limit: clear'),
+      assert.equal(
+        text,
+        'Running|1 reviewing|2 queued|0 backlog|0 failed|Usage limit: clear|$1.50 today',
       )
-      assert.ok(text.endsWith('$1.50 today'))
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
       )
@@ -2241,7 +2244,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           dry: false,
         },
       })
-      assert.ok(held.includes('GitHub requests left: 1,234'))
+      assert.equal(
+        held,
+        'Running|1 reviewing|2 queued|0 backlog|0 failed|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
+      )
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
         words({ today: { ...health.today, partial: true } }).includes('$1.50 today (partial)'),
@@ -2813,6 +2819,264 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     it('is wired: app.js classes the failure with the helper', () => {
       const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(script, /answered: answeredBadly\(error\)/)
+    })
+  })
+})
+
+describe('the palette shortcut', () => {
+  const key = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    key: 'k',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: { tagName: 'BODY', isContentEditable: false },
+    ...over,
+  })
+
+  it('takes Command+K on a Mac and Ctrl+K elsewhere, in either case of the letter', () => {
+    assert.equal(render.isPaletteKey(key({ metaKey: true }), { mac: true }), true)
+    assert.equal(render.isPaletteKey(key({ metaKey: true, key: 'K' }), { mac: true }), true)
+    assert.equal(render.isPaletteKey(key({ ctrlKey: true }), { mac: false }), true)
+    assert.equal(render.isPaletteKey(key({ ctrlKey: true }), { mac: true }), false)
+    assert.equal(render.isPaletteKey(key({ metaKey: true }), { mac: false }), false)
+    assert.equal(render.isPaletteKey(key(), { mac: true }), false, 'K alone')
+    assert.equal(render.isPaletteKey(key({ metaKey: true, key: 'j' }), { mac: true }), false)
+  })
+
+  it('refuses Alt or Shift, and an open dialog', () => {
+    for (const held of [{ altKey: true }, { shiftKey: true }]) {
+      assert.equal(render.isPaletteKey(key({ metaKey: true, ...held }), { mac: true }), false)
+      assert.equal(render.isPaletteKey(key({ ctrlKey: true, ...held }), { mac: false }), false)
+    }
+    assert.equal(
+      render.isPaletteKey(key({ metaKey: true }), { mac: true, dialogOpen: true }),
+      false,
+    )
+  })
+
+  it('refuses a key typed into an input, a textarea, a select or editable text', () => {
+    for (const target of [
+      { tagName: 'INPUT', isContentEditable: false },
+      { tagName: 'TEXTAREA', isContentEditable: false },
+      { tagName: 'SELECT', isContentEditable: false },
+      { tagName: 'DIV', isContentEditable: true },
+    ]) {
+      assert.equal(render.isPaletteKey(key({ metaKey: true, target }), { mac: true }), false)
+    }
+    assert.equal(
+      render.isPaletteKey(key({ metaKey: true, target: { tagName: 'BUTTON' } }), { mac: true }),
+      true,
+    )
+  })
+})
+
+describe('the frame as built', () => {
+  const sidebar = (over: Record<string, unknown> = {}) =>
+    build(render.sidebarView({ ...inbox({ recentTruncated: false }), ...over }))
+
+  it('puts a plus on every waiting count and every repository count when the waiting list was cut', () => {
+    const texts = sidebar({
+      truncated: true,
+      needsYou: [
+        item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
+        item({ id: 2, number: 8, kind: 'needs_you', counts: null }),
+      ],
+      recent: [],
+    }).texts
+    for (const count of ['2+', '1+']) assert.ok(texts.includes(count), count)
+    assert.equal(texts.filter((t) => t === '2+').length, 2, 'Needs you and the repository')
+    assert.equal(texts.filter((t) => t === '1+').length, 3, 'Drafts ready, Blockers, Your call')
+    assert.equal(
+      texts.some((t) => t === '2' || t === '1'),
+      false,
+      'no exact waiting count',
+    )
+    assert.ok(sidebar({ truncated: false }).texts.includes('0'))
+    assert.equal(
+      sidebar({ truncated: false, needsYou: [item()], recent: [] }).texts.includes('1+'),
+      false,
+    )
+  })
+
+  it('gives each row its coloured marker, none to a repository, and never hides the words', () => {
+    const { elements } = sidebar({
+      needsYou: [item()],
+      recent: [item({ id: 2, kind: 'approved' })],
+    })
+    const rows = elements.filter((e) => e.name === 'a')
+    const marker = (row: Fake): string | null => {
+      const mk = row.kids.find(
+        (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.startsWith('mk ') === true,
+      )
+      return mk === undefined ? null : `${mk.attrs['class']}|${mk.attrs['aria-hidden']}`
+    }
+    const byKey = (key: string): Fake => rows.find((r) => r.attrs['data-key'] === key) as Fake
+    assert.deepEqual(
+      [
+        'side-needs',
+        'side-drafts',
+        'side-blockers',
+        'side-call',
+        'side-approved',
+        'side-changes',
+        'side-none',
+        'side-failed',
+        'side-people',
+        'side-bots',
+      ].map((key) => marker(byKey(key))?.split(' ')[1]?.split('|')[0]),
+      ['amber', 'green', 'coral', 'amber', 'green', 'blue', 'grey', 'coral', 'blue', 'grey'],
+    )
+    assert.equal(marker(byKey('side-needs')), 'mk amber|true')
+    assert.equal(
+      marker(rows.find((r) => String(r.attrs['data-key']).startsWith('side-repo-')) as Fake),
+      null,
+    )
+    const repoWords = rows
+      .find((r) => String(r.attrs['data-key']).startsWith('side-repo-'))
+      ?.kids.find(
+        (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
+      )
+    assert.equal(repoWords?.attrs['class'], 'cut grow mono', 'repository names are in mono')
+  })
+
+  describe('the stylesheet', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const root = /:root\s*\{([^]*?)\n\}/.exec(css)?.[1] ?? ''
+    const token = (name: string): string | undefined =>
+      new RegExp(`${name}:\\s*([^;]+);`).exec(root)?.[1]?.trim()
+    const media = /@media \(max-width: 899px\) \{([^]*?)\n\}\n/.exec(css)?.[1] ?? ''
+
+    it('defines the tokens the frame is laid out with', () => {
+      assert.equal(token('--topbar-height'), '42px')
+      assert.equal(token('--sidebar-width'), '232px')
+      assert.equal(token('--accent'), '#62e08f')
+      assert.match(token('--font-sans') ?? '', /^'Inter',/)
+      assert.match(token('--font-mono') ?? '', /^'JetBrains Mono',/)
+      assert.equal(token('--hov'), undefined, 'the unused alias is gone')
+    })
+
+    it('loads every font from a path the window serves, at the weights it bundles', () => {
+      const faces = [...css.matchAll(/@font-face \{([^}]*)\}/g)].map((m) => m[1] ?? '')
+      const used = faces.map((face) => ({
+        family: /font-family: '([^']+)'/.exec(face)?.[1],
+        weight: /font-weight: (\d+)/.exec(face)?.[1],
+        url: /url\('([^']+)'\)/.exec(face)?.[1],
+      }))
+      assert.deepEqual(
+        used.map((u) => `${u.family} ${u.weight}`),
+        [
+          'Inter 400',
+          'Inter 500',
+          'Inter 600',
+          'Inter 700',
+          'JetBrains Mono 400',
+          'JetBrains Mono 500',
+          'JetBrains Mono 700',
+        ],
+      )
+      const served = new Set(FONT_FILES.map((f) => `/${f}`))
+      for (const u of used) {
+        assert.ok(served.has(u.url ?? ''), `${u.url} is served`)
+        assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
+      }
+      assert.equal([...css.matchAll(/url\(/g)].length, used.length, 'no other url()')
+      assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
+    })
+
+    it('stacks the sidebar above the content below 900 px, capped in height, and keeps the usage limit and the cost', () => {
+      assert.match(media, /\.shell \{\s*flex-direction: column;/)
+      assert.match(media, /\.side \{[^}]*max-height: 40vh;/)
+      assert.match(media, /\.sb-seg\.q \{\s*display: none;/)
+      assert.match(media, /\.statusbar \{\s*flex-wrap: wrap;/)
+      assert.equal(/\.sb-cost|\.sb-usage/.test(media), false)
+      const segs = build(render.statusBarView(health)).elements.filter((e) =>
+        e.attrs['class']?.startsWith('sb-seg'),
+      )
+      assert.deepEqual(
+        segs.map((e) => [e.kids[0], e.attrs['class']]),
+        [
+          ['1 reviewing', 'sb-seg q'],
+          ['2 queued', 'sb-seg q'],
+          ['0 backlog', 'sb-seg q'],
+          ['0 failed', 'sb-seg q'],
+          ['Usage limit: clear', 'sb-seg'],
+        ],
+      )
+    })
+
+    it('keeps the tab focus ring inside the tab and lets the tab bar scroll when narrow', () => {
+      assert.match(
+        css,
+        /\.tab a:focus-visible,\s*a\.tab:focus-visible,\s*\.tab-x:focus-visible \{\s*outline-offset: -2px;/,
+      )
+      assert.match(media, /\.tabbar \{\s*overflow-x: auto;/)
+    })
+
+    it('does not hide the focus ring after a script moves focus to the page or its heading', () => {
+      assert.equal(/main:focus\s*\{/.test(css), false)
+      assert.equal(/h1:focus\s*\{/.test(css), false)
+    })
+
+    it('draws the active sidebar item as an inset pill and the brand as wide as the sidebar', () => {
+      assert.match(
+        css,
+        /\.side nav a\[aria-current='page'\] \{[^}]*background: var\(--panel-active\);/,
+      )
+      assert.equal(/inset 2px 0 0/.test(css), false, 'no left bar')
+      assert.match(css, /\.side-row \{[^}]*margin: 0 var\(--space-8\);[^}]*border-radius/)
+      assert.match(
+        css,
+        /\.brand \{[^}]*width: var\(--sidebar-width\);[^}]*border-right: 1px solid var\(--line\);/,
+      )
+    })
+
+    it('ends with the reduced-motion rule, so nothing after it can move', () => {
+      const reduced = css.lastIndexOf('@media (prefers-reduced-motion: reduce)')
+      assert.ok(reduced > 0)
+      assert.equal(css.slice(reduced).match(/@media/g)?.length, 1)
+      assert.match(
+        css.slice(reduced).trim(),
+        /^@media \(prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
+      )
+    })
+  })
+
+  describe('the removed Menu overlay', () => {
+    it('is in no page file', () => {
+      for (const name of ['index.html', 'window.css', 'app.js', 'render.js']) {
+        const text = readFileSync(join(FOLDER, name), 'utf8')
+        for (const gone of ['side-toggle', 'data-side-open', 'escapeAction'])
+          assert.equal(text.includes(gone), false, `${name} has ${gone}`)
+      }
+      assert.equal('escapeAction' in render, false)
+    })
+  })
+
+  describe('the wiring in app.js', () => {
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+
+    it('draws the owl from the inbox on every frame, and from nothing when the inbox could not be read', () => {
+      assert.match(
+        app,
+        /function drawOwl\(inbox\) \{\s*owl\.dataset\.state = owlState\(inbox\)\s*owlWord\.textContent = owlWords\(inbox\)/,
+      )
+      assert.match(app, /drawOwl\(null\)/)
+      assert.match(app, /drawOwl\(inbox\)/)
+    })
+
+    it('opens a tab for the pull request on screen, and closes one through its button', () => {
+      assert.match(
+        app,
+        /const ref = tabRef\(route\)\s*if \(ref !== null\) tabs = openTab\(tabs, ref\)/,
+      )
+      assert.match(
+        app,
+        /const result = closeTab\(tabs, ref, tabRef\(parseRoute\(location\.hash\)\)\)\s*tabs = result\.tabs/,
+      )
+      assert.match(app, /closest\('button\.tab-x'\)/)
+      assert.match(app, /if \(result\.go !== null\) location\.hash = result\.go/)
+      assert.match(app, /redraw\(tabbar, tabBarView\(location\.hash, tabs\)/)
     })
   })
 })

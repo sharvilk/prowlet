@@ -1,7 +1,10 @@
 // The window's design mockups carry the names of real repositories and accounts as sample data. None of them may reach
 // this repository: not in source, comments, tests, fixtures or docs. The names are kept here only as SHA-256 hashes, so
-// this file cannot be read as the list it guards; a word in src/ or tests/ is hashed (whole, and each hyphen-separated
-// piece) and compared. Fixtures stay synthetic: acme/api, acme/web, octocat.
+// this file cannot be read as the list it guards. A text is cut into word pieces at spaces, dots, underscores, hyphens
+// and camelCase humps; every run of one to three adjacent pieces, joined with nothing, a hyphen, an underscore, a dot or
+// a space, is hashed and compared, and so is each whole word as written. So `name-k`, `nameK`, `name k`, `name.k` and
+// `name_k` are one name. The scan reads src/, tests/, scripts/ and the markdown files at the repository root.
+// Fixtures stay synthetic: acme/api, acme/web, octocat.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -10,7 +13,9 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
-const FOLDERS = ['src', 'tests']
+const FOLDERS = ['src', 'tests', 'scripts']
+const MAX_RUN = 3
+const JOINERS = ['', '-', '_', '.', ' ']
 const TEXT = new Set([
   '.ts',
   '.js',
@@ -41,13 +46,39 @@ const DENIED = new Set([
 
 const hash = (word: string): string => createHash('sha256').update(word.toLowerCase()).digest('hex')
 
-/** The denied words in a text: each word (letters, digits, `_` and `-`) and each of its hyphen-separated pieces. */
+const hashed = new Map<string, boolean>()
+const isDenied = (candidate: string): boolean => {
+  let known = hashed.get(candidate)
+  if (known === undefined) {
+    known = DENIED.has(hash(candidate))
+    hashed.set(candidate, known)
+  }
+  return known
+}
+
+/** The denied names in a text, by every spelling the rules above join. */
 function deniedWords(text: string): string[] {
   const found: string[] = []
   for (const word of text.split(/[^A-Za-z0-9_-]+/)) {
     if (word === '') continue
     for (const part of [word, ...word.split('-')])
-      if (part !== '' && DENIED.has(hash(part))) found.push(part)
+      if (part !== '' && isDenied(part)) found.push(part)
+  }
+  // a run of word pieces: separated by one space, dot, underscore or hyphen only, so a sentence break ends it
+  for (const run of text.match(/[A-Za-z0-9]+(?:[ ._-][A-Za-z0-9]+)*/g) ?? []) {
+    const pieces = run
+      .split(/[ ._-]/)
+      .flatMap((piece) => piece.match(/[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])|[A-Z]/g) ?? [])
+      .map((piece) => piece.toLowerCase())
+    for (let start = 0; start < pieces.length; start++) {
+      for (let size = 1; size <= MAX_RUN && start + size <= pieces.length; size++) {
+        const window = pieces.slice(start, start + size)
+        for (const joiner of size === 1 ? [''] : JOINERS) {
+          const candidate = window.join(joiner)
+          if (isDenied(candidate)) found.push(candidate)
+        }
+      }
+    }
   }
   return found
 }
@@ -62,18 +93,28 @@ function* textFiles(folder: string): Generator<string> {
 }
 
 describe('the design mockups sample names', () => {
-  it('appear nowhere in src/ or tests/', () => {
+  it('appear nowhere in src/, tests/, scripts/ or the root markdown files', () => {
     const hits: string[] = []
     let scanned = 0
-    for (const folder of FOLDERS) {
-      for (const path of textFiles(join(ROOT, folder))) {
-        scanned++
-        const found = deniedWords(readFileSync(path, 'utf8'))
-        if (found.length > 0) hits.push(path.slice(ROOT.length + 1))
-      }
+    const rootDocs = readdirSync(ROOT, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => join(ROOT, entry.name))
+    const paths = [...FOLDERS.flatMap((folder) => [...textFiles(join(ROOT, folder))]), ...rootDocs]
+    for (const path of paths) {
+      scanned++
+      const found = deniedWords(readFileSync(path, 'utf8'))
+      if (found.length > 0) hits.push(path.slice(ROOT.length + 1))
     }
     assert.ok(scanned > 100, `the scan reached ${scanned} files`)
+    assert.ok(rootDocs.length >= 5, 'the root markdown files are scanned')
     assert.deepEqual(hits, [])
+  })
+
+  it('are a list of 64-character hashes; the control below cannot exercise each one, because the names are not stored', () => {
+    // The control builds only some names from pieces at run time. The others are known only by their hashes, so a
+    // spelling rule is proved on the names above and applies to every hash the same way.
+    assert.ok(DENIED.size >= 11)
+    for (const entry of DENIED) assert.match(entry, /^[0-9a-f]{64}$/)
   })
 
   it('are told apart from the synthetic names the fixtures use', () => {
@@ -82,6 +123,19 @@ describe('the design mockups sample names', () => {
     const denied = ['server' + '_pray', 'pray' + 'com', 'pray' + 'com-agent[bot]', 'maria' + '-k']
     for (const word of denied)
       assert.ok(deniedWords(`a comment about ${word} here`).length > 0, word)
+    // every spelling of the one name that is a hyphenated pair
+    const spellings = [
+      'maria' + '-k',
+      'maria' + 'K',
+      'Maria' + 'K',
+      'maria' + ' k',
+      'maria' + '.k',
+      'maria' + '_k',
+    ]
+    for (const spelling of spellings)
+      assert.ok(deniedWords(`see ${spelling}, thanks`).length > 0, spelling)
+    assert.ok(deniedWords('x ' + 'server' + 'Pray' + ' y').length > 0, 'a camelCase pair')
+    assert.deepEqual(deniedWords('maria. K is not it'), [], 'a sentence break ends a run')
     assert.ok(deniedWords('see Pray' + 'Com/x'.toLowerCase()).length > 0, 'case does not matter')
     for (const ok of [
       'acme/api#412',

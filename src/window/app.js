@@ -29,6 +29,7 @@ import {
   hashAction,
   loadedScreen,
   homeView,
+  isPaletteKey,
   messageView,
   newActionGate,
   newNavigationFocus,
@@ -408,8 +409,7 @@ function openPalette() {
 }
 searchButton.addEventListener('click', openPalette)
 document.addEventListener('keydown', (event) => {
-  if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
-  if (event.altKey || event.shiftKey) return
+  if (!isPaletteKey(event, { dialogOpen: dialog.open })) return
   event.preventDefault()
   openPalette()
 })

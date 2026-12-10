@@ -132,7 +132,6 @@
   --strong: var(--text-strong);
   --mut: var(--text-2);
   --bline: var(--line-control);
-  --hov: var(--panel-active);
   --sel: var(--panel-active);
   --bar: var(--status-bg);
   --need: var(--amber);
@@ -227,7 +226,6 @@ dialog:focus-visible,
   flex: none;
   display: flex;
   align-items: stretch;
-  gap: var(--space-8);
   height: var(--topbar-height);
   padding-right: var(--space-10);
   background: var(--chrome);
@@ -237,13 +235,18 @@ dialog:focus-visible,
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-8);
-  padding: 0 var(--space-14);
+  gap: var(--space-10);
+  width: var(--sidebar-width);
+  min-width: 0;
+  padding: 0 var(--space-16);
+  border-right: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
   font-weight: 600;
+  font-size: 15px;
 }
 .brand-name {
+  flex: none;
   letter-spacing: 0.01em;
 }
 .owl-word {
@@ -251,13 +254,17 @@ dialog:focus-visible,
   font-size: 12px;
   color: var(--amber);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .owl-word:empty {
   display: none;
 }
 .owl {
-  width: 22px;
-  height: 21px;
+  flex: none;
+  width: 20px;
+  height: 19px;
   fill: var(--accent);
 }
 .owl .eye {
@@ -275,6 +282,11 @@ dialog:focus-visible,
   display: flex;
   align-items: stretch;
   overflow: hidden;
+}
+.tab a:focus-visible,
+a.tab:focus-visible,
+.tab-x:focus-visible {
+  outline-offset: -2px;
 }
 .tab {
   position: relative;
@@ -346,9 +358,12 @@ a.tab {
   align-self: center;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-12);
   height: 28px;
-  padding: 0 var(--space-10);
+  min-width: 240px;
+  margin: 0 var(--space-8);
+  padding: 0 var(--space-12);
   border: 1px solid var(--line-control);
   border-radius: var(--radius-topbar-control);
   background: var(--control-bg);
@@ -367,9 +382,20 @@ a.tab {
   flex: none;
   display: flex;
   align-items: center;
+  margin-right: var(--space-8);
 }
-.topbar > .btn {
+.topbar .btn {
   align-self: center;
+  height: 28px;
+  padding: 0 var(--space-12);
+  border-color: var(--line-control);
+  border-radius: var(--radius-topbar-control);
+  background: var(--control-bg);
+  color: var(--text);
+  line-height: 26px;
+}
+.topbar .btn:hover {
+  background: var(--control);
 }
 
 /* Frame */
@@ -382,7 +408,7 @@ a.tab {
   flex: none;
   width: var(--sidebar-width);
   overflow-y: auto;
-  padding: var(--space-10) 0 var(--space-14);
+  padding: var(--space-8) 0 var(--space-14);
   background: var(--sidebar);
   border-right: 1px solid var(--line);
 }
@@ -395,11 +421,19 @@ a.tab {
 .side-row {
   display: flex;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-10);
   min-width: 0;
-  padding: var(--space-4) var(--space-14) var(--space-4) var(--space-18);
+  min-height: 30px;
+  margin: 0 var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-card);
   color: var(--text-sidebar);
   text-decoration: none;
+}
+.side nav a {
+  min-height: 34px;
+  padding-left: var(--space-8);
+  font-size: 14px;
 }
 .side nav a:hover,
 a.side-row:hover {
@@ -409,23 +443,44 @@ a.side-row:hover {
 .side nav a[aria-current='page'] {
   background: var(--panel-active);
   color: var(--text-strong);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .side-row.l1 {
-  padding-left: 32px;
+  padding-left: 18px;
 }
 .side-row.l2 {
-  padding-left: 46px;
+  padding-left: 30px;
 }
 .side-row .n {
   flex: none;
   margin-left: auto;
-  font-size: 11.5px;
+  font: 13px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   color: var(--text-3);
+}
+.mk {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-bar);
+}
+.mk.amber {
+  background: var(--amber);
+}
+.mk.green {
+  background: var(--accent);
+}
+.mk.coral {
+  background: var(--coral);
+}
+.mk.blue {
+  background: var(--blue);
+}
+.mk.grey {
+  background: var(--bot);
 }
 .sh {
   margin: var(--space-12) 0 var(--space-2);
-  padding: var(--space-6) var(--space-14);
+  padding: var(--space-6) var(--space-16);
   font: 600 11px var(--font-sans);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -453,7 +508,7 @@ a.side-row:hover {
 }
 .side-none {
   margin: 0;
-  padding: var(--space-4) var(--space-18);
+  padding: var(--space-4) var(--space-16);
   color: var(--text-3);
   font-size: 12px;
 }
@@ -466,9 +521,6 @@ main {
   min-height: 0;
   overflow-y: auto;
   padding: 14px 20px 24px;
-}
-main:focus {
-  outline: none;
 }
 main > * {
   max-width: 980px;
@@ -487,9 +539,6 @@ h1.page {
 }
 h1.page::before {
   content: 'PRowlet \203A\00a0' / '';
-}
-h1:focus {
-  outline: none;
 }
 .crumb {
   display: flex;
@@ -829,7 +878,7 @@ tbody tr:last-child td {
   display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-  font-weight: 600;
+  font-weight: 400;
 }
 .statusbar .dot {
   background: var(--accent);
@@ -846,7 +895,8 @@ tbody tr:last-child td {
   color: var(--amber);
 }
 .sb-cost {
-  font-size: 12px;
+  font: 12px var(--font-mono);
+  color: var(--status-text);
 }
 .sp {
   flex: 1;
@@ -946,8 +996,19 @@ dialog p {
     overflow-y: visible;
     padding: 12px 14px 20px;
   }
+  .search {
+    min-width: 0;
+  }
   .search span {
     display: none;
+  }
+  .brand {
+    width: auto;
+    border-right: 0;
+  }
+  .tabbar {
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .ptabs {
     margin: 0 -14px 12px;
@@ -968,7 +1029,13 @@ dialog p {
   .item {
     flex-wrap: wrap;
   }
-  .sb-seg {
+  .statusbar {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-top: var(--space-4);
+    padding-bottom: var(--space-4);
+  }
+  .sb-seg.q {
     display: none;
   }
 }
