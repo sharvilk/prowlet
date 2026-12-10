@@ -14,6 +14,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type { Severity } from './findings.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
@@ -181,6 +182,21 @@ export type NewReviewRecord = {
 }
 
 export type StoredReviewRecord = NewReviewRecord
+
+/** One finding the owner dismissed on one pull request. `revokedAt` is set when the owner undid it. */
+export type StoredDismissal = {
+  fingerprint: string
+  title: string
+  reason: string
+  /** The severity the dismissed finding had. */
+  severity: Severity
+  /** The finding was a security finding (security category or lens). */
+  security: boolean
+  /** The head of the review record it was dismissed at. */
+  headSha: string
+  dismissedAt: number
+  revokedAt: number | null
+}
 
 /** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
 export type PullRetention = {
@@ -407,6 +423,25 @@ export type WatchStore = NotificationStore & {
   noteRead(repo: string, number: number, now: number): void
   /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */
   headSeenAt(repo: string, number: number, head: string): number | null
+  /**
+   * Records that the owner dismissed one finding (by fingerprint) of the pull request: `dismissed` the first time,
+   * `already` when a live dismissal of that finding exists. The title and the reason are already cleaned.
+   */
+  dismissFinding(input: {
+    repo: string
+    number: number
+    fingerprint: string
+    title: string
+    reason: string
+    severity: Severity
+    security: boolean
+    headSha: string
+    now: number
+  }): 'dismissed' | 'already'
+  /** Undoes the live dismissal of a finding (sets `revoked_at`, keeps the row); false when there is none. */
+  revokeDismissal(repo: string, number: number, fingerprint: string, now: number): boolean
+  /** Every dismissal of the pull request's findings, revoked ones too, newest first. */
+  listDismissals(repo: string, number: number): StoredDismissal[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**
@@ -418,6 +453,8 @@ export type WatchStore = NotificationStore & {
   approvalLogged(repo: string, number: number, headSha: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
+  /** The pull request's holds that are not settled, due or not. */
+  listOpenApprovalHolds(repo: string, number: number): StoredApprovalHold[]
   /**
    * Whether the pull request has an open hold whose approval may be live, due or not: an `unconfirmed` one, or a `held`
    * one whose head already has its approval record (an earlier attempt that may have landed).

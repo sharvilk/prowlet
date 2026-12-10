@@ -90,6 +90,8 @@ export type HeadMovePassDeps = {
     | 'logApproval'
     | 'approvalLogged'
     | 'getPin'
+    | 'getLatestReviewRecord'
+    | 'listDismissals'
     | 'getCheck'
     | 'saveCheck'
     | 'listJobs'

@@ -104,6 +104,8 @@ export type Setup = {
   prState?: PrState | 'throws'
   /** What the pause switch and the configuration file say right before a Comment is submitted. */
   pausedLater?: boolean | 'throws'
+  /** Whether the findings the review set aside as dismissed are still dismissed right before an approval is written; absent means the review set none aside. */
+  dismissalsStand?: boolean | 'throws'
   publishLater?: PublishMode | null
   /** The skip lists the configuration has right before a Comment is posted; the defaults are the built-in label and no author. */
   skipLabelsLater?: string[]
@@ -282,6 +284,14 @@ export function build(over: Setup = {}) {
       approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
       ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
+    ...(over.dismissalsStand === undefined
+      ? {}
+      : {
+          dismissalsStandNow: () => {
+            if (over.dismissalsStand === 'throws') throw new Error('the dismissals cannot be read')
+            return over.dismissalsStand === true
+          },
+        }),
     pausedNow: () => {
       if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
       return over.pausedLater ?? false
@@ -296,6 +306,8 @@ export function build(over: Setup = {}) {
               acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
               holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
               approveRequiresFullRead: over.requireFullReadLater ?? true,
+              loweredHoldsApproval: false,
+              refutedHoldsApproval: 'lens',
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },

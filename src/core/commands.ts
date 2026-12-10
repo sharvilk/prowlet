@@ -4,6 +4,11 @@
 
 import { approvalsCommand } from './command-approvals.js'
 import { dismissCommand } from './command-dismiss.js'
+import {
+  dismissFindingCommand,
+  findingsCommand,
+  undismissFindingCommand,
+} from './command-findings.js'
 import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
@@ -117,6 +122,27 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'dismiss <owner/repo#N | id>',
     summary: 'take an item off "needs you" on this Mac only; nothing changes on GitHub',
     handler: dismissCommand,
+  },
+  {
+    name: 'findings',
+    synopsis: 'findings <owner/repo#N>',
+    summary:
+      "the findings that hold a pull request's approval, with their ids, and the ones you dismissed",
+    handler: findingsCommand,
+  },
+  {
+    name: 'dismiss-finding',
+    synopsis:
+      'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]',
+    summary:
+      "say one finding is not a problem: it stops holding that pull request's approval, on this Mac only, and a review of it is queued",
+    handler: dismissFindingCommand,
+  },
+  {
+    name: 'undismiss-finding',
+    synopsis: 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]',
+    summary: 'undo a dismissal: the finding holds the approval again at the next review',
+    handler: undismissFindingCommand,
   },
   {
     name: 'tui',

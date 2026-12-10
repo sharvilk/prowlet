@@ -5,6 +5,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { SEVERITIES } from '../core/findings.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -26,6 +27,8 @@ import type {
   PullRetention,
   RepoPin,
   SaveResult,
+  StoredApprovalHold,
+  StoredDismissal,
   StoredOutcome,
   StoredReviewRecord,
   WatchStore,
@@ -451,6 +454,30 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (repo, number)
   );
   `,
+  // Version 19: findings the owner dismissed. One row per dismissal of one finding (its fingerprint: path, category
+  // and normalised title) of one pull request, with the finding's title as it was shown, the owner's reason, the
+  // time, and what was dismissed: the finding's severity, whether it was a security finding (security category or
+  // lens) and the head of the review record it was made at. A later finding with the fingerprint is set aside only
+  // when it is not more severe and not a security finding the dismissed one was not. An undo sets `revoked_at` and
+  // keeps the row; nothing is deleted. Only one live (not revoked) row may exist for a finding of a pull request, so
+  // asking twice is one dismissal.
+  `
+  CREATE TABLE dismissed_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    security INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    dismissed_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  );
+  CREATE INDEX dismissed_findings_by_pull ON dismissed_findings (repo, number, id);
+  CREATE UNIQUE INDEX dismissed_findings_live ON dismissed_findings (repo, number, fingerprint) WHERE revoked_at IS NULL;
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -459,6 +486,23 @@ const FOLLOW_UP_OUTCOMES = "'approved', 'needs_you', 'draft', 'posted'"
 
 function nullable(value: unknown): number | null {
   return typeof value === 'number' ? value : null
+}
+
+/** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
+function holdOf(r: Record<string, unknown>): StoredApprovalHold {
+  return {
+    jobId: r['job_id'] as number,
+    kind: r['kind'] as 'held' | 'unconfirmed',
+    repo: r['repo'] as string,
+    number: r['number'] as number,
+    headSha: r['head_sha'] as string,
+    baseRef: r['base_ref'] as string,
+    repositoryId: r['repository_id'] as string,
+    heldAt: r['held_at'] as number,
+    nextCheckAt: r['next_check_at'] as number,
+    unread: r['unread'] !== 0,
+    reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
+  }
 }
 
 /** The stored per-model JSON, read back defensively: an entry of the wrong shape is dropped. */
@@ -1447,19 +1491,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
         limit ?? -1,
-      ).map((r) => ({
-        jobId: r['job_id'] as number,
-        kind: r['kind'] as 'held' | 'unconfirmed',
-        repo: r['repo'] as string,
-        number: r['number'] as number,
-        headSha: r['head_sha'] as string,
-        baseRef: r['base_ref'] as string,
-        repositoryId: r['repository_id'] as string,
-        heldAt: r['held_at'] as number,
-        nextCheckAt: r['next_check_at'] as number,
-        unread: r['unread'] !== 0,
-        reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
-      }))
+      ).map(holdOf)
+    },
+
+    listOpenApprovalHolds(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
+                j.review_id AS review_id
+         FROM approval_holds h JOIN jobs j ON j.id = h.job_id
+         WHERE h.settled_at IS NULL AND lower(h.repo) = lower(?) AND h.number = ?
+         ORDER BY h.job_id`,
+        repo,
+        number,
+      ).map(holdOf)
     },
 
     hasLiveApprovalHold(repo, number) {
@@ -1771,6 +1817,88 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         number,
       )
       return row !== undefined && row['head_sha'] === head ? (row['first_seen_at'] as number) : null
+    },
+
+    dismissFinding(input) {
+      checkRepo(input.repo)
+      checkNumber(input.number)
+      checkNow(input.now)
+      if (typeof input.fingerprint !== 'string' || input.fingerprint === '') {
+        throw new StoreError('the fingerprint must be a non-empty string')
+      }
+      if (
+        typeof input.title !== 'string' ||
+        typeof input.reason !== 'string' ||
+        input.reason === ''
+      ) {
+        throw new StoreError('a dismissal needs a title and a reason')
+      }
+      if (!SEVERITIES.includes(input.severity) || typeof input.security !== 'boolean') {
+        throw new StoreError('a dismissal needs the severity and the security flag of the finding')
+      }
+      if (typeof input.headSha !== 'string' || input.headSha === '') {
+        throw new StoreError('a dismissal needs the head it was made at')
+      }
+      return transaction(() => {
+        const live = get(
+          'SELECT id FROM dismissed_findings WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL',
+          input.repo,
+          input.number,
+          input.fingerprint,
+        )
+        if (live !== undefined) return 'already'
+        run(
+          `INSERT INTO dismissed_findings
+             (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input.repo,
+          input.number,
+          input.fingerprint,
+          input.title,
+          input.reason,
+          input.severity,
+          input.security ? 1 : 0,
+          input.headSha,
+          input.now,
+        )
+        return 'dismissed'
+      })
+    },
+
+    revokeDismissal(repo, number, fingerprint, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      return (
+        run(
+          `UPDATE dismissed_findings SET revoked_at = ?
+           WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL`,
+          now,
+          repo,
+          number,
+          fingerprint,
+        ) > 0
+      )
+    },
+
+    listDismissals(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        'SELECT * FROM dismissed_findings WHERE repo = ? AND number = ? ORDER BY id DESC',
+        repo,
+        number,
+      ).map((row): StoredDismissal => ({
+        fingerprint: row['fingerprint'] as string,
+        title: row['title'] as string,
+        reason: row['reason'] as string,
+        // A severity this version does not know reads as the narrowest reach, so the dismissal fails closed.
+        severity: SEVERITIES.find((one) => one === row['severity']) ?? 'nit',
+        security: row['security'] === 1,
+        headSha: row['head_sha'] as string,
+        dismissedAt: row['dismissed_at'] as number,
+        revokedAt: nullable(row['revoked_at']),
+      }))
     },
 
     forgetOutcomes(repo, number, now) {
