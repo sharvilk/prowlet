@@ -8,7 +8,7 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
-import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
+import { MAX_SINCE_LISTED, SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   DraftInput,
   LivePull,
@@ -262,6 +262,41 @@ describe('publish: what each decision does', () => {
     assert.equal((await publish(build({ stateNotes: [missing] }).input)).kind, 'bad_input')
     const noLimit = { text: 'x', blocks: true, ownerSide: false } as unknown as StateNote
     assert.equal((await publish(build({ stateNotes: [noLimit] }).input)).kind, 'bad_input')
+  })
+
+  it('refuses a "since the last review" list whose text is not already clean, is over the listing limit, or has no counts', async () => {
+    const clean = {
+      fixed: [{ title: 'A title', cited: 'src/a.ts:1' }],
+      open: [],
+      moreFixed: 0,
+      moreOpen: 0,
+    }
+    const ok = build({ since: clean })
+    assert.notEqual((await publish(ok.input)).kind, 'bad_input')
+    const dirty = build({
+      since: { ...clean, fixed: [{ title: 'A\u200btitle', cited: 'src/a.ts:1' }] },
+    })
+    assert.equal((await publish(dirty.input)).kind, 'bad_input')
+    assert.equal(dirty.rec.creates.length, 0)
+    const raw = build({ since: { ...clean, fixed: [{ title: 'A <b>title', cited: 'x' }] } })
+    assert.equal((await publish(raw.input)).kind, 'bad_input')
+    const many = Array.from({ length: MAX_SINCE_LISTED + 1 }, (_, i) => ({
+      title: `T${i}`,
+      status: 'still' as const,
+    }))
+    assert.equal(
+      (await publish(build({ since: { ...clean, fixed: [], open: many } }).input)).kind,
+      'bad_input',
+    )
+    const full = many.slice(0, MAX_SINCE_LISTED)
+    assert.notEqual(
+      (await publish(build({ since: { ...clean, fixed: [], open: full, moreOpen: 7 } }).input))
+        .kind,
+      'bad_input',
+    )
+    const { moreOpen: _gone, ...noCount } = clean as Record<string, unknown>
+    void _gone
+    assert.equal((await publish(build({ since: noCount as never }).input)).kind, 'bad_input')
   })
 
   it('writes nothing for silent', async () => {

@@ -328,22 +328,28 @@ function approvalModeOf(approval: PolicyInput['approval'] | null): ApprovalMode 
   return mode === 'balanced' || mode === 'lenient' ? mode : 'strict'
 }
 
+/** Whether a refuted trace candidate holds an approval: only with `refuted_holds_approval = "all"`; any value but the default "lens" takes the stricter rule. */
+export function refutedTraceHolds(setting: unknown): boolean {
+  return !(setting === undefined || setting === 'lens')
+}
+
 /** The verifier's dropped findings that hold an approval: with `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing, with "all" every one does; any other value takes the stricter rule. */
 function holdingDroppedOf(
   verdict: ReviewVerdict,
   approval: PolicyInput['approval'] | null,
 ): number {
-  const refuted: unknown = approval?.refutedHoldsApproval
-  return refuted === undefined || refuted === 'lens'
-    ? verdict.dropped - verdict.refutedTrace
-    : verdict.dropped
+  return refutedTraceHolds(approval?.refutedHoldsApproval)
+    ? verdict.dropped
+    : verdict.dropped - verdict.refutedTrace
 }
 
 /** Whether a finding lowered to a nit holds an approval: only with `lowered_holds_approval = true`; anything but an explicit off from the default is stricter. */
-function loweredHoldsOf(approval: PolicyInput['approval'] | null): boolean {
-  const lowered: unknown = approval?.loweredHoldsApproval
-  return !(lowered === undefined || lowered === false)
+export function loweredNitsHold(setting: unknown): boolean {
+  return !(setting === undefined || setting === false)
 }
+
+const loweredHoldsOf = (approval: PolicyInput['approval'] | null): boolean =>
+  loweredNitsHold(approval?.loweredHoldsApproval)
 
 /**
  * Whether a REVISE whose findings above a nit are all minors may still approve under the mode: no major or blocker,

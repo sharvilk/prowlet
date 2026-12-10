@@ -7,6 +7,7 @@
 // base commit).
 
 import { CATEGORIES, LIMITS, SEVERITIES } from './findings.js'
+import type { EarlierFinding } from './earlierFindings.js'
 import type { Finding } from './findings.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -363,14 +364,10 @@ export function disprovePrompt(input: DisclosureInput, findings: readonly Findin
 }
 
 /** One earlier finding as the follow-up check sees it. */
-export type EarlierForPrompt = {
-  id: string
-  severity: string
-  category: string
-  path: string
-  title: string
-  body: string
-}
+export type EarlierForPrompt = Pick<
+  EarlierFinding,
+  'id' | 'severity' | 'category' | 'path' | 'title' | 'body'
+>
 
 /**
  * The follow-up check: findings an earlier review of this pull request made, and the question of whether each one

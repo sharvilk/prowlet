@@ -58,7 +58,7 @@ import type {
 } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
-import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
+import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { RedactionKinds } from './redact.js'
 import type {
@@ -244,7 +244,7 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
 const sinceClause = (p: Pick<Plan, 'since'>): string =>
   p.since === undefined
     ? ''
-    : `Since the last review: fixed ${p.since.fixed.length}, still open ${p.since.open.length}.`
+    : `Since the last review: fixed ${sinceCounts(p.since).fixed}, still open ${sinceCounts(p.since).open}.`
 
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
 const splitClause = (p: Plan): string => {

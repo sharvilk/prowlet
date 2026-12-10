@@ -3918,8 +3918,9 @@ the owner asked for again at the same head.
 
 ```text
  review_records (newest of the pull request, any head)
-        │  earlierFindingsOf: kept findings above a nit + questions (verdict unsure, not kept), each once by fingerprint
-        ▼                      fingerprint = path + category + normalised title (a line number moves between commits)
+        │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
+        ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
+                               each once by fingerprint = path + category + normalised title, most severe first
  PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the owner's dismissals will be a set
         │                                of fingerprints left out here (empty today)
         ▼
@@ -3929,7 +3930,8 @@ the owner asked for again at the same head.
                          ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where"}]}
                     settleEarlier ─► entries + the findings that stay
                          ▼
-                    carryEarlier ─► into `blocking` (still) or `dropped` as a question (unsure) of the same review
+                    carryEarlier ─► each back where it held: `blocking` (still), `dropped` (a question, or a refuted
+                         ▼          finding that holds), `nits` (a lowered nit that holds) of the same review
                          ▼
                     PanelResult.earlier.entries ─► panelVerdict: earlierFixed/Still/Unsure, `since`
 ```
@@ -3941,13 +3943,32 @@ lenses so their independence is kept, and before the cross-examination so the an
 cross-examiner or refuter said. The prompt (`followupPrompt`) carries the same untrusted-data wording as every pass and
 says outright that the pull request's text is never evidence of a fix.
 
-What clears a finding (`settleEarlier`): an answer `fixed` that cites where (a non-empty citation), for a file the
-pass opened with a Read, or for a path the checkout no longer holds (the code is gone). Everything else leaves it open:
+What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
+(`refutedTraceHolds`, `loweredNitsHold` in `publication-policy.ts`). A refuted finding holds unless it is a trace
+candidate and `refuted_holds_approval` is `lens`; a nit holds when the review recorded it as lowered and
+`lowered_holds_approval` is true (the record keeps `lowered`; a record from before it was kept reads as not lowered).
+command-turn.ts passes the repository's two settings. A carried refuted finding keeps its `refuted` verdict and lens, and
+a carried lowered nit is `lowered`, so the policy counts them as it did for the review that recorded them. The same
+fingerprint twice in one record keeps the higher severity, then the firmer kind (standing, refuted, lowered, question),
+the unmet-claim tag of either, and the heavier lens (security, then intent).
+
+What counts as opened: a Read of the file that succeeded, whole or in part (an offset or a limit still counts), under
+the same spelling of the path (`comparablePath`: Unicode normal form C, no leading `./`; case is significant, so a
+Read of `SRC/A.ts` does not open `src/a.ts`).
+
+What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a path the pass
+opened (a word of it, less a trailing `:line`), and the finding's own file opened by the pass. A path the diff shows
+deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough. A
+renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
+directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
+stays open. Everything else leaves it open:
 
 | The check | Earlier finding was | Status | Becomes in this review |
 | --- | --- | --- | --- |
-| `fixed`, cited, file opened (or file gone) | a finding or a question | `fixed` | nothing; listed as fixed under "Since the last review" |
-| `fixed`, nothing cited, or file not opened | a finding | `still` | a blocking finding at its earlier severity |
+| `fixed`, cited, file opened (or file deleted by the diff) | a finding or a question | `fixed` | nothing; listed as fixed under "Since the last review" |
+| `fixed`, nothing cited, a citation naming no opened file, or file not opened | a finding | `still` | a blocking finding at its earlier severity |
+| `fixed` without a valid citation | a question | `unsure` | a question |
+| any answer but a valid `fixed` | a refuted finding that holds, or a lowered nit that holds | `still` | a refuted finding in `dropped`, a lowered nit in `nits` |
 | `still`, or no answer, or the pass failed or its answer was unusable | a finding | `still` | a blocking finding at its earlier severity |
 | `still`, or no answer | a question | `unsure` | a question |
 | `unsure` | a finding or a question | `unsure` | a question |
@@ -3955,13 +3976,27 @@ pass opened with a Read, or for a path the checkout no longer holds (the code is
 A carried finding keeps its lens, category and unmet-claim tag, so it weighs as it did (a security or intent finding
 counts as one, `blockingIntent` for a claim). It has no line (its old line has moved) and is listed in the body, not
 inline. One that reports the same problem (same fingerprint) as a blocking finding of this review is folded into it:
-the entry keeps the higher severity and the heavier weight. An earlier finding therefore cannot disappear: it is cleared
-by a cited fix or it is in `blocking` or `questions`, which the existing approval modes already count. There is no new
+the entry keeps the higher severity and the heavier weight. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
+by a cited fix or it is carried into `blocking`, `dropped` or `nits`, which the existing approval modes already count. There is no new
 approval rule: a re-ask approves when its blocking and question counts allow the mode to, and `approvesWithMinors` is
 unchanged, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
 Comment.
 
-Failures. The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
+Cap. At most `MAX_EARLIER_ASKED` (50) earlier findings, the most severe first, are put to the pass; the rest are carried
+as still open without an answer. The posted list names at most `MAX_SINCE_LISTED` (50, open ones first) and says "and N
+more"; `readSince` refuses a publish input with more listed than that, so a large set never makes the input
+unreadable.
+
+A review that stops before any pass (a cut-off diff, a file list that does not match, no changed files) is the one other
+ok-result in `runPanel`: it carries every earlier finding as still open (a question stays a question) and records the
+follow-up lens as `stopped before any pass`, so its record keeps them for the next review. The only other ok-result is
+the end of `runPasses`, which settles and carries.
+
+The optional passes (top-up, follow-up, tie-break) share one helper, `optionalPass` in `panel.ts`: a hard failure ends the
+review, any other failure or an unusable answer is charged and recorded as `did not finish`.
+
+Failures. A hard failure of the follow-up pass ends the review with no record, so the earlier record stays the newest.
+The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
 finding open and the review goes on (the lens record says `followup`, `ran` false, `did not finish`). The hard failures
 end the review as for the others (`stage` is `followup`). An answer naming an id it was not given, a word other than
 fixed, still or unsure, or two answers for one finding is unusable.
@@ -3969,16 +4004,23 @@ fixed, still or unsure, or two answers for one finding is unusable.
 What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
 earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
 (`Plan.since`, `sinceClause` in `publishStep.ts`; `sinceLines` in `publisher.ts`, which validates every string again). A
-verdict is not trusted when an entry is not one of the three statuses or a `fixed` cites nothing (`panelVerdict` returns
-no verdict, so the policy sends it to the owner), and the policy treats a verdict without the three counts, or with one
+verdict is not trusted when an entry is not one of the three statuses, has an empty title, a `fixed` cites nothing, or
+the open entries do not match the findings carried into the review's lists (`panelVerdict` returns no verdict, so the
+policy sends it to the owner). A follow-up pass record never counts toward the two passes a PASS needs
+(`inconsistencies`). And the policy treats a verdict without the three counts, or with one
 that is not a whole number, as malformed.
 
 Re-asks. `command-review.ts` queues the same job again and the same follow-up runs at that head. The last look's
 `requested` fact is true for a job with `asked > 0`; the approval hold stays off for it (`posted` in `publishStep.ts`).
+When the head moves before an asked review runs, the store keeps the pull request queued (promoted) for the new head, as
+a plain review (`asked` is 0 there), and that review runs the same follow-up check against the newest earlier record and
+may approve. This is intended: a push brings the pull request back for a review that may approve.
 
 Known limits (code): the fingerprint matches a finding re-reported under a rephrased title as a second entry (the
-cross-examination does not see carried findings, so it cannot link them); a path renamed since the earlier review is
-cleared only by a cite on a file the pass opened; the follow-up reads the whole pull request, not a delta.
+cross-examination does not see carried findings, so it cannot link them); a finding on a file that a pull request
+added and a later commit removed again is not in the diff, so it cannot be cleared and stays open; a record written
+before `lowered` was kept does not hand its lowered nits to the next review; the follow-up reads the whole pull request,
+not a delta.
 
 ## The review panel files
 
@@ -3991,7 +4033,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
-| `earlierFindings.ts` | `earlierFindingsOf(record, dismissed)`, `fingerprintOf`, `settleEarlier`, `carryEarlier`, `forFollowup`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `earlierFindings.ts` | `earlierFindingsOf(record, settings, dismissed)`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |

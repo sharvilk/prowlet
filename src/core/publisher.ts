@@ -132,9 +132,22 @@ export type PullReader = (repo: string, number: number) => Promise<LivePull | nu
  * Titles and citations are cleaned text; a fixed one says where it was found fixed.
  */
 export type Since = {
+  /** The entries listed, at most `MAX_SINCE_LISTED` in all (open ones first). */
   fixed: readonly { title: string; cited: string }[]
   open: readonly { title: string; status: 'still' | 'unsure' }[]
+  /** How many more fixed and open entries there were than are listed. */
+  moreFixed: number
+  moreOpen: number
 }
+
+/** The most earlier findings the body lists by title; the rest are counted ("and N more"). The publish input is read against the same limit. */
+export const MAX_SINCE_LISTED = 50
+
+/** How many findings of earlier reviews are fixed and how many are still open, listed or not. */
+export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
+  fixed: since.fixed.length + since.moreFixed,
+  open: since.open.length + since.moreOpen,
+})
 
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
@@ -686,13 +699,16 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
 
 /** The "since the last review" section: the counts, then each earlier finding by title with its status. */
 export function sinceLines(since: Since): string[] {
+  const counts = sinceCounts(since)
+  const more = since.moreFixed + since.moreOpen
   return [
-    `Since the last review: fixed ${since.fixed.length}, still open ${since.open.length}.`,
+    `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
     ...since.fixed.map((entry) => `- Fixed: ${shown(entry.title)}, ${shown(entry.cited)}`),
     ...since.open.map(
       (entry) =>
         `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shown(entry.title)}`,
     ),
+    ...(more > 0 ? [`- and ${more} more`] : []),
   ]
 }
 
@@ -886,15 +902,15 @@ function readNotes(value: unknown): StateNote[] | null {
   return notes
 }
 
-const MAX_SINCE_ENTRIES = 200
-
 /** The "since the last review" facts tested the same way: undefined when absent, null when malformed. */
 function readSince(value: unknown): Since | undefined | null {
   if (value === undefined) return undefined
   if (!isRecord(value) || !Array.isArray(value.fixed) || !Array.isArray(value.open)) return null
   const fixedIn: unknown[] = [...value.fixed]
   const openIn: unknown[] = [...value.open]
-  if (fixedIn.length + openIn.length > MAX_SINCE_ENTRIES) return null
+  if (fixedIn.length + openIn.length > MAX_SINCE_LISTED) return null
+  const more = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
+  if (!more(value.moreFixed) || !more(value.moreOpen)) return null
   const stable = (text: unknown): text is string => {
     if (!isText(text)) return false
     const done = scrubText(text, 'line')
@@ -911,7 +927,7 @@ function readSince(value: unknown): Since | undefined | null {
     if (entry.status !== 'still' && entry.status !== 'unsure') return null
     open.push({ title: entry.title, status: entry.status })
   }
-  return { fixed, open }
+  return { fixed, open, moreFixed: value.moreFixed, moreOpen: value.moreOpen }
 }
 
 /** A copy of a list whose entries are all strings, or null. */

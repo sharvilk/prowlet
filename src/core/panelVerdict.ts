@@ -44,7 +44,7 @@
 
 import { foldDuplicates } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
-import { asCleanedFinding } from './publisher.js'
+import { MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings, Since } from './publisher.js'
 import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
@@ -166,7 +166,12 @@ function splitSeverityOf(panel: PanelResult): 'minor' | 'major' | 'blocker' | nu
 
 const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
 
-/** The earlier findings' entries as the titles the body lists, or null when an entry cannot be trusted. */
+/**
+ * The earlier findings' entries as the titles the body lists (at most `MAX_SINCE_LISTED`, the open ones first, the rest
+ * counted), or undefined when the entries cannot be trusted: a status that is not one of the three, a title that is
+ * empty or does not settle, a fixed one that cites nothing, or open ones that are not among the findings carried into
+ * this review's lists. Null when there were no earlier findings.
+ */
 function sinceOf(panel: PanelResult): Since | null | undefined {
   const entries = panel.earlier?.entries ?? []
   if (entries.length === 0) return null
@@ -183,7 +188,18 @@ function sinceOf(panel: PanelResult): Since | null | undefined {
       open.push({ title: title.text, status: entry.status as 'still' | 'unsure' })
     }
   }
-  return { fixed, open }
+  const unsure = open.filter((entry) => entry.status === 'unsure').length
+  const questions = panel.dropped.filter(isQuestion).length
+  const carried = panel.blocking.length + panel.dropped.length + panel.nits.length
+  if (open.length > carried || unsure > questions + panel.blocking.length) return undefined
+  const listedOpen = open.slice(0, MAX_SINCE_LISTED)
+  const listedFixed = fixed.slice(0, MAX_SINCE_LISTED - listedOpen.length)
+  return {
+    fixed: listedFixed,
+    open: listedOpen,
+    moreFixed: fixed.length - listedFixed.length,
+    moreOpen: open.length - listedOpen.length,
+  }
 }
 
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
@@ -210,6 +226,12 @@ export function panelVerdict(
   if (inconsistencies(panel).length > 0) return { ok: false }
   const since = sinceOf(panel)
   if (since === undefined) return { ok: false }
+  const entries = panel.earlier?.entries ?? []
+  const counts = {
+    fixed: entries.filter((entry) => entry.status === 'fixed').length,
+    still: entries.filter((entry) => entry.status === 'still').length,
+    unsure: entries.filter((entry) => entry.status === 'unsure').length,
+  }
   const blocking = cleaned(panel.blocking)
   const questions = cleaned(panel.dropped.filter(isQuestion))
   const dropped = cleaned(panel.dropped.filter((finding) => !isQuestion(finding)))
@@ -262,9 +284,9 @@ export function panelVerdict(
       ).length,
       questions: questions.length,
       nits: nits.length,
-      earlierFixed: since?.fixed.length ?? 0,
-      earlierStill: since?.open.filter((entry) => entry.status === 'still').length ?? 0,
-      earlierUnsure: since?.open.filter((entry) => entry.status === 'unsure').length ?? 0,
+      earlierFixed: counts.fixed,
+      earlierStill: counts.still,
+      earlierUnsure: counts.unsure,
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,

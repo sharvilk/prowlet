@@ -602,7 +602,10 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
-  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number))
+  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
+    refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+    loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+  })
   const result = await app.reviewer(config)(
     job,
     {

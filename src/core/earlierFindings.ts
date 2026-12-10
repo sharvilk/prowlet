@@ -1,23 +1,34 @@
 // The earlier findings of a pull request: what a review checks before it says anything new.
 //
-//   newest review record of the pull request ──earlierFindingsOf──► EarlierFinding[]   (above a nit, plus its questions)
+//   newest review record of the pull request ──earlierFindingsOf──► EarlierFinding[]   (every finding that held the approval)
 //        │
-//        ▼  the follow-up pass (panel.ts) answers each one at the commit being reviewed: fixed (cited), still, unsure
-//   settleEarlier ──► entries (how each one stands) + findings that stay open
+//        ▼  the follow-up pass (panel.ts) answers the most severe ones at the commit being reviewed: fixed (cited), still, unsure
+//   settleEarlier ──► entries (how each one stands) + the findings that stay open
 //        │
-//        ▼  carryEarlier: a finding that stays open joins this review's blocking findings (or its questions), folded
-//           into a finding of this review that reports the same thing, so an earlier finding never silently disappears
+//        ▼  carryEarlier: a finding that stays open joins this review's blocking findings, questions, holding refuted
+//           findings or lowered nits (as it held before), folded into a finding of this review that reports the same thing
 //
-// A finding is cleared only by a `fixed` answer that cites where, for a file the pass opened (or one the checkout no
-// longer has). A missing answer, an answer with nothing cited, a failed pass and a finding the pass never mentioned all
-// leave it open. Pure code: the pass itself is in panel.ts.
+// A finding is cleared only by a `fixed` answer that cites a path the pass opened, for a finding whose own file (or the
+// file it was renamed to) the pass opened, or whose file the diff shows deleted. Otherwise it is carried: a missing
+// answer, an answer with nothing cited, a finding the pass never mentioned or was never asked about, and a pass that
+// gives no usable answer all leave it open. A hard failure of the pass ends the review with no record, so the earlier
+// record stays the newest. Pure code: the pass itself is in panel.ts.
 
+import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
+import type { ParsedDiff } from './diffParse.js'
 import { CATEGORIES, NO_SIGNALS, SEVERITIES, isAboveNit, scrubText } from './findings.js'
 import type { Category, Severity } from './findings.js'
 import type { FollowupAnswer } from './passOutput.js'
 import type { EarlierEntry, EarlierStatus, LensName, PanelFinding } from './panelResult.js'
-import type { EarlierForPrompt } from './prompts.js'
+import { loweredNitsHold, refutedTraceHolds } from './publication-policy.js'
 import type { StoredReviewRecord } from './watch-ports.js'
+
+/**
+ * How an earlier finding held the approval in its review: it stood (`blocking`), the verifier could not settle it
+ * (`question`), the verifier refuted it but under the repository's settings it still held (`refuted`), or it was
+ * corrected down to a nit that still held (`lowered`).
+ */
+export type EarlierKind = 'blocking' | 'question' | 'refuted' | 'lowered'
 
 /** An earlier finding, ready to be checked again. */
 export type EarlierFinding = {
@@ -33,18 +44,21 @@ export type EarlierFinding = {
   lens: LensName
   /** It said the change does not do what the pull request claims. */
   claim: boolean
-  /** It was a question (the verifier could not settle it) in the earlier review. */
-  question: boolean
+  kind: EarlierKind
 }
 
-const LENSES: readonly string[] = [
+/** The lenses a stored finding can name. */
+const FINDING_LENSES = [
   'trace',
   'correctness',
   'intent',
   'security',
   'scrutiny',
   'top-up',
-]
+] as const satisfies readonly LensName[]
+
+/** The most earlier findings the follow-up pass is asked about, most severe first; the rest are carried without asking. */
+export const MAX_EARLIER_ASKED = 50
 
 const FALLBACK_TITLE = 'An earlier finding'
 const FALLBACK_BODY =
@@ -72,29 +86,53 @@ function prose(text: string, fallback: string): string {
   return done === null || done.text === '' ? fallback : done.text
 }
 
+const KIND_RANK: Record<EarlierKind, number> = { blocking: 3, refuted: 2, lowered: 1, question: 0 }
+const LENS_WEIGHT = (lens: LensName): number =>
+  lens === 'security' ? 2 : lens === 'intent' ? 1 : 0
+
+/** Two records of one fingerprint: the higher severity wins, then the firmer kind; the unmet-claim tag and the heavier lens are kept from either. */
+function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
+  const bySeverity = SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
+  const aWins = bySeverity !== 0 ? bySeverity > 0 : KIND_RANK[a.kind] >= KIND_RANK[b.kind]
+  const [base, other] = aWins ? [a, b] : [b, a]
+  return {
+    ...base,
+    claim: base.claim || other.claim,
+    lens: LENS_WEIGHT(other.lens) > LENS_WEIGHT(base.lens) ? other.lens : base.lens,
+  }
+}
+
+/** The settings of the repository that decide which dropped findings and lowered nits held an approval. */
+export type HoldSettings = {
+  refutedHoldsApproval?: unknown
+  loweredHoldsApproval?: unknown
+}
+
 /**
- * The earlier findings of the newest review record: every finding above a nit that stood, and every question. Each
- * fingerprint is listed once, at its highest severity. A fingerprint in `dismissed` is left out (nothing dismisses a
- * finding yet, so callers pass none).
+ * The earlier findings of the newest review record: every finding that held the approval in that review. That is the
+ * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
+ * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
+ * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. A fingerprint in
+ * `dismissed` is left out (nothing dismisses a finding yet, so callers pass none).
  */
 export function earlierFindingsOf(
   record: Pick<StoredReviewRecord, 'findings'> | null,
+  settings: HoldSettings = {},
   dismissed: ReadonlySet<string> = new Set(),
 ): EarlierFinding[] {
   if (record === null) return []
   const byKey = new Map<string, EarlierFinding>()
   for (const kept of record.findings) {
-    const question = !kept.kept && kept.verdict === 'unsure'
-    if (!kept.kept && !question) continue
     const severity = SEVERITIES.find((candidate) => candidate === kept.severity)
-    if (severity === undefined || !isAboveNit(severity)) continue
+    if (severity === undefined) continue
+    const kind = kindOf(kept, severity, settings)
+    if (kind === null) continue
     const category = CATEGORIES.find((candidate) => candidate === kept.category)
     if (category === undefined) continue
     const [first = '', ...rest] = kept.text.split('\n')
     const title = line(first, FALLBACK_TITLE)
     const key = fingerprintOf(kept.file, category, title)
     if (dismissed.has(key)) continue
-    const lens = LENSES.find((candidate) => candidate === kept.lens)
     const earlier: EarlierFinding = {
       id: '',
       key,
@@ -103,20 +141,45 @@ export function earlierFindingsOf(
       path: kept.file,
       title,
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
-      lens: (lens ?? 'correctness') as LensName,
+      lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
-      question,
+      kind,
     }
     const seen = byKey.get(key)
-    if (seen === undefined || SEVERITIES.indexOf(severity) > SEVERITIES.indexOf(seen.severity)) {
-      byKey.set(key, earlier)
-    }
+    byKey.set(key, seen === undefined ? earlier : merged(seen, earlier))
   }
-  return [...byKey.values()].map((finding, index) => ({ ...finding, id: `E${index + 1}` }))
+  return [...byKey.values()]
+    .sort(
+      (a, b) =>
+        SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+        KIND_RANK[b.kind] - KIND_RANK[a.kind],
+    )
+    .map((finding, index) => ({ ...finding, id: `E${index + 1}` }))
+}
+
+/** How a stored finding held the approval, or null when it did not. */
+function kindOf(
+  kept: StoredReviewRecord['findings'][number],
+  severity: Severity,
+  settings: HoldSettings,
+): EarlierKind | null {
+  if (kept.kept) {
+    if (isAboveNit(severity)) return 'blocking'
+    return kept.lowered === true && loweredNitsHold(settings.loweredHoldsApproval)
+      ? 'lowered'
+      : null
+  }
+  if (!isAboveNit(severity)) return null
+  if (kept.verdict === 'unsure') return 'question'
+  if (kept.verdict !== 'refuted') return null
+  const holds = kept.lens !== 'trace' || refutedTraceHolds(settings.refutedHoldsApproval)
+  return holds ? 'refuted' : null
 }
 
 /** What the follow-up pass is shown of each earlier finding. */
-export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPrompt[] =>
+export const forFollowup = (
+  earlier: readonly EarlierFinding[],
+): Pick<EarlierFinding, 'id' | 'severity' | 'category' | 'path' | 'title' | 'body'>[] =>
   earlier.map(({ id, severity, category, path, title, body }) => ({
     id,
     severity,
@@ -126,6 +189,10 @@ export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPromp
     body,
   }))
 
+/** The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. */
+export const askedOf = (earlier: readonly EarlierFinding[]): EarlierFinding[] =>
+  earlier.slice(0, MAX_EARLIER_ASKED)
+
 /** A citation as it is kept and shown: one clean line, cut short. */
 export function citedText(text: string): string {
   const flat = [...text.replace(/\s+/g, ' ').trim()].slice(0, MAX_CITED_SHOWN).join('')
@@ -133,32 +200,73 @@ export function citedText(text: string): string {
   return done === null ? '' : done.text
 }
 
-export type Settled = {
-  entries: EarlierEntry[]
-  /** The findings that are still there, to join this review's blocking findings. */
-  still: PanelFinding[]
-  /** The ones the check could not settle, and earlier questions that stay open, to join this review's questions. */
-  questions: PanelFinding[]
+/** What the diff says became of a path since the earlier review's file was named. */
+export type PathFate =
+  | { kind: 'there' }
+  /** The diff deletes it and gives no new name. */
+  | { kind: 'deleted' }
+  /** The diff renames it; the finding follows the new path. */
+  | { kind: 'renamed'; to: string }
+
+export function fateOf(diff: ParsedDiff, path: string): PathFate {
+  const away = findRenamedAway(diff, path)
+  if (away !== undefined) return { kind: 'renamed', to: away.path }
+  return findDiffFile(diff, path)?.status === 'deleted' ? { kind: 'deleted' } : { kind: 'there' }
+}
+
+const LOCATION_SUFFIX = /(?::\d+(?:[-:]\d+)*)+$/
+
+/** Whether a citation names a path the follow-up pass opened: a word of it, less a trailing line number, is one. */
+function namesOpened(cited: string, opened: ReadonlySet<string>): boolean {
+  for (const word of cited.split(/[\s"'`()[\]{},;]+/)) {
+    const path = word.replace(LOCATION_SUFFIX, '').replace(/[.:]+$/, '')
+    if (path !== '' && opened.has(comparablePath(path))) return true
+  }
+  return false
 }
 
 /**
- * How each earlier finding stands. `answers` is null when the follow-up pass did not finish, which leaves every finding
- * open. `founded` says whether a `fixed` may stand for a path: the pass opened that file, or the checkout no longer has it.
+ * Whether a `fixed` answer with this citation may stand. `opened` holds the files (comparable paths) a Read of the
+ * follow-up pass opened, whole or in part. A finding on a path the diff deletes may be cleared without opening it; any
+ * other needs its own path (or the path it was renamed to) opened, and a citation that names a path the pass opened.
+ */
+export function fixStands(input: {
+  path: string
+  cited: string
+  opened: ReadonlySet<string>
+  fate: PathFate
+}): boolean {
+  if (input.cited === '') return false
+  if (input.fate.kind === 'deleted') return true
+  const own = input.fate.kind === 'renamed' ? input.fate.to : input.path
+  return input.opened.has(comparablePath(own)) && namesOpened(input.cited, input.opened)
+}
+
+export type Settled = {
+  entries: EarlierEntry[]
+  /** The findings that are still there, as findings of this review: they join its blocking findings, questions, refuted findings or nits as they held before. */
+  open: PanelFinding[]
+}
+
+/**
+ * How each earlier finding stands. `answers` is null when the follow-up pass did not run or finished without a usable
+ * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation may stand for the finding
+ * (see `fixStands`).
  */
 export function settleEarlier(input: {
   earlier: readonly EarlierFinding[]
   answers: ReadonlyMap<string, FollowupAnswer> | null
-  founded: (path: string) => boolean
+  founded: (earlier: EarlierFinding, cited: string) => boolean
 }): Settled {
-  const settled: Settled = { entries: [], still: [], questions: [] }
+  const settled: Settled = { entries: [], open: [] }
   for (const earlier of input.earlier) {
     const given = input.answers?.get(earlier.id)
     const cited = given === undefined ? '' : citedText(given.cited)
     let status: EarlierStatus = 'still'
-    if (given?.answer === 'fixed' && cited !== '' && input.founded(earlier.path)) status = 'fixed'
-    else if (given?.answer === 'unsure') status = 'unsure'
+    if (given?.answer === 'fixed' && cited !== '' && input.founded(earlier, cited)) status = 'fixed'
+    else if (given?.answer === 'unsure' && earlier.kind === 'blocking') status = 'unsure'
     // An earlier question stays a question: the check never turns it into a blocking finding.
-    if (status === 'still' && earlier.question) status = 'unsure'
+    if (status === 'still' && earlier.kind === 'question') status = 'unsure'
     settled.entries.push({
       key: earlier.key,
       title: earlier.title,
@@ -167,16 +275,19 @@ export function settleEarlier(input: {
       status,
       cited,
     })
-    if (status === 'fixed') continue
-    const carried = carriedFinding(earlier, status === 'unsure')
-    if (status === 'unsure') settled.questions.push(carried)
-    else settled.still.push(carried)
+    if (status !== 'fixed') settled.open.push(carriedFinding(earlier, status === 'unsure'))
   }
   return settled
 }
 
 /** The earlier finding as a finding of this review: at its earlier severity, in the body's list, not inline (its line has moved). */
 function carriedFinding(earlier: EarlierFinding, question: boolean): PanelFinding {
+  const verdict =
+    question || earlier.kind === 'question'
+      ? 'unsure'
+      : earlier.kind === 'refuted'
+        ? 'refuted'
+        : 'confirmed'
   return {
     id: earlier.id,
     severity: earlier.severity,
@@ -196,10 +307,10 @@ function carriedFinding(earlier: EarlierFinding, question: boolean): PanelFindin
     group: null,
     lensSeverity: earlier.severity,
     examiner: null,
-    verdict: question ? 'unsure' : 'confirmed',
+    verdict,
     verifierReason: '',
     split: false,
-    lowered: false,
+    lowered: earlier.kind === 'lowered',
     tiebreak: null,
   }
 }
@@ -207,24 +318,36 @@ function carriedFinding(earlier: EarlierFinding, question: boolean): PanelFindin
 const fingerprintOfFinding = (finding: PanelFinding): string =>
   fingerprintOf(finding.path, finding.category, finding.title)
 
+export type ReviewLists = {
+  blocking: PanelFinding[]
+  dropped: PanelFinding[]
+  nits: PanelFinding[]
+}
+
 /**
- * Adds the open earlier findings to this review's lists. One that reports the same thing as a blocking finding of this
- * review is folded into it: the entry keeps the higher severity, and the kind of weight (a security or an intent finding,
- * an unmet claim) the earlier one had, so folding never lowers what the mode sees. Anything else is added as its own entry.
+ * Adds the open earlier findings to this review's lists, each where it held before: a standing finding in `blocking`,
+ * a question or a refuted one that still holds in `dropped`, a lowered nit in `nits`. One that reports the same thing
+ * as a blocking finding of this review is folded into it: the entry keeps the higher severity, and the kind of weight (a
+ * security or an intent finding, an unmet claim) the earlier one had, so folding never lowers what the mode sees.
  */
-export function carryEarlier(
-  settled: Settled,
-  lists: { blocking: PanelFinding[]; dropped: PanelFinding[] },
-): { blocking: PanelFinding[]; dropped: PanelFinding[] } {
-  const blocking = [...lists.blocking]
-  const dropped = [...lists.dropped]
+export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists {
+  const out: ReviewLists = {
+    blocking: [...lists.blocking],
+    dropped: [...lists.dropped],
+    nits: [...lists.nits],
+  }
   const own = new Map<string, PanelFinding>()
-  for (const finding of blocking) own.set(fingerprintOfFinding(finding), finding)
-  const carry = (earlier: PanelFinding, into: PanelFinding[]): void => {
+  for (const finding of out.blocking) own.set(fingerprintOfFinding(finding), finding)
+  for (const earlier of settled.open) {
     const same = own.get(fingerprintOfFinding(earlier))
     if (same === undefined) {
+      const into = !isAboveNit(earlier.severity)
+        ? out.nits
+        : earlier.verdict === 'confirmed'
+          ? out.blocking
+          : out.dropped
       into.push(earlier)
-      return
+      continue
     }
     if (SEVERITIES.indexOf(earlier.severity) > SEVERITIES.indexOf(same.severity)) {
       same.severity = earlier.severity
@@ -232,7 +355,5 @@ export function carryEarlier(
     if (earlier.claim === true) same.claim = true
     if (earlier.lens === 'security' || earlier.lens === 'intent') same.lens = earlier.lens
   }
-  for (const finding of settled.still) carry(finding, blocking)
-  for (const finding of settled.questions) carry(finding, dropped)
-  return { blocking, dropped }
+  return out
 }

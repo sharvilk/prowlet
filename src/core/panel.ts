@@ -43,10 +43,17 @@ import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
-import { carryEarlier, forFollowup, settleEarlier } from './earlierFindings.js'
+import {
+  askedOf,
+  carryEarlier,
+  fateOf,
+  fixStands,
+  forFollowup,
+  settleEarlier,
+} from './earlierFindings.js'
 import type { EarlierFinding } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
-import type { EngineFailure, FailureKind } from './engineTypes.js'
+import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -473,20 +480,25 @@ export async function runPanel(
   const risk = riskFiles([...classified])
 
   if (gateFacts.diffTruncated || gateFacts.fileListMismatch || request.changedFiles.length === 0) {
-    const lenses: LensRecord[] = LENSES.map((lens) => ({
+    const earlier = options.earlier ?? []
+    const names: LensName[] = earlier.length > 0 ? [...LENSES, 'followup'] : [...LENSES]
+    const lenses: LensRecord[] = names.map((lens) => ({
       lens,
       ran: false,
       why: 'stopped before any pass',
     }))
+    // No pass ran, so nothing was cleared: every earlier finding stays open, and the record this review leaves holds it.
+    const settled = settleEarlier({ earlier, answers: null, founded: () => false })
+    const carried = carryEarlier(settled, { blocking: [], dropped: [], nits: [] })
     return {
       ok: true,
       diff: request.diff,
       panel: makePanelResult({
         ...gateFacts,
         head: request.commit,
-        blocking: [],
-        nits: [],
-        dropped: [],
+        blocking: carried.blocking,
+        nits: carried.nits,
+        dropped: carried.dropped,
         groups: [],
         coverage: listed,
         riskFiles: risk,
@@ -498,6 +510,7 @@ export async function runPanel(
         passes: 0,
         costUsd: 0,
         signals: NO_SIGNALS,
+        ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
       }),
     }
   }
@@ -535,9 +548,6 @@ async function runPasses(
   for (const entry of await deps.workspace.list(root)) {
     if (entry.kind === 'file') regularFiles.set(comparablePath(entry.path), entry.path)
   }
-  // What the checkout holds, before any path is taken out for a twin or a link: the follow-up check may call a finding
-  // fixed without opening its file only when the file is gone from here.
-  const inCheckout = new Set(regularFiles.keys())
   // Two paths in the commit's tree that differ only in case or Unicode form are one file on macOS,
   // holding whichever twin git wrote last, so a Read or a fact about a changed path may be about the
   // other twin. A changed path with a twin is therefore not a file the review can vouch for, on any
@@ -582,7 +592,8 @@ async function runPasses(
 
   const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
   const earlier = options.earlier ?? []
-  const fu: PassName[] = earlier.length > 0 ? ['followup'] : []
+  const asked = askedOf(earlier)
+  const fu: PassName[] = asked.length > 0 ? ['followup'] : []
   // With the tie-break on, its share is held back from every pass that runs before it.
   const tb: PassName[] = lensesDisagree === 'tiebreak' ? ['tiebreak'] : []
   let spentUsd = 0
@@ -709,6 +720,39 @@ async function runPasses(
     return { ok: true, value: ran.value, chargedUsd: costUsd }
   }
 
+  /**
+   * An optional pass (the top-up, the follow-up check, the tie-break): a hard failure ends the review, any other failure
+   * or an unusable answer is charged, recorded as not finished and returns null, and a usable answer comes back with
+   * its run.
+   */
+  async function optionalPass<A>(
+    name: 'top-up' | 'followup' | 'tiebreak',
+    prompt: string,
+    timeoutMs: number,
+    ahead: PassName[],
+    parse: (text: string) => Result<A>,
+    model?: string | null,
+  ): Promise<
+    | { stop: PanelReviewResult }
+    | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
+    | null
+  > {
+    const ran = await run(name, prompt, timeoutMs, ahead, model)
+    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+      return { stop: { ok: false, stage: name, failure: ran.failure } }
+    }
+    const answer = ran.ok ? parse(ran.value.text) : null
+    if (ran.ok && answer?.ok) return { ran, answer: answer.value }
+    // What the pass cost is still charged, and a forbidden call it made and was refused still counts.
+    if (!ran.ok) {
+      spentUsd += ran.chargedUsd
+      forbiddenRefused += ran.forbiddenRefused
+      passRecords.push(ran.record)
+    }
+    lensRecords.push({ lens: name, ran: false, why: 'did not finish' })
+    return null
+  }
+
   const coverageOf = (toolCalls: readonly ToolCall[]): Coverage =>
     computeCoverage({
       changedPaths: request.changedFiles,
@@ -833,81 +877,59 @@ async function runPasses(
   const cannotHelp =
     mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
   if (targets.length > 0 && !cannotHelp) {
-    const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
+    // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
+    // the files stay reported as unread, and the lenses' findings stand.
+    const topUp = await optionalPass(
       'top-up',
-      ...fu,
-      'cross',
-      'verifier',
-      ...tb,
-    ])
-    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
-      return { ok: false, stage: 'top-up', failure: ran.failure }
-    }
-    const answer = ran.ok
-      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
-      : null
-    if (ran.ok && answer?.ok) {
-      signals = addSignals(signals, answer.value.signals)
-      coverageCalls.push(...ran.value.toolCalls)
-      found.push({ lens: 'top-up', findings: answer.value.findings })
+      topUpPrompt(input, targets),
+      options.topupTimeoutMs,
+      ['top-up', ...fu, 'cross', 'verifier', ...tb],
+      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }),
+    )
+    if (topUp !== null && 'stop' in topUp) return topUp.stop
+    if (topUp !== null) {
+      signals = addSignals(signals, topUp.answer.signals)
+      coverageCalls.push(...topUp.ran.value.toolCalls)
+      found.push({ lens: 'top-up', findings: topUp.answer.findings })
       lensRecords.push({
         lens: 'top-up',
         ran: true,
-        findings: answer.value.findings.length,
-        costUsd: ran.chargedUsd,
-        readCalls: readCount(ran.value.toolCalls),
+        findings: topUp.answer.findings.length,
+        costUsd: topUp.ran.chargedUsd,
+        readCalls: readCount(topUp.ran.value.toolCalls),
       })
-    } else {
-      // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are
-      // dropped, the files stay reported as unread, and the lenses' findings stand. What the pass
-      // cost is still charged, and a forbidden call it made and was refused still counts.
-      if (!ran.ok) {
-        spentUsd += ran.chargedUsd
-        forbiddenRefused += ran.forbiddenRefused
-        passRecords.push(ran.record)
-      }
-      lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
     }
   }
 
-  // The follow-up check: each earlier finding of the pull request, answered at this commit. It runs after the lenses and
-  // before the cross-examination, so its answers are never shown to a lens and never steer the verifier. Whatever
-  // goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding stays open.
+  // The follow-up check: the most severe earlier findings of the pull request, answered at this commit. It runs after
+  // the lenses and before the cross-examination, so its answers are never shown to a lens and never steer the verifier.
+  // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
+  // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
-  if (earlier.length > 0) {
-    const ran = await run(
+  if (asked.length > 0) {
+    const followup = await optionalPass(
       'followup',
-      followupPrompt(authorText, forFollowup(earlier)),
+      followupPrompt(authorText, forFollowup(asked)),
       options.verifyTimeoutMs,
       ['followup', 'cross', 'verifier', ...tb],
+      (text) =>
+        parseFollowup(
+          text,
+          asked.map((finding) => finding.id),
+        ),
     )
-    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
-      return { ok: false, stage: 'followup', failure: ran.failure }
-    }
-    const answer = ran.ok
-      ? parseFollowup(
-          ran.value.text,
-          earlier.map((finding) => finding.id),
-        )
-      : null
-    if (ran.ok && answer?.ok) {
-      signals = addSignals(signals, answer.value.signals)
-      followupOpened = filesRead(ran.value.toolCalls, spellings)
-      answers = answer.value.byId
+    if (followup !== null && 'stop' in followup) return followup.stop
+    if (followup !== null) {
+      signals = addSignals(signals, followup.answer.signals)
+      followupOpened = filesRead(followup.ran.value.toolCalls, spellings)
+      answers = followup.answer.byId
       lensRecords.push({
         lens: 'followup',
         ran: true,
-        findings: earlier.length,
-        costUsd: ran.chargedUsd,
-        readCalls: readCount(ran.value.toolCalls),
+        findings: asked.length,
+        costUsd: followup.ran.chargedUsd,
+        readCalls: readCount(followup.ran.value.toolCalls),
       })
-    } else {
-      if (!ran.ok) {
-        spentUsd += ran.chargedUsd
-        forbiddenRefused += ran.forbiddenRefused
-        passRecords.push(ran.record)
-      }
-      lensRecords.push({ lens: 'followup', ran: false, why: 'did not finish' })
     }
   }
 
@@ -1053,30 +1075,29 @@ async function runPasses(
         body: member.body,
       })),
     }))
-    const ran = await run(
+    // A tie-break that does not finish leaves every split as it was, counted at its higher severity, as with
+    // `lenses_disagree = "hold"`.
+    const tie = await optionalPass(
       'tiebreak',
       tiebreakPrompt(authorText, shown),
       options.tiebreakTimeoutMs ?? DEFAULT_TIMEOUTS.tiebreakMs,
       ['tiebreak'],
+      (text) =>
+        parseTiebreak(
+          text,
+          units.map((unit) => unit.id),
+        ),
       options.tiebreakModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.tiebreakModel
         : (options.tiebreakModel ?? options.model ?? null),
     )
-    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
-      return { ok: false, stage: 'tiebreak', failure: ran.failure }
-    }
-    const answer = ran.ok
-      ? parseTiebreak(
-          ran.value.text,
-          units.map((unit) => unit.id),
-        )
-      : null
-    if (ran.ok && answer?.ok) {
-      signals = addSignals(signals, answer.value.signals)
-      const opened = filesRead(ran.value.toolCalls, spellings)
+    if (tie !== null && 'stop' in tie) return tie.stop
+    if (tie !== null) {
+      signals = addSignals(signals, tie.answer.signals)
+      const opened = filesRead(tie.ran.value.toolCalls, spellings)
       const settled = new Set<string>()
       for (const unit of units) {
-        const decision = answer.value.byId.get(unit.id)
+        const decision = tie.answer.byId.get(unit.id)
         if (
           decision === undefined ||
           !opened.has(comparablePath(unit.path)) ||
@@ -1090,8 +1111,8 @@ async function runPasses(
         lens: 'tiebreak',
         ran: true,
         findings: units.length,
-        costUsd: ran.chargedUsd,
-        readCalls: readCount(ran.value.toolCalls),
+        costUsd: tie.ran.chargedUsd,
+        readCalls: readCount(tie.ran.value.toolCalls),
       })
       if (settled.size > 0) {
         const again = classify()
@@ -1099,25 +1120,25 @@ async function runPasses(
         dropped = again.dropped
         groups = groupFindings(all, new Set(blocking), new Set(dropped), settled)
       }
-    } else {
-      // Every split stays split and counts at its higher severity, as with `lenses_disagree = "hold"`. What the pass cost is
-      // still charged, and a forbidden call it made and was refused still counts.
-      if (!ran.ok) {
-        spentUsd += ran.chargedUsd
-        forbiddenRefused += ran.forbiddenRefused
-        passRecords.push(ran.record)
-      }
-      lensRecords.push({ lens: 'tiebreak', ran: false, why: 'did not finish' })
     }
   }
-  // A `fixed` stands only for a file the follow-up pass opened, or one the checkout no longer has.
+  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
   const settled = settleEarlier({
     earlier,
     answers,
-    founded: (path) =>
-      followupOpened.has(comparablePath(path)) || !inCheckout.has(comparablePath(path)),
+    founded: (finding, cited) =>
+      fixStands({
+        path: finding.path,
+        cited,
+        opened: followupOpened,
+        fate: fateOf(diff, finding.path),
+      }),
   })
-  const carried = carryEarlier(settled, { blocking, dropped })
+  const carried = carryEarlier(settled, {
+    blocking,
+    dropped,
+    nits: all.filter((finding) => !isAboveNit(finding.severity)),
+  })
   blocking = carried.blocking
   dropped = carried.dropped
   const coverage = coverageOf(coverageCalls)
@@ -1128,7 +1149,7 @@ async function runPasses(
       ...gateFacts,
       head: request.commit,
       blocking,
-      nits: all.filter((finding) => !isAboveNit(finding.severity)),
+      nits: carried.nits,
       dropped,
       groups,
       coverage,

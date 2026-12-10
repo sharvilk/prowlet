@@ -4425,6 +4425,51 @@ describe('approval through the real run loop', () => {
     )
   })
 
+  it('an ask overtaken by a push leaves the pull request queued for the new head, and that review runs the follow-up check on the findings of the review before it', async () => {
+    const { r } = setup()
+    const seen: { head: string; asked: number; earlier: string[] }[] = []
+    r.state.reviewer = (given, options) => {
+      seen.push({
+        head: given.headSha,
+        asked: given.asked,
+        earlier: (options.earlier ?? []).map((e) => e.title),
+      })
+      return Promise.resolve(
+        seen.length === 1
+          ? panelReview({
+              kept: [finding('f1', { severity: 'major', title: 'The retry charges twice' })],
+            })
+          : panelReview({}),
+      )
+    }
+    r.writerDouble.commentWith(() => ({
+      ok: true,
+      reviewId: 4141 + r.writerDouble.commented().length,
+    }))
+    await r.run('run', '--once')
+    assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    const pushed = sha(0xa2)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 1,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 1 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(1), headSha: pushed },
+    )
+    r.gh.on('/repos/acme/api/pulls/1$', () =>
+      json(200, { ...(pullJson({ number: 1, head: pushed, users: [OWNER] }) as object) }),
+    )
+    await r.run('run', '--once')
+    assert.deepEqual(seen[1], { head: pushed, asked: 0, earlier: ['The retry charges twice'] })
+  })
+
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {
     const { r, flags } = setup({ conflict: true })
     r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))

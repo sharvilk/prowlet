@@ -273,7 +273,9 @@ export function inconsistencies(result: PanelResult): string[] {
     if (result.groups.some((group) => group.split && group.status === 'blocking'))
       problems.push('PASS with a severity split')
     if (result.forbiddenRefused > 0) problems.push('PASS after a forbidden-tool attempt')
-    if (result.passes < 2) problems.push('PASS with fewer than two passes')
+    // The follow-up check is not a review pass: it never stands in for one.
+    const followups = result.passRecords.filter((record) => record.pass === 'followup').length
+    if (result.passes - followups < 2) problems.push('PASS with fewer than two passes')
   }
   if (result.blocking.length > 0 && result.gate === 'PASS')
     problems.push('blocking findings on a PASS')
