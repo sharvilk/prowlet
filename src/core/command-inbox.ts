@@ -33,7 +33,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
     const { clock, app } = context.ports
     const now = clock.now()
     const zone = config.schedule.timeZone
-    const view = readInbox(store, await app.lock.inspect(), zone, now)
+    const view = readInbox(store, await app.lock.inspect(), zone, now, config.schedule.dailyCap)
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
   })

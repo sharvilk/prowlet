@@ -2919,13 +2919,49 @@ and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view wi
 (`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
 `ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
 document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded, replaced }, truncated, recentTruncated, needsYou: Item[],
-recent: Item[], health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
+recent: Item[], health, home }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
 [../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
   top-level `counts` always has `needsYou`, `superseded` and `replaced`.
+
+### Home's figures (`homeView.ts`)
+
+`inboxView` also builds `home`, the block the window's Home draws, by the pure `homeView` in `homeView.ts`; the shape and
+meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its-json).
+
+```
+ readInbox ─ store.listArrivals(since, after) ──────► when each job was found (jobs_by_created)
+           ├ store.listFinishedReviews(since) ──────► when each job finished done, and its wait (jobs_by_finish)
+           ├ store.countNotificationsSince(24 h ago) ► true counts for the tabs and the sidebar (notifications_by_time)
+           ├ store.countNotificationsSince(midnight) ► "Done today"
+           ├ store.listPullJobs(repo, number, 1) ───► the author of a listed row only (at most 4 rows a group)
+           └ the jobs and needs-you items it already reads
+                         │
+                         ▼
+        homeView ──► kpis, growing, last24h, doneToday, groups, reviewing, next, chart
+```
+
+- The reads are bounded by the window (24 hours) through three indexes added in migration 18 (`jobs (created_at, id)`,
+  `jobs (state, updated_at, id)`, `notifications (created_at, id)`), so a read costs what the last day holds and not what
+  the table holds; a store test reads each query plan.
+- `arrivedAt` leaves out jobs created at or before `baselineAt`, the pull requests the first start listed, so they do
+  not look like a day's arrivals. A job that was superseded before it ran still counts as found.
+- The median wait is `updated_at - created_at` of jobs finished `done`; a job the owner asked to be reviewed again
+  (`asked > 0`) has no wait, because its creation is not the request. It is over the last 24 hours, rolling.
+- The growth test (`GROWTH_HOURS`, `GROWTH_MIN_ARRIVED`, `GROWTH_RATIO`) is a pure function of the arrival and finish times
+  and the queue; the alert's words are the window's (`src/window/README.md`).
+- A needs-you item stores the fixed sentence of its reason, not the reason code, so `groupOf` maps each sentence back:
+  `REASON_GROUP` has an entry for every `NeedsYouReason` (the type forces it), and the three engine reasons that stop a
+  review from running (too big, prompt too large, review file with hidden text) are added from `failureSentence`. A
+  draft is grouped by its worst finding (blocker, then major, then everything lighter or unknown). A sentence that is
+  not known, and a notice about PRowlet itself, go to Other.
+- Not computed: when the daily cap will be reached (reviews are not started at a steady rate, so a projection would
+  be a guess), and the pass a running review is in (passes are recorded when a review ends).
+- `readInbox` takes the daily cap as its last argument (`schedule.daily_cap`; null for none); `prowlet inbox --json` and
+  the local API pass it.
 
 `readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
 `status` and `inbox` build health the same way.

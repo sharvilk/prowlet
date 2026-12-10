@@ -22,6 +22,7 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
+  chooseList,
   closeTab,
   comesNextView,
   fetchJson,
@@ -32,6 +33,7 @@ import {
   isPaletteKey,
   messageView,
   newActionGate,
+  newHomeUi,
   newNavigationFocus,
   newRefreshState,
   newRequestCounter,
@@ -53,6 +55,7 @@ import {
   signatureOf,
   statusBarView,
   tabAfterLoad,
+  toggleGroup,
   tabBarView,
   tabRef,
   toDom,
@@ -65,7 +68,7 @@ const NEEDS_OPEN =
   'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
 const COPIED_LIFETIME_MS = 5000
 const VIEWS = {
-  home: homeView,
+  home: (doc, now) => homeView(doc, now, homeUi),
   activity: activityView,
   usage: usageView,
   settings: (doc) => settingsView(doc),
@@ -97,6 +100,8 @@ let lastInbox = null
 // The pull requests opened as tabs; kept for the life of the page only, never stored.
 let tabs = []
 let tab = 'detail'
+// Home's list on show and the groups opened; kept for the life of the page only.
+let homeUi = newHomeUi()
 let last = null
 let state = newRefreshState()
 
@@ -267,7 +272,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     if (!requests.isCurrent(id)) return
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
-    const signature = `${signatureOf(data, now)}|${tab}`
+    const signature = `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}`
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
     if (moveFocus || signature !== shown) {
@@ -368,6 +373,18 @@ function selectTab(name) {
   return true
 }
 
+/** Shows another list or opens or closes a group on Home from the data already read; nothing is requested. */
+function changeHome(change) {
+  if (last === null || last.route.name !== 'home' || last.hash !== location.hash) return false
+  const next = change(homeUi, last.data)
+  if (next === homeUi) return false
+  homeUi = next
+  const now = Date.now()
+  show(VIEWS.home(last.data, now), { moveFocus: false })
+  shown = `${signatureOf(last.data, now)}|${tab}|${JSON.stringify(homeUi)}`
+  return true
+}
+
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
   const focusWas = document.activeElement
@@ -427,6 +444,16 @@ screen.addEventListener('click', (event) => {
   const target = event.target instanceof HTMLElement ? event.target : null
   const tabButton = target?.closest('button[data-tab]')
   if (tabButton instanceof HTMLElement) return selectTab(parseTab(tabButton.dataset.tab))
+  const listButton = target?.closest('button[data-list]')
+  if (listButton instanceof HTMLElement) {
+    changeHome((ui) => chooseList(ui, listButton.dataset.list))
+    return
+  }
+  const groupButton = target?.closest('button[data-group]')
+  if (groupButton instanceof HTMLElement) {
+    changeHome((ui, inbox) => toggleGroup(ui, groupButton.dataset.group, inbox))
+    return
+  }
   const copyButton = target?.closest('button[data-copy]')
   if (copyButton instanceof HTMLElement) {
     copy(copyButton)

@@ -2128,8 +2128,8 @@ describe('the API served by the lock holder', () => {
     }
     assert.equal(paused.health.service.running, true)
     const home = words(page.homeView(paused, T0 + HOUR))
-    assert.match(home, /Paused/)
-    assert.match(home, /You paused reviewing\./)
+    assert.match(home, /Reviewing is paused\./)
+    assert.match(home, /No review starts until you resume/)
     assert.doesNotMatch(home, /Stopped/)
     await got.release()
   })

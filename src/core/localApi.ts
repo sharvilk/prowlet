@@ -262,6 +262,9 @@ export type ApiStore = Pick<
   | 'listPullEvents'
   | 'listOutcomes'
   | 'listPullJobs'
+  | 'listArrivals'
+  | 'listFinishedReviews'
+  | 'countNotificationsSince'
   | 'changeMark'
 >
 
@@ -629,7 +632,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         ) {
           return cached.body
         }
-        const body = json(inboxDocument(readInbox(store, await deps.lock.inspect(), zone, now)))
+        const body = json(
+          inboxDocument(
+            readInbox(store, await deps.lock.inspect(), zone, now, config.schedule.dailyCap),
+          ),
+        )
         inboxCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
         return body
       }

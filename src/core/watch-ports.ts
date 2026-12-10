@@ -215,6 +215,16 @@ export type StoredOutcome = Omit<
   approvalSettled: boolean
 }
 
+/** The kinds a count of finished work is made of. */
+export type NotificationCounts = {
+  draft_ready: number
+  needs_you: number
+  no_findings: number
+  approved: number
+  posted: number
+  failed: number
+}
+
 /** The outbox in the state database (see notifications.ts). Every method is one transaction. */
 export type NotificationStore = {
   getState(): WatchState
@@ -502,6 +512,20 @@ export type WatchStore = NotificationStore & {
   ): number
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
+  /**
+   * When each job was created at or after `since` and after `after`, oldest first (ms): the requests PRowlet found. `after`
+   * leaves out the pull requests the first start listed (pass the time the first search finished; 0 for none). Reads the
+   * `created_at` index, so the cost follows the window and not the table.
+   */
+  listArrivals(since: number, after: number): number[]
+  /**
+   * The jobs that finished `done` at or after `since`, oldest first: when each finished, and how long it had waited (from
+   * the job's creation to its end); `waitMs` is null for a job the owner asked to be reviewed again, whose wait is not
+   * from the request. Reads the `(state, updated_at)` index.
+   */
+  listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
+  /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */
+  countNotificationsSince(since: number): NotificationCounts
   /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */

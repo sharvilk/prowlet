@@ -36,6 +36,10 @@ const ATTRIBUTES = new Set([
   'aria-controls',
   'data-tab',
   'data-copy',
+  'data-list',
+  'data-group',
+  'aria-expanded',
+  'aria-pressed',
   'title',
 ])
 
@@ -61,6 +65,14 @@ export function toDom(doc, node) {
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
+    if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
+    if (
+      (name === 'aria-expanded' || name === 'aria-pressed') &&
+      text !== 'true' &&
+      text !== 'false'
+    )
+      continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
   }
@@ -459,59 +471,8 @@ function stateLine(health) {
   return { word: 'Running', note: null, class: 'running' }
 }
 
-/** Pause and Resume are one place on the strip, so they share a key: focus stays on it when one becomes the other. */
-export const STRIP_BUTTON_KEY = 'action-strip'
-
-/** The status strip: whether PRowlet is running, what holds reviewing back, the queue and today's work. */
-export function statusStrip(health, now) {
-  const state = stateLine(health)
-  const holds = []
-  if (health.adminSwitchedOff) holds.push('An administrator switched Claude off for this account.')
-  if (health.breaker !== null) holds.push('Reviews are held after failing several times in a row.')
-  if (health.usageLimit !== null)
-    holds.push(
-      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until, { withZoneName: true })}).`,
-    )
-  if (health.throttle !== null) holds.push('Reviews wait out a rate limit.')
-  if (health.reserve !== null)
-    holds.push('Background checks wait for GitHub requests to come back.')
-  if (health.interrupted) holds.push('The service stopped while a review was running.')
-  const q = health.queue
-  const today = health.today
-  const cost =
-    today.costUsd === null
-      ? ''
-      : `, about ${dollars(today.costUsd)} at API prices${today.partial ? ' (some figures missing)' : ''}`
-  return panel(
-    'status-h',
-    'Status',
-    null,
-    h(
-      'div',
-      { class: `strip ${state.class}` },
-      h(
-        'p',
-        { class: 'state' },
-        h('span', { class: 'dot' }),
-        h('span', { class: 'state-word' }, state.word),
-      ),
-      state.note === null ? null : h('p', { class: 'meta' }, state.note),
-      health.lastCheckAt === null
-        ? null
-        : h('p', { class: 'meta' }, 'Last check ', timeNode(health.lastCheckAt, now)),
-      h(
-        'p',
-        { class: 'meta' },
-        `${q.reviewing} reviewing, ${q.queued} queued, ${q.backlog} in the backlog, ${q.failed} failed`,
-      ),
-      h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
-      holds.map((text) => h('p', { class: 'meta hold' }, text)),
-      health.paused === null
-        ? actionButton('pause', STRIP_BUTTON_KEY)
-        : actionButton('resume', STRIP_BUTTON_KEY),
-    ),
-  )
-}
+/** The key of the Resume button in the alert, so focus stays on it across a redraw. */
+export const ALERT_BUTTON_KEY = 'action-alert'
 
 /** A panel: a small uppercase header, with a count when it has one, over its body. */
 function panel(id, title, count, ...body) {
@@ -536,65 +497,6 @@ function pullTag(repo, num, extra = '') {
     : h('span', attrs, h('span', { class: 'cut' }, repo), `#${num}`)
 }
 
-/**
- * A pull request's own text (its title) as a link to its screen here; plain text when it cannot be a link. Long text
- * is cut by the stylesheet and kept whole in `title`.
- */
-function pullText(repo, num, key, text, extra) {
-  const href = pullHref(repo, num)
-  const shown = text === '' ? pullLabel(repo, num) : text
-  const attrs = { class: `cut ${extra}`, title: shown }
-  return href === null
-    ? h('span', attrs, shown)
-    : h('a', { ...attrs, href, 'data-key': key }, shown)
-}
-
-function card(item, now) {
-  return h(
-    'li',
-    { class: 'item' },
-    h(
-      'div',
-      { class: 'item-main' },
-      pullText(item.repo, item.number, `card-${item.id}`, item.title, 'ttl'),
-      h(
-        'p',
-        { class: 'meta' },
-        pullTag(item.repo, item.number),
-        kindTag(item.kind, item.counts),
-        reviewTag(item.review),
-        item.why === null ? null : h('span', { class: 'why-text' }, item.why),
-        waitNode(item.at, now),
-      ),
-    ),
-    h(
-      'div',
-      { class: 'item-acts' },
-      githubLink(item.repo, item.number, `gh-${item.id}`),
-      pullActions(
-        item.repo,
-        item.number,
-        { review: `review-${item.id}`, dismiss: `dismiss-${item.id}` },
-        { dismiss: true },
-      ),
-    ),
-  )
-}
-
-function recentRow(item, now) {
-  const when = timeNode(item.at, now)
-  if (when !== null) when.attrs.title = absoluteTime(item.at)
-  return h(
-    'li',
-    { class: 'recent-row' },
-    pullTag(item.repo, item.number),
-    pullText(item.repo, item.number, `recent-${item.id}`, item.title, 'ttl'),
-    kindTag(item.kind, item.counts),
-    reviewTag(item.review),
-    h('span', { class: 'when' }, when),
-  )
-}
-
 /** What a list says when its cap cut older entries off. */
 export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
 
@@ -609,44 +511,612 @@ function replacedLine(count) {
   )
 }
 
-/** The Home screen from `/api/inbox`. */
-export function homeView(inbox, now) {
-  const waiting = inbox.needsYou
+// ---------------------------------------------------------------------------------------------
+// Home: five numbers, the one alert, the lists with Needs you grouped by reason, and what PRowlet is doing. Every number
+// comes from `inbox.home` and `inbox.health`; a number the service could not compute honestly is not drawn.
+
+/** The lists of the lists panel, in order. */
+export const HOME_LISTS = ['needs', 'changes', 'approved', 'none', 'failed']
+/** The groups of Needs you, in the order Home lists them. */
+export const HOME_GROUPS = [
+  'blockers',
+  'majors',
+  'minors',
+  'sensitive',
+  'too_big',
+  'disagreed',
+  'forks',
+  'other',
+]
+
+const LIST_WORDS = {
+  needs: 'Needs you',
+  changes: 'Changes asked',
+  approved: 'Approved',
+  none: 'No findings',
+  failed: 'Failed',
+}
+const LIST_MARKER = {
+  needs: 'amber',
+  changes: 'blue',
+  approved: 'green',
+  none: 'grey',
+  failed: 'coral',
+}
+/** The kind of finished review each list shows from the newest finished reviews. */
+const LIST_KIND = { changes: 'posted', approved: 'approved', none: 'no_findings', failed: 'failed' }
+const GROUP_WORDS = {
+  blockers: 'Blockers in drafts',
+  majors: 'Majors in drafts',
+  minors: 'Minor, nits and questions only',
+  sensitive: 'Sensitive or workflow files',
+  too_big: 'Too big to review in full',
+  disagreed: 'Passes disagreed',
+  forks: 'Forks and hidden text',
+  other: 'Other',
+}
+const GROUP_MARKER = {
+  blockers: 'coral',
+  majors: 'amber',
+  minors: 'green',
+  sensitive: 'amber',
+  too_big: 'amber2',
+  disagreed: 'amber3',
+  forks: 'coral',
+  other: 'grey',
+}
+
+/** What the page remembers of Home between refreshes: the list on show, and the groups opened (`null`: the first one). */
+export function newHomeUi() {
+  return { list: 'needs', open: null }
+}
+
+/** The state after a list is chosen; unchanged for a name that is not one. */
+export function chooseList(ui, name) {
+  return HOME_LISTS.includes(name) ? { ...ui, list: name } : ui
+}
+
+/** The state after a group is opened or closed. Before any choice the first group is open, so closing it keeps the others closed. */
+export function toggleGroup(ui, key, inbox) {
+  if (!HOME_GROUPS.includes(key)) return ui
+  const open = ui.open ?? (inbox.home.groups.length === 0 ? [] : [inbox.home.groups[0].key])
+  return { ...ui, open: open.includes(key) ? open.filter((k) => k !== key) : [...open, key] }
+}
+
+/** A short length of time for a figure: "2 h 5 m", "48 m", "under 1 m". */
+export function compactDuration(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / 60000)
+  if (minutes < 1) return 'under 1 m'
+  if (minutes < 60) return `${minutes} m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} m`
+  const days = Math.floor(hours / 24)
+  return hours % 24 === 0 ? `${days} d` : `${days} d ${hours % 24} h`
+}
+
+/** How long ago, for a row: "22 m", "2 h", "3 d". */
+function rowAge(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / 60000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes} m`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h`
+  return `${Math.floor(minutes / (24 * 60))} d`
+}
+
+const marker = (name) => h('span', { class: `mk ${name}`, 'aria-hidden': 'true' })
+
+function kpi(label, value, ...rest) {
+  const [tone, note, line] = rest
+  return h(
+    'li',
+    { class: 'kpi' },
+    h('p', { class: 'kpi-l' }, label),
+    h(
+      'p',
+      { class: 'kpi-row' },
+      h('span', { class: tone === null ? 'kpi-v' : `kpi-v ${tone}` }, value),
+      note === null ? null : h('span', { class: 'kpi-n' }, note),
+    ),
+    line === null ? null : h('p', { class: 'kpi-s' }, line),
+  )
+}
+
+/** The five numbers; one that cannot be computed honestly (a median with no review, a cost nobody reported) is left out. */
+export function kpiStrip(inbox, now) {
+  const k = inbox.home.kpis
+  const cut = inbox.truncated ? '+' : ''
+  const fresh = k.needsYou.newLastHour
+  const oldest = k.queue.oldestQueuedAt
+  const today = k.today
+  const cells = [
+    kpi(
+      'Needs you',
+      `${number(k.needsYou.total)}${cut}`,
+      'amber',
+      fresh > 0 ? `${number(fresh)} new in the last hour` : null,
+      `${plural(k.needsYou.drafts, 'draft', 'drafts')} · ${k.needsYou.yourCall} your call`,
+    ),
+    kpi(
+      'Queue',
+      number(k.queue.queued),
+      null,
+      k.queue.backlog > 0 ? `${number(k.queue.backlog)} in the backlog` : null,
+      oldest === null
+        ? 'nothing is waiting'
+        : `oldest waiting ${compactDuration(now - Date.parse(oldest))}`,
+    ),
+    kpi(
+      'Reviewed in the last hour',
+      number(k.reviewed.lastHour),
+      null,
+      `${number(k.reviewed.arrivedLastHour)} arrived`,
+      'one review at a time',
+    ),
+    k.wait.medianMs === null
+      ? null
+      : kpi(
+          'Median wait',
+          compactDuration(k.wait.medianMs),
+          null,
+          'last 24 hours',
+          `request to review, ${plural(k.wait.reviews, 'review', 'reviews')}`,
+        ),
+    today.costUsd === null
+      ? null
+      : kpi(
+          'Today',
+          dollars(today.costUsd),
+          null,
+          today.partial ? '(some figures missing)' : null,
+          today.dailyCap === null
+            ? `${plural(today.reviews, 'review', 'reviews')} started`
+            : `${today.reviews} of ${today.dailyCap} reviews started`,
+        ),
+  ]
+  return h('ul', { class: 'kpis', 'aria-label': 'Key numbers' }, compact(cells))
+}
+
+const alertLink = (href, words, key) => h('a', { class: 'btn small', href, 'data-key': key }, words)
+
+/**
+ * The one alert, or null when nothing is off. In order: PRowlet not running, an administrator's switch-off, reviews
+ * held after failing in a row, the usage limit, a pause, a rate limit, background checks held for GitHub requests, then
+ * requests arriving much faster than reviews finish. Each says what and why, with at most two actions that exist.
+ */
+export function homeAlert(inbox) {
+  const health = inbox.health
+  let title = null
+  let text = ''
+  let actions = []
+  const resume = () => actionButton('resume', ALERT_BUTTON_KEY)
+  const activity = () => alertLink('#/activity', 'Open Activity', 'alert-activity')
+  const usage = () => alertLink('#/usage', 'Open Usage', 'alert-usage')
+  if (!health.service.running) {
+    title = 'PRowlet is not running.'
+    text = 'Nothing is being found or reviewed. Start it from the terminal with: prowlet start'
+    actions = [activity()]
+  } else if (health.adminSwitchedOff) {
+    title = 'Claude is switched off for this account.'
+    text = 'An administrator switched it off, so each review fails until it is switched back on.'
+    actions = [activity()]
+  } else if (health.breaker !== null) {
+    title = 'Reviews are held.'
+    text = 'Reviews failed several times in a row, so PRowlet stopped starting new ones.'
+    actions = [activity()]
+  } else if (health.usageLimit !== null) {
+    title = 'Reviews are waiting for the Claude usage limit.'
+    text = `The limit ends ${absoluteTime(health.usageLimit.until, { withZoneName: true })}; the queue goes on after that.`
+    actions = [usage(), health.paused === null ? null : resume()]
+  } else if (health.paused !== null) {
+    title = 'Reviewing is paused.'
+    text =
+      health.paused.by === 'you'
+        ? 'No review starts until you resume; requests are still found and queued.'
+        : 'PRowlet paused reviewing because the usage limit kept coming back; requests are still found and queued.'
+    actions = [resume(), health.paused.by === 'you' ? activity() : usage()]
+  } else if (health.throttle !== null) {
+    title = 'Reviews are waiting out a rate limit.'
+    text = 'Claude is limiting requests; reviews start again when the limit ends.'
+    actions = [activity()]
+  } else if (health.reserve !== null) {
+    title = 'Background checks are waiting for GitHub requests.'
+    text = 'PRowlet keeps some of its GitHub requests back; checks start again when they return.'
+    actions = [activity()]
+  } else if (inbox.home.growing !== null) {
+    const g = inbox.home.growing
+    title = 'Requests arrive faster than reviews finish.'
+    text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} finished in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
+    actions = [usage(), activity()]
+  }
+  if (title === null) return null
+  return h(
+    'section',
+    { class: 'alert', 'aria-labelledby': 'alert-h' },
+    h('p', { class: 'alert-text' }, h('strong', { id: 'alert-h' }, `${title} `), text),
+    h('div', { class: 'alert-acts' }, compact(actions)),
+  )
+}
+
+/** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
+function rowMenu(repo, num, id, { dismiss }) {
+  const link = githubLink(repo, num, `gh-${id}`)
+  if (link === null) return null
+  return h(
+    'details',
+    { class: 'row-menu' },
+    h(
+      'summary',
+      { 'data-key': `menu-${id}`, class: 'btn small' },
+      'Actions',
+      h('span', { class: 'sr' }, ` for ${repo} number ${num}`),
+    ),
+    h(
+      'div',
+      { class: 'menu-pop' },
+      link,
+      pullActions(repo, num, { review: `review-${id}`, dismiss: `dismiss-${id}` }, { dismiss }),
+    ),
+  )
+}
+
+/** A row's title; its repository and number when the pull request has none. */
+const titleOf = (row) => (row.title === '' ? pullLabel(row.repo, row.number) : row.title)
+
+function groupRow(row, now) {
+  const age = Date.parse(row.at)
+  return h(
+    'li',
+    { class: 'grp-row' },
+    pullName(row.repo, row.number, `ref-${row.id}`),
+    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
+    h('span', { class: 'who cut' }, row.author ?? ''),
+    h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
+    rowMenu(row.repo, row.number, row.id, { dismiss: true }),
+  )
+}
+
+function groupMeta(group, now) {
+  const repos = group.repos.map((r) => `${r.repo} ${r.count}`).join(' · ')
+  const oldest = `oldest ${compactDuration(now - Date.parse(group.oldestAt))}`
+  return repos === '' ? oldest : `${repos} · ${oldest}`
+}
+
+function groupBlock(group, now, isOpen) {
+  const name = GROUP_WORDS[group.key]
+  const first = group.rows[0]
+  const firstHref = first === undefined ? null : pullHref(first.repo, first.number)
+  return h(
+    'li',
+    { class: isOpen ? 'grp open' : 'grp' },
+    h(
+      'div',
+      { class: 'grp-h' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'grp-toggle',
+          'data-group': group.key,
+          'data-key': `group-${group.key}`,
+          'aria-expanded': isOpen ? 'true' : 'false',
+          'aria-controls': `grp-${group.key}`,
+        },
+        h('span', { class: 'chev', 'aria-hidden': 'true' }),
+        marker(GROUP_MARKER[group.key]),
+        h('span', { class: 'grp-name' }, name),
+        h('span', { class: 'grp-n' }, String(group.count)),
+        h('span', { class: 'grp-meta cut' }, groupMeta(group, now)),
+      ),
+      firstHref === null
+        ? null
+        : h(
+            'a',
+            { class: 'btn small', href: firstHref, 'data-key': `first-${group.key}` },
+            'Open first',
+            h('span', { class: 'sr' }, ` in ${name}`),
+          ),
+    ),
+    isOpen
+      ? h(
+          'div',
+          { id: `grp-${group.key}`, class: 'grp-body' },
+          h(
+            'ul',
+            { class: 'grp-rows', 'aria-label': name },
+            group.rows.map((r) => groupRow(r, now)),
+          ),
+          group.more > 0 ? h('p', { class: 'grp-more' }, `${group.more} more in this group`) : null,
+        )
+      : null,
+  )
+}
+
+function needsBody(inbox, now, ui) {
+  const groups = inbox.home.groups
+  const open = ui.open ?? (groups.length === 0 ? [] : [groups[0].key])
+  return [
+    groups.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
+      : h(
+          'ul',
+          { class: 'groups' },
+          groups.map((g) => groupBlock(g, now, open.includes(g.key))),
+        ),
+    inbox.truncated
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          'Older items are not shown: only the newest 1000 are looked at.',
+        )
+      : null,
+    replacedLine(inbox.counts.replaced),
+  ]
+}
+
+function finishedRow(item, now) {
+  const when = timeNode(item.at, now)
+  if (when !== null) when.attrs.title = absoluteTime(item.at)
+  return h(
+    'li',
+    { class: 'recent-row' },
+    pullTag(item.repo, item.number),
+    h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
+    kindTag(item.kind, item.counts),
+    h('span', { class: 'when' }, when),
+    rowMenu(item.repo, item.number, item.id, { dismiss: false }),
+  )
+}
+
+function finishedBody(inbox, now, list) {
+  const rows = inbox.recent.filter((i) => i.kind === LIST_KIND[list])
+  return [
+    rows.length === 0
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          inbox.recent.length === 0
+            ? 'Nothing finished in the last 24 hours.'
+            : 'Nothing here in the last 24 hours.',
+        )
+      : h(
+          'ul',
+          { class: 'list recent' },
+          rows.map((i) => finishedRow(i, now)),
+        ),
+    inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
+  ]
+}
+
+function listCount(inbox, name) {
+  const c = inbox.home.last24h
+  const n = {
+    needs: c.needsYou,
+    changes: c.changesAsked,
+    approved: c.approved,
+    none: c.noFindings,
+    failed: c.failed,
+  }[name]
+  return name === 'needs' && inbox.truncated ? `${n}+` : String(n)
+}
+
+function listsPanel(inbox, now, ui) {
+  const list = HOME_LISTS.includes(ui.list) ? ui.list : 'needs'
+  return h(
+    'section',
+    { class: 'panel lists', 'aria-labelledby': 'lists-h' },
+    h('h2', { id: 'lists-h', class: 'sr' }, 'Lists'),
+    h(
+      'div',
+      { class: 'list-tabs' },
+      h(
+        'div',
+        {
+          class: 'list-tabs-in',
+          role: 'group',
+          'aria-label': 'Lists, counts are for the last 24 hours',
+        },
+        HOME_LISTS.map((name) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: name === list ? 'ltab on' : 'ltab',
+              'data-list': name,
+              'data-key': `list-${name}`,
+              'aria-pressed': name === list ? 'true' : 'false',
+            },
+            marker(LIST_MARKER[name]),
+            h('span', { class: 'ltab-name' }, LIST_WORDS[name]),
+            h('span', { class: 'ltab-n' }, listCount(inbox, name)),
+          ),
+        ),
+      ),
+      h(
+        'a',
+        { class: 'view-all', href: '#/activity', 'data-key': 'view-all' },
+        `View all ${listCount(inbox, list)}`,
+        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}, opens Activity`),
+      ),
+    ),
+    list === 'needs' ? needsBody(inbox, now, ui) : finishedBody(inbox, now, list),
+  )
+}
+
+function reviewingPanel(inbox, now) {
+  const home = inbox.home
+  const running = home.reviewing
+  const held = inbox.health.paused !== null ? 'Reviews are paused.' : null
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'now-h' },
+    h('h2', { id: 'now-h', class: 'ph' }, 'Reviewing now'),
+    running.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
+      : h(
+          'ul',
+          { class: 'now-rows' },
+          running.map((j, i) =>
+            h(
+              'li',
+              { class: 'now-row' },
+              pullName(j.repo, j.number, `now-${i}`),
+              h('span', { class: 'cut ttl', title: j.title }, j.title),
+              h('span', { class: 'when' }, `started ${durationWords(now - Date.parse(j.at))} ago`),
+            ),
+          ),
+        ),
+    running.length === 0
+      ? null
+      : h(
+          'p',
+          { class: 'panel-text quiet' },
+          'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
+        ),
+    home.next.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'next' },
+          h('p', { class: 'next-h' }, held === null ? 'Next in line' : `Next in line. ${held}`),
+          h(
+            'ul',
+            { class: 'now-rows' },
+            home.next.map((j, i) =>
+              h(
+                'li',
+                { class: 'now-row' },
+                pullName(j.repo, j.number, `next-${i}`),
+                h('span', { class: 'cut ttl', title: j.title }, j.title),
+                h('span', { class: 'when' }, `found ${durationWords(now - Date.parse(j.at))} ago`),
+              ),
+            ),
+          ),
+          home.nextMore > 0
+            ? h('p', { class: 'grp-more' }, `and ${home.nextMore} more queued`)
+            : null,
+        ),
+  )
+}
+
+/** The words a screen reader gets for one hour of the chart. */
+export function chartWords(bucket) {
+  return `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${bucket.label}`
+}
+
+const STEPS = 20
+const step = (n, max) => (max === 0 ? 0 : Math.round((n / max) * STEPS))
+
+function chartPanel(inbox) {
+  const chart = inbox.home.chart
+  const max = Math.max(0, ...chart.flatMap((b) => [b.arrived, b.reviewed]))
+  const hours = chart.length
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'chart-h' },
+    h(
+      'h2',
+      { id: 'chart-h', class: 'ph' },
+      'Arrived vs reviewed',
+      h('span', { class: 'ph-n' }, 'per hour'),
+    ),
+    max === 0
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `No request arrived and no review finished in the last ${hours} hours.`,
+        )
+      : [
+          h(
+            'ul',
+            { class: 'chart', 'aria-label': `Arrived and reviewed per hour, last ${hours} hours` },
+            chart.map((b) =>
+              h(
+                'li',
+                { class: 'col' },
+                h('span', { class: 'sr' }, chartWords(b)),
+                h(
+                  'span',
+                  { class: 'bars', 'aria-hidden': 'true' },
+                  h('span', { class: `bar arr h${step(b.arrived, max)}` }),
+                  h('span', { class: `bar rev h${step(b.reviewed, max)}` }),
+                ),
+                h('span', { class: 'hr', 'aria-hidden': 'true' }, b.label.replace(/:00$/, '')),
+              ),
+            ),
+          ),
+          h(
+            'p',
+            { class: 'legend' },
+            marker('grey'),
+            'Arrived (requests found)',
+            marker('green'),
+            'Reviewed (reviews finished)',
+          ),
+        ],
+  )
+}
+
+const DONE_ROWS = [
+  ['changesAsked', 'Changes asked', 'blue'],
+  ['approved', 'Approved', 'green'],
+  ['draftsLeft', 'Drafts left', 'green'],
+  ['noFindings', 'No findings', 'grey'],
+  ['yourCall', 'Your call', 'amber'],
+  ['failed', 'Failed', 'coral'],
+]
+
+function donePanel(inbox) {
+  const done = inbox.home.doneToday
+  const total = DONE_ROWS.reduce((sum, [key]) => sum + done[key], 0)
+  const max = Math.max(...DONE_ROWS.map(([key]) => done[key]))
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'done-h' },
+    h('h2', { id: 'done-h', class: 'ph' }, `Done today · ${number(total)}`),
+    total === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing finished today.')
+      : h(
+          'ul',
+          { class: 'done-rows' },
+          DONE_ROWS.map(([key, words, tone]) =>
+            h(
+              'li',
+              { class: 'done-row' },
+              h('span', { class: 'done-l' }, words),
+              h(
+                'span',
+                { class: 'track', 'aria-hidden': 'true' },
+                h('span', { class: `fill ${tone} w${step(done[key], max)}` }),
+              ),
+              h('span', { class: 'done-n' }, number(done[key])),
+            ),
+          ),
+        ),
+  )
+}
+
+/** The Home screen from `/api/inbox`; `ui` is what the page remembers (the list on show, the groups opened). */
+export function homeView(inbox, now, ui = newHomeUi()) {
+  const alert = homeAlert(inbox)
   return [
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Home'),
-    statusStrip(inbox.health, now),
-    panel(
-      'needs-h',
-      'Needs you',
-      waiting.length,
-      waiting.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
-        : h(
-            'ul',
-            { class: 'list' },
-            waiting.map((i) => card(i, now)),
-          ),
-      inbox.truncated
-        ? h(
-            'p',
-            { class: 'panel-text quiet' },
-            'Older items are not shown: only the newest 1000 are looked at.',
-          )
-        : null,
-      replacedLine(inbox.counts.replaced),
-    ),
-    panel(
-      'recent-h',
-      'Recent',
-      null,
-      inbox.recent.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing finished in the last 24 hours.')
-        : h(
-            'ul',
-            { class: 'list recent' },
-            inbox.recent.map((i) => recentRow(i, now)),
-          ),
-      inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
+    h(
+      'div',
+      { class: 'home' },
+      kpiStrip(inbox, now),
+      alert,
+      h(
+        'div',
+        { class: 'home-grid' },
+        h('div', { class: 'home-main' }, listsPanel(inbox, now, ui)),
+        h(
+          'div',
+          { class: 'home-side' },
+          reviewingPanel(inbox, now),
+          chartPanel(inbox),
+          donePanel(inbox),
+        ),
+      ),
     ),
   ]
 }
@@ -824,10 +1294,10 @@ export function owlWords(inbox) {
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 
-/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the last day's outcomes. */
+/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the true counts of the last day's outcomes. */
 export function sideCounts(inbox) {
   const waiting = inbox.needsYou
-  const recent = (kind) => inbox.recent.filter((i) => i.kind === kind).length
+  const day = inbox.home.last24h
   const repos = new Map()
   for (const item of [...waiting, ...inbox.recent]) {
     if (item.repo === null || item.repo === undefined) continue
@@ -843,10 +1313,10 @@ export function sideCounts(inbox) {
     blockers: waiting.filter((i) => i.kind === 'draft_ready' && (i.counts?.blocker ?? 0) > 0)
       .length,
     yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
-    approved: recent('approved'),
-    changesAsked: recent('posted'),
-    noFindings: recent('no_findings'),
-    failed: recent('failed'),
+    approved: day.approved,
+    changesAsked: day.changesAsked,
+    noFindings: day.noFindings,
+    failed: day.failed,
     repos: [...repos.entries()]
       .map(([repo, count]) => ({ repo, count }))
       .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1)),
@@ -877,12 +1347,11 @@ export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
  * built yet), and the repositories. A list that has no screen of its own links to Home, which draws the same items.
- * The counts of the outcomes are of the newest finished reviews the inbox returns, and the waiting counts are of the
- * waiting items it returns, so a count whose list was cut shows a plus.
+ * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
+ * inbox returns, so a waiting count whose list was cut shows a plus.
  */
 export function sidebarView(inbox) {
   const c = sideCounts(inbox)
-  const cut = inbox.recentTruncated ? '+' : ''
   const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
@@ -902,12 +1371,12 @@ export function sidebarView(inbox) {
     ...group(
       'side-posted-h',
       'Posted, last 24 hours',
-      sideRow('side-approved', '#/', 'Approved', `${c.approved}${cut}`, 0, { marker: 'green' }),
-      sideRow('side-changes', '#/', 'Changes asked', `${c.changesAsked}${cut}`, 0, {
+      sideRow('side-approved', '#/', 'Approved', String(c.approved), 0, { marker: 'green' }),
+      sideRow('side-changes', '#/', 'Changes asked', String(c.changesAsked), 0, {
         marker: 'blue',
       }),
-      sideRow('side-none', '#/', 'No findings', `${c.noFindings}${cut}`, 0, { marker: 'grey' }),
-      sideRow('side-failed', '#/', 'Failed', `${c.failed}${cut}`, 0, { marker: 'coral' }),
+      sideRow('side-none', '#/', 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
+      sideRow('side-failed', '#/', 'Failed', String(c.failed), 0, { marker: 'coral' }),
     ),
     ...group(
       'side-author-h',

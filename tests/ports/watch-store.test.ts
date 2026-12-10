@@ -18,7 +18,10 @@ import type { PendingInput, QueuedJob, StoredCheck } from '../../src/core/watch-
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { stateFolder } from '../../src/ports/app.js'
 import {
+  COUNT_NOTIFICATIONS_SQL,
   FORGET_OUTCOMES_SQL,
+  LIST_ARRIVALS_SQL,
+  LIST_FINISHED_REVIEWS_SQL,
   LIST_OUTCOMES_SQL,
   LIST_PULL_EVENTS_SQL,
   LIST_PULL_JOBS_SQL,
@@ -1912,19 +1915,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 17)
+    assert.equal(MIGRATIONS.length, 18)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      17,
+      18,
     )
     raw.close()
-    const newer = join(dir, 'newer18.db')
+    const newer = join(dir, 'newer19.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 18')
+    other.exec('PRAGMA user_version = 19')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -3133,7 +3136,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 17)
+    assert.equal(MIGRATIONS.length, 18)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3548,7 +3551,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 17)
+    assert.equal(MIGRATIONS.length, 18)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
@@ -3722,6 +3725,105 @@ describe('review records, questions and retention rows (migration 14)', () => {
     raw.exec('DROP TABLE pull_retention')
     assert.throws(() => store.saveReviewRecord(record()))
     assert.deepEqual(store.listReviewRecords('acme/api', 7), [])
+    raw.close()
+    store.close()
+  })
+})
+
+describe('what Home reads of the last day (migration 18)', () => {
+  const seed = async (): Promise<{
+    store: Awaited<ReturnType<typeof openWatchStore>>
+    raw: InstanceType<Awaited<ReturnType<typeof loadSqlite>>['DatabaseSync']>
+  }> => {
+    const path = join(dir, 'home.db')
+    const store = await openWatchStore(path)
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const job = (
+      id: number,
+      created: number,
+      asked: number,
+      updated: number,
+      state = 'done',
+    ): void =>
+      raw.exec(`INSERT INTO jobs (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, dry, asked, created_at, updated_at)
+        VALUES (${id}, 'acme/api', ${id}, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', '${state}', 'search', 1, 0, ${asked}, ${created}, ${updated})`)
+    job(1, 1000, 0, 4000)
+    job(2, 5000, 0, 8000)
+    job(3, 9000, 0, 9100, 'failed')
+    job(4, 9500, 1, 9900)
+    return { store, raw }
+  }
+
+  it('lists when jobs were created in the window, leaving out what the first start listed', async () => {
+    const { store, raw } = await seed()
+    assert.deepEqual(store.listArrivals(5000, 0), [5000, 9000, 9500])
+    assert.deepEqual(store.listArrivals(0, 5000), [9000, 9500])
+    assert.deepEqual(store.listArrivals(20000, 0), [])
+    raw.close()
+    store.close()
+  })
+
+  it('lists jobs finished done with the wait since the job was created, and no wait for one the owner asked again', async () => {
+    const { store, raw } = await seed()
+    assert.deepEqual(store.listFinishedReviews(0), [
+      { at: 4000, waitMs: 3000 },
+      { at: 8000, waitMs: 3000 },
+      { at: 9900, waitMs: null },
+    ])
+    assert.deepEqual(store.listFinishedReviews(8001), [{ at: 9900, waitMs: null }])
+    raw.close()
+    store.close()
+  })
+
+  it('counts notifications about pull requests by kind, leaving out dry runs, reminders and notices about PRowlet', async () => {
+    const store = await openWatchStore(':memory:')
+    const raise = (over: Partial<NewNotification>, n: number): void => {
+      store.raiseNotification({
+        kind: 'approved',
+        jobId: null,
+        repo: 'acme/api',
+        number: n,
+        headSha: null,
+        title: 't',
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: 5000,
+        ...over,
+      })
+    }
+    raise({ kind: 'approved' }, 1)
+    raise({ kind: 'approved', createdAt: 100 }, 2)
+    raise({ kind: 'posted' }, 3)
+    raise({ kind: 'failed', summary: 'x' }, 4)
+    raise({ kind: 'approved', dry: true }, 5)
+    raise({ kind: 'needs_you', repo: null, number: null, title: 'PRowlet', episode: 'e1' }, 6)
+    raise({ kind: 'reminder' }, 7)
+    assert.deepEqual(store.countNotificationsSince(1000), {
+      draft_ready: 0,
+      needs_you: 0,
+      no_findings: 0,
+      approved: 1,
+      posted: 1,
+      failed: 1,
+    })
+    assert.equal(store.countNotificationsSince(0).approved, 2)
+    store.close()
+  })
+
+  it('reads each of the three by an index, not by walking the table', async () => {
+    const { store, raw } = await seed()
+    const plan = (sql: string, ...args: number[]): string =>
+      (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[])
+        .map((r) => r.detail)
+        .join(' ')
+    assert.match(plan(LIST_ARRIVALS_SQL, 0, 0), /jobs_by_created/)
+    assert.match(plan(LIST_FINISHED_REVIEWS_SQL, 0), /jobs_by_finish/)
+    assert.match(plan(COUNT_NOTIFICATIONS_SQL, 0), /notifications_by_time/)
     raw.close()
     store.close()
   })
