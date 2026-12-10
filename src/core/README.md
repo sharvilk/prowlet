@@ -1207,10 +1207,10 @@ above a nit are minors.
 ```
   PanelResult ──panelVerdict──► ReviewVerdict ─────────────► decideWithSwitch
    blocking (confirmed, above a nit)     blocking  = the four parts below, added up (a verdict where they differ is malformed)
-   category, lens, severity, fold        blockingMinors   minors that are neither security nor from the intent lens
+   category, lens, severity, fold        blockingMinors   minors that are neither security nor intent
                                          blockingMajors   majors and blockers that are neither
                                          blockingSecurity category security, or reported by the security lens
-                                         blockingIntent   from the intent lens, and not security
+                                         blockingIntent   from the intent lens or tagged `claim` by any pass, and not security
                                          questions, dropped, refutedTrace, lowered, unreadFiles ...
                                                            │
    every rule before the mode (rows 1-22a) ────────────────┤
@@ -1259,7 +1259,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a lowered finding, `lowered_holds_approval = true` | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
-| Any finding above a nit from the intent lens (the pull request does not do what it says) | Comment | Comment | Comment |
+| Any finding above a nit that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up) | Comment | Comment | Comment |
 | An open question (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |

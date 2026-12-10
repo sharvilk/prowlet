@@ -68,6 +68,14 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     assert.match(FINDING_SHAPE, /A nit's body is one sentence at most/)
   })
 
+  it('tells every finder to tag a finding that the change does not do what the pull request claims', () => {
+    const sentence =
+      /claim \(optional\): set it to true when the finding says the change does not do, or only partly does, what the pull request's title, description or commit messages claim/
+    assert.match(FINDING_SHAPE, sentence)
+    for (const [name, text] of finders)
+      assert.match(text, sentence, `${name} carries the claim tag`)
+  })
+
   it('says when to give a diagram, its limits, that it is ASCII only, and shows the shape', () => {
     assert.match(FINDING_SHAPE, /diagram \(optional, and most findings have none\)/)
     assert.match(
@@ -81,7 +89,7 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     )
     assert.match(FINDING_SHAPE, /ASCII characters only/)
     assert.match(FINDING_SHAPE, /A: read count \(5\)\n {12}B: read count \(5\)/)
-    assert.match(FINDING_SHAPE, /endLine, evidence, suggestion and diagram are optional/)
+    assert.match(FINDING_SHAPE, /endLine, evidence, suggestion, diagram and claim are optional/)
   })
 
   it('has the refuter name the execution path or the preventing code, and the trace body its three sentences', () => {

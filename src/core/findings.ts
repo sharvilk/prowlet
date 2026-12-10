@@ -128,6 +128,11 @@ export type Finding = {
   /** A small plain-text picture of a flow, an ordering, a race or a state change; null for most findings. */
   diagram?: string | null
   /**
+   * True when the finding says the change does not do, or only partly does, what the pull request's title,
+   * description or commit messages claim. Only the value `true` counts; anything else is false.
+   */
+  claim?: boolean
+  /**
    * inline: the line (or range) is shown by one hunk of the diff, so a review comment can sit there.
    * general: it cannot be anchored (no line, a line outside the hunks, a deleted, renamed-away or
    * binary file) and goes in the one combined comment.
@@ -514,6 +519,7 @@ export function validateFindings(
     if (!suggestion.ok) return suggestion
 
     const diagram = readDiagram(item.diagram)
+    const claim = item.claim === true
 
     const where = anchorOf(diff, path, line.value, endLine.value)
     if (where === null) {
@@ -587,6 +593,7 @@ export function validateFindings(
       suggestion:
         cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
       diagram: diagram.text,
+      claim,
       anchor: where.anchor,
       source,
       signals,

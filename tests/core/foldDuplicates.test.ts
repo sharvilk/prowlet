@@ -390,6 +390,59 @@ describe('folding through the panel verdict', () => {
     assert.equal(folded.verdict.blockingMinors, 0)
   })
 
+  it('counts a correctness minor tagged as an unmet claim as an intent finding that stops a balanced approval', () => {
+    const tagged = panelVerdict(
+      outcomeOf({
+        kept: [onLens(finding('F1', { severity: 'minor', claim: true }), 'correctness')],
+      }).panel,
+    )
+    assert.ok(tagged.ok)
+    assert.equal(tagged.verdict.blockingIntent, 1)
+    assert.equal(tagged.verdict.blockingMinors, 0)
+    assert.equal(approvesWithMinors(tagged.verdict, null), false, 'a balanced approval stops')
+
+    const plain = panelVerdict(
+      outcomeOf({ kept: [onLens(finding('F1', { severity: 'minor' }), 'correctness')] }).panel,
+    )
+    assert.ok(plain.ok)
+    assert.equal(plain.verdict.blockingIntent, 0)
+    assert.equal(plain.verdict.blockingMinors, 1)
+    assert.equal(
+      approvesWithMinors(plain.verdict, null),
+      true,
+      'an untagged minor still approves with comments',
+    )
+  })
+
+  it('counts an intent-lens finding as intent whether or not it is tagged', () => {
+    const v = panelVerdict(
+      outcomeOf({ kept: [onLens(finding('F1', { severity: 'minor' }), 'intent')] }).panel,
+    )
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blockingIntent, 1)
+  })
+
+  it('counts a folded entry as an intent finding when any member is tagged', () => {
+    const joined = link(
+      grouped(
+        outcomeOf({
+          kept: [
+            onLens(finding('F1', { severity: 'minor', line: 11 }), 'correctness'),
+            onLens(finding('F2', { severity: 'minor', line: 12, claim: true }), 'trace'),
+          ],
+        }).panel,
+        [['F1', 'F2']],
+      ),
+      'F1',
+      'F2',
+    )
+    const v = panelVerdict(joined)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blocking, 1)
+    assert.equal(v.verdict.blockingIntent, 1)
+    assert.equal(v.verdict.blockingMinors, 0)
+  })
+
   it('posts both when the examiner linked nothing, even on overlapping lines', () => {
     const v = panelVerdict(overlapping(false))
     assert.ok(v.ok)
