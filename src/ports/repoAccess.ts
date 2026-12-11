@@ -249,6 +249,12 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   }
 
   const prepare: RepoAccess['prepare'] = async (pull, signal) => {
+    if (!HEX40.test(pull.headSha) || !HEX40.test(pull.baseSha)) {
+      return refuse('the pull request has no usable commit ids')
+    }
+    if (!Number.isSafeInteger(pull.number) || pull.number <= 0) {
+      return refuse('the pull request has no usable number')
+    }
     const dir = cloneDirFor(deps.clonesDir, pull.owner, pull.name)
     if (dir === null) return refuse('the repository name cannot be used for a local clone')
     if (!(await isFolder(dir))) {

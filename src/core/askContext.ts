@@ -8,17 +8,17 @@
 //                          ▼
 //   cut by ask_diff_chars / ask_conversation_entries / ask_comment_chars, one sentence per cut ──► AskContext
 //
-// Every GitHub read goes through the request reserve's guard, never the raw client. A read that fails (or is
-// refused by the reserve) is soft: that part is left out and a sentence says so. The clone failing is soft
-// the same way. The only hard refusal is a pull request with no review record.
+// Every GitHub read goes through the request reserve's guard, never the raw client, and none is sent once the
+// stop signal has aborted. A read that fails (or is refused by the reserve) is soft: that part is left out and
+// a sentence says so. The clone failing is soft the same way. There are two refusals: a pull request with no
+// review record (`no_review_record`) and a stop request (`aborted`).
 
 import { getPullWithText } from './github-api.js'
-import { readConversationComments, readLineComments } from './askReads.js'
+import { readCheckRuns, readConversationComments, readLineComments } from './askReads.js'
+import type { CheckSummary } from './askReads.js'
 import { scanAskInputs } from './askPrompt.js'
 import type { AskScan } from './askPrompt.js'
 import { readReviewList } from './publishFacts.js'
-import { readPrState } from './prStateReader.js'
-import type { ChecksState, Conflicts } from './prState.js'
 import type { Limits } from './limits.js'
 import type { Reserve } from './reserve.js'
 import type { RepoReader } from './repoPort.js'
@@ -32,7 +32,7 @@ import type {
   WatchStore,
 } from './watch-ports.js'
 import type { PullState } from './watch-ports.js'
-import type { RepoKey } from './watch-types.js'
+import type { RepoKey, RequestedVia } from './watch-types.js'
 
 /** The store reads the context needs. */
 export type AskStore = Pick<
@@ -43,6 +43,7 @@ export type AskStore = Pick<
   | 'pullSince'
   | 'listOpenApprovalHolds'
   | 'listPullNotifications'
+  | 'listPullJobs'
 >
 
 export type AskContextDeps = {
@@ -86,7 +87,17 @@ export type LivePull = {
   requestedTeams: number
 }
 
-export type LiveChecks = { checks: ChecksState; conflicts: Conflicts }
+/** The check runs on the pull request's current head, which is not the reviewed commit when the head has moved. */
+export type LiveChecks = CheckSummary
+
+/** What PRowlet's own record says about how the review of the reviewed head came to be asked for. */
+export type RequestRecord = {
+  via: RequestedVia
+  /** The owner was on GitHub's requested list when the job was queued, or asked for the review. */
+  ownerRequested: boolean
+  /** An earlier review took the owner off GitHub's list (a Comment or an approval), so the list no longer shows the request. */
+  requestSpent: boolean
+}
 
 export type AskContext = {
   repo: RepoKey
@@ -103,7 +114,10 @@ export type AskContext = {
   live: LivePull | null
   /** The live head differs from the reviewed one; null when the pull request could not be read. */
   headMoved: boolean | null
+  /** null when the pull request or its check runs could not be read. */
   liveChecks: LiveChecks | null
+  /** From the job that made the record; null when that job is no longer among the pull request's newest 50. */
+  request: RequestRecord | null
   holds: StoredApprovalHold[]
   notices: AskNotice[]
   /** The clone's folder at the reviewed commits, for the checkout; null when it could not be made. */
@@ -128,6 +142,9 @@ export type AskContextResult =
   { ok: true; context: AskContext } | { ok: false; kind: 'no_review_record' | 'aborted' }
 
 const MAX_NOTICES = 5
+/** Notices asked of the store before keeping those of the reviewed head: reminders for other heads must not push them out. */
+const NOTICES_ASKED = 200
+const JOBS_ASKED = 50
 const KNOWN_REVIEW_STATES = ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED']
 const number = (n: number): string => n.toLocaleString('en-US')
 
@@ -151,8 +168,9 @@ const byTime = (a: Raw, b: Raw): number => (a.at ?? 0) - (b.at ?? 0)
 
 /**
  * Builds the context for one pull request. The reads run one after another, so the reserve's guard
- * sees each of them. `signal` ends the clone's git calls, and a stop request at any point, including one
- * that landed during a git call, returns `{ ok: false, kind: 'aborted' }` before the next read is made.
+ * sees each of them. `signal` ends the clone's git calls and is checked before every GitHub request, so a stop
+ * request at any point, including one that landed during a git call or a GitHub read, makes no further request and
+ * returns `{ ok: false, kind: 'aborted' }`.
  */
 export async function buildAskContext(
   deps: AskContextDeps,
@@ -163,15 +181,28 @@ export async function buildAskContext(
   const record = deps.store.getLatestReviewRecord(repo, prNumber)
   if (record === null) return { ok: false, kind: 'no_review_record' }
   const notes: string[] = []
-  const http = deps.reserve.guard(deps.http)
+  // Every GitHub read is made through the reserve's guard, and a stop request ends them: none is sent once
+  // the signal has aborted, and one in flight is abandoned.
+  const guarded = deps.reserve.guard(deps.http)
+  const http: GithubHttp = {
+    async get(path, options) {
+      if (signal?.aborted) throw new Error('stopped')
+      return guarded.get(path, signal === undefined ? options : { ...options, signal })
+    },
+  }
   const { owner, name } = splitRepoKey(repo)
 
   const outcomes = deps.store.listOutcomes(repo, prNumber)
   const dismissals = deps.store.listDismissals(repo, prNumber)
   const since = deps.store.pullSince(repo, prNumber)
   const holds = deps.store.listOpenApprovalHolds(repo, prNumber)
+  const job = deps.store.listPullJobs(repo, prNumber, JOBS_ASKED).find((j) => j.id === record.jobId)
+  const request: RequestRecord | null =
+    job === undefined
+      ? null
+      : { via: job.via, ownerRequested: job.ownerRequested, requestSpent: job.requestSpent }
   const notices = deps.store
-    .listPullNotifications(repo, prNumber, 20)
+    .listPullNotifications(repo, prNumber, NOTICES_ASKED)
     .filter((n) => n.headSha === record.headSha)
     .slice(0, MAX_NOTICES)
     .map((n) => ({ kind: n.kind, summary: n.summary, at: n.createdAt }))
@@ -232,11 +263,14 @@ export async function buildAskContext(
     unreadable.push('the pull request')
   }
   let liveChecks: LiveChecks | null = null
-  try {
-    const state = await readPrState(http, repo, prNumber)
-    liveChecks = { checks: state.checks, conflicts: state.conflicts }
-  } catch {
-    unreadable.push('the checks')
+  // The check runs are those of the head as it is now; with no pull request read there is no head to ask for.
+  if (live === null) unreadable.push('the checks')
+  else {
+    try {
+      liveChecks = await readCheckRuns(http, repo, live.headSha)
+    } catch {
+      unreadable.push('the checks')
+    }
   }
   if (signal?.aborted) return { ok: false, kind: 'aborted' }
 
@@ -402,6 +436,7 @@ export async function buildAskContext(
       live,
       headMoved,
       liveChecks,
+      request,
       holds,
       notices,
       repoDir,

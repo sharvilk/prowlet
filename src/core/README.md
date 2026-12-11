@@ -3033,9 +3033,9 @@ engine uses it, so nothing a review or the window does has changed.
  clone (RepoReader) ────► diff and changed paths at the reviewed commits           (prepare, diff, changedFiles)
  GitHub, through reserve.guard only
    GET pulls/N ─────────► the pull request now: title, description, state, head, who is asked
-   readPrState ─────────► checks and conflicts as fixed words (about eight GETs per question: the pull request again,
-                          the branch rules, protection, the compare, check runs, statuses and the reviews)
+   GET commits/<head>/check-runs ► the check runs on the current head, summed to one word (never names or titles)
    GET issues/N/comments, pulls/N/comments, pulls/N/reviews ──► the conversation (5 pages of 100 each)
+   a quiet pull request costs five GETs in all; each list adds a request per further page, up to five pages
         │
         ▼  pre-trust scan on the uncut texts (counts hits, never refuses)
         ▼  cuts: ask_diff_chars, ask_conversation_entries, ask_comment_chars, one sentence each
@@ -3054,8 +3054,9 @@ What the prompt holds, and where each part comes from:
 
 | Part | From | How it appears |
 | --- | --- | --- |
-| Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, checks, conflicts | the store and GitHub, as fixed words and numbers | plain "facts" lines |
-| Why it needs the owner | the approval holds (kind, since when, unread files), the notices PRowlet raised for the reviewed head (kind and its own one-line summary), and who is asked to review | holds as plain lines; notices and the names of who is asked in a fenced block |
+| Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, the check runs on the current head | the store and GitHub, as fixed words and numbers | plain "facts" lines |
+| Why it needs the owner | PRowlet's own records: the approval holds (kind, since when, unread files), how the reviewed job was asked for (`via`, whether the owner was on GitHub's list or asked directly, and whether an earlier Comment or approval used the request up), and the notices raised for the reviewed head (kind and its own one-line summary; up to five of the newest 200 of the pull request) | holds and the request record as plain lines; notices in a fenced block |
+| Who GitHub lists as asked to review now | GitHub, which the author and others can change | a plain line with counts, labelled GitHub's current list and not PRowlet's record; the logins in a fenced block |
 | Title and description | GitHub | fenced block, author's text |
 | Findings, reasons, the draft, files the review read, dismissals with the owner's reasons | the review record | one fenced block each (PRowlet's words, written from third-party text) |
 | Changed paths and the diff | git in the clone | fenced blocks |
@@ -3096,8 +3097,9 @@ on the event loop and takes about as long as it does for a review of the same si
 only when it passes the login rule and its state only when it is `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or
 `DISMISSED` (anything else is shown as `UNKNOWN`).
 
-A stop request during the clone steps, or at any point before the next read, ends the build with `aborted`: no GitHub read is
-made after it. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
+A stop request at any point ends the build with `aborted`. The signal is checked before every GitHub request (each page of a
+list included) and handed to the request so one in flight is abandoned, so once it has aborted no further request is sent; a
+request already on the wire when it lands is the last one. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
 
 ### `open_links_with` (`openLinks.ts`)
 

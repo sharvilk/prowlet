@@ -962,6 +962,7 @@ context turns each into one of its own notes (see the core README, "Chat context
 
 | Sentence | When |
 | --- | --- |
+| the pull request has no usable commit ids / the pull request has no usable number | `prepare` checks its own inputs: head and base must be 40 lower-case hex digits and the number a positive integer, before anything is started |
 | the repository name cannot be used for a local clone | the owner or name does not make a safe folder |
 | the clone store could not be measured: not making a new clone / not fetching; check that every folder under the clones folder is readable | measuring the clones folder failed |
 | the clone store is at its size limit (<size>): not making a new clone / not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need | the store is at or over `maxClonesBytes` before a clone or a fetch |
@@ -1035,7 +1036,7 @@ has not, such as a file the pull request deleted), and `git checkout-index --for
 standard input, NUL separated, so none is read as a pattern or an option. An empty narrowed list writes nothing and the tree is
 empty. The sanitizer runs on whatever was written exactly as for a whole checkout: an instruction file or a hidden instruction
 name is renamed to its inert name, a link is removed, and anything left fails the checkout. `treePaths` still lists the whole
-index, because it reads the index and not the folder. A failure reads as for a whole checkout (`checkout-failed`, `aborted`).
+index, because it reads the index and not the folder. A failure reads as for a whole checkout (`checkout-failed`, `aborted`); when a narrowed write fails, only the paths it wrote are checked for names a file system refuses, so a long name elsewhere in the index cannot turn an ordinary failure into `unreadable-tree`.
 
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 

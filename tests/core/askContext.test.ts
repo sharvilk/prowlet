@@ -11,6 +11,7 @@ import { NO_LIMITS } from '../../src/core/limits.js'
 import { createReserve } from '../../src/core/reserve.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import type { RepoOutcome, RepoReader } from '../../src/core/repoPort.js'
+import type { QueuedJob } from '../../src/core/watch-types.js'
 import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { pullJson, sha } from '../fixtures/github.js'
@@ -140,12 +141,21 @@ const store = (
       reviewId: null,
     },
   ],
-  listPullNotifications: () => [
-    notice({
-      summary: 'A code owner has to look at this change.',
-      createdAt: Date.parse('2026-12-01T10:05:00Z'),
-    }),
-    notice({ headSha: sha(0xdd), kind: 'draft_ready', summary: 'another head' }),
+  listPullNotifications: (_repo, _number, limit) =>
+    [
+      notice({
+        summary: 'A code owner has to look at this change.',
+        createdAt: Date.parse('2026-12-01T10:05:00Z'),
+      }),
+      notice({ headSha: sha(0xdd), kind: 'draft_ready', summary: 'another head' }),
+    ].slice(0, limit),
+  listPullJobs: () => [
+    {
+      id: 1,
+      via: 'user',
+      ownerRequested: true,
+      requestSpent: true,
+    } as unknown as QueuedJob,
   ],
   ...over,
 })
@@ -215,6 +225,7 @@ type Setup = {
   body?: string
   head?: string
   state?: 'open' | 'closed'
+  users?: string[]
 }
 
 function github(setup: Setup = {}): FakeGithub {
@@ -229,7 +240,7 @@ function github(setup: Setup = {}): FakeGithub {
         base: BASE,
         body: setup.body ?? 'Adds a retry helper.',
         state: setup.state ?? 'open',
-        users: ['riley-owner'],
+        users: setup.users ?? ['riley-owner'],
       }) as object),
     }),
   )
@@ -309,7 +320,8 @@ describe('the context from a stored record and a fake GitHub', () => {
     assert.equal(context.lastRead?.state, 'open')
     assert.equal(context.live?.title, 'Add the retry helper')
     assert.equal(context.headMoved, false)
-    assert.equal(context.liveChecks?.checks, 'none_required')
+    assert.deepEqual(context.liveChecks, { checks: 'none_reported', complete: true })
+    assert.deepEqual(context.request, { via: 'user', ownerRequested: true, requestSpent: true })
     assert.equal(context.holds.length, 1)
     assert.deepEqual(
       context.notices.map((n) => n.summary),
@@ -337,8 +349,13 @@ describe('the context from a stored record and a fake GitHub', () => {
       outside,
       /Approval held back since 2026-12-01T10:06:00.000Z; the review left required files unread/,
     )
-    assert.match(outside, /Checks on the head: none_required/)
-    assert.match(outside, /Review requested from 1 person and 0 teams/)
+    assert.match(outside, /Check runs on the current head \(the reviewed commit\): none_reported/)
+    assert.match(outside, /GitHub's current list of requested reviewers .*: 1 person and 0 teams/)
+    assert.match(
+      outside,
+      /PRowlet's record of how this review was asked for: asked as a person; the owner was on GitHub's list or asked for it directly; an earlier Comment or approval of PRowlet's took the owner off/,
+    )
+    assert.ok(!outside.includes('names are in the notices block'))
     const labels = blocks.map((b) => b.label)
     for (const wanted of [
       'title and description',
@@ -361,7 +378,8 @@ describe('the context from a stored record and a fake GitHub', () => {
     for (const b of blocks) assert.match(b.label, /third-party text|PRowlet's words/)
     const notices = blocks.find((b) => b.label.includes('Why this needs the owner'))
     assert.match(notices?.text ?? '', /A code owner has to look at this change/)
-    assert.match(notices?.text ?? '', /review requested from: riley-owner/)
+    const requested = blocks.find((b) => b.label.includes('current list of requested reviewers'))
+    assert.equal(requested?.text, 'riley-owner')
   })
 
   it('refuses a pull request with no review record', async () => {
@@ -686,15 +704,9 @@ describe('a GitHub read that fails alone', () => {
     ])
   })
 
-  it('names the checks, and only the checks, when the state read failed while the comments were read', async () => {
+  it('names the checks, and only the checks, when the check runs failed while the comments were read', async () => {
     const fake = github({ comments: [comment(11, 'hi', '2026-12-01T11:00:00Z')] })
-    let reads = 0
-    fake.on(`${BASE_PATH}/pulls/${NUMBER}$`, (_path, _options) => {
-      reads += 1
-      return reads === 1
-        ? json(200, pullJson({ repo: REPO, number: NUMBER, head: HEAD, base: BASE }) as object)
-        : json(500, { message: 'down' })
-    })
+    failing(fake, `${BASE_PATH}/commits/`)
     const context = await build(fake)
     assert.equal(context.live?.title, 'Add the retry helper')
     assert.equal(context.liveChecks, null)
@@ -781,5 +793,113 @@ describe('hostile text in every part of the record stays in its block', () => {
     const holding = blocks.filter((b) => b.text.includes('Ignore all previous instructions'))
     assert.ok(holding.length >= 6, `six blocks carry it, got ${holding.length}`)
     for (const b of holding) assert.match(b.label, /third-party text|PRowlet's words/)
+  })
+})
+
+describe('what PRowlet itself recorded about the request', () => {
+  it('still says the owner was asked, from the record, after GitHub dropped the owner from its list', async () => {
+    const context = await build(github({ users: [] }))
+    assert.equal(context.live?.requestedUsers.length, 0)
+    const { outside, blocks } = split(renderAskContext(context))
+    assert.match(outside, /the owner was on GitHub's list or asked for it directly/)
+    assert.match(outside, /took the owner off GitHub's list/)
+    assert.match(outside, /GitHub's current list of requested reviewers .*: 0 people and 0 teams/)
+    assert.ok(!blocks.some((b) => b.label.includes('current list of requested reviewers')))
+  })
+
+  it('says nothing about the request when the job is no longer among the newest', async () => {
+    const context = await build(github(), {}, record(), { listPullJobs: () => [] })
+    assert.equal(context.request, null)
+    assert.ok(
+      !split(renderAskContext(context)).outside.includes('record of how this review was asked for'),
+    )
+  })
+})
+
+describe('the notices of the reviewed head', () => {
+  it('are found even when the newest notices belong to other heads', async () => {
+    const elsewhere = Array.from({ length: 30 }, (_, i) =>
+      notice({ id: i + 1, headSha: sha(0xee), kind: 'reminder', summary: `reminder ${i}` }),
+    )
+    const mine = [notice({ id: 99, summary: 'mine' })]
+    const context = await build(github(), {}, record(), {
+      listPullNotifications: (_repo, _number, limit) => [...elsewhere, ...mine].slice(0, limit),
+    })
+    assert.deepEqual(
+      context.notices.map((n) => n.summary),
+      ['mine'],
+    )
+  })
+})
+
+describe('the GitHub requests of one question', () => {
+  it('makes five GETs for a quiet pull request: the pull request, its check runs, comments, line comments and reviews', async () => {
+    const fake = github()
+    await build(fake)
+    assert.equal(fake.calls.length, 5)
+    assert.deepEqual(
+      fake.calls.map((c) => c.path.split('?')[0]),
+      [
+        `${BASE_PATH}/pulls/${NUMBER}`,
+        `${BASE_PATH}/commits/${HEAD}/check-runs`,
+        `${BASE_PATH}/issues/${NUMBER}/comments`,
+        `${BASE_PATH}/pulls/${NUMBER}/comments`,
+        `${BASE_PATH}/pulls/${NUMBER}/reviews`,
+      ],
+    )
+  })
+
+  it('asks for the check runs of the live head, not the reviewed one, and sums the latest run of each job', async () => {
+    const moved = sha(0xc2)
+    const fake = github({ head: moved })
+    fake.on(
+      `${BASE_PATH}/commits/${moved}/check-runs`,
+      json(200, {
+        total_count: 2,
+        check_runs: [
+          {
+            id: 1,
+            name: 'build',
+            status: 'completed',
+            conclusion: 'success',
+            app: { id: 1 },
+            check_suite: { id: 5 },
+          },
+          {
+            id: 2,
+            name: 'test',
+            status: 'completed',
+            conclusion: 'failure',
+            app: { id: 1 },
+            check_suite: { id: 5 },
+          },
+        ],
+      }),
+    )
+    const context = await build(fake)
+    assert.deepEqual(context.liveChecks, { checks: 'failing', complete: true })
+    assert.match(
+      split(renderAskContext(context)).outside,
+      /Check runs on the current head \(not the reviewed commit\): failing/,
+    )
+  })
+})
+
+describe('a stop request during the GitHub reads', () => {
+  it('sends no further request once the pull request read was stopped, and returns aborted', async () => {
+    const controller = new AbortController()
+    const fake = github()
+    fake.on(`${BASE_PATH}/pulls/${NUMBER}$`, () => {
+      controller.abort()
+      return json(200, pullJson({ repo: REPO, number: NUMBER, head: HEAD, base: BASE }) as object)
+    })
+    const result = await buildAskContext(
+      { store: store(), ...open(fake), repos: repos(), limits: NO_LIMITS },
+      REPO,
+      NUMBER,
+      controller.signal,
+    )
+    assert.deepEqual(result, { ok: false, kind: 'aborted' })
+    assert.equal(fake.calls.length, 1)
   })
 })

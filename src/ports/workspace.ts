@@ -142,6 +142,8 @@ async function namesRefused(
   env: Record<string, string>,
   processes: ProcessPort,
   signal: AbortSignal | undefined,
+  /** For a narrowed write: the paths it wrote, the only ones whose names can be at fault. */
+  wrote?: readonly string[],
 ): Promise<boolean> {
   const read = async (command: GitCommand) => {
     const ran = await processes.run('git', command.args, {
@@ -164,7 +166,11 @@ async function namesRefused(
   }
   if (step !== 'checkout-index') return false
   const listed = await read(lsFilesCommand(env))
-  return listed.ok && hasOverlongName(listed.stdout.split('\0'), tree, process.platform)
+  if (!listed.ok) return false
+  const indexed = listed.stdout.split('\0')
+  const written = wrote === undefined ? null : new Set(wrote)
+  const named = written === null ? indexed : indexed.filter((path) => written.has(path))
+  return hasOverlongName(named, tree, process.platform)
 }
 
 export function nodeWorkspace(
@@ -255,6 +261,7 @@ export function nodeWorkspace(
           await abandon()
           return present
         }
+        let wrote: string[] | undefined
         for (const planned of checkoutCommands(commit, tree, privateEnv)) {
           let command = planned
           if (options?.only !== undefined && planned.name === 'checkout-index') {
@@ -275,6 +282,7 @@ export function nodeWorkspace(
               return fail('checkout-failed', 'git ls-files did not finish')
             }
             const keep = pathsInIndex(options.only, listed.stdout)
+            wrote = keep
             // Nothing to write: the tree is left empty.
             if (keep.length === 0) continue
             command = checkoutPathsCommand(tree, keep, privateEnv)
@@ -297,6 +305,7 @@ export function nodeWorkspace(
                     privateEnv,
                     processes,
                     signal,
+                    wrote,
                   )
                 : false
             await abandon()

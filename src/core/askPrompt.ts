@@ -75,12 +75,24 @@ function facts(context: AskContext): string[] {
       `Now on GitHub: ${state}${live.draft ? ', a draft' : ''}, head ${short(live.headSha)} (${context.headMoved === true ? 'not the reviewed commit' : 'the reviewed commit'})`,
     )
     lines.push(
-      `Review requested from ${live.requestedUsers.length} ${live.requestedUsers.length === 1 ? 'person' : 'people'} and ${live.requestedTeams} team${live.requestedTeams === 1 ? '' : 's'} (names are in the notices block)`,
+      `GitHub's current list of requested reviewers (the author and others can change it; it is not PRowlet's record): ${live.requestedUsers.length} ${live.requestedUsers.length === 1 ? 'person' : 'people'} and ${live.requestedTeams} team${live.requestedTeams === 1 ? '' : 's'}`,
+    )
+  }
+  const { request } = context
+  if (request !== null) {
+    const how =
+      request.via === 'user'
+        ? 'asked as a person'
+        : request.via === 'team'
+          ? 'asked through a team'
+          : 'asked as a person and through a team'
+    lines.push(
+      `PRowlet's record of how this review was asked for: ${how}; the owner ${request.ownerRequested ? "was on GitHub's list or asked for it directly" : "was not on GitHub's list and did not ask for it"}${request.requestSpent ? "; an earlier Comment or approval of PRowlet's took the owner off GitHub's list, so the list may no longer show the request" : ''}`,
     )
   }
   if (context.liveChecks !== null) {
     lines.push(
-      `Checks on the head: ${context.liveChecks.checks}; merge conflicts: ${context.liveChecks.conflicts}`,
+      `Check runs on the current head (${context.headMoved === true ? 'not the reviewed commit' : 'the reviewed commit'}): ${context.liveChecks.checks}${context.liveChecks.complete ? '' : ' (the list was longer than PRowlet reads)'}`,
     )
   }
   for (const hold of context.holds) {
@@ -150,14 +162,19 @@ function noticesBlock(context: AskContext): string | null {
   const lines = context.notices.map(
     (n) => `${iso(n.at)} ${n.kind}${n.summary === null ? '' : `: ${n.summary}`}`,
   )
-  const live = context.live
-  if (live !== null && live.requestedUsers.length > 0) {
-    lines.push(`review requested from: ${live.requestedUsers.join(', ')}`)
-  }
   if (lines.length === 0) return null
   return block(
-    `Why this needs the owner: PRowlet's notices about the pull request and who is asked to review (${THIRD_PARTY})`,
+    `Why this needs the owner: PRowlet's notices about the pull request (${THIRD_PARTY})`,
     lines.join('\n'),
+  )
+}
+
+function requestedBlock(context: AskContext): string | null {
+  const users = context.live?.requestedUsers ?? []
+  if (users.length === 0) return null
+  return block(
+    `GitHub's current list of requested reviewers, as logins (${THIRD_PARTY})`,
+    users.join('\n'),
   )
 }
 
@@ -212,6 +229,7 @@ export function renderAskContext(context: AskContext): string {
     coverageBlock(context),
     draftBlock(context),
     noticesBlock(context),
+    requestedBlock(context),
   )
   if (context.checkout.kind === 'changed_files') {
     blocks.push(

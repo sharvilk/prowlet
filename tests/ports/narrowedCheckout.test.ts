@@ -182,6 +182,64 @@ describe('the narrowed checkout with hostile or failing input', () => {
   })
 })
 
+describe('a failed narrowed write', () => {
+  const ran = (code: number): Ran => ({
+    exit: { code, signal: null },
+    stdout: '',
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    killed: false,
+    truncated: false,
+  })
+
+  it('judges long names only among the paths it wrote', async () => {
+    const repo = join(dir, 'long-name')
+    await mkdir(repo, { recursive: true })
+    await git(repo, 'init', '-q', '.')
+    await writeFile(join(repo, 'ok.txt'), 'ok\n')
+    await git(repo, 'add', '.')
+    const blob = await git(repo, 'rev-parse', ':ok.txt')
+    // An entry whose name no file system takes, put in the index without a file.
+    await git(repo, 'update-index', '--add', '--cacheinfo', `100644,${blob},${'n'.repeat(300)}`)
+    const tree = await git(repo, 'write-tree')
+    const head = await git(
+      repo,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      'commit-tree',
+      tree,
+      '-m',
+      'one',
+    )
+    const failsWrites: ProcessPort = {
+      run: (file, args, options) =>
+        args.includes('checkout-index')
+          ? Promise.resolve(ran(1))
+          : nodeProcesses.run(file, args, options),
+    }
+    const kind = async (only: readonly string[] | undefined) => {
+      const deps = depsFor(join(dir, 'long-name-temp'), failsWrites)
+      const result = await withCheckout(
+        deps,
+        { repoDir: join(repo, '.git'), commit: head, ...(only === undefined ? {} : { only }) },
+        async () => ({}),
+      )
+      assert.ok('failure' in result)
+      return 'failure' in result ? result.failure.kind : ''
+    }
+    assert.equal(
+      await kind(undefined),
+      'unreadable-tree',
+      'a whole checkout is refused for the name',
+    )
+    assert.equal(await kind(['ok.txt']), 'checkout-failed', 'a narrowed one never wrote that name')
+    assert.equal(await kind(['n'.repeat(300)]), 'unreadable-tree', 'and is refused when it did')
+  })
+})
+
 describe('the narrowing helpers', () => {
   it('keeps the wanted paths the index holds, once each, in the order wanted', () => {
     assert.deepEqual(pathsInIndex(['b', 'x', 'a', 'b'], 'a\0b\0c\0'), ['b', 'a'])
