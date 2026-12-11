@@ -67,6 +67,42 @@ const hold = (repo: string, id: string): Promise<void> =>
     id,
   )
 
+/** A finished review's row for `repo`, as the outcome and repository id it stored. */
+async function outcomeRow(repo: string, number: number, id: string, kind: string): Promise<void> {
+  store.saveCheck(
+    {
+      repo,
+      number,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: 1,
+      fingerprint: null,
+      detail: null,
+    },
+    {
+      repo,
+      number,
+      headSha: HEAD,
+      baseSha: 'c'.repeat(40),
+      baseRef: 'main',
+      title: 't',
+      author: 'sam',
+      via: 'user',
+      state: 'queued',
+      source: 'search',
+    },
+  )
+  await raw(
+    'UPDATE jobs SET repository_id = ?, outcome = ? WHERE repo = ? AND number = ?',
+    id,
+    kind,
+    repo,
+    number,
+  )
+}
+
 type Facts = { id?: unknown; full_name?: string; html_url?: string; created_at?: string }
 
 const repoBody = (id: unknown, over: Facts = {}): unknown => ({
@@ -143,7 +179,7 @@ describe('init and an unreadable recorded repository id', () => {
       out.includes(
         `${REPO}: PRowlet cannot read the GitHub id it recorded for this repository, so it posts and approves nothing there.\n` +
           '  GitHub names it Acme/API (https://github.com/Acme/API), id 9001, created 2024-03-01.\n' +
-          '  PRowlet has no record of its own to confirm it.\n',
+          '  No record of an approval PRowlet made for this name confirms it. Check the creation date: a repository deleted and made again under this name has a new id and a recent creation date, and recording this id lets PRowlet approve there.\n',
       ),
       out,
     )
@@ -154,11 +190,38 @@ describe('init and an unreadable recorded repository id', () => {
     assert.equal(gate('5001'), 'not_opted_in')
   })
 
-  it('says when PRowlet’s own records carry the same id', async () => {
+  const CONFIRMS = "PRowlet's records of its own approvals for this name carry the same id."
+  const NO_CONFIRMATION =
+    /No record of an approval PRowlet made for this name confirms it\. Check the creation date: a repository deleted and made again under this name has a new id and a recent creation date, and recording this id lets PRowlet approve there\./
+
+  it('says the id is confirmed by an approval hold, or by an approved outcome, that carries it', async () => {
     await hold(REPO, '9001')
-    const { out } = await run({ interactive: true, answers: ['n'], github: found() })
-    assert.match(out, /PRowlet's own records for this name carry the same id\./)
-    assert.doesNotMatch(out, /no record of its own/)
+    const held = await run({ interactive: true, answers: ['n'], github: found() })
+    assert.ok(held.out.includes(CONFIRMS), held.out)
+    assert.doesNotMatch(held.out, NO_CONFIRMATION)
+    await raw('DELETE FROM approval_holds')
+    await outcomeRow(REPO, 1, '9001', 'approved')
+    const approved = await run({ interactive: true, answers: ['n'], github: found() })
+    assert.ok(approved.out.includes(CONFIRMS), approved.out)
+  })
+
+  it('does not count outcomes that repeat what GitHub said at the time: they agree but confirm nothing', async () => {
+    await outcomeRow(REPO, 1, '9001', 'needs_you')
+    await outcomeRow(REPO, 2, '9001', 'draft')
+    await outcomeRow(REPO, 3, '9001', 'posted')
+    const { out, asked } = await run({ interactive: true, answers: ['n'], github: found() })
+    assert.deepEqual(asked, [PROMPT])
+    assert.doesNotMatch(out, /carry the same id/)
+    assert.match(out, NO_CONFIRMATION)
+  })
+
+  it('refuses when any record, of any kind, carries another id', async () => {
+    await outcomeRow(REPO, 1, '5001', 'needs_you')
+    await hold(REPO, '9001')
+    const { out, asked } = await run({ interactive: true, answers: ['y'], github: found() })
+    assert.deepEqual(asked, [])
+    assert.match(out, /carry the id 5001, and GitHub gives 9001/)
+    assert.equal(store.getPin(REPO), null)
   })
 
   it('refuses, asking nothing, when an own record carries another id', async () => {
@@ -244,11 +307,77 @@ describe('init and an unreadable recorded repository id', () => {
     assert.equal(store.getPin(REPO), '5001')
   })
 
+  it('says so when the pin was removed between the read and the write', async () => {
+    const r = await rig({
+      store,
+      github: found(),
+      interactive: true,
+      answers: ['y'],
+      files: { [CONFIG]: CONFIG_TEXT },
+    })
+    const open = r.ports.app.openStore
+    r.ports.app.openStore = async () => {
+      await raw('DELETE FROM repo_pins WHERE repo = ?', REPO)
+      return open()
+    }
+    const { code, out } = await r.prowlet('init', '--no-service')
+    assert.equal(code, 0)
+    assert.match(
+      out,
+      /acme\/api: the recorded id was removed in the meantime; nothing was changed\./,
+    )
+    assert.doesNotMatch(out, /reads fine now/)
+    assert.equal(store.getPin(REPO), null)
+  })
+
+  it('asks after every read, so the time spent on a question is not counted against the reads', async () => {
+    store.pinRepository('acme/web', '6', NOW)
+    await damage('acme/web')
+    const gh = new FakeGithub()
+    gh.on('/repos/acme/api$', json(200, repoBody(9001)))
+    gh.on('/repos/acme/web$', json(200, repoBody(77, { full_name: 'acme/web' })))
+    const r = await rig({
+      store,
+      github: gh,
+      interactive: true,
+      answers: ['n', 'n'],
+      files: { [CONFIG]: CONFIG_TEXT },
+    })
+    let released = (): void => undefined
+    const late = new Promise<void>((resolve) => (released = resolve))
+    r.ports.deadlines = {
+      sleep: (ms, signal) =>
+        ms === TOTAL_LIMIT_MS
+          ? late
+          : new Promise((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            ),
+    }
+    const ask = r.terminal.ask.bind(r.terminal)
+    r.terminal.ask = (question) => {
+      released()
+      return ask(question)
+    }
+    const { out } = await r.prowlet('init', '--no-service')
+    assert.doesNotMatch(out, /out of time/)
+    assert.equal(r.terminal.asked.length, 2)
+    assert.match(out, /GitHub names it acme\/web/)
+    assert.match(out, /GitHub names it Acme\/API/)
+  })
+
   it('changes nothing for a renamed name, another full name, nothing there, a refusal, a rate limit or a body with no id', async () => {
     const cases: [HttpResponse, RegExp][] = [
       [
         json(301, null, { location: 'https://api.github.com/repositories/42' }),
         /sends that name somewhere else/,
+      ],
+      [json(302, null), /sends that name somewhere else/],
+      [json(307, null), /sends that name somewhere else/],
+      [json(308, null), /sends that name somewhere else/],
+      [json(303, null), /could not be checked just now \(GitHub answered with status 303\)/],
+      [
+        json(304, null),
+        /could not be checked just now \(GitHub answered 304 to a request with no ETag\)/,
       ],
       [
         json(200, repoBody(9001, { full_name: 'other/thing' })),
@@ -268,8 +397,8 @@ describe('init and an unreadable recorded repository id', () => {
         ),
         /could not be checked just now \(GitHub is rate limiting this token/,
       ],
-      [json(200, repoBody('abc')), /had no usable repository id/],
-      [json(200, repoBody(-4)), /had no usable repository id/],
+      [json(200, repoBody('abc')), /GitHub sent something unexpected \(repo\.id\)/],
+      [json(200, repoBody(-4)), /GitHub sent something unexpected \(repo\.id\)/],
     ]
     for (const [reply, expected] of cases) {
       const { code, out, asked } = await run({

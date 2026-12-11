@@ -87,6 +87,8 @@ export type SaveResult = {
 }
 
 /** The repository id pinned the first time a repository was read: `repositoryId` is digits as text; null when what is stored is not 1 to 20 digits. */
+export type RecordedRepositoryIds = { all: string[]; approvalBacked: string[] }
+
 export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
 
 export type OutcomeKind = 'approved' | 'needs_you' | 'draft' | 'posted'
@@ -444,10 +446,12 @@ export type WatchStore = NotificationStore & {
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
   /**
-   * The repository ids PRowlet's own records carry for `repo`: its finished reviews' outcomes and its approval holds.
-   * Distinct, as stored; none when there are no such records (or the file predates them).
+   * The repository ids PRowlet's own records carry for `repo`: `all` from its finished reviews' outcomes and its
+   * approval holds, `approvalBacked` from the approval holds and the outcomes that are approvals only. Only those
+   * were written after the pin gate passed; every other outcome stores the id GitHub gave at the time, whatever the
+   * pin said. Distinct, as stored; each table that the file predates counts as having no records.
    */
-  listRecordedRepositoryIds(repo: string): string[]
+  listRecordedRepositoryIds(repo: string): RecordedRepositoryIds
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
   /** How many times the owner asked for a review again (`prowlet review` on a finished review), by pull request, over the jobs that were asked. */

@@ -118,6 +118,14 @@ describe('listRecordedRepositoryIds', () => {
     db.close()
   }
 
+  async function outcome(repo: string, number: number, id: string, kind: string): Promise<void> {
+    await record(repo, number, id)
+    const { DatabaseSync } = await loadSqlite()
+    const db = new DatabaseSync(path)
+    db.prepare('UPDATE jobs SET outcome = ? WHERE repo = ? AND number = ?').run(kind, repo, number)
+    db.close()
+  }
+
   it('gives the distinct ids of one repository’s outcomes and approval holds, and nothing of another', async () => {
     await record('acme/api', 1, '9001')
     await record('acme/api', 2, '9001')
@@ -129,11 +137,47 @@ describe('listRecordedRepositoryIds', () => {
        VALUES (50, 'held', 'acme/api', 3, '${A}', 'main', '123', 1, 1)`,
     )
     db.close()
-    assert.deepEqual(store.listRecordedRepositoryIds('acme/api'), ['123', '9001'])
-    assert.deepEqual(store.listRecordedRepositoryIds('acme/web'), ['77'])
-    assert.deepEqual(store.listRecordedRepositoryIds('acme/none'), [])
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/api'), {
+      all: ['123', '9001'],
+      approvalBacked: ['123'],
+    })
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/web'), {
+      all: ['77'],
+      approvalBacked: [],
+    })
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/none'), { all: [], approvalBacked: [] })
     const reader = await openWatchStateReadOnly(path)
-    assert.deepEqual(reader.listRecordedRepositoryIds('acme/api'), ['123', '9001'])
+    assert.deepEqual(reader.listRecordedRepositoryIds('acme/api'), {
+      all: ['123', '9001'],
+      approvalBacked: ['123'],
+    })
+    reader.close()
+  })
+
+  it('counts only approval holds and approved outcomes as approval-backed', async () => {
+    await outcome('acme/api', 1, '11', 'needs_you')
+    await outcome('acme/api', 2, '22', 'draft')
+    await outcome('acme/api', 3, '33', 'posted')
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/api'), {
+      all: ['11', '22', '33'],
+      approvalBacked: [],
+    })
+    await outcome('acme/api', 4, '44', 'approved')
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/api').approvalBacked, ['44'])
+  })
+
+  it('on a file from before approval holds still reads the outcome rows, through the read-only reader', async () => {
+    await outcome('acme/api', 1, '9001', 'approved')
+    await outcome('acme/api', 2, '5', 'needs_you')
+    const { DatabaseSync } = await loadSqlite()
+    const db = new DatabaseSync(path)
+    db.exec('DROP TABLE approval_holds')
+    db.close()
+    const reader = await openWatchStateReadOnly(path)
+    assert.deepEqual(reader.listRecordedRepositoryIds('acme/api'), {
+      all: ['5', '9001'],
+      approvalBacked: ['9001'],
+    })
     reader.close()
   })
 })

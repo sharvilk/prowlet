@@ -14,9 +14,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `prowlet init` can now record again a repository id PRowlet recorded but can no longer read (while it cannot be read,
   PRowlet approves nothing in that repository). Only your own `y` at a terminal does it, never `--yes`: `init` shows the
-  name GitHub gives, its address, its creation date and id, and whether PRowlet's own records for the name carry the same
-  id, then asks `[y/N]`. It refuses, changing nothing, when GitHub redirects the name or answers with another name, or
-  when PRowlet's own records carry a different id. A recorded id that reads fine is never replaced: if GitHub gives the
+  name GitHub gives, its address, its creation date and id, and whether a record of an approval PRowlet made for the name
+  carries the same id, then asks `[y/N]`. It refuses, changing nothing, when GitHub redirects the name or answers with another name, or
+  when any record of PRowlet's own carries a different id. A recorded id that reads fine is never replaced: if GitHub gives the
   name a different id, `init` says the ids differ and changes nothing. Only repositories you still watch are checked, with
   a time limit on each read.
 - `prowlet status` has a new last row, `version`, with this command's version and, when the background service is

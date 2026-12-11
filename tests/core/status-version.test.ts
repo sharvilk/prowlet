@@ -15,12 +15,14 @@ type Case = {
   started?: string
   lockHeldBy?: number
   servicePid?: number
+  platform?: string
 }
 
 async function version(c: Case): Promise<{ row: string; out: string }> {
   const r = await rig({
     version: c.own,
     loaded: true,
+    ...(c.platform === undefined ? {} : { platform: c.platform }),
     files: { [CONFIG]: CONFIG_TEXT },
     ...(c.started === undefined ? {} : { startedWith: { version: c.started } }),
     ...(c.lockHeldBy === undefined ? {} : { lockHeldBy: c.lockHeldBy }),
@@ -107,6 +109,38 @@ describe('prowlet status: the version row', () => {
       row,
       '0.2.0 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)',
     )
+  })
+
+  it('tells the service from a terminal PRowlet through systemd on Linux', async () => {
+    const service = await version({
+      own: '0.2.0',
+      started: '0.2.0',
+      lockHeldBy: 4123,
+      servicePid: 4123,
+      platform: 'linux',
+    })
+    assert.equal(service.row, '0.2.0 (the background service is on the same version)')
+    const terminal = await version({
+      own: '0.2.0',
+      started: '0.1.0',
+      lockHeldBy: 999,
+      servicePid: 4123,
+      platform: 'linux',
+    })
+    assert.equal(
+      terminal.row,
+      '0.2.0 (a PRowlet started in a terminal is running; its version is not compared)',
+    )
+  })
+
+  it('does not compare where there is no service manager to ask', async () => {
+    const { row } = await version({
+      own: '0.2.0',
+      started: '0.1.0',
+      lockHeldBy: 4123,
+      platform: 'win32',
+    })
+    assert.match(row, /whether it is the background service could not be told/)
   })
 
   it('a service that recorded nothing, or something that is not a version, is said so and never printed', async () => {

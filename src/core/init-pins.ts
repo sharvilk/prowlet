@@ -10,8 +10,9 @@
 //     ├─ recorded id reads fine ─► only a different id is said (the ids differ; nothing changed)
 //     └─ recorded id cannot be read
 //          ├─ redirect, nothing there, or a full name that is not the pinned name ─► said, nothing changed
-//          ├─ PRowlet's own records (outcomes, approval holds) carry another id ───► refused, nothing changed
-//          └─ otherwise shows name, address, creation date, id and what the records say, then
+//          ├─ any record of PRowlet's own (outcomes, approval holds) carries another id ─► refused, nothing changed
+//          └─ otherwise, after every read, shows name, address, creation date, id and whether a record of an
+//             approval PRowlet made confirms the id (other outcomes repeat what GitHub said at the time), then
 //               interactive terminal, no --yes ─► asks [y/N]; only y records it
 //               --yes, or no terminal ──────────► says re-recording needs the owner's own answer at a terminal
 //
@@ -22,8 +23,9 @@ import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
 import { getRepository } from './github-api.js'
 import { GithubError } from './github-errors.js'
+import { cleanText } from './github-parse.js'
 import type { RepositoryFacts } from './github-parse.js'
-import type { GithubHttp } from './watch-ports.js'
+import type { GithubHttp, RecordedRepositoryIds } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 
 /** The longest one read of GitHub may take, and the longest all of them may take together. */
@@ -99,6 +101,7 @@ async function look(
     over = true
   })
   const unchecked: string[] = []
+  const offers: Offer[] = []
   try {
     for (const pin of checking) {
       const read: Read = over
@@ -122,7 +125,8 @@ async function look(
         }
         continue
       }
-      await unreadable(context, pin.repo, answer, options, say)
+      const offer = await assess(context, pin.repo, answer, say)
+      if (offer !== null) offers.push(offer)
     }
   } finally {
     stop.abort()
@@ -132,6 +136,8 @@ async function look(
       `Could not check ${unchecked.length} recorded repository id${unchecked.length === 1 ? '' : 's'} against GitHub (${names(unchecked)}); nothing was changed.`,
     )
   }
+  // Asked after every read, so the time the owner takes over a question never counts against the reads.
+  for (const offer of offers) await ask(context, offer, options, say)
 }
 
 const sameName = (facts: RepositoryFacts, repo: string): boolean =>
@@ -165,46 +171,44 @@ async function within(
   }
 }
 
-/** Why a read gave no answer: GitHub's own fixed sentence, or that the answer had no usable repository id. */
+/** Why a read gave no answer: the sentence of the failure (a status, a refusal, an answer that was not what was asked for), cleaned. */
 function whyNot(error: unknown): string {
-  if (error instanceof GithubError) {
-    return error.kind === 'bad_response'
-      ? "GitHub's answer for the name had no usable repository id"
-      : error.message
-  }
-  return errorCodeOf(error)
+  return error instanceof GithubError ? cleanText(error.message, 200) : errorCodeOf(error)
 }
 
-async function unreadable(
+/** An unreadable id for which GitHub's answer and PRowlet's own records agree, ready to be put to the owner. */
+type Offer = { repo: string; answer: RepositoryFacts; confirmed: boolean }
+
+const headOf = (repo: string): string =>
+  `${repo}: PRowlet cannot read the GitHub id it recorded for this repository, so it posts and approves nothing there.`
+
+async function assess(
   context: CommandContext,
   repo: string,
   answer: Answer,
-  options: { yes: boolean },
   say: Say,
-): Promise<void> {
-  const { ports } = context
-  const { app, setup } = ports
-  const head = `${repo}: PRowlet cannot read the GitHub id it recorded for this repository, so it posts and approves nothing there.`
+): Promise<Offer | null> {
+  const head = headOf(repo)
   if (answer === 'missing') {
     say(`${head} GitHub does not show a repository by that name now. Nothing was changed.`)
-    return
+    return null
   }
   if (answer === 'redirected') {
     say(
       `${head} GitHub sends that name somewhere else (the repository was renamed or moved), so PRowlet cannot tell which repository it was. Nothing was changed.`,
     )
-    return
+    return null
   }
   if (!sameName(answer, repo)) {
     say(
-      `${head} GitHub answers for that name with a repository called ${answer.fullName}. Nothing was changed.`,
+      `${head} GitHub answers for that name with a repository called ${cleanText(answer.fullName, 100)}. Nothing was changed.`,
     )
-    return
+    return null
   }
 
-  let records: string[]
+  let records: RecordedRepositoryIds
   try {
-    const store = await app.openStateReadOnly()
+    const store = await context.ports.app.openStateReadOnly()
     try {
       records = store.listRecordedRepositoryIds(repo)
     } finally {
@@ -212,16 +216,27 @@ async function unreadable(
     }
   } catch {
     say(`${head} PRowlet's own records could not be read. Nothing was changed.`)
-    return
+    return null
   }
-  const other = records.find((id) => id !== answer.id)
+  const other = records.all.find((id) => id !== answer.id)
   if (other !== undefined) {
     say(
       `${head} PRowlet's own records for this name carry the id ${other}, and GitHub gives ${answer.id}: this is not the repository PRowlet worked on. Nothing was changed.`,
     )
-    return
+    return null
   }
+  return { repo, answer, confirmed: records.approvalBacked.length > 0 }
+}
 
+async function ask(
+  context: CommandContext,
+  { repo, answer, confirmed }: Offer,
+  options: { yes: boolean },
+  say: Say,
+): Promise<void> {
+  const { ports } = context
+  const { app, setup } = ports
+  const head = headOf(repo)
   const created = /^\d{4}-\d{2}-\d{2}/.exec(answer.createdAt)?.[0]
   const url = answer.htmlUrl.startsWith('https://github.com/') ? answer.htmlUrl : null
   say(head)
@@ -229,9 +244,9 @@ async function unreadable(
     `  GitHub names it ${answer.fullName}${url === null ? '' : ` (${url})`}, id ${answer.id}${created === undefined ? '' : `, created ${created}`}.`,
   )
   say(
-    records.length > 0
-      ? "  PRowlet's own records for this name carry the same id."
-      : '  PRowlet has no record of its own to confirm it.',
+    confirmed
+      ? "  PRowlet's records of its own approvals for this name carry the same id."
+      : '  No record of an approval PRowlet made for this name confirms it. Check the creation date: a repository deleted and made again under this name has a new id and a recent creation date, and recording this id lets PRowlet approve there.',
   )
   if (options.yes || !setup.terminal.interactive) {
     say(
@@ -253,7 +268,9 @@ async function unreadable(
       say(
         done === 'recorded'
           ? `Recorded id ${answer.id} for ${repo}.`
-          : `${repo}: the recorded id reads fine now; nothing was changed.`,
+          : done === 'readable'
+            ? `${repo}: the recorded id reads fine now; nothing was changed.`
+            : `${repo}: the recorded id was removed in the meantime; nothing was changed.`,
       )
     } finally {
       store.close()
