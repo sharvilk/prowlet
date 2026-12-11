@@ -829,7 +829,8 @@ function quietWhy(doc) {
   // what a held approval says is on the review card, and what a pending review says is under "The review": here, only
   // what PRowlet last did, and what comes next when no review is on the way
   const said = `Nothing is waiting on you here. ${doc.story?.happened ?? ''}`.trim()
-  if (doc.story?.held || doc.story?.pending || doc.story?.state) return said
+  const ended = doc.story?.ended ?? null
+  if (ended === null && (doc.story?.held || doc.story?.pending || doc.story?.state)) return said
   return `${said} ${doc.story?.next ?? ''}`.trim()
 }
 

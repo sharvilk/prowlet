@@ -1085,6 +1085,15 @@ describe('a page where nothing waits and a review is pending, held or dropped', 
     assert.equal(text.split(reason).length - 1, 1)
   })
 
+  it('still says a merged pull request is merged when a held approval or a pending review is shown', () => {
+    const text = quiet({
+      held: 'The approval was held back.',
+      ended: 'merged',
+      next: 'The pull request is merged, so nothing more happens.',
+    })
+    assert.ok(text.includes('The pull request is merged, so nothing more happens.'))
+  })
+
   it('gives a dropped job its reason in the timeline', () => {
     const text = allText(
       view({

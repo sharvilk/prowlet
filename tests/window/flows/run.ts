@@ -346,6 +346,12 @@ flow(
         assert.match(said, /follow-up once the quiet period passes/)
         assert.doesNotMatch(said, /Nothing more happens/)
         assert.equal(await page.count('button[data-key="review-pull"]'), 1)
+        await go(page, '#/pull/acme/web/125', title('Add the export button'))
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('is closed')",
+          'the page of the closed pull request',
+        )
+        assert.equal(await page.count('button[data-key="review-pull"]'), 0)
         await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
       },
     )
