@@ -2853,6 +2853,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. Nothing calls them yet. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
@@ -3020,6 +3021,72 @@ Where they show: `prowlet status` and `prowlet doctor` (the `limits` row and `li
 screen, all through `describeSettings`. The window's changed-settings list (`listedValues` in `views.ts`) does not
 include the ask keys yet; that comes with the window's Ask tab.
 The chat turns the store keeps are described in the ports README, "Chat turns".
+
+### Chat context (`askContext.ts`, `askPrompt.ts`, `askReads.ts`)
+
+A chat question about a pull request is answered from text PRowlet assembles itself; the model gets it in the prompt and
+reads files only in a checkout of the changed files. This is the assembly. Nothing calls it yet: no command, worker or
+engine uses it, so nothing a review or the window does has changed.
+
+```text
+ store ─────────────────► latest review record, outcomes, dismissals, last read of the state, approval holds, notices
+ clone (RepoReader) ────► diff and changed paths at the reviewed commits           (prepare, diff, changedFiles)
+ GitHub, through reserve.guard only
+   GET pulls/N ─────────► the pull request now: title, description, state, head, who is asked
+   readPrState ─────────► checks and conflicts as fixed words
+   GET issues/N/comments, pulls/N/comments, pulls/N/reviews ──► the conversation (5 pages of 100 each)
+        │
+        ▼  pre-trust scan on the uncut texts (counts hits, never refuses)
+        ▼  cuts: ask_diff_chars, ask_conversation_entries, ask_comment_chars, one sentence each
+   AskContext ──► renderAskContext ──► facts (plain) + notes (plain) + data blocks (fenced)
+```
+
+`buildAskContext(deps, repo, number)` returns `{ ok: false, kind: 'no_review_record' }` for a pull request PRowlet never
+reviewed, and otherwise a context. The reads run one after another through `reserve.guard`; a read the reserve refuses
+or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` with
+`only: context.changedPaths`, so nothing outside the diff is on disk; "why does this need me" is answered from the
+facts below as text, not from more files.
+
+What the prompt holds, and where each part comes from:
+
+| Part | From | How it appears |
+| --- | --- | --- |
+| Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, checks, conflicts | the store and GitHub, as fixed words and numbers | plain "facts" lines |
+| Why it needs the owner | the approval holds (kind, since when, unread files), the notices PRowlet raised for the reviewed head (kind and its own one-line summary), and who is asked to review | holds as plain lines; notices and the names of who is asked in a fenced block |
+| Title and description | GitHub | fenced block, author's text |
+| Findings, reasons, the draft, files the review read, dismissals with the owner's reasons | the review record | one fenced block each (PRowlet's words, written from third-party text) |
+| Changed paths and the diff | git in the clone | fenced blocks |
+| Each comment, line comment and review | GitHub | one fenced block each; `c-1`, `c-2`, ... for comments and line comments, `r-1`, ... for reviews, in time order; each id maps to its address on github.com; the author, time, review state and file go inside the block |
+
+A fence is a run of backticks one longer than the longest run in its text (at least three), so a comment holding a closing
+fence stays in its block. A label never carries text from the pull request: it holds only a fixed phrase and PRowlet's own id.
+A pending review (the owner's own draft) is not listed, since the record holds it.
+
+The sentences in `notes`, each only when it applies (a number is written with thousands separators):
+
+| Sentence | When |
+| --- | --- |
+| `The files at the reviewed commit are not available.` | the clone could not be made or fetched, or neither the diff nor the file list could be read |
+| `The diff is larger than PRowlet reads (<size>), so it is not included.` | the diff is past the fixed 4,000,000-character ceiling (the owner's review limit `max_diff_chars` is separate and does not apply) |
+| `The pull request changes more files than PRowlet lists, so no file list is included.` | the changed-file list was cut at the output cap |
+| `GitHub could not be read, so this does not use the live comments.` | the pull request, the checks or any conversation list could not be read (a failed read, or the reserve holding) |
+| `The conversation was read only in part: ...` | a comment list or the review list is longer than five pages of 100 |
+| `The diff is N characters long; only the first M are included, so K characters at the end are left out (your ask_diff_chars is X).` | `ask_diff_chars` is set and the diff is longer; the cut backs up to the end of a whole line |
+| `The conversation has N entries; only the newest X are included, so K older ones are left out (your ask_conversation_entries is X).` | `ask_conversation_entries` is set and the conversation is longer |
+| `N entries were cut to X characters; K characters in all are left out (your ask_comment_chars is X).` | `ask_comment_chars` is set and an entry is longer; the entry itself ends with a `[cut here: ...]` line |
+| `The pull request has new commits since PRowlet's review; this is about the reviewed commit.` | the live head differs from the reviewed one |
+| `This pull request is closed.` / `This pull request is merged.` | the live state says so |
+
+With no limit set nothing is cut apart from the fixed bounds above. A cut never goes inside a character. The conversation
+entries read are not limited to the newest: the lists are read to the page bound, and `ask_conversation_entries` keeps the
+newest of them.
+
+The pre-trust scan (`scanAskInputs`) reads the title and description with the diff, and each comment, line comment and review
+on its own, whole and before any cut. It returns `{ hit, sources, signals }`; a hit never refuses a question and is only
+counted, and the facts say how many texts were flagged so the model is careful with them. The scan is synchronous work
+on the event loop and takes about as long as it does for a review of the same size.
+
+Errors: the only one is `no_review_record`. Every other failure leaves a part out and writes its sentence above.
 
 ### `open_links_with` (`openLinks.ts`)
 
@@ -4779,7 +4846,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
-| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
+| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose; with `only`, just those paths are written and the sanitizer still runs on them), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)
 

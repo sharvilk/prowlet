@@ -22,6 +22,7 @@
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
+import type { RepoFailure, RepoReader } from '../core/repoPort.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder } from '../core/ports.js'
@@ -122,25 +123,7 @@ export type RepoAccessDeps = {
   remoteUrl?: (owner: string, name: string) => string
 }
 
-/** Why a step could not finish: a stop request, a sentence to refuse with, or the pull request having moved. */
-export type RepoFailure =
-  | { kind: 'aborted' }
-  | { kind: 'refused'; detail: string }
-  | { kind: 'moved' }
-  | { kind: 'diff-past-limit'; size: string; ownerLimit: boolean }
-  | { kind: 'too-many-files' }
-
-export type RepoOutcome<T> = { ok: true; value: T } | { ok: false; failure: RepoFailure }
-
-export type PullCommits = {
-  owner: string
-  name: string
-  number: number
-  headSha: string
-  baseSha: string
-}
-
-export type RepoAccess = {
+export type RepoAccess = RepoReader & {
   /** The clone's folder, or null when the repository name cannot be used for one. */
   dirFor(owner: string, name: string): string | null
   /** One git command, run the way every clone command is. `dir` is null for a command naming its own target. */
@@ -157,23 +140,6 @@ export type RepoAccess = {
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
   fetchInto(dir: string, refspec: string, signal?: AbortSignal): Promise<Git | { refusal: string }>
-  /** The clone, made when it is not there, with both commits in it. Returns the clone's folder. */
-  prepare(pull: PullCommits, signal?: AbortSignal): Promise<RepoOutcome<string>>
-  /** `git diff <base>...<head>` as text; `maxDiffChars` is the owner's review limit when set, else null. */
-  diff(
-    dir: string,
-    base: string,
-    head: string,
-    maxDiffChars: number | null,
-    signal?: AbortSignal,
-  ): Promise<RepoOutcome<string>>
-  /** The changed files, as git lists them. */
-  changedFiles(
-    dir: string,
-    base: string,
-    head: string,
-    signal?: AbortSignal,
-  ): Promise<RepoOutcome<string[]>>
 }
 
 export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {

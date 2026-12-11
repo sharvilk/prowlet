@@ -1006,6 +1006,16 @@ otherwise check a description it never saw; the failure is an ordinary one (an a
 
 **Size caps (`pullTextCap.ts`).** Only when the owner sets `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is the text cut; with none set the lens gets all of it. The author's text has no size limit of its own, so a cap is the owner's choice. Each cut is followed by one fixed line: for a description or a message, that this text was cut there and how many characters were left out and not checked; for the messages past the total, one line counting the messages and characters left out. These are prompt-size caps only: they add no budget, usage limit or count limit, so the default of no budget is unchanged. The panel is given the capped text; the uncut text is returned on the result as `pullText` and the publish step's pre-trust scan reads it, together with its own fresh read of the pull request, so cutting text never hides a steering phrase from the scan.
 
+### A checkout of some files only (`workspace.ts`)
+
+`nodeWorkspace.checkout(repoDir, commit, signal, { only })` writes just the named paths when `only` is given. After `read-tree`
+fills the private index, `git ls-files -z` lists it, the list is narrowed to the paths the commit really has (git fails on one it
+has not, such as a file the pull request deleted), and `git checkout-index --force -z --stdin` writes them; the paths go on
+standard input, NUL separated, so none is read as a pattern or an option. An empty narrowed list writes nothing and the tree is
+empty. The sanitizer runs on whatever was written exactly as for a whole checkout: an instruction file or a hidden instruction
+name is renamed to its inert name, a link is removed, and anything left fails the checkout. `treePaths` still lists the whole
+index, because it reads the index and not the folder. A failure reads as for a whole checkout (`checkout-failed`, `aborted`).
+
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 
 `read-tree` and `checkout-index` failing on a commit that is in the clone is `unreadable-tree` (one needs-you notice, no
