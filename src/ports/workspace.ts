@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 
 import {
   checkoutCommands,
+  checkoutPathsCommand,
   commitPresentCommand,
   hasOverlongName,
   gitEnv,
@@ -26,6 +27,7 @@ import {
   lsTreeCommand,
   readTreeDryRunCommand,
   objectsDirCommand,
+  pathsInIndex,
 } from '../core/checkout.js'
 import type { GitCommand } from '../core/checkout.js'
 import { errorCodeOf, fail } from '../core/engineTypes.js'
@@ -172,7 +174,7 @@ export function nodeWorkspace(
 ): WorkspacePort {
   const base = join(tempParent, WORKSPACE_FOLDER)
   return {
-    async checkout(repoDir, commit, signal) {
+    async checkout(repoDir, commit, signal, options) {
       let runDir: string | undefined
       try {
         await mkdir(base, { recursive: true, mode: 0o700 })
@@ -201,6 +203,7 @@ export function nodeWorkspace(
             env: command.env,
             timeoutMs: GIT_TIMEOUT_MS,
             group: true,
+            ...(command.stdin === undefined ? {} : { stdin: command.stdin }),
             ...(signal === undefined ? {} : { signal }),
           })
           if (ran.aborted || ran.exit.code !== 0 || ran.timedOut || ran.truncated) {
@@ -252,7 +255,30 @@ export function nodeWorkspace(
           await abandon()
           return present
         }
-        for (const command of checkoutCommands(commit, tree, privateEnv)) {
+        for (const planned of checkoutCommands(commit, tree, privateEnv)) {
+          let command = planned
+          if (options?.only !== undefined && planned.name === 'checkout-index') {
+            const listed = await processes.run('git', lsFilesCommand(privateEnv).args, {
+              cwd: scratch,
+              env: privateEnv,
+              timeoutMs: GIT_TIMEOUT_MS,
+              group: true,
+              outputCap: TREE_LIST_CAP,
+              ...(signal === undefined ? {} : { signal }),
+            })
+            if (listed.aborted) {
+              await abandon()
+              return fail('aborted', 'the review was cancelled')
+            }
+            if (listed.timedOut || listed.truncated || listed.exit.code !== 0) {
+              await abandon()
+              return fail('checkout-failed', 'git ls-files did not finish')
+            }
+            const keep = pathsInIndex(options.only, listed.stdout)
+            // Nothing to write: the tree is left empty.
+            if (keep.length === 0) continue
+            command = checkoutPathsCommand(tree, keep, privateEnv)
+          }
           const done = await git(command, scratch)
           if (!done.ok) {
             // Git saying no is the pull request's fault only when its names are the reason; a
