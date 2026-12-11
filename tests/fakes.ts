@@ -61,6 +61,8 @@ export type MemoryFiles = FilePort & {
   owners: Map<string, number>
   /** The last change time of a file as `list` reports it; 0 when not set. */
   ages: Map<string, number>
+  /** The hard-link count of a path as `inspect` reports it; 1 when not set. */
+  hardLinks: Map<string, number>
 }
 
 /** Files in memory; a write is whole at once, as the real port's is. */
@@ -71,7 +73,8 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
   const links = new Map<string, string>()
   const owners = new Map<string, number>()
   const ages = new Map<string, number>()
-  return {
+  const hardLinks = new Map<string, number>()
+  const self: MemoryFiles = {
     files,
     links,
     dirs,
@@ -125,7 +128,15 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
       ),
     owners,
     ages,
+    hardLinks,
+    inspect: async (path) => {
+      const facts = await self.stat(path)
+      return facts === undefined ? undefined : { ...facts, nlink: hardLinks.get(path) ?? 1 }
+    },
+    readStrict: (path) => Promise.resolve(files.get(path)?.text),
+    listStrict: async (path) => (await self.list(path)).map((entry) => entry.name),
   }
+  return self
 }
 
 /** A terminal that answers from a list, then ends its input; `asked` records each question. */

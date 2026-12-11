@@ -69,6 +69,46 @@ export const nodeFiles: FilePort = {
     await appendFile(path, text, { encoding: 'utf8', mode })
   },
 
+  async inspect(path) {
+    try {
+      const info = await lstat(path)
+      return {
+        kind: info.isFile() ? 'file' : info.isDirectory() ? 'dir' : 'other',
+        mode: info.mode & 0o777,
+        uid: info.uid,
+        nlink: info.nlink,
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+      throw error
+    }
+  },
+
+  async readStrict(path) {
+    let bytes: Buffer
+    try {
+      bytes = await readFile(path)
+    } catch (error) {
+      if (isMissing(error)) return undefined
+      throw error
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    } catch {
+      throw Object.assign(new Error('the file is not valid UTF-8'), { code: 'EBADUTF8' })
+    }
+  },
+
+  async listStrict(path) {
+    try {
+      return await readdir(path)
+    } catch (error) {
+      if (isMissing(error)) return []
+      throw error
+    }
+  },
+
   async remove(path) {
     await rm(path, { force: true })
   },

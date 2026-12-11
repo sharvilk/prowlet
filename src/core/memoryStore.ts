@@ -48,19 +48,42 @@ export type NotesStore = {
 
 const pathOf = (repo: string): string => `${REPOS_FOLDER}/${repoFileName(repo)}`
 
+/** Why a failed read leaves a file unused, for the owner; null for a failure that is not about the file itself. */
+function unreadableWhy(error: unknown): string | null {
+  switch ((error as { code?: unknown }).code) {
+    case 'EBADUTF8':
+      return 'it is not valid UTF-8'
+    case 'ENOTFILE':
+      return 'it is not a plain file'
+    case 'EMLINK':
+      return 'it has more than one hard link'
+    default:
+      return null
+  }
+}
+
 export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng }): NotesStore {
   const { profile, clock, rng } = deps
 
   async function open(repo: string): Promise<Opened> {
     const name = repoFileName(repo)
-    const text = await profile.read(`${REPOS_FOLDER}/${name}`)
+    let text: string | undefined
+    try {
+      text = await profile.read(`${REPOS_FOLDER}/${name}`)
+    } catch (error) {
+      const why = unreadableWhy(error)
+      if (why === null) throw error
+      return { ok: false, sentence: SENTENCES.unreadable(name, why) }
+    }
     if (text === undefined) return { ok: true, file: { repo, notes: [], ignored: [] } }
     const parsed = parseRepoNotes(text, repo)
     if (parsed.kind === 'ok') return { ok: true, file: parsed.file }
     return {
       ok: false,
       sentence:
-        parsed.kind === 'other-repo' ? SENTENCES.otherRepo(name) : SENTENCES.unreadable(name),
+        parsed.kind === 'other-repo'
+          ? SENTENCES.otherRepo(name)
+          : SENTENCES.unreadable(name, parsed.why),
     }
   }
 
@@ -69,28 +92,32 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
   }
 
   /**
-   * Every repository file by its own name, read by its own header. A file under another repository's name is
-   * `other-repo`; one that cannot be read at all is `unreadable`. Names that are not a repository's file name are not
-   * listed.
+   * Every repository file by its own name, read by its own header. A file whose header names another repository than
+   * its name does (or whose name is not exactly the form `repoFileName` writes) is `other-repo`; one that cannot be
+   * read at all is `unreadable`. One bad file never stops the others from being read. Names that are not a repository's
+   * file name are not listed; a folder that cannot be listed is an error.
    */
   async function scan(): Promise<{ name: string; parsed: ParsedNotes }[]> {
     const found: { name: string; parsed: ParsedNotes }[] = []
     for (const name of await profile.list(REPOS_FOLDER)) {
-      if (repoOfFileName(name) === null) continue
+      const own = repoOfFileName(name)
+      if (own === null) continue
       let text: string | undefined
       try {
         text = await profile.read(`${REPOS_FOLDER}/${name}`)
       } catch (error) {
-        if ((error as { code?: unknown }).code !== 'ENOTFILE') throw error
-        found.push({ name, parsed: { kind: 'unreadable' } })
+        const why = unreadableWhy(error) ?? 'it could not be read'
+        found.push({ name, parsed: { kind: 'unreadable', why } })
         continue
       }
       if (text === undefined) continue
       const parsed = parseRepoNotes(text, null)
+      const misnamed =
+        parsed.kind === 'ok' && (own !== parsed.file.repo || repoFileName(own) !== name)
       found.push({
         name,
         parsed:
-          parsed.kind === 'ok' && repoOfFileName(name) !== parsed.file.repo
+          misnamed && parsed.kind === 'ok'
             ? { kind: 'other-repo', repo: parsed.file.repo }
             : parsed,
       })

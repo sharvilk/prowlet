@@ -279,9 +279,9 @@ export type AppPorts = {
  * `log.md`; the real one is ports/profile.ts.
  */
 export type ProfilePort = {
-  /** The text of a file, or `undefined` when there is none. Rejects (code `ENOTFILE`) when the name is not a plain file, such as a link, and with code `ENOTDIR` when a folder on the way is a link or not a folder. */
+  /** The text of a file, or `undefined` when there is none. Rejects (code `ENOTFILE`) when the name is not a plain file, such as a link, with code `ENOTDIR` when a folder on the way is a link or not a folder, with `EBADUTF8` when the bytes are not UTF-8, and with the system's code for any other failure: only a missing file is `undefined`. */
   read(name: string): Promise<string | undefined>
-  /** Writes the whole file or none of it, readable by the owner only; the folders are made private. Rejects like `read` when the file is a link or a folder, and with code `ENOTDIR` when a folder on the way is. */
+  /** Writes the whole file or none of it, readable by the owner only; the folders are made private. Rejects like `read` when the file is a link or a folder, with code `EMLINK` when the file has more than one hard link, and with code `ENOTDIR` when a folder on the way is a link. */
   write(name: string, text: string): Promise<void>
   /** Adds a line's worth of text to the end of a file, making it when it is not there; same refusals as `write`. */
   append(name: string, text: string): Promise<void>
@@ -311,6 +311,19 @@ export type FilePort = {
   stat(
     path: string,
   ): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number; uid: number } | undefined>
+  /**
+   * Like `stat`, with the number of hard links, and only a missing path (or one under a file) answers `undefined`: any
+   * other failure, a permission error say, rejects instead of reading as "nothing there".
+   */
+  inspect(
+    path: string,
+  ): Promise<
+    { kind: 'file' | 'dir' | 'other'; mode: number; uid: number; nlink: number } | undefined
+  >
+  /** Like `read`, but the bytes must be valid UTF-8 (rejects with code `EBADUTF8` otherwise) and any failure but a missing file rejects. */
+  readStrict(path: string): Promise<string | undefined>
+  /** The names in a folder; empty only when there is no such folder: any other failure rejects. */
+  listStrict(path: string): Promise<string[]>
   /** The names in a folder, each with its last change time in milliseconds; empty when there is no such folder. */
   list(path: string): Promise<{ name: string; mtimeMs: number }[]>
   /** The path with every link resolved; `undefined` when it does not exist or cannot be resolved. */

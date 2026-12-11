@@ -63,7 +63,7 @@ describe('adding a note', () => {
     })
     assert.deepEqual(await store.add('acme/api', 'a\u202Eb', 'remember'), {
       ok: false,
-      sentence: SENTENCES.hidden,
+      sentence: SENTENCES.hiddenAt(0x202e, 2),
     })
     assert.equal(files.writes.length, 0)
   })
@@ -329,5 +329,79 @@ describe('entries in repos/ that are not note files', () => {
     assert.equal((await store.remove('m-22222222')).ok, true)
     const missing = await store.remove('m-99999999')
     assert.equal(missing.ok === false && missing.sentence.includes('a__b.md'), true)
+  })
+})
+
+describe('one bad file does not stop the others', () => {
+  const denied = Object.assign(new Error('x'), { code: 'EACCES' })
+  const readOnly = (rig: ReturnType<typeof notesRig>, bad: string): ProfilePort => ({
+    ...rig.profile,
+    read: (name) => (name.endsWith(bad) ? Promise.reject(denied) : rig.profile.read(name)),
+  })
+
+  it('still stores a note for one repository while another repository file cannot be read', async () => {
+    const rig = notesRig({ [file('acme__web.md')]: repoFile('acme/web', note('m-22222222')) })
+    const store = notesStore({
+      profile: readOnly(rig, 'acme__web.md'),
+      clock: rig.clock,
+      rng: lcg(),
+    })
+    assert.ok((await store.add('acme/api', 'a fact', 'remember')).ok)
+  })
+
+  it('names the file it could not read when memory remove finds no such note', async () => {
+    const rig = notesRig({ [file('acme__web.md')]: repoFile('acme/web', note('m-22222222')) })
+    const store = notesStore({
+      profile: readOnly(rig, 'acme__web.md'),
+      clock: rig.clock,
+      rng: lcg(),
+    })
+    assert.deepEqual(await store.remove('m-22222222'), {
+      ok: false,
+      sentence: SENTENCES.noSuchNote('m-22222222', ['acme__web.md']),
+    })
+  })
+
+  it('is an error, not "no notes", when the folder itself cannot be read', async () => {
+    const rig = notesRig()
+    const store = notesStore({
+      profile: { ...rig.profile, list: () => Promise.reject(denied) },
+      clock: rig.clock,
+      rng: lcg(),
+    })
+    await assert.rejects(store.add('acme/api', 'a fact', 'remember'), { code: 'EACCES' })
+    await assert.rejects(store.remove('m-22222222'), { code: 'EACCES' })
+  })
+
+  it('answers an own file that cannot be read for a content reason with that reason, and does not touch it', async () => {
+    const rig = notesRig({ [file('acme__api.md')]: 'x' })
+    const bad = (code: string): ProfilePort => ({
+      ...rig.profile,
+      read: () => Promise.reject(Object.assign(new Error('x'), { code })),
+    })
+    for (const [code, why] of [
+      ['EBADUTF8', 'it is not valid UTF-8'],
+      ['ENOTFILE', 'it is not a plain file'],
+      ['EMLINK', 'it has more than one hard link'],
+    ]) {
+      const store = notesStore({ profile: bad(code as string), clock: rig.clock, rng: lcg() })
+      assert.deepEqual(await store.add('acme/api', 'a fact', 'remember'), {
+        ok: false,
+        sentence: SENTENCES.unreadable('acme__api.md', why as string),
+      })
+    }
+    assert.equal(rig.files.writes.length, 0)
+  })
+
+  it('does not take an id out of a file named in another case, and reports no change', async () => {
+    const text = repoFile('acme/api', note('m-11111111'))
+    const { store, files } = build({ [file('Acme__API.md')]: text })
+    assert.deepEqual(await store.remove('m-11111111'), {
+      ok: false,
+      sentence: SENTENCES.noSuchNote('m-11111111', ['Acme__API.md']),
+    })
+    assert.equal(files.files.get(file('Acme__API.md'))?.text, text)
+    assert.equal(files.files.has(file('acme__api.md')), false)
+    assert.equal(files.files.has(`${PROFILE}/log.md`), false)
   })
 })
