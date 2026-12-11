@@ -79,6 +79,7 @@ import {
   withState,
 } from './command-common.js'
 import type { State } from './command-common.js'
+import { notesForReview } from './memoryStore.js'
 import { attemptGate } from './stopGate.js'
 
 const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
@@ -95,6 +96,22 @@ export const stopCode = (signal: StopSignal): number =>
 /** How far back the check for an already-written history line looks. */
 const RECENT_EVENTS = 1000
 
+const FINDER_LENSES: readonly string[] = ['trace', 'correctness', 'intent', 'security', 'scrutiny']
+
+/** Whether at least one pass that is told the notes actually ran. */
+function ranFinders(lenses: readonly { lens: string; ran: boolean }[]): boolean {
+  return lenses.some((l) => l.ran && FINDER_LENSES.includes(l.lens))
+}
+
+/** What the history says when the owner's notes for a repository could not be read, so the review ran without them. */
+export const NOTES_UNREAD =
+  'your notes about this repository could not be read, so this review ran without them'
+/** What the history says when a repository holds more notes than a review is given. */
+export const NOTES_CAPPED =
+  'your notes about this repository are more than 50, so this review was given only the newest 50'
+/** What a review's history line says when a finding repeated one of the owner's notes. */
+export const NOTE_QUOTED =
+  'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
 
 /** The closing words about a pass that did not finish and that the review went on without. */
@@ -812,7 +829,17 @@ export async function claimAndReview(
     title: job.title,
   }
   const ticket = scheduling.recordStart()
-  log({ kind: 'review_started', ...target, detail: 'review started' })
+  const owned = await notesForReview(context.ports.app.profile, target.repo)
+  const notes = owned.ok ? owned.notes : []
+  log({
+    kind: 'review_started',
+    ...target,
+    detail: !owned.ok
+      ? `review started; ${NOTES_UNREAD}`
+      : owned.capped
+        ? `review started; ${NOTES_CAPPED}`
+        : 'review started',
+  })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   const dismissed = new Map<string, DismissedFacts>(
@@ -829,12 +856,14 @@ export async function claimAndReview(
     dismissed,
   )
   const earlier = split.open
+  let noteQuoted = false
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
+      ...(notes.length === 0 ? {} : { notes, onNoteQuoted: () => void (noteQuoted = true) }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
@@ -873,6 +902,16 @@ export async function claimAndReview(
       log({ kind: 'review_usage', ...target, detail: attemptSentence(attempt, totals) })
     }
   })
+
+  // Every pass that reads the notes was built, so the notes count as used once for this review.
+  if (record.ok && !stop.aborted && notes.length > 0 && ranFinders(record.panel.lenses)) {
+    settle(() =>
+      store.markNotesShown(
+        notes.map((n) => n.id),
+        now,
+      ),
+    )
+  }
 
   if (record.ok) {
     if (stop.aborted) {
@@ -971,7 +1010,10 @@ export async function claimAndReview(
     )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const note = (step.note === '' ? '' : `; ${step.note}`) + unfinishedNote(record.panel.lenses)
+    const note =
+      (step.note === '' ? '' : `; ${step.note}`) +
+      unfinishedNote(record.panel.lenses) +
+      (noteQuoted ? `; ${NOTE_QUOTED}` : '')
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

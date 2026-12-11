@@ -192,3 +192,36 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
     },
   }
 }
+
+/**
+ * The notes a review is given for one repository, at most `REPO_NOTES_MAX` of them (the newest, when a hand-edited
+ * file holds more; `capped` says so), or `ok: false` when they cannot be read (a file that is not readable, one that
+ * names another repository, or a folder the program cannot open). It never throws: a review runs without notes rather
+ * than not at all.
+ */
+export async function notesForReview(
+  profile: ProfilePort,
+  repo: string,
+): Promise<{ ok: true; notes: OwnerNote[]; capped: boolean } | { ok: false }> {
+  try {
+    const opened = await notesStore({
+      profile,
+      clock: { now: () => 0 },
+      rng: { next: () => 0 },
+    }).list(repo)
+    if (!opened.ok) return { ok: false }
+    const all = opened.file.notes
+    if (all.length <= REPO_NOTES_MAX) return { ok: true, notes: all, capped: false }
+    const newest = all
+      .map((note, index) => ({ note, index }))
+      .sort((a, b) =>
+        a.note.added === b.note.added ? b.index - a.index : a.note.added < b.note.added ? 1 : -1,
+      )
+      .slice(0, REPO_NOTES_MAX)
+      .sort((a, b) => a.index - b.index)
+      .map((x) => x.note)
+    return { ok: true, notes: newest, capped: true }
+  } catch {
+    return { ok: false }
+  }
+}

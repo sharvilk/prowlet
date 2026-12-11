@@ -1930,19 +1930,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 22)
+    assert.equal(MIGRATIONS.length, 23)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      22,
+      23,
     )
     raw.close()
-    const newer = join(dir, 'newer23.db')
+    const newer = join(dir, 'newer24.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 23')
+    other.exec('PRAGMA user_version = 24')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -3228,7 +3228,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 22)
+    assert.equal(MIGRATIONS.length, 23)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3655,7 +3655,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 22)
+    assert.equal(MIGRATIONS.length, 23)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
