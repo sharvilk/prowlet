@@ -11,12 +11,10 @@ import { pathToFileURL } from 'node:url'
 import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
-// The recorded responses are this repository's own, so the owner and repository come from package.json.
+// The recorded responses are this repository's own; the owner and repository are the identity file's.
 const REPO = (
-  JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { repository: { url: string } }
-).repository.url
-  .replace(/^git\+https:\/\/github\.com\//, '')
-  .replace(/\.git$/, '')
+  JSON.parse(readFileSync(join(ROOT, 'release-identity.json'), 'utf8')) as { repository: string }
+).repository
 const OWNER = REPO.split('/')[0] as string
 
 type Json = Record<string, unknown>

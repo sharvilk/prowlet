@@ -2,7 +2,7 @@
  * Read-only check of the GitHub settings the release process depends on. Settings are not files, so nothing in the
  * tree records them; run this at go-public and after each release, with your own `gh` login:
  *
- *   node scripts/check-repo-settings.mjs [owner/repo]        (default: the repository named by package.json)
+ *   node scripts/check-repo-settings.mjs [owner/repo]        (default: the repository in release-identity.json)
  *
  * It prints `ok` or `MISMATCH` for each item below and changes nothing (every call is a GET through `gh api`,
  * started with an argument array, never through a shell).
@@ -31,10 +31,8 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { checkReleaseGate } from './check-release-gate.mjs'
-import { loadIdentity } from './package-gate.mjs'
+import { loadIdentity } from './release-identity.mjs'
 
-/** The `owner/repo` that package.json's `repository.url` names. */
-export const DEFAULT_REPO = loadIdentity().repo
 export const REQUIRED_CHECKS = [
   'build & test (node 22)',
   'build & test (node 24)',
@@ -254,9 +252,22 @@ export function ghGet(path) {
   return parsed
 }
 
-/** Runs the check; `get` is injectable for tests. Returns the exit code. */
-export function main(argv = process.argv.slice(2), get = ghGet) {
-  const repoName = argv[0] ?? DEFAULT_REPO
+/**
+ * Runs the check; `get` is injectable for tests, and `root` is the folder whose release-identity.json names the
+ * default repository. Returns the exit code.
+ */
+export function main(argv = process.argv.slice(2), get = ghGet, root = undefined) {
+  let repoName = argv[0]
+  if (repoName === undefined) {
+    try {
+      repoName = loadIdentity(root).repo
+    } catch (error) {
+      console.error(
+        `check-repo-settings: ${error.message}, so there is no default repository; name one: [owner/repo]`,
+      )
+      return 2
+    }
+  }
   if (argv.length > 1 || !/^[\w.-]+\/[\w.-]+$/.test(repoName)) {
     console.error('usage: node scripts/check-repo-settings.mjs [owner/repo]')
     return 2

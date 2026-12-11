@@ -4,7 +4,7 @@ PRowlet is a background service and command line that watches GitHub for pull re
 reviews each one with your own `claude`, and leaves the review on GitHub as a private pending draft for you to edit
 and send, or posts it as a Comment on the repositories you name.
 
-**This is a beta. It works on macOS only, and there is no support during the beta.** Linux has a partial feature set that has not been tested (see [Supported systems](#supported-systems)); Windows is not supported.
+**This is a beta. It works on macOS only, and there is no support during the beta.** Linux gets a smaller, untested feature set and Windows is not supported (see [Supported systems](#supported-systems)).
 
 ## Table of contents
 
@@ -55,6 +55,7 @@ any other platform (the install fails with an `EBADPLATFORM` error, unless the i
 | Desktop notifications | `osascript` | none: use the webhook | not supported |
 | Webhook for titles and summaries | yes | yes | not supported |
 | The window (in your browser) | yes | yes, untested | not supported |
+| Copying a link in the terminal UI | yes (`pbcopy`) | no: it shows the link to copy | not supported |
 | The menu bar owl | yes | no | not supported |
 
 On Linux the background service is a systemd user service, so it needs a running systemd user session. Windows is not supported at all;

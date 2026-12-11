@@ -5,9 +5,13 @@
 // notices when an edit moves a step into the wrong job.
 
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const WORKFLOWS = join(ROOT, '.github', 'workflows')
@@ -402,14 +406,114 @@ describe('release.yml', () => {
     assert.match(publish, /m\.name !== 'prowlet'/)
     assert.match(publish, /m\.private/)
     assert.match(publish, /tag !== `v\$\{m\.version\}`/)
-    assert.match(publish, /process\.env\.GITHUB_REPOSITORY/)
-    assert.match(publish, /git\+https:\/\/github\.com\/\$\{repo\}\.git/)
-    assert.doesNotMatch(
-      publish,
-      /github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\.git/,
-      'no repository is spelled out',
-    )
     assert.match(publish, /404 Not Found/, 'the registry probe passes only on a clean 404')
+  })
+
+  describe('the manifest check, run as the workflow runs it', () => {
+    const publish = job(RELEASE, 'publish')
+    const block = /<<'NODE'\n([\s\S]*?)\n {10}NODE\n/.exec(publish)?.[1] ?? ''
+    const script = block.replace(/^ {10}/gm, '')
+    const EXPECTED = 'octocat/prowlet'
+    let dir = ''
+    before(() => {
+      dir = mkdtempSync(join(tmpdir(), 'prowlet-manifest-check-'))
+    })
+    after(() => rmSync(dir, { recursive: true, force: true }))
+
+    const run = async (
+      env: Record<string, string | undefined>,
+      url = `git+https://github.com/${EXPECTED}.git`,
+    ): Promise<{ code: number | null; err: string }> => {
+      const manifest = join(dir, 'manifest.json')
+      writeFileSync(
+        manifest,
+        JSON.stringify({ name: 'prowlet', version: '1.2.3', repository: { type: 'git', url } }),
+      )
+      const output = join(dir, 'output')
+      writeFileSync(output, '')
+      const ran = await nodeProcesses.run(process.execPath, ['-', manifest], {
+        cwd: dir,
+        env: cleanEnv({
+          PATH: process.env.PATH,
+          GITHUB_REF_NAME: 'v1.2.3',
+          GITHUB_OUTPUT: output,
+          ...env,
+        }),
+        timeoutMs: 30_000,
+        stdin: script,
+      })
+      return { code: ran.exit.code, err: ran.stderr }
+    }
+    const cleanEnv = (env: Record<string, string | undefined>): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined),
+      )
+    const good = { EXPECTED_REPOSITORY: EXPECTED, GITHUB_REPOSITORY: EXPECTED }
+
+    it('extracts the script it runs, and carries the one repository shape the identity module exports', async () => {
+      assert.match(script, /^const fs = require\('node:fs'\)/)
+      const { REPOSITORY_SHAPE } = (await import(
+        pathToFileURL(join(ROOT, 'scripts', 'release-identity.mjs')).href
+      )) as { REPOSITORY_SHAPE: RegExp }
+      assert.ok(
+        script.includes(`/${REPOSITORY_SHAPE.source}/`),
+        'the same expression in both places',
+      )
+    })
+
+    it('passes when the identity, the running repository and the tarball agree', async () => {
+      assert.equal((await run(good)).code, 0)
+    })
+
+    it('fails when the workflow runs in another repository than the identity names', async () => {
+      const result = await run({ ...good, GITHUB_REPOSITORY: 'someone/else' })
+      assert.equal(result.code, 1)
+      assert.match(result.err, /runs in someone\/else, not in octocat\/prowlet/)
+    })
+
+    it('fails when GITHUB_REPOSITORY is unset or malformed', async () => {
+      for (const running of [undefined, '', 'a b', 'a/b/c', 'a//b', '/b']) {
+        const result = await run({ ...good, GITHUB_REPOSITORY: running })
+        assert.equal(result.code, 1, String(running))
+        assert.match(result.err, /GITHUB_REPOSITORY is not owner\/name/)
+      }
+    })
+
+    it('fails when the identity handed over by verify is unset or malformed', async () => {
+      for (const expected of [undefined, '', 'a b', 'a/b/c']) {
+        const result = await run({ ...good, EXPECTED_REPOSITORY: expected })
+        assert.equal(result.code, 1, String(expected))
+        assert.match(result.err, /the release identity is not owner\/name/)
+      }
+    })
+
+    it('fails when the tarball names another repository, in any form', async () => {
+      for (const url of [
+        'git+https://github.com/someone/else.git',
+        `git+https://github.com/${EXPECTED}`,
+        `https://github.com/${EXPECTED}.git`,
+        `git+https://github.com/${EXPECTED.toUpperCase()}.git`,
+      ]) {
+        const result = await run(good, url)
+        assert.equal(result.code, 1, url)
+        assert.match(result.err, /the tarball repository\.url is not/)
+      }
+    })
+  })
+
+  it('hands the identity to the publish job as a value from verify, not by reading the repository', () => {
+    assert.match(
+      job(RELEASE, 'verify'),
+      /^ {4}outputs:\n(?: {6}.*\n)* {6}repository: \$\{\{ steps\.identity\.outputs\.repository \}\}$/m,
+    )
+    assert.match(
+      job(RELEASE, 'verify'),
+      /id: identity\n {8}run: node scripts\/release-identity\.mjs >> "\$GITHUB_OUTPUT"/,
+    )
+    assert.match(
+      job(RELEASE, 'publish'),
+      /EXPECTED_REPOSITORY: \$\{\{ needs\.verify\.outputs\.repository \}\}/,
+    )
   })
 
   it('publishes the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {

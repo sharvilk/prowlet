@@ -41,7 +41,7 @@ type Input = {
   identity?: Identity
 }
 type Identity = { handle: string; repo: string; author: string; firstName: string; fields: unknown }
-type FolderOptions = { requireNeedles?: boolean; needleRoot?: string }
+type FolderOptions = { requireNeedles?: boolean; needleRoot?: string; identityRoot?: string }
 type Gate = {
   checkPackage(input: Input): string[]
   identityOf(manifest: unknown): Identity
@@ -67,7 +67,14 @@ const load = async <T>(script: string): Promise<T> =>
 
 const LICENSE = readFileSync(join(ROOT, 'LICENSE'), 'utf8')
 const NOTICE = readFileSync(join(ROOT, 'NOTICE'), 'utf8')
-// The maintainer's name, handle and repository come from the same file the gate reads, never from a literal here.
+// The maintainer's name, handle and repository come from the committed identity file the gate judges against, never
+// from a literal here and never from package.json, which is what the gate checks.
+const ANCHOR = JSON.parse(readFileSync(join(ROOT, 'release-identity.json'), 'utf8')) as {
+  repository: string
+  handle: string
+  author: string
+  ownerName: string
+}
 const ROOT_MANIFEST = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
   version: string
   author: string
@@ -77,15 +84,15 @@ const ROOT_MANIFEST = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'
   os?: string[]
 }
 const ROOT_VERSION = ROOT_MANIFEST.version
-const OWNER = ROOT_MANIFEST.author
-const FIRST_NAME = OWNER.split(' ')[0] as string
-const REPO_URL = ROOT_MANIFEST.repository.url
-const REPO_BASE = REPO_URL.replace(/^git\+/, '').replace(/\.git$/, '')
-const HANDLE = REPO_BASE.split('/')[3] as string
+const OWNER = ANCHOR.author
+const FIRST_NAME = ANCHOR.ownerName
+const REPO_BASE = `https://github.com/${ANCHOR.repository}`
+const REPO_URL = `git+${REPO_BASE}.git`
+const HANDLE = ANCHOR.handle
 const GOOD_README = '# PRowlet\n\nA background service. Install with `npm i -g prowlet@beta`.\n'
-const REPOSITORY = ROOT_MANIFEST.repository
-const HOMEPAGE = ROOT_MANIFEST.homepage
-const BUGS = ROOT_MANIFEST.bugs
+const REPOSITORY = { type: 'git', url: REPO_URL }
+const HOMEPAGE = `${REPO_BASE}#readme`
+const BUGS = { url: `${REPO_BASE}/issues` }
 const GOOD_MANIFEST = {
   name: 'prowlet',
   version: '0.1.0-beta.1',
@@ -1005,10 +1012,10 @@ describe('the staged package', () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-noneedles-')))
     try {
       mkdirSync(join(root, 'scripts'))
-      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+      for (const script of ['package-gate.mjs', 'stage-package.mjs', 'release-identity.mjs'])
         cpSync(join(ROOT, 'scripts', script), join(root, 'scripts', script))
-      // The gate reads who the package belongs to from the package.json beside its scripts.
-      cpSync(join(ROOT, 'package.json'), join(root, 'package.json'))
+      // The gate reads whose package this is from the identity file beside its scripts.
+      cpSync(join(ROOT, 'release-identity.json'), join(root, 'release-identity.json'))
       const env = { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }
       const line =
         'needles: no private leak needles configured: set LEAK_SCAN_EXTRA or create .leak-needles'
@@ -1052,7 +1059,7 @@ describe('the staged package', () => {
     try {
       const real = join(base, 'real')
       mkdirSync(join(real, 'scripts'), { recursive: true })
-      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+      for (const script of ['package-gate.mjs', 'stage-package.mjs', 'release-identity.mjs'])
         cpSync(join(ROOT, 'scripts', script), join(real, 'scripts', script))
       symlinkSync(real, join(base, 'link'))
       const env = { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }
@@ -1079,9 +1086,9 @@ describe('the staged package', () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-notchecked-')))
     try {
       mkdirSync(join(root, 'scripts'))
-      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+      for (const script of ['package-gate.mjs', 'stage-package.mjs', 'release-identity.mjs'])
         cpSync(join(ROOT, 'scripts', script), join(root, 'scripts', script))
-      for (const name of ['bin', 'LICENSE', 'NOTICE', 'package.json'])
+      for (const name of ['bin', 'LICENSE', 'NOTICE', 'package.json', 'release-identity.json'])
         cpSync(join(ROOT, name), join(root, name), { recursive: true })
       cpSync(SHIPPED_README, join(root, 'README.md'))
       const target = join(root, 'out')
@@ -1198,24 +1205,132 @@ describe('the package manifest in the repository', () => {
   })
 })
 
-describe('what the gate expects of the package comes from the repository package.json', () => {
+describe('what the gate expects of the package comes from the committed identity file', () => {
   let gate: Gate
   before(async () => {
     gate = await load<Gate>('package-gate.mjs')
   })
 
-  it("derives this repository exactly and passes this repository's own manifest", () => {
+  it("expects what the identity file says, and this repository's package.json says the same", () => {
     const identity = gate.loadIdentity()
-    assert.equal(identity.repo, `${HANDLE}/${REPO_BASE.split('/')[4]}`)
-    assert.equal(identity.author, OWNER)
+    assert.equal(identity.repo, ANCHOR.repository)
+    assert.equal(identity.author, ANCHOR.author)
     assert.deepEqual(identity.fields, { repository: REPOSITORY, homepage: HOMEPAGE, bugs: BUGS })
+    assert.deepEqual(ROOT_MANIFEST.repository, REPOSITORY, 'package.json repository')
+    assert.equal(ROOT_MANIFEST.homepage, HOMEPAGE, 'package.json homepage')
+    assert.deepEqual(ROOT_MANIFEST.bugs, BUGS, 'package.json bugs')
+    assert.equal(ROOT_MANIFEST.author, OWNER, 'package.json author')
+    assert.ok(LICENSE.includes(`Copyright 2026 ${OWNER}`), 'the LICENSE copyright line')
     assert.deepEqual(gate.checkPackage(pkg({ manifest: { author: OWNER } })), [])
+  })
+
+  it('fails a package.json edited to another repository or author, in a whole staged folder', () => {
+    const base = mkdtempSync(join(tmpdir(), 'prowlet-identity-'))
+    try {
+      const stagedOut = join(base, 'out')
+      const stage = (manifestOver: Record<string, unknown>): string[] => {
+        rmSync(stagedOut, { recursive: true, force: true })
+        mkdirSync(join(stagedOut, 'bin'), { recursive: true })
+        mkdirSync(join(stagedOut, 'dist'), { recursive: true })
+        writeFileSync(join(stagedOut, 'README.md'), GOOD_README)
+        writeFileSync(join(stagedOut, 'LICENSE'), LICENSE)
+        writeFileSync(join(stagedOut, 'bin', 'prowlet.mjs'), '#!/usr/bin/env node\n')
+        writeFileSync(join(stagedOut, 'dist', 'index.js'), 'export const x = 1\n')
+        writeFileSync(
+          join(stagedOut, 'package.json'),
+          manifestText({ author: OWNER, files: ['bin', 'dist'], ...manifestOver }),
+        )
+        return gate.checkFolder(stagedOut, ISOLATED)
+      }
+      assert.deepEqual(stage({}), [], 'control: the right values pass')
+      const other = { type: 'git', url: 'git+https://github.com/someone/else.git' }
+      assert.ok(stage({ repository: other }).some((p) => p.includes('repository must be exactly')))
+      assert.ok(stage({ author: 'Someone Else' }).some((p) => p.includes('author must be exactly')))
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('does not take the identity from a package.json, even one beside the identity file', () => {
+    const base = mkdtempSync(join(tmpdir(), 'prowlet-identity-pj-'))
+    try {
+      const other = {
+        repository: 'someone/else',
+        handle: 'someone',
+        author: 'Some One',
+        ownerName: 'Some',
+      }
+      const otherUrl = 'git+https://github.com/someone/else.git'
+      const folder = join(base, 'pack')
+      mkdirSync(folder)
+      writeFileSync(
+        join(folder, 'package.json'),
+        manifestText({
+          author: other.author,
+          repository: { type: 'git', url: otherUrl },
+          homepage: 'https://github.com/someone/else#readme',
+          bugs: { url: 'https://github.com/someone/else/issues' },
+        }),
+      )
+      const root = join(base, 'root')
+      mkdirSync(root)
+      writeFileSync(join(root, 'release-identity.json'), JSON.stringify(ANCHOR))
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({ author: other.author, repository: { type: 'git', url: otherUrl } }),
+      )
+      const problems = gate.checkFolder(folder, ISOLATED, { identityRoot: root })
+      assert.ok(
+        problems.some((p) => p.includes('repository must be exactly')),
+        problems.join('\n'),
+      )
+      assert.ok(problems.some((p) => p.includes('author must be exactly')))
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('judges a folder against the identity file under the given root, and fails closed without one', () => {
+    const base = mkdtempSync(join(tmpdir(), 'prowlet-identity-root-'))
+    try {
+      const folder = join(base, 'pack')
+      mkdirSync(folder)
+      writeFileSync(join(folder, 'package.json'), manifestText({ author: OWNER }))
+      const empty = join(base, 'empty')
+      mkdirSync(empty)
+      assert.deepEqual(gate.checkFolder(folder, ISOLATED, { identityRoot: empty }), [
+        'manifest: release-identity.json cannot be read',
+      ])
+      writeFileSync(join(empty, 'release-identity.json'), '{ nope')
+      assert.deepEqual(gate.checkFolder(folder, ISOLATED, { identityRoot: empty }), [
+        'manifest: release-identity.json is not valid JSON',
+      ])
+      writeFileSync(
+        join(empty, 'release-identity.json'),
+        JSON.stringify({ ...ANCHOR, handle: 'x' }),
+      )
+      assert.match(
+        gate.checkFolder(folder, ISOLATED, { identityRoot: empty })[0] ?? '',
+        /^manifest: release-identity.json handle is not the owner part/,
+      )
+      writeFileSync(join(empty, 'release-identity.json'), JSON.stringify(ANCHOR))
+      assert.ok(
+        gate
+          .checkFolder(folder, ISOLATED, { identityRoot: empty })
+          .every((p) => !p.includes('release-identity')),
+        'a valid identity file under the root is read',
+      )
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
   it('gates a fork by its own identity, and still fails a package that carries another one', () => {
     const fork = gate.identityOf({
+      repository: 'forkowner/prowlet-fork',
+      handle: 'forkowner',
       author: 'Alice Smith',
-      repository: { type: 'git', url: 'git+https://github.com/forkowner/prowlet-fork.git' },
+      ownerName: 'Alice',
     })
     const mine = {
       repository: { type: 'git', url: 'git+https://github.com/forkowner/prowlet-fork.git' },
@@ -1248,14 +1363,21 @@ describe('what the gate expects of the package comes from the repository package
     )
   })
 
-  it('fails closed when the repository package.json names no github repository or no author', () => {
+  it('rejects an identity file that is not exactly the four agreeing fields', () => {
+    const good = { repository: 'a/b', handle: 'a', author: 'Al Bo', ownerName: 'Al' }
+    assert.doesNotThrow(() => gate.identityOf(good))
     for (const bad of [
+      null,
+      [],
       {},
-      { author: 'A B' },
-      { author: 'A B', repository: { type: 'git', url: 'git+https://example.com/a/b.git' } },
-      { author: 'A B', repository: { type: 'git', url: 'git+https://github.com/a/b' } },
-      { author: ' A B', repository: { type: 'git', url: 'git+https://github.com/a/b.git' } },
-      { repository: { type: 'git', url: 'git+https://github.com/a/b.git' } },
+      { ...good, extra: 'x' },
+      { ...good, repository: 'a/b/c' },
+      { ...good, repository: 'git+https://github.com/a/b.git' },
+      { ...good, handle: 'b' },
+      { ...good, author: ' Al Bo' },
+      { ...good, ownerName: 'Zed' },
+      { ...good, ownerName: '' },
+      { repository: 'a/b', handle: 'a', author: 'Al Bo' },
     ]) {
       assert.throws(() => gate.identityOf(bad), JSON.stringify(bad))
     }

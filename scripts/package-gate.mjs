@@ -37,47 +37,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const REPOSITORY_URL = /^git\+https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\.git$/
+import { identityOf, loadIdentity } from './release-identity.mjs'
 
-/**
- * Who the package belongs to, read from the repository's own package.json (its `repository.url` and `author`)
- * and nowhere else, so a fork gates itself. Throws when that file does not name a github.com repository in
- * npm's `git+https://github.com/<owner>/<repo>.git` form or lacks a plain author name: the gate then fails
- * closed instead of expecting nothing.
- *
- * npm provenance requires `repository` to match the publishing repository exactly, case included. The three
- * repository fields are the only place the owner's handle and a URL may appear in a package's manifest.
- *
- * @param {unknown} manifest the parsed package.json of the repository the gate belongs to
- */
-export function identityOf(manifest) {
-  const url = manifest?.repository?.url
-  const match = typeof url === 'string' ? REPOSITORY_URL.exec(url) : null
-  if (match === null)
-    throw new Error('the repository package.json has no github.com repository.url')
-  const author = manifest.author
-  if (typeof author !== 'string' || author.trim() === '' || author !== author.trim())
-    throw new Error('the repository package.json has no plain author name')
-  const [, handle, name] = match
-  const base = `https://github.com/${handle}/${name}`
-  return {
-    handle,
-    repo: `${handle}/${name}`,
-    author,
-    /** The part of the author's name the owner-name rule looks for. */
-    firstName: author.split(/\s+/)[0],
-    fields: {
-      repository: { type: 'git', url },
-      homepage: `${base}#readme`,
-      bugs: { url: `${base}/issues` },
-    },
-  }
-}
-
-/** The identity of the repository this gate lives in. */
-export function loadIdentity(root = defaultRoot) {
-  return identityOf(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')))
-}
+export { identityOf, loadIdentity }
 
 /** The owl's states and the pixel sizes of each one's picture; a test pins the states to the source's own list. */
 export const TILE_STATES = [
@@ -204,7 +166,7 @@ const buildLeaks = (identity) => [
   { name: 'private repository', re: new RegExp(escapeRegExp(identity.handle), 'i') },
   {
     name: 'owner name',
-    re: new RegExp(escapeRegExp(identity.firstName), 'i'),
+    re: new RegExp(escapeRegExp(identity.ownerName), 'i'),
     skip: ['LICENSE', 'NOTICE'],
   },
   { name: 'plan id', re: /\b[PLQAS][0-9]{1,2}\b|\b[SC]-[0-9]{1,3}\b/ },
