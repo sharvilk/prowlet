@@ -41,7 +41,7 @@ max_gib = 20                         # a new clone is refused once the store is 
 macos = true
 webhook = ""                         # on a server: an ntfy, Slack or Discord URL
 
-[repos."sharvilk/*"]
+[repos."octocat/*"]
 teams = true                         # also review when one of your teams is asked
 
 [repos."acme/api"]

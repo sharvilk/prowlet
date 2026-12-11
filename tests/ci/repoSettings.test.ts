@@ -11,6 +11,13 @@ import { pathToFileURL } from 'node:url'
 import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
+// The recorded responses are this repository's own, so the owner and repository come from package.json.
+const REPO = (
+  JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { repository: { url: string } }
+).repository.url
+  .replace(/^git\+https:\/\/github\.com\//, '')
+  .replace(/\.git$/, '')
+const OWNER = REPO.split('/')[0] as string
 
 type Json = Record<string, unknown>
 type Input = {
@@ -53,7 +60,7 @@ const real = (): Input => ({
   rulesets: [load('ruleset-28837552.json'), load('ruleset-28837553.json')],
   environment: load('environment.json'),
   policies: load('deployment-branch-policies.json'),
-  owner: 'sharvilk',
+  owner: OWNER,
   community: load('community-profile.json'),
   securityFileStatus: 200,
   issueTemplates: loadList('contents-issue-template.json'),
@@ -329,7 +336,7 @@ describe('check-repo-settings command', () => {
     '/environments/release': 'environment.json',
     '/environments/release/deployment-branch-policies': 'deployment-branch-policies.json',
   }
-  const prefix = '/repos/sharvilk/prowlet'
+  const prefix = `/repos/${REPO}`
   const serve =
     (override: Record<string, { status: number; body: unknown }> = {}) =>
     (path: string): { status: number; body: unknown } => {

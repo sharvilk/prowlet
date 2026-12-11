@@ -2,7 +2,7 @@
  * Read-only check of the GitHub settings the release process depends on. Settings are not files, so nothing in the
  * tree records them; run this at go-public and after each release, with your own `gh` login:
  *
- *   node scripts/check-repo-settings.mjs [owner/repo]        (default sharvilk/prowlet)
+ *   node scripts/check-repo-settings.mjs [owner/repo]        (default: the repository named by package.json)
  *
  * It prints `ok` or `MISMATCH` for each item below and changes nothing (every call is a GET through `gh api`,
  * started with an argument array, never through a shell).
@@ -31,8 +31,10 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { checkReleaseGate } from './check-release-gate.mjs'
+import { loadIdentity } from './package-gate.mjs'
 
-export const DEFAULT_REPO = 'sharvilk/prowlet'
+/** The `owner/repo` that package.json's `repository.url` names. */
+export const DEFAULT_REPO = loadIdentity().repo
 export const REQUIRED_CHECKS = [
   'build & test (node 22)',
   'build & test (node 24)',

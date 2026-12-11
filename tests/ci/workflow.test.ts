@@ -402,7 +402,13 @@ describe('release.yml', () => {
     assert.match(publish, /m\.name !== 'prowlet'/)
     assert.match(publish, /m\.private/)
     assert.match(publish, /tag !== `v\$\{m\.version\}`/)
-    assert.match(publish, /git\+https:\/\/github\.com\/sharvilk\/prowlet\.git/)
+    assert.match(publish, /process\.env\.GITHUB_REPOSITORY/)
+    assert.match(publish, /git\+https:\/\/github\.com\/\$\{repo\}\.git/)
+    assert.doesNotMatch(
+      publish,
+      /github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\.git/,
+      'no repository is spelled out',
+    )
     assert.match(publish, /404 Not Found/, 'the registry probe passes only on a clean 404')
   })
 

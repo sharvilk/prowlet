@@ -241,8 +241,11 @@ jobs:
             fail('the tarball version is not a plain semver version')
           }
           if (tag !== `v${m.version}`) fail(`the tag ${tag} is not v${m.version} (the tarball)`)
-          if (m.repository?.url !== 'git+https://github.com/sharvilk/prowlet.git') {
-            fail('the tarball repository.url is not git+https://github.com/sharvilk/prowlet.git')
+          const repo = process.env.GITHUB_REPOSITORY
+          if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo ?? '')) fail('GITHUB_REPOSITORY is not owner/repo')
+          const wanted = `git+https://github.com/${repo}.git`
+          if (m.repository?.url !== wanted) {
+            fail(`the tarball repository.url is not ${wanted}`)
           }
           const distTag = m.version.includes('-') ? 'beta' : 'latest'
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m.version}\ndist_tag=${distTag}\n`)
