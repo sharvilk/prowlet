@@ -92,6 +92,32 @@ describe('redactSecrets', () => {
     for (const [text, expected] of cases) assert.equal(redactSecrets(text).text, expected)
   })
 
+  it('removes the value of passcode and passphrase assignments, keeping the name', () => {
+    const cases: [string, string][] = [
+      ['passcode = "482913"', 'passcode = "REDACTED-secret"'],
+      ['passcode: "ab"', 'passcode: "REDACTED-secret"'],
+      ['WIFI_PASSCODE=hunter2hunter2', 'WIFI_PASSCODE=REDACTED-secret'],
+      ['{"passphrase": "correct horse"}', '{"passphrase": "REDACTED-secret"}'],
+      ["const passphrase = 'x9y8z7w6'", "const passphrase = 'REDACTED-secret'"],
+    ]
+    for (const [text, expected] of cases) assert.equal(redactSecrets(text).text, expected)
+  })
+
+  it('leaves a sentence or a declaration that only uses the word passcode or passphrase alone', () => {
+    for (const text of [
+      'the passcode is required to open the door',
+      'ask for your passphrase before signing',
+      'passcode: string',
+      'if (passcode === undefined) throw new Error("no passcode")',
+      'passphrase_hint is shown on the form',
+      'const passcode = readPasscode()',
+    ]) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, text)
+      assert.equal(r.count, 0)
+    }
+  })
+
   it('removes a bearer token and a password inside a URL', () => {
     const bearer = redactSecrets('Authorization: Bearer ' + rnd(ALNUM, 40, 30))
     assert.match(bearer.text, /REDACTED-bearer-token/)

@@ -17,6 +17,7 @@ import {
   NEEDS_YOU_SUMMARIES,
   decidePublication,
   decideWithSwitch,
+  unlistedExtensionSentence,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
 import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
@@ -869,6 +870,22 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       'crate/build.rs',
       'tests/conftest.py',
       'noxfile.py',
+      'config/runtime.exs',
+      'apps/web/config/dev.exs',
+      'lib/mix/tasks/gen.ex',
+      'tools.go',
+      'Acme.Analyzers/Rule.cs',
+      'src/Acme.SourceGenerators/Gen.cs',
+      'src/Acme.Generators/Gen.cs',
+      'manage.py',
+      'mysite/settings.py',
+      'hooks/extra.pth',
+      'build.zig',
+      'Setup.hs',
+      'project.clj',
+      'Makefile.PL',
+      'buildlogic/conv.gradle.kts',
+      'vars/deploy.groovy',
     ]) {
       assert.equal(kind(p), 'auto-run', p)
     }
@@ -2458,10 +2475,10 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...SOURCE_EXTENSIONS].sort(),
       words(
-        'c cc cpp cjs cs css cts dart ex exs go h hpp java js jsx kt mjs mts php py pyi rb rs scala scss svelte swift ts tsx vue',
+        'c cc cpp cjs clj cljc cljs cs css cts dart erl ex exs fs fsx go h hpp hrl hs html htm java jl js jsx kt kts lhs less lua m mjs ml mli mm mts nim php pl pm py pyi r rb rs sass scala scss svelte swift ts tsx vb vue zig groovy',
       ),
     )
-    assert.deepEqual([...DOCS_EXTENSIONS].sort(), ['adoc', 'md', 'rst'])
+    assert.deepEqual([...DOCS_EXTENSIONS].sort(), ['adoc', 'markdown', 'md', 'rst'])
     assert.deepEqual(
       [...DOCS_TEXT_NAMES].sort(),
       words('changelog.txt changes.txt history.txt readme.txt'),
@@ -2469,7 +2486,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...BUILD_TOOL_NAMES].sort(),
       words(
-        'build.dart build.rs castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php project.swift publishconf.py rector.php robofile.php scoper.inc.php setup.py sitecustomize.py testem.js toxfile.py tuist.swift usercustomize.py workspace.swift',
+        'build.clj build.dart build.fsx build.groovy build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift',
       ),
     )
     assert.deepEqual(
@@ -2524,6 +2541,127 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'test-requirements.txt',
       'constraints-dev.txt',
       'llms.txt',
+    ]) {
+      assert.equal(ordinary(p), false, p)
+    }
+  })
+
+  it('source in more language families is ordinary', () => {
+    for (const p of [
+      'ios/App/View.m',
+      'ios/App/View.mm',
+      'src/Lib.fs',
+      'src/Script.fsx',
+      'src/Module1.vb',
+      'scripts/util.lua',
+      'R/model.r',
+      'src/solver.jl',
+      'src/Main.hs',
+      'src/Main.lhs',
+      'src/core.clj',
+      'src/core.cljs',
+      'src/core.cljc',
+      'src/server.erl',
+      'include/server.hrl',
+      'src/main.ml',
+      'src/main.mli',
+      'src/main.zig',
+      'src/main.nim',
+      'lib/Tool.pl',
+      'lib/Tool.pm',
+      'src/Thing.groovy',
+      'src/app.kts',
+      'styles/site.less',
+      'styles/site.sass',
+      'public/index.html',
+      'public/page.htm',
+      'docs/guide.markdown',
+    ]) {
+      assert.equal(ordinary(p), true, p)
+    }
+  })
+
+  it('build files in those families are not ordinary, wherever they sit', () => {
+    for (const p of [
+      'config/config.exs',
+      'config/runtime.exs',
+      'config/dev.exs',
+      'apps/web/config/prod.exs',
+      'config/releases/extra.exs',
+      'lib/mix/tasks/gen.ex',
+      'apps/x/lib/mix/tasks/deploy.ex',
+      'tools.go',
+      'internal/tools/tools.go',
+      'Acme.Analyzers/Rule.cs',
+      'src/Acme.SourceGenerators/Gen.cs',
+      'src/Acme.Generators/Gen.cs',
+      'src/ACME.ANALYZERS/Rule.cs',
+      'manage.py',
+      'backend/manage.py',
+      'mysite/settings.py',
+      'settings.py',
+      'site-packages/hook.pth',
+      'build.zig',
+      'deps/build.jl',
+      'Setup.hs',
+      'Setup.lhs',
+      'project.clj',
+      'build.clj',
+      'build.fsx',
+      'Makefile.PL',
+      'Build.PL',
+      'build.gradle.kts',
+      'app/build.gradle.kts',
+      'buildlogic/conv.gradle.kts',
+      'settings.gradle.kts',
+      'build.kts',
+      'settings.kts',
+      'automation.space.kts',
+      'Jenkinsfile.groovy',
+      'vars/deploy.groovy',
+      'build.groovy',
+    ]) {
+      assert.equal(ordinary(p), false, p)
+    }
+  })
+
+  it('look-alikes of those build files stay ordinary', () => {
+    for (const p of [
+      'src/config.exs',
+      'src/config/mod.ex',
+      'lib/tasks/gen.ex',
+      'src/mix/tasks.ex',
+      'src/tools.ts',
+      'src/Acme.Analyzer/Rule.cs',
+      'src/Acme.AnalyzersTests/Rule.cs',
+      'src/analyzers/rule.cs',
+      'src/Generators.cs',
+      'src/managed.py',
+      'src/app/settings_view.py',
+      'src/build.zig.md',
+      'src/Setup.ml',
+      'src/project.cljs',
+      'lib/Build.pm',
+      'src/Jenkins.groovy',
+      'src/vars.groovy',
+      'src/gradle.kts',
+    ]) {
+      assert.equal(ordinary(p), true, p)
+    }
+  })
+
+  it('shell scripts and data formats are still not ordinary', () => {
+    for (const p of [
+      'run.sh',
+      'a.bash',
+      'a.zsh',
+      'a.ps1',
+      'a.json',
+      'a.yaml',
+      'a.yml',
+      'a.toml',
+      'a.xml',
+      'a.pth',
     ]) {
       assert.equal(ordinary(p), false, p)
     }
@@ -2796,7 +2934,38 @@ describe('the policy with the allow-list', () => {
           `${odd} ${JSON.stringify(findings)}`,
         )
       }
-      assert.equal(d.kind === 'needs-you' && d.summary, NEEDS_YOU_SUMMARIES.files_not_ordinary)
+      assert.equal(
+        d.kind === 'needs-you' && d.summary,
+        odd === 'vite.config.ts'
+          ? NEEDS_YOU_SUMMARIES.files_not_ordinary
+          : unlistedExtensionSentence(odd.slice(odd.lastIndexOf('.') + 1)),
+      )
+    }
+  })
+
+  it('a file with an unlisted extension is named in one plain sentence', () => {
+    const cases: [string, string][] = [
+      ['config/app.yml', 'yml'],
+      ['src/data.JSON', 'json'],
+      ['tools/run.sh', 'sh'],
+      ['assets/logo.png', 'png'],
+    ]
+    for (const [odd, ext] of cases) {
+      const d = onHold(withFiles([file('src/a.ts'), file(odd)]))
+      assert.equal(
+        d.kind === 'needs-you' && d.summary,
+        `The change touches a \`.${ext}\` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`,
+        odd,
+      )
+    }
+    const renamed = onHold(withFiles([file('src/a.ts', { oldPath: 'old/a.cfg' })]))
+    assert.equal(renamed.kind === 'needs-you' && /`\.cfg`/.test(renamed.summary), true)
+  })
+
+  it('without a plain unlisted extension the fixed sentence stays', () => {
+    for (const odd of ['vite.config.ts', 'a/.hidden/b.ts', 'noextension', 'a.b c', 'a.%60x']) {
+      const d = onHold(withFiles([file('src/a.ts'), file(odd)]))
+      assert.equal(d.kind === 'needs-you' && d.summary, NEEDS_YOU_SUMMARIES.files_not_ordinary, odd)
     }
   })
 

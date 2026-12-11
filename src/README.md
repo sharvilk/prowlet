@@ -1320,7 +1320,7 @@ Choices the validator makes, and why:
   may be URL-encoded (`ghp%5F`). The generic `sk-` key needs a non-alphanumeric before it (else `task-queue-...`
   matches). A URL password may hold `/` and `%xx` but not a raw `@`; `host:8080/path@x` is not one. An unquoted
   assignment value is taken as a secret only when it holds a digit, so `token = readToken()` is left alone; a quoted
-  value needs six characters, or one for a name ending in `password`, `passwd` or `secret`.
+  value needs six characters, or one for a name ending in `password`, `passwd`, `passcode`, `passphrase` or `secret`.
 - **Known limits.** Encodings other than HTML character references and backslash escapes are not decoded: a base64 or
   hex rendering of a secret passes. A bare 40-character AWS secret with no `aws` word and no access key id near it
   passes, because matching every 40-character base64 string would hide ordinary ids; the same holds for a second

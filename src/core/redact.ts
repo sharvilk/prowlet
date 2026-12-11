@@ -122,11 +122,11 @@ const AWS_PAIR = new RegExp(
 )
 
 // name = value, name: value, "name": "value" where the name says it is a secret. A quoted value of any
-// length counts for a name that ends in password, passwd or secret (`password: "abcde"`); for the other
+// length counts for a name that ends in password, passwd, passcode, passphrase or secret (`password: "abcde"`); for the other
 // names a quoted value needs six characters, an unquoted one eight and a digit.
 const ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
-const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
+  /\b([A-Za-z0-9_.-]*(?:password|passwd|passcode|passphrase|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+const SHORT_QUOTED_NAME = /(?:password|passwd|passcode|passphrase|secret)$/i
 
 // A quoted value is left alone only when it is plainly not a secret. It must hold no marker, no `= ; : @ & , { } /`,
 // no backslash and no whitespace, and then be one of: a placeholder word (letters, `-`, `_`, `.`, no digit, with

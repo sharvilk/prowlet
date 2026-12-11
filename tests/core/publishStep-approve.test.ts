@@ -9,7 +9,10 @@ import {
   NOT_APPROVED_SENTENCES,
   publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
-import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  unlistedExtensionSentence,
+} from '../../src/core/publication-policy.js'
 import { markerFor } from '../../src/core/marker.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
@@ -577,7 +580,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       const step = await t.step()
       assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
       assert.equal(step.notification?.kind, 'needs_you')
-      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.files_not_ordinary)
+      assert.equal(step.notification?.summary, unlistedExtensionSentence('yml'))
     })
   })
 

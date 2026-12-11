@@ -1368,7 +1368,7 @@ No text from the model or from the pull request is ever in a decision.
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
 | `gate_stop` | The review stopped with a serious concern, so it needs your own review. |
 | `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets, infrastructure or access policies). |
-| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. |
+| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. When a changed file's extension (either side of a rename) is on neither list and is plain (letters, digits, `_`, `+`, `-`, at most 16), the sentence names it instead: ``The change touches a `.xyz` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`` (`unlistedExtensionSentence`). Setting `unusual_files = "post"` (the default) posts such a change like any other and lets it be approved when nothing else holds. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
@@ -1440,8 +1440,8 @@ path normalisation as above:
 
 - its extension (the text after the last dot of the base name, so `a.d.ts` is `ts`) is in the source set or the
   docs set, or the whole base name is one of four documentation text files:
-  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss`
-  - docs (`DOCS_EXTENSIONS`): `md rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
+  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss less sass html htm m mm fs fsx vb lua r jl hs lhs clj cljs cljc erl hrl ml mli zig nim pl pm groovy kts`. Left out on purpose: shell scripts (`sh`, `bash`, `zsh`, `ps1`), which are run by hand or by a pipeline, and the data formats (`json`, `yaml`, `yml`, `toml`, `xml`), which are manifests, workflows and settings as often as data. Known limits of the added families: a `.less` file can run JavaScript at build time only when the build turns that on, a template language in an `.html` file is evaluated by a static site generator, and compile-time macros (Haskell Template Haskell, OCaml ppx, Nim macros, Zig `comptime`) run when the code builds, the same as Rust procedural macros already do
+  - docs (`DOCS_EXTENSIONS`): `md markdown rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
     are built.
   - docs text (`DOCS_TEXT_NAMES`): `readme.txt`, `changelog.txt`, `changes.txt`, `history.txt`. Any other `.txt` is
     not ordinary: `dev-requirements.txt` and `constraints-dev.txt` pin dependencies and `CMakeLists.txt` is a build
@@ -1471,7 +1471,19 @@ path normalisation as above:
     `Workspace.swift` (a bare `Project.swift` that is an app model goes to the owner too: it fails toward the owner),
     `toxfile.py`, `dodo.py`, `pavement.py`, `testem.js`, `robofile.php`, `knexfile.js`, `knexfile.ts`, `ormconfig.ts`,
     `ormconfig.js`, `jakefile.js`, `envoy.blade.php`, `pelicanconf.py`, `publishconf.py`, `castor.php`, `phinx.php`,
-    `scoper.inc.php` (`BUILD_TOOL_NAMES`), at any depth;
+    `scoper.inc.php`, and for other ecosystems `tools.go` (Go tool pins), `manage.py` and `settings.py` (Django: every
+    `manage.py` command, `test` and `collectstatic` included, imports `settings.py`, so both run at test and image-build
+    time, not only at deploy), `build.zig`, `build.jl`, `Setup.hs`, `Setup.lhs`, `project.clj`, `profiles.clj`,
+    `build.clj`, `build.fsx`, `Makefile.PL`, `Build.PL`, `build.groovy`, `settings.groovy`, `build.kts`,
+    `settings.kts` (`BUILD_TOOL_NAMES`), at any depth;
+  - by where the path sits or how it ends (`runsAtBuildByPath`): an Elixir `config/` folder's `.exs` files
+    (`config.exs`, `runtime.exs`, `dev.exs`, `test.exs`, `prod.exs`) and anything under `lib/mix/tasks/`; a folder
+    named like a C# analyzer or source-generator project (ending `.Analyzers`, `.SourceGenerators` or `.Generators`,
+    compared in lower case); a Python `.pth` file (a line starting `import` runs when the interpreter starts); a
+    Gradle or Space Kotlin script (`*.gradle.kts`, `*.space.kts`); a Groovy file named like a Jenkinsfile or under a
+    `vars` folder. These also count as `auto-run` sensitive files, so they are never approved, whatever
+    `unusual_files` says. The lists are best-effort: they cover the ecosystems named here, and a build hook with a
+    name nobody listed is ordinary;
   - one of `build.js`, `build.mjs`, `build.cjs`, `build.mts`, `build.cts`, `build.ts`, `esbuild.js`, `esbuild.mjs`,
     `esbuild.cjs`, `esbuild.ts`, `esbuild.mts`, `esbuild.cts`, `build.py`, `tasks.py`, `fabfile.py`, `postinstall.js`,
     `postinstall.mjs`, `postinstall.cjs`, `preinstall.js`, `preinstall.mjs`, `preinstall.cjs`, `install.js`,
