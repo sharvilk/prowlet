@@ -1838,18 +1838,18 @@ h1.lh {
   color: var(--text-strong);
 }
 .lrow.frow {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
 }
 .lrow.frow.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lrow.frow.with-now {
   grid-template-columns:
     minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
-    48px auto;
+    48px 72px;
 }
 .lrow.frow.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
 }
 .now {
   font-size: 12px;
@@ -3019,6 +3019,192 @@ time .abs {
 }
 details[open] > summary::before {
   transform: rotate(90deg);
+}
+
+/* The tab strip shows whole tabs only; the ones that do not fit are counted in a button that opens the palette. */
+.tabbar {
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.tab[hidden] {
+  display: none;
+}
+.tab-more {
+  flex: none;
+  align-self: center;
+  margin: 0 var(--space-8);
+  padding: var(--space-2) var(--space-10);
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: 12px var(--font-sans);
+  cursor: pointer;
+}
+.tab-more:hover {
+  color: var(--text);
+}
+
+/* Narrower than 1100 px the two-column pages stack, and a table scrolls inside its card. */
+@media (max-width: 1099px) {
+  .usage-grid,
+  .pull-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.usage-grid .panel,
+.usage-main,
+.usage-side {
+  min-width: 0;
+}
+.usage-grid .tw {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Activity, Usage and Settings are as wide as the lists. */
+main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
+  max-width: none;
+}
+
+/* The cost chart has a scale line; Home's chart is shorter so its right rail fits a 900 px window. */
+.y-axis {
+  margin-top: var(--space-12);
+  margin-bottom: 0;
+}
+.home .bars {
+  height: 60px;
+}
+
+/* Settings: two columns of about the same length. */
+.set-grid {
+  columns: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  gap: var(--space-16);
+  align-items: start;
+}
+.set-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.set-grid .panel {
+  margin: 0;
+}
+
+/* Activity: the tag has its own column, so a long sentence wraps under the sentence, not under the tag. */
+.act-row .rr {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  align-items: baseline;
+}
+.act-row .act-tag {
+  justify-self: start;
+  margin-right: 0;
+}
+.act-row .act-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.act-row.hold,
+.act-row.fail {
+  padding-left: 12px;
+}
+
+/* Finished lists: column headings above the rows; the reason of a row wraps instead of being cut. */
+.lhead {
+  display: grid;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-6) var(--space-16);
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+}
+.lhead.plain {
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+}
+.lhead.with-now {
+  grid-template-columns:
+    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    48px 72px;
+}
+.lhead.plain.with-now {
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+}
+.frow .sub.cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+}
+@media (max-width: 1199px) {
+  .lhead {
+    display: none;
+  }
+  .frow .now .sr,
+  .frow .who .sr {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-4);
+    overflow: visible;
+    clip: auto;
+  }
+  .chips {
+    padding-right: calc(var(--space-24) + var(--space-8));
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+}
+
+/* Blockers and every group page: the row menu is the last column, as in the other lists. */
+.lrow.grow-row {
+  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px) 40px auto;
+  gap: var(--space-10);
+}
+@media (max-width: 1199px) {
+  .lrow.grow-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* The pull request page: the header's second message is a sentence; the three side cards are headed alike. */
+.pull-screen .meta.state-line {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pull-side .panel.side-card > h2,
+.pull-side .fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-12) var(--space-16);
+}
+.pull-side .side-card .fold-title {
+  font: 600 15px var(--font-sans);
+  color: var(--text);
+}
+.pull-side .side-card .count {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+
+/* A palette longer than its box fades at the bottom instead of cutting a row. */
+.palette-list {
+  padding-bottom: var(--space-24);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

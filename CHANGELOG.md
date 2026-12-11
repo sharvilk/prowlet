@@ -31,6 +31,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   do next, and the timeline merges the rows of one event with the time in its own column. Finding labels use plain words
   ("checked and confirmed", "not double-checked"). Every time in the window is shown in the computer's own time zone,
   and the list rows and the Usage table no longer squeeze their titles and dates at a narrow window.
+- A last polish of the window. The tab strip shows whole tabs and a "N more" button for the rest, and Usage, the pull
+  request page and Settings read well at 1024 pixels (Usage and the pull request page stack in one column below 1100
+  pixels, Settings has two columns of about the same length). A failed review gives the same reason on the Failed list
+  and on its page; a commit PRowlet left to you says whether a review ran; a private draft with nothing in it says why
+  it needs you; the timeline no longer says "Approved on GitHub · Approved"; Blockers rows have an Actions menu like
+  the other lists; the finished lists have column headings; Usage words its limits and draws a scale; Activity hides a
+  filter with nothing behind it and wraps long rows under the sentence.
 - The owl's needs-you state is now a round bite out of the face with the green dot inside it, and the owl says
   "Checking" before PRowlet has answered, so no state rests on colour alone.
 - The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit

@@ -13,6 +13,7 @@ import type { StoredNotification } from '../../src/core/notifications.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { QueuedJob } from '../../src/core/watch-types.js'
 import type { KeptFinding, NewReviewRecord } from '../../src/core/watch-ports.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { pullView } from '../../src/core/views.js'
 
 const NOW = Date.parse('2026-11-25T21:00:00Z')
@@ -230,10 +231,7 @@ describe('a newer commit that was not the reason', () => {
   })
 
   it('points to "Why it needs you" while the same reason is waiting there', () => {
-    assert.equal(
-      storyWith({}).review?.line,
-      'Posted nothing: the reason is under "Why it needs you". Not approved: 1 blocker',
-    )
+    assert.equal(storyWith({}).review?.line, 'Posted nothing. Not approved: 1 blocker')
   })
 })
 
@@ -356,5 +354,73 @@ describe('which finding carries Dismiss', () => {
       detail.findings.filter((f) => f.holdId !== null).map((f) => [f.id, f.holdId]),
       [['x1', 'F1']],
     )
+  })
+})
+
+describe('a failed review', () => {
+  const failed = (jobOver: Partial<QueuedJob>, notes: StoredNotification[]) =>
+    pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: notes,
+        jobs: [job({ state: 'failed', attempts: 2, ...jobOver })],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      }),
+      null,
+    )
+
+  it('has one reason: the sentence of its failed notice, the one the Failed list shows', () => {
+    const story = failed({ failure: null }, [
+      note({ kind: 'failed', summary: 'Claude exited with an error (is it signed in?)' }),
+    ])
+    assert.equal(
+      story.pending,
+      'Why it failed: Claude exited with an error (is it signed in?). It was tried 2 times.',
+    )
+  })
+
+  it('falls back to the sentence stored on the job when it has no failed notice', () => {
+    const story = failed({ failure: 'engine:budget' }, [])
+    assert.equal(
+      story.pending,
+      'Why it failed: the review reached its spending cap. It was tried 2 times.',
+    )
+  })
+})
+
+describe('a commit left to the owner with no review kept', () => {
+  const left = (summary: string) =>
+    pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [note({ summary })],
+        jobs: [job()],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      }),
+      null,
+    )
+
+  it('says no review ran when PRowlet stopped before reading the commit', () => {
+    for (const reason of ['fork', 'sensitive_files', 'too_big'] as const) {
+      const story = left(NEEDS_YOU_SUMMARIES[reason])
+      assert.equal(story.notRun, true, reason)
+      assert.match(story.pending ?? '', /^No review ran for this commit/, reason)
+    }
+  })
+
+  it('says the review ran when it ended in a verdict PRowlet could not act on', () => {
+    for (const reason of ['unknown_gate', 'gate_stop', 'inconsistent_verdict'] as const) {
+      const story = left(NEEDS_YOU_SUMMARIES[reason])
+      assert.equal(story.notRun, false, reason)
+      assert.match(story.pending ?? '', /^The review ran, but PRowlet kept nothing from it/, reason)
+    }
   })
 })

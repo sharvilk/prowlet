@@ -120,6 +120,7 @@ type Render = {
   ): boolean
   isPaletteShortcut(event: Record<string, unknown>, options?: { mac?: boolean }): boolean
   tabBarView(hash: string, tabs?: Ref[]): Node[]
+  fitTabs(widths: number[], room: number, active: number, moreRoom: number): boolean[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
   tabRef(route: unknown): Ref | null
@@ -2289,6 +2290,17 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
       assert.deepEqual(render.closeTab([ref(1)], ref(1), ref(1)), { tabs: [], go: '#/' })
       assert.deepEqual(render.closeTab(tabs, ref(9), ref(3)), { tabs, go: null })
+    })
+
+    it('shows every tab when they fit, else Home, the open tab and the next ones in order that fit whole', () => {
+      const widths = [60, 140, 140, 140, 140, 140]
+      assert.deepEqual(render.fitTabs(widths, 800, 2, 90), [true, true, true, true, true, true])
+      assert.deepEqual(render.fitTabs(widths, 600, 1, 90), [true, true, true, true, false, false])
+      // the open tab stays even when it is far down the strip
+      assert.deepEqual(render.fitTabs(widths, 450, 5, 90), [true, true, false, false, false, true])
+      assert.deepEqual(render.fitTabs(widths, 450, 0, 90), [true, true, true, false, false, false])
+      // a tab never shows cut: the first one that does not fit ends the row
+      assert.deepEqual(render.fitTabs([60, 300, 50, 50], 400, 0, 90), [true, false, false, false])
     })
 
     it('draws Home first and a tab with its reference in mono and a close button for each, the open one marked', () => {

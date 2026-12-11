@@ -26,6 +26,7 @@ import {
   closeTab,
   comesNextView,
   fetchJson,
+  fitTabs,
   frameErrorView,
   hashAction,
   loadedScreen,
@@ -230,6 +231,35 @@ function redraw(container, nodes, fallback) {
   ;(target ?? fallback())?.focus()
 }
 
+/** Room the "more" button takes at the end of the tab strip. */
+const MORE_ROOM = 92
+
+/**
+ * Shows only whole tabs: when the open tabs do not fit the strip, the ones that do (Home, the selected one, then the
+ * rest in order) stay and a "more" button says how many are not shown; it opens the palette, which lists them.
+ */
+function fitTabBar() {
+  tabbar.querySelector('.tab-more')?.remove()
+  const items = [...tabbar.querySelectorAll('.tab')]
+  for (const item of items) item.hidden = false
+  if (items.length < 2) return
+  const widths = items.map((item) => item.getBoundingClientRect().width)
+  const active = items.findIndex((item) => item.classList.contains('on'))
+  const fits = fitTabs(widths, tabbar.clientWidth, active, MORE_ROOM)
+  const hidden = fits.filter((f) => !f).length
+  if (hidden === 0) return
+  items.forEach((item, i) => {
+    item.hidden = !fits[i]
+  })
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'tab-more'
+  more.dataset.key = 'tab-more'
+  more.title = 'More open pages: the command palette lists them'
+  more.textContent = `${hidden} more`
+  tabbar.append(more)
+}
+
 /** The owl's state and, for a state that holds reviewing back, its words beside it. */
 function drawOwl(inbox) {
   owl.dataset.state = owlState(inbox)
@@ -246,6 +276,7 @@ function drawFrame(inbox, now) {
     frameShown = failed
     drawOwl(null)
     redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+    fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
     redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
@@ -256,9 +287,7 @@ function drawFrame(inbox, now) {
   frameShown = signature
   drawOwl(inbox)
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
-  tabbar
-    .querySelector('[aria-current="page"]')
-    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
   redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
   redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))
@@ -563,7 +592,10 @@ function closeTabFor(button) {
 tabbar.addEventListener('click', (event) => {
   const close = event.target instanceof window.Element ? event.target.closest('button.tab-x') : null
   if (close instanceof HTMLElement) closeTabFor(close)
+  else if (event.target instanceof window.Element && event.target.closest('button.tab-more'))
+    openPalette()
 })
+window.addEventListener('resize', fitTabBar)
 
 const palette = document.getElementById('palette')
 const paletteInput = document.getElementById('palette-input')

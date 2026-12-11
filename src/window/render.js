@@ -750,6 +750,31 @@ export function closeTab(tabs, ref, activeRef) {
   }
 }
 
+/**
+ * Which tabs of the strip show whole when it is `room` pixels wide and the "more" button takes `moreRoom`: all of them
+ * when they fit, else Home, the selected tab and then the others in order while they fit. `widths` has one entry per
+ * tab, Home first; `active` is the selected tab's place (or -1). Returns one boolean per tab.
+ */
+export function fitTabs(widths, room, active, moreRoom) {
+  const total = widths.reduce((sum, w) => sum + w, 0)
+  if (total <= room) return widths.map(() => true)
+  const shown = widths.map(() => false)
+  let used = moreRoom
+  for (const i of [0, active]) {
+    if (i >= 0 && i < widths.length && !shown[i]) {
+      shown[i] = true
+      used += widths[i]
+    }
+  }
+  for (let i = 1; i < widths.length; i += 1) {
+    if (shown[i]) continue
+    if (used + widths[i] > room) break
+    shown[i] = true
+    used += widths[i]
+  }
+  return shown
+}
+
 /** The top bar's tabs: Home, then one closable tab for each pull request opened, the one on screen marked. */
 export function tabBarView(hash, tabs = []) {
   const route = parseRoute(hash)

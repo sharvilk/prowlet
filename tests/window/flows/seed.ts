@@ -1,6 +1,7 @@
 // The synthetic store the flows run over: every kind of item the window draws, all of it made up (acme, invented
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
+import { engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
@@ -425,8 +426,10 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     false,
     notice(failedSpec, failedId, {
       kind: 'failed',
-      summary: 'The review failed: the engine stopped before it finished.',
+      summary: failureSentence(engineReason('exit-code')),
     }),
+    undefined,
+    engineReason('exit-code'),
   )
   // The dismiss flows' own pull requests: a finished review and a private draft, in no list and no count.
   for (const n of Object.values(OWN_PULLS)) {

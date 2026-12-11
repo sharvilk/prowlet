@@ -8,6 +8,7 @@
 import type { PullDetail } from './pullDetail.js'
 import { shortSha } from './history.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import type { NeedsYouReason } from './publication-types.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
 import type { PullView } from './views.js'
@@ -28,6 +29,8 @@ export type PullStory = {
   pending: string | null
   /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
   held: string | null
+  /** No review ran for the newest commit: PRowlet stopped before reading it (a fork, a sensitive or too big change). */
+  notRun: boolean
   /** What happened last, in words; shown when nothing waits on the owner. */
   happened: string
   /** What comes next, in words. */
@@ -73,15 +76,31 @@ export function reviewLine(
           ? 'the author pushed a new commit while PRowlet was reviewing'
           : whyNothing === null
             ? 'it needs your own review'
-            : reasonShownAbove
-              ? 'the reason is under "Why it needs you"'
-              : whyNothing.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase())
-      return [`Posted nothing: ${why.replace(/\.$/, '')}`, notApproved]
+            : whyNothing.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase())
+      return [
+        // the reason is given once, under "Why it needs you"; only the head-move explanation is worth repeating
+        reasonShownAbove && whyNothing !== NEEDS_YOU_SUMMARIES.head_moved
+          ? 'Posted nothing'
+          : `Posted nothing: ${why.replace(/\.$/, '')}`,
+        notApproved,
+      ]
         .filter((x) => x !== null)
         .join('. ')
     }
   }
 }
+
+/** The reasons a review ran and still left the pull request to the owner; every other reason means no review ran. */
+const RAN_REASONS: readonly NeedsYouReason[] = [
+  'malformed_verdict',
+  'unknown_gate',
+  'gate_reasons',
+  'inconsistent_verdict',
+  'gate_stop',
+  'steered_tool_call',
+  'head_moved',
+]
+const RAN_SENTENCES: ReadonlySet<string> = new Set(RAN_REASONS.map((r) => NEEDS_YOU_SUMMARIES[r]))
 
 const OUTCOME_HAPPENED: Record<string, string> = {
   approved: 'PRowlet approved',
@@ -122,9 +141,27 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
   // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
   const reasonOf = (text: string): string => cap(text.replace(/`/g, '').replace(/\.$/, ''))
-  const stoppedNeedsYou =
-    newest !== undefined &&
-    view.notifications.some((n) => n.kind === 'needs_you' && n.commit === newest.headSha && !n.dry)
+  // A failed review has one reason: the sentence of its own failed notice (what the Failed list shows), else the one
+  // stored on the job.
+  const failedNotice =
+    newest === undefined
+      ? undefined
+      : view.notifications.find(
+          (n) => n.kind === 'failed' && n.commit === newest.headSha && !n.dry && n.why !== null,
+        )
+  const stopped =
+    newest === undefined
+      ? undefined
+      : view.notifications.find(
+          (n) => n.kind === 'needs_you' && n.commit === newest.headSha && !n.dry,
+        )
+  const stoppedNeedsYou = stopped !== undefined
+  // what the review card says of a commit PRowlet left to the owner with no review kept
+  const notRun =
+    detail === null &&
+    stopped?.why !== undefined &&
+    stopped.why !== null &&
+    !RAN_SENTENCES.has(stopped.why)
   const pending =
     detail !== null
       ? null
@@ -133,14 +170,18 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
         : newest.dry && newest.state === 'done'
           ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
           : newest.state === 'failed'
-            ? `Why it failed: ${reasonOf(newest.failure ?? 'it did not finish').replace(/^./, (c) => c.toLowerCase())}.${
+            ? `Why it failed: ${reasonOf(failedNotice?.why ?? newest.failure ?? 'it did not finish').replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.${
                 newest.attempts > 0
                   ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
                   : ''
               }`
             : newest.state === 'done'
               ? stoppedNeedsYou
-                ? 'PRowlet did not review this commit; the reason is above.'
+                ? notRun
+                  ? 'No review ran for this commit: PRowlet stopped before reading it. The reason is above.'
+                  : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
+                    ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
+                    : 'PRowlet kept no review of this commit. The reason is above.'
                 : 'The review finished and kept no findings.'
               : 'No review has been kept for this commit yet.'
   const held =
@@ -154,6 +195,7 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
     state,
     pending,
     held,
+    notRun,
     review:
       detail === null
         ? null

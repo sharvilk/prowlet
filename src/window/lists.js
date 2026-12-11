@@ -500,7 +500,7 @@ function previewPanel(row) {
   )
 }
 
-function groupRow(row, now, selected) {
+function groupRow(row, now, selected, ui) {
   const age = Date.parse(row.at)
   return h(
     'li',
@@ -519,6 +519,7 @@ function groupRow(row, now, selected) {
     h('span', { class: 'sevs' }, severityParts(row.counts)),
     h('span', { class: 'who cut' }, row.author ?? ''),
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
+    rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
   )
 }
 
@@ -529,16 +530,16 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const on = selectedRow(rows, ui.selected)
   const cut = doc.truncated ? '+' : ''
   return [
+    h(
+      'p',
+      { class: 'crumb' },
+      h('a', { href: LIST_HREF.needs, 'data-key': 'back' }, 'Needs you'),
+      h('span', {}, name),
+    ),
     heading(name, `${number(doc.total)}${cut}`, GROUP_MARKER[doc.group]),
     h(
       'div',
       { class: 'lists-screen' },
-      h(
-        'p',
-        { class: 'crumb-line' },
-        h('a', { href: LIST_HREF.needs, 'data-key': 'back' }, 'Needs you'),
-        ` / ${name}`,
-      ),
       doc.total === 0
         ? h('p', { class: 'panel-text quiet' }, 'Nothing in this group right now.')
         : [
@@ -559,7 +560,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
                   : h(
                       'ul',
                       { class: 'lrows' },
-                      rows.map((r) => groupRow(r, now, on !== null && r.id === on.id)),
+                      rows.map((r) => groupRow(r, now, on !== null && r.id === on.id, ui)),
                     ),
                 cutLine(doc.rows.length, doc.total),
                 h('p', { class: 'panel-text quiet keys' }, GROUP_KEYS_HINT),
@@ -647,6 +648,25 @@ function nowCell(row) {
   )
 }
 
+/** The column headings of a finished list, in the columns of its rows (not read aloud: each cell names itself). */
+function finishedHead(withAuthor, withNow) {
+  const cell = (text) => h('span', { class: 'cut' }, text)
+  return h(
+    'li',
+    {
+      class: `lhead${withAuthor ? '' : ' plain'}${withNow ? ' with-now' : ''}`,
+      'aria-hidden': 'true',
+    },
+    cell('Pull request'),
+    cell('Title'),
+    cell('What PRowlet did'),
+    withNow ? cell('Now') : null,
+    withAuthor ? cell('Author') : null,
+    cell('When'),
+    h('span', {}),
+  )
+}
+
 function finishedRow(row, now, ui, withAuthor, withNow) {
   const age = Date.parse(row.at)
   return h(
@@ -658,7 +678,9 @@ function finishedRow(row, now, ui, withAuthor, withNow) {
     h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
     postedCell(row),
     withNow ? nowCell(row) : null,
-    withAuthor ? h('span', { class: 'who cut' }, row.author ?? '') : null,
+    withAuthor
+      ? h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? '')
+      : null,
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
     rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu }),
   )
@@ -768,6 +790,10 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
             : h(
                 'ul',
                 { class: 'lrows' },
+                finishedHead(
+                  doc.rows.some((x) => x.author !== null),
+                  doc.rows.some((x) => x.since !== undefined),
+                ),
                 doc.rows.map((r) =>
                   finishedRow(
                     r,

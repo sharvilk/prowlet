@@ -33,6 +33,11 @@ const OUTCOME_WORDS = {
   draft: 'Left a private draft',
   posted: 'Posted a comment review',
 }
+/** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
+const jobWord = (j, doc) =>
+  j.state === 'done' && doc.story?.notRun === true && j.headSha === doc.story.head
+    ? 'No review ran'
+    : (JOB_WORDS[j.state] ?? 'Unknown')
 const JOB_WORDS = {
   queued: 'Waiting in the queue',
   backlog: 'In the backlog',
@@ -382,32 +387,28 @@ export function passPanel(detail) {
   )
 }
 
-/** "This review": what the review used, from what was stored; a figure that was not stored is left out. */
+/** "This review": what the review used, from what was stored, as chips on a card headed like the other two; a figure that was not stored is left out. */
 function usagePanel(detail) {
-  const stats = compact([
+  const chips = compact([
     detail.outputTokens === null
       ? null
-      : h(
-          'div',
-          {},
-          h('span', { class: 'k' }, 'Output tokens'),
-          h('b', {}, number(detail.outputTokens)),
-        ),
+      : h('span', { class: 'count' }, `${number(detail.outputTokens)} output tokens`),
     detail.costUsd === null
       ? null
       : h(
-          'div',
-          {},
-          h('span', { class: 'k' }, 'API-equivalent'),
-          h('b', {}, `${dollars(detail.costUsd)}${detail.costPartial ? '+' : ''}`),
+          'span',
+          { class: 'count' },
+          `${dollars(detail.costUsd)}${detail.costPartial ? '+' : ''} API-equivalent`,
         ),
-    detail.attempt === null
-      ? null
-      : h('div', {}, h('span', { class: 'k' }, 'Attempt'), h('b', {}, String(detail.attempt))),
+    detail.attempt === null ? null : h('span', { class: 'count' }, `attempt ${detail.attempt}`),
   ])
-  return stats.length === 0
+  return chips.length === 0
     ? null
-    : panel('usage-h', 'This review', null, h('div', { class: 'stats' }, stats))
+    : h(
+        'section',
+        { class: 'panel side-card', 'aria-labelledby': 'usage-h' },
+        h('h2', { id: 'usage-h' }, h('span', { class: 'fold-title' }, 'This review'), chips),
+      )
 }
 
 /** "Files read": which changed files the review read in full and which it knew from the diff alone; folded to one line. */
@@ -647,6 +648,15 @@ function waitNode(iso, now) {
   )
 }
 
+/** The outcome or job state a notice of each kind only repeats (an approval and its "Approved" notice are one event). */
+const NOTICE_REPEATS = {
+  approved: 'approved',
+  posted: 'posted',
+  draft_ready: 'draft',
+  needs_you: 'needs_you',
+  failed: 'failed',
+}
+
 const TIMELINE_SHOWN = 5
 const SAME_EVENT_MS = 90_000
 
@@ -663,24 +673,27 @@ function timelinePanel(doc, now) {
       commit: j.headSha,
       iso: j.at,
       parts: [
-        `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)}`,
+        `${jobWord(j, doc)} · commit ${short(j.headSha)}`,
         j.dry ? 'dry run, nothing posted' : null,
         j.state === 'failed' && j.attempts > 0
           ? `tried ${plural(j.attempts, 'time', 'times')}`
           : null,
       ],
+      says: j.state === 'failed' ? ['failed'] : [],
     })),
     ...doc.outcomes.map((o) => ({
       at: Date.parse(o.at),
       commit: o.headSha,
       iso: o.at,
       parts: [OUTCOME_WORDS[o.kind] ?? 'Did something'],
+      says: [o.kind],
     })),
     ...doc.notifications.map((n) => ({
       at: Date.parse(n.at),
       commit: n.commit ?? null,
       iso: n.at,
       parts: [n.dry ? `${kindWords(n.kind)} (dry run)` : kindWords(n.kind)],
+      repeats: NOTICE_REPEATS[n.kind] ?? null,
     })),
     ...doc.activity.map((a) => ({
       at: Date.parse(a.at),
@@ -702,7 +715,23 @@ function timelinePanel(doc, now) {
         Math.abs(m.at - item.at) <= SAME_EVENT_MS,
     )
     if (into === undefined) merged.push({ ...item, parts: item.parts.filter((x) => x !== null) })
-    else into.parts.push(...item.parts.filter((x) => x !== null))
+    else {
+      // a notice that only repeats what a job or an outcome of the same event already says is left out
+      const repeated =
+        item.repeats !== null && item.repeats !== undefined && into.says?.includes(item.repeats)
+      if (!repeated) into.parts.push(...item.parts.filter((x) => x !== null))
+      into.says = [...(into.says ?? []), ...(item.says ?? [])]
+    }
+  }
+  for (const m of merged) {
+    if (
+      m.repeats !== null &&
+      m.repeats !== undefined &&
+      m.says?.includes(m.repeats) &&
+      m.parts.length > 1
+    ) {
+      m.parts = m.parts.slice(1)
+    }
   }
   // a history line that only repeats a merged row (same minute, same commit or none) is dropped
   const rows = merged.filter(
@@ -748,14 +777,36 @@ const DEFAULT_WHY = {
   needs_you: 'PRowlet left this one for you to review yourself.',
 }
 
+/** What a private draft with nothing in it says, in place of the usual draft sentences. */
+const EMPTY_DRAFT_WHY = 'PRowlet found nothing to flag, so its private draft is empty.'
+const EMPTY_DRAFT_NEXT = 'Post the empty review here, or dismiss it.'
+
+/** The waiting private draft is of a review that kept no finding. */
+function emptyDraft(doc) {
+  const detail = doc.detail ?? null
+  return (
+    doc.draft !== null &&
+    doc.draft !== undefined &&
+    detail !== null &&
+    detail.jobId === doc.draft.jobId &&
+    detail.findings.every((f) => !f.kept)
+  )
+}
+
 /** What the owner does about an item that waits, by its kind. */
 const NEXT_STEP = {
   needs_you: 'Open it on GitHub and review it yourself.',
   draft_ready: 'Open the draft on GitHub to edit and send it, or Post it here.',
 }
 
+const nextStep = (n, zeroDraft) =>
+  zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+
 /** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
 function quietWhy(doc) {
+  if (doc.draft && emptyDraft(doc)) {
+    return `${EMPTY_DRAFT_WHY} The draft is on commit ${short(doc.draft.headSha)}. ${EMPTY_DRAFT_NEXT}`
+  }
   if (doc.draft) {
     return `PRowlet left a private draft on commit ${short(doc.draft.headSha)} that is not posted. Post it here, or open it on GitHub to edit and send it.`
   }
@@ -780,6 +831,7 @@ function detailPanels(doc, now, empty, waiting) {
       ),
     ]
   const shown = new Set()
+  const zeroDraft = emptyDraft(doc)
   const review = detail === null ? pendingPanel(doc) : reviewBlock(doc, detail, now, shown)
   return [
     detail === null ? null : h('p', { class: 'summary-line' }, summaryLine(detail)),
@@ -800,7 +852,14 @@ function detailPanels(doc, now, empty, waiting) {
                   'div',
                   { class: 'why' },
                   waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
-                  h('span', {}, n.why ?? DEFAULT_WHY[n.kind] ?? ''),
+                  h(
+                    'span',
+                    {},
+                    n.why ??
+                      (zeroDraft && n.kind === 'draft_ready'
+                        ? EMPTY_DRAFT_WHY
+                        : (DEFAULT_WHY[n.kind] ?? '')),
+                  ),
                   n.commit
                     ? h(
                         'span',
@@ -812,7 +871,9 @@ function detailPanels(doc, now, empty, waiting) {
                         }.`,
                       )
                     : null,
-                  NEXT_STEP[n.kind] ? h('span', { class: 'quiet' }, ` ${NEXT_STEP[n.kind]}`) : null,
+                  nextStep(n, zeroDraft)
+                    ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
+                    : null,
                   ' ',
                   waitNode(n.at, now),
                 ),
@@ -866,22 +927,31 @@ export function pullView(doc, now, tab = 'detail') {
   const facts = compact([
     typeof doc.author === 'string' && doc.author !== '' ? doc.author : null,
     head === undefined || head === '' ? null : `head ${short(head)}`,
-    doc.jobs.length === 0 || doc.story?.state ? null : (JOB_WORDS[doc.jobs[0].state] ?? null),
+    doc.jobs.length === 0 || doc.story?.state ? null : jobWord(doc.jobs[0], doc),
   ])
+  // an item that waits and a review state are two messages: the chip says what waits, the sentence where the review stands
+  const split = (doc.story?.state ?? null) !== null && waiting.length > 0
   const tags = compact([
-    ...[stateTag(doc)].flat(),
-    ...waiting.slice(0, 1).map((n) => kindTag(n.kind, n.counts)),
+    ...(split ? [] : [stateTag(doc)].flat()),
+    ...waiting
+      .slice(0, 1)
+      .map((n) =>
+        n.kind === 'draft_ready' && emptyDraft(doc)
+          ? h('span', { class: 'tag t-draft' }, 'Draft ready · no findings')
+          : kindTag(n.kind, n.counts),
+      ),
   ])
+  const stateLine = split ? `${doc.story.state.label}. ${doc.story.state.next}` : null
   return [
     h(
       'div',
       { class: 'pull-screen' },
-      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags),
+      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine),
     ),
   ]
 }
 
-function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags) {
+function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine) {
   return compact([
     h(
       'p',
@@ -909,6 +979,7 @@ function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags)
       ),
     ),
     tags.length === 0 ? null : h('p', { class: 'meta' }, tags),
+    stateLine === null ? null : h('p', { class: 'meta state-line' }, stateLine),
     facts.length === 0 ? null : h('p', { class: 'meta facts' }, facts.join(' · ')),
     tabRow(selected),
     h(
