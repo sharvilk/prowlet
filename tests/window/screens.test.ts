@@ -27,7 +27,7 @@ type Screens = {
   dayWords(day: unknown, today: string): string
   barClass(share: number): string
   matchScore(query: string, text: string): number | null
-  palettePulls(inbox: unknown, tabs: unknown[]): Row[]
+  palettePulls(inbox: unknown, tabs: unknown[], tabsFirst?: boolean): Row[]
   paletteResults(context: unknown, query: string): Results
   runItem(item: Item): Record<string, unknown>
   movePalette(index: number, key: string, count: number): number | null
@@ -687,6 +687,22 @@ describe('the palette results', () => {
       pulls.map((p) => p['waiting']),
       [true, true, true, false, false],
     )
+  })
+
+  it('puts the open tabs first, in the strip order, when the "more" button opened the palette', () => {
+    const pulls = screens.palettePulls(
+      palInbox(),
+      [
+        { repo: 'acme/infra', number: 9 },
+        { repo: 'acme/api', number: 304 },
+      ],
+      true,
+    )
+    assert.deepEqual(
+      pulls.slice(0, 2).map((p) => `${p['repo']}#${p['number']}`),
+      ['acme/infra#9', 'acme/api#304'],
+    )
+    assert.equal(pulls.length, 5)
   })
 
   it('leaves out a notice that is about PRowlet itself and a repository the page cannot link', () => {

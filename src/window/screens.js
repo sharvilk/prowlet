@@ -765,8 +765,8 @@ export function matchScore(query, text) {
 
 const refOf = (repo, num) => `${repo}#${num}`
 
-/** The pull requests the palette knows: what waits on you, what finished recently, then the open tabs; each once. */
-export function palettePulls(inbox, tabs) {
+/** The pull requests the palette knows: what waits on you, what finished recently, then the open tabs (first, when the tab strip's "more" button opened it); each once. */
+export function palettePulls(inbox, tabs, tabsFirst = false) {
   const seen = new Map()
   const add = (repo, num, titleText, item) => {
     if (typeof repo !== 'string' || githubUrl(repo, num) === null) return
@@ -782,10 +782,15 @@ export function palettePulls(inbox, tabs) {
   }
   for (const i of inbox?.recent ?? []) add(i.repo, i.number, i.title, i)
   for (const t of tabs) add(t.repo, t.number, null, null)
-  return [...seen.values()].map((p) => ({
+  const all = [...seen.values()].map((p) => ({
     ...p,
     waiting: waitingKeys.has(refOf(p.repo, p.number)),
   }))
+  if (!tabsFirst) return all
+  // opened from the tab strip's "more" button: the open tabs lead, in the strip's order
+  const place = (p) => tabs.findIndex((t) => t.repo === p.repo && t.number === p.number)
+  const open = all.filter((p) => place(p) >= 0).sort((a, b) => place(a) - place(b))
+  return [...open, ...all.filter((p) => place(p) < 0)]
 }
 
 /** The palette's item for the finding that has focus on the pull request page: dismiss it, or undo its dismissal. Null when none has focus there. */
@@ -818,7 +823,7 @@ function findingItem(finding, target) {
  * Each item says what choosing it does (`run`); an action's run is only ever a request to confirm it.
  */
 export function paletteResults(context, query) {
-  const pulls = palettePulls(context.inbox, context.tabs)
+  const pulls = palettePulls(context.inbox, context.tabs, context.tabsFirst === true)
   const q = String(query).trim()
   const ranked = pulls
     .map((p, order) => ({

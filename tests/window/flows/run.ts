@@ -619,6 +619,12 @@ flow('tabs', async ({ page }, step) => {
       `[...document.querySelectorAll('#tabbar a')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())`,
     )
   await step('several pull requests open as tabs, and switching changes the page', async () => {
+    await page.send('Page.reload')
+    await page.waitFor(
+      "document.getElementById('statusbar')?.innerText.length > 5",
+      'the page to draw again',
+    )
+    await page.viewport(1280)
     for (const n of [101, 102, 104])
       await go(
         page,
@@ -831,12 +837,19 @@ flow('narrow window', async ({ page }, step) => {
       assert.equal(r.wide, false, 'the page scrolls sideways')
     },
   )
-  await step('the tabs scroll and nothing in the top bar overlaps', async () => {
-    assert.match(
-      await page.eval<string>("getComputedStyle(document.getElementById('tabbar')).overflowX"),
-      /auto|scroll/,
-    )
-    const overlap = await page.eval<string[]>(`(() => {
+  await step(
+    'the tabs show whole, the rest are counted, and nothing in the top bar overlaps',
+    async () => {
+      const strip = await page.eval<{ cut: string[]; hidden: number; more: string }>(`(() => {
+      const bar = document.getElementById('tabbar').getBoundingClientRect()
+      const tabs = [...document.querySelectorAll('#tabbar .tab')]
+      const cut = tabs.filter((t) => !t.hidden && t.getBoundingClientRect().right > bar.right + 1).map((t) => t.innerText)
+      const more = document.querySelector('#tabbar .tab-more')
+      return { cut, hidden: tabs.filter((t) => t.hidden).length, more: more ? more.innerText : '' }
+    })()`)
+      assert.deepEqual(strip.cut, [])
+      assert.equal(strip.more, strip.hidden === 0 ? '' : `${strip.hidden} more`)
+      const overlap = await page.eval<string[]>(`(() => {
       const els = ['.brand', '#tabbar', '#search', '#top-actions', '#refresh'].map((s) => [s, document.querySelector(s).getBoundingClientRect()])
       const bad = []
       for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
@@ -845,8 +858,26 @@ flow('narrow window', async ({ page }, step) => {
       }
       return bad
     })()`)
-    assert.deepEqual(overlap, [])
-  })
+      assert.deepEqual(overlap, [])
+    },
+  )
+  await step(
+    'the "more" button opens the palette, which lists the tabs that do not fit',
+    async () => {
+      assert.ok(
+        await page.eval<boolean>("!!document.querySelector('#tabbar .tab-more')"),
+        'no more button',
+      )
+      await page.click('#tabbar .tab-more')
+      await page.waitFor('document.getElementById("palette").open', 'the palette')
+      const hidden = await page.eval<string>(
+        "document.querySelector('#tabbar .tab[hidden] a').title.replace(' #', '#')",
+      )
+      assert.ok((await page.text('#palette-list')).includes(hidden), hidden)
+      await page.press('Escape')
+      await page.waitFor('!document.getElementById("palette").open', 'the palette to close')
+    },
+  )
   await step('the status bar still says the state, usage limit and cost', async () => {
     const bar = await page.text('#statusbar')
     assert.ok(bar.includes('Running') && bar.includes('Usage limit') && bar.includes('today'), bar)

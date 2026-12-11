@@ -61,7 +61,7 @@ opened (its reference in mono, a × to close, a 2 px accent line on top of the o
 as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
 only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
 `app.js`, again on every resize) keeps Home, the tab on screen and then the others in order while they fit, and a
-"N more" button after them says how many are not shown; it opens the palette, which lists every open tab. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
+"N more" button after them says how many are not shown; it opens the palette with the open tabs first. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
 on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
 command palette (below): `openPalette()` in `app.js`. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
 held (not Alt or Shift), no confirmation dialog or palette open, and the key not typed into an input, a textarea, a select or

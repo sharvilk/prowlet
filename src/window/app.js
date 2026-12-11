@@ -592,8 +592,11 @@ function closeTabFor(button) {
 tabbar.addEventListener('click', (event) => {
   const close = event.target instanceof window.Element ? event.target.closest('button.tab-x') : null
   if (close instanceof HTMLElement) closeTabFor(close)
-  else if (event.target instanceof window.Element && event.target.closest('button.tab-more'))
+  else if (event.target instanceof window.Element && event.target.closest('button.tab-more')) {
+    paletteTabsFirst = true
     openPalette()
+    if (!palette.open) paletteTabsFirst = false
+  }
 })
 window.addEventListener('resize', fitTabBar)
 
@@ -605,6 +608,8 @@ let paletteFrom = null
 let paletteShown = { items: [], sections: [] }
 let paletteIndex = 0
 let paletteRun = null
+// Set when the tab strip's "more" button opened the palette: the open tabs lead its list.
+let paletteTabsFirst = false
 
 /** The finding card the element holds focus in (or is), as the data its buttons carry; null when it is not in one. */
 function focusedFinding(element) {
@@ -624,6 +629,7 @@ function paletteContext() {
   return {
     inbox: lastInbox,
     tabs,
+    tabsFirst: paletteTabsFirst,
     route,
     pull: onScreen !== null && onScreen.route.name === 'pull' ? onScreen.data : null,
     finding:
@@ -665,6 +671,7 @@ function choose(item) {
   palette.close('run')
 }
 palette.addEventListener('close', () => {
+  paletteTabsFirst = false
   const from = paletteFrom
   const run = paletteRun
   paletteFrom = null
