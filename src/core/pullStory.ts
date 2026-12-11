@@ -124,7 +124,7 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
         : newest.dry && newest.state === 'done'
           ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
           : newest.state === 'failed'
-            ? `${reasonOf(newest.failure ?? 'it did not finish')}.${
+            ? `Why it failed: ${reasonOf(newest.failure ?? 'it did not finish').replace(/^./, (c) => c.toLowerCase())}.${
                 newest.attempts > 0
                   ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
                   : ''

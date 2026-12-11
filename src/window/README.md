@@ -161,10 +161,10 @@ still reads their licences.
 | Needs you | Queue | Reviewed in the last hour | Median wait | Today        five numbers    |
 | [ the one alert, only when something is off                    [action] [action] ]       |
 | +- lists: Needs you . Commented . Approved . No findings . Failed   View all -+ +----+ |
-| | v Blockers in drafts  7  repos . oldest        [Open first]                      | |Rev.| |
+| | v Blockers  7  repos . oldest        [Open first]                      | |Rev.| |
 | |     ref   title ...........  author   age  [Actions]                             | |now | |
 | |     N more in this group                                                         | +----+ |
-| | > Majors in drafts ... (one group per reason that has items)                     | |Arr.| |
+| | > Majors ... (one group per reason that has items)                     | |Arr.| |
 | +----------------------------------------------------------------------------------+ |vs  | |
 |                                                                                       +----+ |
 |                                                                                       |Done| |
@@ -195,8 +195,8 @@ number waiting now). Needs you shows the groups; the others list the finished re
 (`recent`), with "Older entries are not shown." when more fell in the day. "View all N" opens the screen of the list on show (see "The list screens"). The page keeps the chosen list and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
 
-**Groups.** Drafts by worst finding: Blockers in drafts, Majors in drafts, "Minor, nits and questions only" (a draft
-whose findings are all lighter), and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
+**Groups.** Drafts by worst finding: Blockers, Majors, "Minor, nits and questions" (a draft
+whose findings are all lighter), named the same on Home, in the sidebar and on the list, and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
 workflow files (changes to workflows, dependencies, ownership and settings, review instructions, migrations, secrets or
 infrastructure, or files outside ordinary source), Too big to review in full (too big for one review, or too large to send
 whole), Verdict and findings disagreed (a gate verdict that contradicts its own findings, so the verdict was not trusted), Forks and hidden text (a fork, hidden

@@ -690,7 +690,14 @@ function heldPanel(held) {
         h(
           'li',
           { class: 'held-row' },
-          h('span', { class: 'held-s' }, r.sentence),
+          h(
+            'span',
+            { class: 'held-s' },
+            r.sentence,
+            Array.isArray(r.pulls) && r.pulls.length > 0
+              ? h('span', { class: 'quiet' }, ` ${r.pulls.join(', ')}`)
+              : null,
+          ),
           h('span', { class: 'held-n' }, String(r.count)),
         ),
       ),

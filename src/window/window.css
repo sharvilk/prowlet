@@ -607,7 +607,7 @@ main {
   padding: 14px 20px 24px;
 }
 main > * {
-  max-width: 980px;
+  max-width: 1320px;
 }
 main > .home {
   max-width: none;
@@ -1075,7 +1075,7 @@ main > .home {
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2546,20 +2546,19 @@ dialog h2 {
 .kpis + .usage-grid {
   margin-top: var(--space-16);
 }
-h1.page + p.quiet + .kpis {
+h1.lh + p.quiet + .kpis {
   margin-top: var(--space-12);
 }
 
 /* Settings: grouped as config.toml is */
 .set-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: var(--space-16);
+  columns: 2 440px;
+  column-gap: var(--space-16);
   margin-top: var(--space-16);
-  align-items: start;
 }
 .set-grid .panel {
-  margin: 0;
+  margin: 0 0 var(--space-16);
+  break-inside: avoid;
 }
 .set-section {
   margin: 0 var(--space-16) var(--space-4);
@@ -2587,12 +2586,16 @@ h1.page + p.quiet + .kpis {
   font-size: 12px;
 }
 .set-val {
+  flex: none;
+  max-width: 60%;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   text-align: right;
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+.set-val .set-key {
+  white-space: nowrap;
 }
 .set-status {
   font-size: 12px;
@@ -2977,6 +2980,44 @@ time .abs {
 .tabbar {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+@media (max-width: 1199px) {
+  .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: var(--space-4);
+  }
+  .chips > * {
+    flex: none;
+  }
+}
+
+/* A fold opens with the same small chevron everywhere. */
+.sev-group > summary,
+.refuted-list > summary,
+.timeline-more > summary,
+.explain > summary {
+  list-style: none;
+}
+.sev-group > summary::-webkit-details-marker,
+.refuted-list > summary::-webkit-details-marker,
+.timeline-more > summary::-webkit-details-marker,
+.explain > summary::-webkit-details-marker {
+  display: none;
+}
+.sev-group > summary::before,
+.refuted-list > summary::before,
+.timeline-more > summary::before,
+.explain > summary::before {
+  content: '\203A';
+  display: inline-block;
+  width: 1em;
+  color: var(--text-3);
+  transition: transform 0.12s;
+}
+details[open] > summary::before {
+  transform: rotate(90deg);
 }
 
 @media (prefers-reduced-motion: reduce) {

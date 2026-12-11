@@ -676,7 +676,7 @@ describe('the screens', () => {
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
     assert.ok(all.includes('1 draft · 0 your call'))
-    assert.ok(all.includes('Majors in drafts'))
+    assert.ok(all.includes('Majors'))
     assert.ok(all.includes('Nothing is being reviewed right now.'))
     const section = elements.filter((e) => e.name === 'section')
     assert.ok(

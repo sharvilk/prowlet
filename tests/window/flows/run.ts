@@ -218,7 +218,7 @@ flow('home', async ({ page }, step) => {
     await page.click('button[data-key="list-failed"]')
     await has(page, 'acme/api#126')
     await page.click('button[data-key="list-needs"]')
-    await has(page, 'Blockers in drafts')
+    await has(page, 'Blockers')
   })
   await step('a group opens and folds', async () => {
     await page.click('button[data-key="group-majors"]')

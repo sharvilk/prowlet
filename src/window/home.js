@@ -46,13 +46,8 @@ const LIST_MARKER = {
 }
 /** The kind of finished review each list shows from the newest finished reviews. */
 const LIST_KIND = { changes: 'posted', approved: 'approved', none: 'no_findings', failed: 'failed' }
-/** A group's name on Home: its page's title, except for the three groups Home says come from drafts. */
-const GROUP_WORDS = {
-  ...GROUP_TITLES,
-  blockers: 'Blockers in drafts',
-  majors: 'Majors in drafts',
-  minors: 'Minor, nits and questions only',
-}
+/** A group's name on Home: its page's title, the same words the sidebar and the list use. */
+const GROUP_WORDS = GROUP_TITLES
 export const GROUP_MARKER = {
   blockers: 'coral',
   majors: 'amber',

@@ -457,9 +457,9 @@ describe('the lists panel', () => {
 
 describe('Needs you, grouped by reason', () => {
   const NAMES: Record<string, string> = {
-    blockers: 'Blockers in drafts',
-    majors: 'Majors in drafts',
-    minors: 'Minor, nits and questions only',
+    blockers: 'Blockers',
+    majors: 'Majors',
+    minors: 'Minor, nits and questions',
     unrated: 'No severity recorded',
     sensitive: 'Sensitive or workflow files',
     too_big: 'Too big to review in full',
@@ -585,7 +585,7 @@ describe('Needs you, grouped by reason', () => {
     )
     assert.equal(firsts.length, 9)
     assert.equal(firsts[0]?.attrs['href'], '#/pull/acme/api/101')
-    assert.match(textOf(firsts[0] ?? null), /^Open first in Blockers in drafts/)
+    assert.match(textOf(firsts[0] ?? null), /^Open first in Blockers/)
     assert.doesNotMatch(words(view), /Post all/)
     const notice = render.homeView(
       inbox({}, { groups: [group('other', 1, [row(1, { repo: null, number: null, url: null })])] }),

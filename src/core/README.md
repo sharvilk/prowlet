@@ -3151,7 +3151,7 @@ reads (`localApi.ts`, `lists`):
 - **Approved's held count** reads the newest 200 `posted` rows and counts those whose summary starts with "Not approved
   because: " (the sentence the publisher records when a clean review was held back); `cut` says more Comment reviews
   fell in the day than were read. `reasons` lists the commonest eight (`HELD_REASONS`), each cut to 400 characters, and
-  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons".
+  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons". Each reason also carries `pulls`, the first three pull requests (`owner/name#N`) behind it, so the owner can find them.
 - **Approved with comments** is the row's `withComments` flag, true for an approval whose summary starts with
   `APPROVED_WITH_PREFIX` (the constant the publisher builds the sentence from), so the page never matches a sentence.
 - **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
