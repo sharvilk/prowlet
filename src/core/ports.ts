@@ -149,6 +149,17 @@ export type CarryData = {
   pulls: { repo: string; number: number; approved: number }[]
 }
 
+/** A job the start-up recovery could not turn into a watched approval: `closed` when it was ended as failed, false when it stayed claimed. */
+export type UnrecordedApproval = {
+  jobId: number
+  pull: string
+  /** The short head the approval may be for. */
+  head: string
+  closed: boolean
+  /** A needs-you notice was written for it. */
+  notified: boolean
+}
+
 /** What the old state database says, read under the lock after a checkpoint. */
 export type OldHistory =
   | { kind: 'none' }
@@ -156,7 +167,14 @@ export type OldHistory =
   | { kind: 'unreadable'; why: 'empty' | 'corrupt' | 'newer'; code: string }
   /** It can be read but not checkpointed, or its standing approvals not listed: a reset must not go on. */
   | { kind: 'failed'; step: 'open' | 'recovery' | 'checkpoint' | 'approvals'; code: string }
-  | { kind: 'read'; switches: CarriedSwitches; standing: StandingPull[]; carry: CarryData }
+  | {
+      kind: 'read'
+      switches: CarriedSwitches
+      standing: StandingPull[]
+      carry: CarryData
+      /** The approvals the recovery could not watch (absent when none); their closed jobs and notices are in `carry`. */
+      unrecorded?: UnrecordedApproval[]
+    }
 
 /**
  * PRowlet's history files (the state database with its write-ahead and shared-memory files, and the service log), for
@@ -169,7 +187,7 @@ export type HistoryPort = {
    * Opens the old database (its migrations run), runs `recover` on it (the service's start-up recovery), checkpoints its
    * write-ahead log, reads the switches and the standing approvals, then closes it: no handle on it stays open. Never rejects.
    */
-  readOld(recover: (store: WatchStore) => void): Promise<OldHistory>
+  readOld(recover: (store: WatchStore) => readonly UnrecordedApproval[] | void): Promise<OldHistory>
   /**
    * Writes a manifest, then moves the history files into a new folder `backups/reset-<stamp>` (or `-2`, `-3` ... when that
    * exists) in the state folder, mode 0700. Rejects with `MoveRefusedError` (a link), or with `MoveAsideError` (`code`,

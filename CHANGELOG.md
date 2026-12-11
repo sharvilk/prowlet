@@ -43,6 +43,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A finding dismissal with a reason longer than about 800 characters (fewer in multibyte text) was refused as too large
   before it was read. The two findings paths of the local API now take a body of up to 8 KiB; every other POST stays at
   1 KiB.
+- If PRowlet was killed just after it wrote its approval record and before it recorded the approval, the next start could
+  put the review back in the queue with nothing watching an approval that might be on GitHub, so a new commit would not
+  take it back. This happened when the repository's pin was missing, when the pull request already had a needs-you or
+  Comment result for that same commit (for example after you asked for another review), or when recording failed. Now
+  such a review is finished as an approval PRowlet looks for and withdraws on a new commit. When that cannot be done
+  (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get a needs-you notice
+  naming the commit and saying that if the code changed since, you should dismiss PRowlet's approval on GitHub, and the
+  review is not queued again. The same fix applies to a review asked for again after a Comment whose approval was held
+  back: the old settled hold no longer hides the new one, so an approval PRowlet could not confirm is watched. `prowlet reset` names such a pull
+  request with an `UNWATCHED` line and carries the notice into the fresh history.
 
 ## [0.1.0-beta.11] - 2026-12-10
 

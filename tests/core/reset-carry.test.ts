@@ -16,6 +16,7 @@ import {
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { unrecordedSummary } from '../../src/core/command-turn.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
@@ -768,6 +769,202 @@ describe('an approval that may already be on GitHub is watched too', () => {
     })
     assert.ok(out.includes('kept watching 1 approval'), out)
     assert.deepEqual(await withdrawnAfter(), [[1, 4001]])
+  })
+
+  it('a review that may have approved but cannot be watched is named, and its job and notice come across', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        review(s, 1)
+        s.logApproval(REPO, 1, OLD, T0 - 45_000)
+      },
+    })
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('UNWATCHED  acme/api#1: a review that may have approved commit'), out)
+    assert.ok(out.includes('its needs-you notice carries over'), out)
+    assert.ok(out.includes('dismiss it on GitHub'), out)
+    const store = await freshState()
+    try {
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.number, j.state]),
+        [[1, 'failed']],
+      )
+      const notices = store.listRecent(50)
+      assert.deepEqual(
+        notices.map((n) => n.kind),
+        ['needs_you'],
+      )
+      assert.equal(notices[0]?.summary, unrecordedSummary(OLD))
+      assert.equal(notices[0]?.number, 1)
+      assert.equal(store.approvalLogged(REPO, 1, OLD), true, 'a later review finds the record')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('a closed job that still carries an earlier outcome, on a pull request with a standing approval, is copied once', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        // the job at OLD had a needs-you outcome, was asked again and died after its approval record
+        review(s, 1, { kind: 'needs_you' })
+        assert.equal(s.requestReview(REPO, 1, T0 - 40_000, { head: OLD, answer: 'gone' }), 'again')
+        assert.ok(s.claimNext(T0 - 30_000))
+        s.logApproval(REPO, 1, OLD, T0 - 20_000)
+        // an approval that stands, at another head, with another repository id
+        const other: NewJob = {
+          repo: REPO,
+          number: 1,
+          headSha: NEW,
+          baseSha: sha(0xb1),
+          baseRef: 'main',
+          title: 'pull 1',
+          author: 'sam-author',
+          via: 'user',
+          state: 'queued',
+          source: 'notification',
+        }
+        s.saveCheck(
+          {
+            repo: REPO,
+            number: 1,
+            seenUpdatedAt: null,
+            verdict: 'accepted',
+            reason: null,
+            baseline: false,
+            checkedAt: T0 - 90_000,
+            fingerprint: null,
+            detail: null,
+          },
+          other,
+        )
+        const first = s.claimNext(T0 - 80_000)
+        assert.ok(first)
+        s.finish(first.id, 'done', T0 - 79_000, 0, false, undefined, {
+          kind: 'approved',
+          reviewId: 4100,
+          postedHead: NEW,
+          repositoryId: '4001',
+        })
+      },
+    })
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('UNWATCHED  acme/api#1'), out)
+    const store = await freshState()
+    try {
+      assert.deepEqual(
+        store
+          .listJobs()
+          .map((j) => [j.headSha === OLD ? 'old' : 'new', j.state])
+          .sort(),
+        [
+          ['new', 'done'],
+          ['old', 'failed'],
+        ],
+      )
+      assert.equal(store.listRecent(50).filter((n) => n.kind === 'needs_you').length, 1)
+    } finally {
+      store.close()
+    }
+  })
+
+  it('a review that could not be closed is named, it is not copied (it is not a re-asked review), and the approval record is', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        review(s, 1)
+        s.logApproval(REPO, 1, OLD, T0 - 45_000)
+      },
+    })
+    const m = await machine({
+      history: (real) => ({
+        ...real,
+        readOld: (recover) =>
+          real.readOld((store) =>
+            recover(
+              new Proxy(store, {
+                get(target, prop) {
+                  if (prop === 'finish') {
+                    return () => {
+                      throw new Error('disk full')
+                    }
+                  }
+                  const value = Reflect.get(target, prop) as unknown
+                  return typeof value === 'function' ? value.bind(target) : value
+                },
+              }),
+            ),
+          ),
+      }),
+    })
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('UNWATCHED  acme/api#1'), out)
+    assert.ok(out.includes('could not be closed, so no notice was written'), out)
+    assert.ok(out.includes('only if it is a re-asked review'), out)
+    assert.ok(out.includes(`commit ${OLD.slice(0, 7)}`), out)
+    const store = await freshState()
+    try {
+      assert.deepEqual(store.listJobs(), [])
+      assert.equal(store.approvalLogged(REPO, 1, OLD), true)
+    } finally {
+      store.close()
+    }
+  })
+
+  it('a review closed without its notice is named as such, and its job comes across with no notice', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        review(s, 1)
+        s.logApproval(REPO, 1, OLD, T0 - 45_000)
+      },
+    })
+    const m = await machine({
+      history: (real) => ({
+        ...real,
+        readOld: (recover) =>
+          real.readOld((store) =>
+            recover(
+              new Proxy(store, {
+                get(target, prop) {
+                  if (prop === 'finish') {
+                    return (...a: unknown[]) => {
+                      if (a[5] !== undefined) throw new Error('disk full')
+                      return (target.finish as (...x: unknown[]) => unknown)(...a)
+                    }
+                  }
+                  const value = Reflect.get(target, prop) as unknown
+                  return typeof value === 'function' ? value.bind(target) : value
+                },
+              }),
+            ),
+          ),
+      }),
+    })
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('UNWATCHED  acme/api#1'), out)
+    assert.ok(out.includes('its job carries over, but no notice could be written'), out)
+    const store = await freshState()
+    try {
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.failure]),
+        [['failed', 'approval:unrecorded-untold']],
+      )
+      assert.deepEqual(store.listRecent(50), [])
+    } finally {
+      store.close()
+    }
   })
 
   it('a held Comment with no approval record is not an approval: it is left behind', async () => {

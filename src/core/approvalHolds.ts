@@ -51,7 +51,7 @@ import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
 import { USER_LOGIN } from './github-parse.js'
-import type { GithubHttp, StoredApprovalHold, WatchStore } from './watch-ports.js'
+import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
 import type { PostSettings } from './watch-scope.js'
 import type { HistoryEvent } from './watch-types.js'
 
@@ -217,6 +217,43 @@ export function holdHasRecord(
 }
 
 /**
+ * Whether a hold's approval may be live on GitHub: an unconfirmed one, or a held one whose head has its record. The
+ * reset's SQL (`STANDING_SQL` in `ports/history.ts`) is a second copy of this rule and of `outcomeStands`; a test keeps them equal.
+ */
+export function holdMayBeLive(
+  store: Pick<WatchStore, 'approvalLogged'>,
+  hold: StoredApprovalHold,
+): boolean {
+  return hold.kind === 'unconfirmed' || holdHasRecord(store, hold)
+}
+
+/** Whether an outcome is an approval PRowlet wrote and has not yet withdrawn or found gone. */
+export function outcomeStands(outcome: Pick<StoredOutcome, 'kind' | 'approvalSettled'>): boolean {
+  return outcome.kind === 'approved' && !outcome.approvalSettled
+}
+
+/**
+ * Whether an approval for exactly this head is already watched by the head-move pass, which withdraws it when the head
+ * moves: an approved outcome not settled and not forgotten, or an open hold whose approval may be live.
+ */
+export function approvalWatchedAtHead(
+  store: Pick<WatchStore, 'approvalLogged' | 'listOutcomes' | 'listOpenApprovalHolds'>,
+  repo: string,
+  number: number,
+  headSha: string,
+): boolean {
+  const head = asciiLower(headSha)
+  return (
+    store
+      .listOutcomes(repo, number)
+      .some((o) => outcomeStands(o) && asciiLower(o.postedHead) === head) ||
+    store
+      .listOpenApprovalHolds(repo, number)
+      .some((h) => asciiLower(h.headSha) === head && holdMayBeLive(store, h))
+  )
+}
+
+/**
  * Whether the pass has to read the pull request for this hold: an unconfirmed approval always, and a held one whose
  * record an earlier attempt wrote (looking for that approval is never held back by a gate); any other held one only
  * when the local gates hold.
@@ -241,7 +278,10 @@ function notice(env: HoldEnv, hold: StoredApprovalHold, title: string, sentence:
     env.clock.now(),
     false,
   )
-  if (env.store.raiseNotification({ ...base, episode: `approval:${hold.jobId}` }) !== null) {
+  if (
+    env.store.raiseNotification({ ...base, episode: `approval:${hold.jobId}:${hold.heldAt}` }) !==
+    null
+  ) {
     env.report.notified++
   }
 }
