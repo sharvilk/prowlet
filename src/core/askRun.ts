@@ -137,6 +137,8 @@ type Setting = {
   context: AskContext
   question: string
   spent: RunUsage[]
+  /** Per run, what it counts against `ask_budget_usd`: its reported cost, or its whole budget when it reported none. */
+  charged: number[]
   signal: AbortSignal | undefined
   /** When the answer's own time began: after the context was gathered, so `ask_minutes` bounds the model and not the reads. */
   runStartedAt: number
@@ -228,7 +230,7 @@ async function converse(
     }
     let budgetUsd = deps.budgetUsd
     if (budgetUsd !== null && attempt > 0) {
-      const used = setting.spent.reduce((sum, u) => sum + (u.costUsd ?? 0), 0)
+      const used = setting.charged.reduce((sum, n) => sum + n, 0)
       budgetUsd = Math.round((budgetUsd - used) * 100) / 100
       if (budgetUsd < MIN_BUDGET_USD) return { kind: 'fail', reason: 'budget' }
     }
@@ -248,11 +250,19 @@ async function converse(
       },
       setting.signal,
     )
-    setting.spent.push(usageOf(ran))
+    const usage = usageOf(ran)
+    setting.spent.push(usage)
+    const reported = usage.costUsd
+    setting.charged.push(
+      reported !== null && Number.isFinite(reported) && reported >= 0 ? reported : (budgetUsd ?? 0),
+    )
     const calls = ran.ok ? ran.value.toolCalls : (ran.failure.toolCalls ?? [])
     if (!ran.ok && ran.failure.kind === 'aborted') return { kind: 'aborted' }
     if (outsideTouches(calls, spellings).succeeded > 0) {
       return { kind: 'fail', reason: 'outside_read' }
+    }
+    if (!ran.ok && calls.some((c) => c.forbidden === true && c.ok !== false)) {
+      return { kind: 'fail', reason: 'forbidden_tool' }
     }
     if (!ran.ok) return reasonOf(ran.failure, deps.timeoutMs)
     const answer = await useText(ran.value.text, facts, lineCount)
@@ -280,6 +290,14 @@ function factsOf(context: AskContext, changed: readonly string[] | null): Source
   }
 }
 
+/** An empty folder to answer in must be an absolute path that is neither the owner's home folder nor inside it. */
+export function isSafeFolder(dir: string, home: string | undefined): boolean {
+  if (!dir.startsWith('/')) return false
+  if (home === undefined || !home.startsWith('/')) return true
+  const root = home.replace(/\/+$/, '')
+  return root !== '' && dir.replace(/\/+$/, '') !== root && !dir.startsWith(`${root}/`)
+}
+
 /** Runs the conversation in the changed-files checkout, or in an empty folder when there is none to make. */
 async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promise<Converse> {
   const { context } = setting
@@ -300,8 +318,12 @@ async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promi
     if (worked.failure.kind === 'aborted') return { kind: 'aborted' }
     if (!notes.includes(NO_FILES_NOTE)) notes.push(NO_FILES_NOTE)
   }
-  const folder = await deps.emptyFolder()
+  const folder = await deps.emptyFolder().catch(() => null)
   if (folder === null) return { kind: 'fail', reason: 'clone_unavailable' }
+  if (!isSafeFolder(folder.dir, deps.env['HOME'])) {
+    await folder.remove().catch(() => undefined)
+    return { kind: 'fail', reason: 'clone_unavailable' }
+  }
   try {
     return await converse(deps, setting, factsOf(context, null), folder.dir, undefined)
   } finally {
@@ -369,6 +391,7 @@ export async function answerTurn(
     context,
     question: cleanQuestion(turn.question),
     spent,
+    charged: [],
     signal,
     runStartedAt: deps.clock.now(),
   }

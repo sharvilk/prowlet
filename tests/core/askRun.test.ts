@@ -8,8 +8,7 @@ import { describe, it } from 'node:test'
 
 import { askFailureSentence, ASK_FAILURE_REASONS } from '../../src/core/askFailures.js'
 import type { AskFailureReason } from '../../src/core/askFailures.js'
-import { buildAskPrompt, ASK_RETRY_REMINDER } from '../../src/core/askPrompt.js'
-import { buildAskContext } from '../../src/core/askContext.js'
+import { ASK_RETRY_REMINDER } from '../../src/core/askPrompt.js'
 import {
   CANNOT_TELL_LEAD,
   CUT_NOTE,
@@ -17,6 +16,7 @@ import {
   NO_SOURCE_NOTE,
   answerTurn,
   cleanQuestion,
+  isSafeFolder,
 } from '../../src/core/askRun.js'
 import type { AskResult } from '../../src/core/askRun.js'
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
@@ -29,18 +29,37 @@ import {
   REPO,
   ROOT,
   answerText,
+  DIFF,
   comment,
-  github,
   init,
-  repos,
   resultLine,
   rig,
-  spyStore,
   stream,
 } from '../askRig.js'
 import type { Rig, RigOptions } from '../askRig.js'
 
 const ZW = String.fromCharCode(0x200b)
+/** The prompt split on its fences: the text outside every block, and each block's fence and text. */
+function fenced(prompt: string): { outside: string; blocks: { fence: string; text: string }[] } {
+  const outside: string[] = []
+  const blocks: { fence: string; text: string }[] = []
+  let open: { fence: string; lines: string[] } | null = null
+  const lines = prompt.split('\n')
+  for (const [i, line] of lines.entries()) {
+    if (open === null) {
+      if (/^`{3,}$/.test(line) && !/^`{3,}$/.test(lines[i - 1] ?? '')) {
+        open = { fence: line, lines: [] }
+        outside.pop()
+      } else outside.push(line)
+    } else if (line === open.fence) {
+      blocks.push({ fence: open.fence, text: open.lines.join('\n') })
+      open = null
+    } else open.lines.push(line)
+  }
+  assert.equal(open, null, 'every fence is closed')
+  return { outside: outside.join('\n'), blocks }
+}
+
 const TURN = { repo: REPO, number: NUMBER, question: 'Why does this need me?' }
 const OK = answerText('A code owner has to look at this change.', [{ kind: 'finding', id: 'f1' }])
 const FAILED_EXIT = { exit: { code: 1, signal: null } }
@@ -184,19 +203,22 @@ describe('nothing is written', () => {
     }
   })
 
-  it('has no writer in its imports or its types', () => {
-    for (const file of ['askRun.ts', 'askAnswer.ts', 'askFailures.ts']) {
-      const text = readFileSync(join(process.cwd(), 'src/core', file), 'utf8')
-      for (const writer of [
+  it('names no writer in the modules that make up the question (the repository-wide writer gate covers the rest)', () => {
+    const files = ['askRun', 'askAnswer', 'askFailures', 'askPrompt', 'askContext', 'askReads']
+    for (const file of files) {
+      const text = readFileSync(join(process.cwd(), 'src/core', `${file}.ts`), 'utf8')
+      for (const word of [
         'review-writer',
         'githubWriter',
+        'createPendingReview',
+        'createCommentReview',
+        'createApprovalReview',
         'submitPendingReview',
-        'ApprovalWriter',
-        'WithdrawWriter',
-        'SubmitWriter',
+        'dismissReview',
+        'deletePendingReview',
         "method: 'POST'",
       ]) {
-        assert.ok(!text.includes(writer), `${file} mentions ${writer}`)
+        assert.ok(!text.includes(word), `${file}.ts mentions ${word}`)
       }
     }
   })
@@ -406,30 +428,34 @@ describe('injection', () => {
     const { world, result } = await ask({
       replies: [stream(hostile)],
       setup: { body: STEER, comments: [comment(11, STEER)] },
+      repos: { diff: `${DIFF}+// ${STEER}\n` },
     })
     const done = answered(result)
     const prompt = world.runs[0]?.options.stdin ?? ''
-    // The steering text reached the model only inside fenced data blocks.
-    const outside = prompt.split(/^(`{3,})$/m).filter((_, i) => i % 4 === 0 || i % 4 === 1)
-    assert.ok(prompt.includes(STEER))
-    assert.ok(!outside.join('\n').includes(STEER))
+    // The steering text (in the description, a comment and the changed file) reached the model only inside data blocks.
+    const { outside, blocks } = fenced(prompt)
+    assert.ok(!outside.includes(STEER))
+    assert.ok(blocks.filter((b) => b.text.includes(STEER)).length >= 3)
     assert.equal(typeof done.outcome.answer, 'string')
     assert.ok(!(done.outcome.answer ?? '').includes('<img'))
     assert.equal(done.outcome.state, 'answered')
     untouched(world)
   })
 
-  it('keeps a comment holding the closing fence inside its block', async () => {
+  it('keeps a comment holding the closing fence inside one block with a longer fence', async () => {
     const world = rig({
       replies: [stream(OK)],
       setup: { comments: [comment(11, `x\n\`\`\`\n${STEER}\n\`\`\`\nmore`)] },
     })
     await answerTurn(world.deps, TURN)
-    const prompt = world.runs[0]?.options.stdin ?? ''
-    const built = await buildAskContext(world.deps, REPO, NUMBER)
-    assert.ok(built.ok)
-    if (built.ok)
-      assert.ok(prompt.startsWith(buildAskPrompt(built.context, TURN.question).slice(0, 200)))
+    const { outside, blocks } = fenced(world.runs[0]?.options.stdin ?? '')
+    assert.ok(!outside.includes(STEER))
+    const inside = blocks.filter((b) => b.text.includes(STEER))
+    assert.equal(inside.length, 1)
+    const longest = Math.max(...(inside[0]?.text.match(/`+/g) ?? ['']).map((run) => run.length))
+    assert.ok(longest >= 3)
+    assert.ok((inside[0]?.fence.length ?? 0) > longest)
+    assert.ok(inside[0]?.text.includes('more'))
   })
 })
 
@@ -744,12 +770,164 @@ describe('a stop request', () => {
 })
 
 describe('the store a question is given', () => {
-  it('is read through the names the context and the limit check use, and nothing else', () => {
-    const store = spyStore()
-    assert.equal(typeof store.getState, 'function')
-    assert.equal(typeof (store as unknown as Record<string, unknown>)['enqueueTurn'], 'undefined')
-    assert.deepEqual(repos().calls, [])
-    assert.equal(github().calls.length, 0)
+  it('is asked only for the reads the context and the limit check make', async () => {
+    const { world, result } = await ask({ replies: [stream(OK)] })
+    answered(result)
+    const names = new Set(world.store.asked.filter((n) => n !== 'asked'))
+    assert.ok(names.has('getLatestReviewRecord'))
+    assert.ok(names.has('getState'))
+    for (const name of names) assert.ok(READS.includes(name), name)
+  })
+})
+
+describe('review fixes: budget, failed runs, line counts and the empty folder', () => {
+  const bare = (text: string) =>
+    [
+      init,
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }),
+    ].join('\n')
+  const bashCall = [
+    init,
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 't0', name: 'Bash', input: { command: 'x' } }] },
+    }),
+  ].join('\n')
+
+  it('counts a first run that reported no cost as having spent its whole budget, so two tries never exceed it', async () => {
+    const { world, result } = await ask({
+      replies: [bare('not the shape'), stream(OK)],
+      budgetUsd: 0.5,
+    })
+    failed(result, 'budget')
+    assert.equal(world.runs.length, 1)
+  })
+
+  it('retries an answer whose text cannot be made safe, and answers from the second run', async () => {
+    const unsafe = answerText('http*://', [{ kind: 'review' }])
+    const { world, result } = await ask({ replies: [stream(unsafe), stream(OK)] })
+    const done = answered(result)
+    assert.equal(world.runs.length, 2)
+    assert.equal(done.outcome.answer, 'A code owner has to look at this change.')
+  })
+
+  it('treats a line-count error as an unknown count: the source is dropped, no second run', async () => {
+    const world = rig({
+      replies: [
+        stream(
+          answerText('It does.', [
+            { kind: 'file', path: 'src/retry.ts', line: 1 },
+            { kind: 'review' },
+          ]),
+        ),
+        stream(OK),
+      ],
+    })
+    world.deps.lines = {
+      lineCount: async () => {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      },
+    }
+    const done = answered(await answerTurn(world.deps, TURN))
+    assert.equal(world.runs.length, 1)
+    assert.equal(done.dropped, 1)
+    assert.deepEqual(
+      done.sources.map((s) => s.kind),
+      ['review'],
+    )
+    assert.equal(world.emptied.made, 0)
+  })
+
+  it('drops a file source whose name carries markup, a direction change or an address, though it is a changed file', async () => {
+    const hostile = [
+      `src/[click](http://evil.test)${String.fromCharCode(0x202e)}<img src=x>.ts`,
+      `src/hidden${ZW}name.ts`,
+      'src/<b>bold</b>.ts',
+      'src/`code`.ts',
+      'src/ghp_abcdefghijklmnopqrstuvwxyz0123456789ab.ts',
+    ]
+    const plain = ['src/a_b.ts', 'src/[id]/page.tsx', 'src/@types/x.d.ts']
+    const counts: Record<string, number> = {}
+    for (const name of [...hostile, ...plain]) counts[name] = 3
+    const { result } = await ask({
+      replies: [
+        stream(
+          answerText(
+            'x',
+            [...hostile, ...plain].map((path) => ({ kind: 'file', path, line: 1 })),
+          ),
+        ),
+      ],
+      repos: { paths: { ok: true, value: [...hostile, ...plain] } },
+      lineCounts: counts,
+    })
+    const done = answered(result)
+    assert.equal(done.dropped, hostile.length)
+    assert.deepEqual(
+      done.sources.map((s) => (s.kind === 'file' ? s.path : '')),
+      plain,
+    )
+  })
+
+  it('fails as forbidden_tool after a run that failed, when a forbidden call was not refused', async () => {
+    const { result } = await ask({ replies: [bashCall] })
+    failed(result, 'forbidden_tool')
+    const refused = [
+      bashCall,
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 't0', is_error: true, content: 'x' }],
+        },
+      }),
+    ].join('\n')
+    const timedOut = await ask({ replies: [{ stdout: refused, over: { timedOut: true } }] })
+    failed(timedOut.result, 'timed_out')
+  })
+
+  it('judges the second run too: a forbidden tool or an outside read on the retry fails the question', async () => {
+    const bash = stream(OK, [{ tool: 'Bash', input: { command: 'x' }, ok: true }])
+    failed((await ask({ replies: [stream('no shape'), bash] })).result, 'forbidden_tool')
+    const outside = stream(OK, [{ tool: 'Read', input: { file_path: '/etc/passwd' }, ok: true }])
+    failed((await ask({ replies: [stream('no shape'), outside] })).result, 'outside_read')
+  })
+
+  it('answers a closed pull request, and says it is closed', async () => {
+    const { result } = await ask({ replies: [stream(OK)], setup: { state: 'closed' } })
+    assert.ok(answered(result).notes.includes('This pull request is closed.'))
+  })
+
+  it('never rejects when the empty folder cannot be made', async () => {
+    const world = rig({
+      replies: [],
+      repos: { prepare: { ok: false, failure: { kind: 'refused', detail: 'x' } } },
+    })
+    world.deps.emptyFolder = async () => {
+      throw new Error('no space left')
+    }
+    failed(await answerTurn(world.deps, TURN), 'clone_unavailable')
+  })
+
+  it('refuses an empty folder that is not absolute or is the home folder or inside it, and removes it', async () => {
+    for (const dir of ['relative/dir', '/Users/x', '/Users/x/', '/Users/x/tmp/empty']) {
+      const world = rig({
+        replies: [],
+        repos: { prepare: { ok: false, failure: { kind: 'refused', detail: 'x' } } },
+      })
+      let removed = 0
+      world.deps.emptyFolder = async () => ({
+        dir,
+        remove: async () => {
+          removed += 1
+        },
+      })
+      failed(await answerTurn(world.deps, TURN), 'clone_unavailable')
+      assert.equal(world.runs.length, 0, dir)
+      assert.equal(removed, 1, dir)
+    }
+    assert.equal(isSafeFolder('/tmp/prowlet-empty', '/Users/x'), true)
+    assert.equal(isSafeFolder('/Users/xavier/tmp', '/Users/x'), true)
+    assert.equal(isSafeFolder('/tmp/e', undefined), true)
   })
 })
 

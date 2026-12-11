@@ -186,7 +186,7 @@ export const DIFF = [
 export type Repos = RepoReader & { calls: string[] }
 
 export function repos(
-  over: Partial<{ prepare: RepoOutcome<string>; paths: RepoOutcome<string[]> }> = {},
+  over: Partial<{ prepare: RepoOutcome<string>; paths: RepoOutcome<string[]>; diff: string }> = {},
 ): Repos {
   const calls: string[] = []
   return {
@@ -197,7 +197,7 @@ export function repos(
     },
     async diff() {
       calls.push('diff')
-      return { ok: true, value: DIFF }
+      return { ok: true, value: over.diff ?? DIFF }
     },
     async changedFiles() {
       calls.push('changedFiles')

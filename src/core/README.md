@@ -3108,7 +3108,7 @@ request already on the wire when it lands is the last one. Errors: `no_review_re
 It starts `claude` the way a review pass does and can only read: the same tools (`Read,Grep,Glob` and nothing else), the
 same deny rules, the same cleaned environment with no token or credential in it, and nothing written to GitHub (its
 GitHub port can only `get`, its store type holds only reads, and a source scan in the tests keeps writer modules out of
-its imports). Nothing calls it yet: no command and no worker, so nothing a review or the window does has changed.
+its imports; the test scans the six `ask*` modules for writer names and the repository's writer gate covers the rest). Nothing calls it yet: no command and no worker, so nothing a review or the window does has changed.
 
 ```text
  turn ──► usage limit in force? ──yes──► failed (usage_limit); no GitHub read, no process
@@ -3151,15 +3151,15 @@ each link from the fields. Every source is checked before the answer is returned
 
 | Source | Held when | Link |
 | --- | --- | --- |
-| `file` | the path equals one of the changed paths as a string (never joined onto a folder, so `../x`, an absolute path, a different spelling and a file that was not changed all fail) and the line exists in that file in the checkout (a link, a folder, a binary file, a file over 8 MiB or a deleted file has no countable line) | `https://github.com/<repo>/blob/<reviewed head>/<path, each segment URL-encoded>#L<line>` |
+| `file` | the path equals one of the changed paths as a string (never joined onto a folder, so `../x`, an absolute path, a different spelling and a file that was not changed all fail) the path is plain text (see below) and the line exists in that file in the checkout (a link, a folder, a binary file, a file over 8 MiB, a deleted file or a file that cannot be read has no countable line, and a read error is an unknown count, never a failed answer) | `https://github.com/<repo>/blob/<reviewed head>/<path, each segment URL-encoded>#L<line>` |
 | `finding` | the id is in the review record | none |
 | `comment` | the id is one PRowlet gave a conversation entry (`c-N` or `r-N`) | the entry's own github.com address |
 | `review` | always (PRowlet's own record of its review) | the posted review's address when it was posted as a Comment or approval, else none |
 | `check` | the check runs were read | the pull request's checks page |
 
-A source that fails is dropped and counted, and the same source named twice is kept once. The answer's text is cleaned with
+A source that fails is dropped and counted, and the same source named twice is kept once. A kept `file` path is plain text a page can show as it is: a changed file whose name holds a hidden or direction-changing character, HTML, a code span, a Markdown link, an address, a secret or a home path is dropped like any other bad source (a pull request chooses its file names), while ordinary punctuation such as underscores, brackets, `#` and `@` is kept. The answer's text is cleaned with
 the cleaners a finding's prose uses (hidden characters, secrets, home paths, addresses, Markdown and HTML, bot commands); the
-count of everything they removed is stored as the turn's redactions, and a count above zero marks the answer for a second look. Text that
+count of everything they removed is stored as the turn's redactions, for the window to use. Text that
 would still not be safe once cleaned makes the answer malformed. An answer longer than 20,000 characters is cut at its last
 paragraph break. `cannot_tell: true` puts "I cannot tell from the review, the diff or GitHub." ahead of the model's text.
 
@@ -3171,8 +3171,8 @@ stored answer.
 
 **The retry.** An answer that is not of the required shape, or whose text cannot be made safe, gets one more run with the
 same prompt and a short reminder (nothing the first answer said is repeated). The second run gets the time left of
-`ask_minutes` and the budget left of `ask_budget_usd`, so two tries never cost more than one answer was allowed; with
-none left the question fails as `timed_out` or `budget`. A run that failed at the stream level (cut off, not JSON) is not retried.
+`ask_minutes` and the budget left of `ask_budget_usd`, where a first run that reported no cost counts as having spent its whole budget, so two tries never cost more than one answer was allowed; with
+none left the question fails as `timed_out` or `budget`. Both runs are judged the same way: a read outside the checkout or a forbidden tool call on either one fails the question, including after a run that failed for another reason. A run that failed at the stream level (cut off, not JSON) is not retried.
 
 **Cost.** The outcome's cost and token figures are the sums of what the runs reported. A run that reported nothing
 adds nothing, and when no run reported a cost the stored cost is null, never zero. A failed or timed-out question keeps what
@@ -3185,8 +3185,8 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 | --- | --- | --- |
 | `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time) |
 | `claude_unavailable` | `claude` was not found, did not start, was ended by a signal, exited with an error, was throttled or switched off by an administrator | `Claude did not answer; check `prowlet doctor`.` |
-| `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
-| `clone_unavailable` | there are no files to read and no empty folder could be made to answer in | `PRowlet could not make a folder to answer in; ask again.` |
+| `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left. This is stricter than answering from the record alone: with no files, no pull request and no conversation the model has nothing but PRowlet's own summary of its review to go on, so the question is refused rather than answered thinly. Any one of the three being readable still gets an answer, with a note | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
+| `clone_unavailable` | there are no files to read and no empty folder could be made to answer in (the folder must be an absolute path that is neither the owner's home folder nor inside it) | `PRowlet could not make a folder to answer in; ask again.` |
 | `no_review_record` | PRowlet has no record of reviewing the pull request | `PRowlet has not reviewed this pull request yet, so there is nothing to answer from.` |
 | `timed_out` | `ask_minutes` passed, over both tries | `It took longer than N minutes and was stopped; ask a narrower question.` |
 | `bad_answer` | the answer was not usable twice, or the run's output was cut or not a stream | `PRowlet could not use the answer; ask again.` |
@@ -3195,6 +3195,8 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 | `budget` | the run stopped on `ask_budget_usd`, or the first try used all of it | `The answer reached your ask_budget_usd and was stopped.` |
 | `too_large` | the model could not take the prompt whole | `The pull request was too large to send to the model in full; set ask_diff_chars to leave part of the diff out.` |
 | `expired`, `restart`, `stream_broken` | set by the service around the engine (a question left unanswered across a start, a stop while running, a cut stream); only their sentences live here | `Nobody answered this in time; ask again.` / `PRowlet restarted while answering; ask again.` / `The answer was cut off; ask again.` |
+
+Two things differ from what a reader might expect of the reasons: a pull request PRowlet has not reviewed is refused (`no_review_record`) and not answered from GitHub alone, and `clone_unavailable` means no folder at all, since a missing clone alone is answered with a note. `budget` and `too_large` are extra reasons for a run that hit the spending cap and a prompt the model could not take whole.
 
 A pull request that is closed, a head that moved, an unreadable GitHub part and a missing clone are not failures: the
 question is still answered and the context's notes say so. A stop request returns `aborted` with the cost so far and the

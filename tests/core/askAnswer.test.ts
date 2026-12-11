@@ -11,6 +11,7 @@ import {
   cutAnswer,
   droppedNote,
   fileLink,
+  isPlainPath,
   readAnswerShape,
   redactionCount,
 } from '../../src/core/askAnswer.js'
@@ -228,5 +229,23 @@ describe('the length cap', () => {
     const cut = cutAnswer(text)
     assert.equal(cut.cut, true)
     assert.equal(cut.text, 'a'.repeat(ANSWER_MAX_CHARS - 1))
+  })
+})
+
+describe('a file name a page may repeat', () => {
+  it('is plain text: punctuation is fine, markup, hidden characters, addresses and secrets are not', () => {
+    for (const ok of ['src/a_b.ts', 'src/[id]/page.tsx', 'src/@types/x.d.ts', 'src/my file#1.ts'])
+      assert.equal(isPlainPath(ok), true, ok)
+    for (const bad of [
+      'src/[x](http://e.test).ts',
+      `src/a${String.fromCharCode(0x202e)}b.ts`,
+      `src/a${ZW}b.ts`,
+      'src/<img src=x>.ts',
+      'src/`a`.ts',
+      'src/a\nb.ts',
+      'src/ghp_abcdefghijklmnopqrstuvwxyz0123456789ab.ts',
+      '/Users/someone/.ssh/id_rsa',
+    ])
+      assert.equal(isPlainPath(bad), false, bad)
   })
 })
