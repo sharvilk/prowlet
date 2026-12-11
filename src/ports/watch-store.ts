@@ -1018,15 +1018,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     closeSync(openSync(path, 'a', FILE_MODE))
     chmodSync(path, FILE_MODE)
   }
-  let db: InstanceType<typeof DatabaseSync>
+  let opened: InstanceType<typeof DatabaseSync> | undefined
   try {
-    db = new DatabaseSync(path)
-    db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
-    migrate(db)
+    opened = new DatabaseSync(path)
+    opened.exec(
+      'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
+    )
+    migrate(opened)
   } catch (error) {
+    // a handle left open would later close over another database's -wal and -shm at the same path
+    try {
+      opened?.close()
+    } catch {
+      // already closed
+    }
     if (error instanceof StoreError) throw error
-    throw new StoreError(`the state database could not be opened (${(error as Error).message})`)
+    const errcode = (error as { errcode?: unknown }).errcode
+    throw new StoreError(
+      `the state database could not be opened (${(error as Error).message})`,
+      typeof errcode === 'number' ? `sqlite-${errcode}` : undefined,
+    )
   }
+  const db = opened
 
   const get = (sql: string, ...params: (string | number)[]): Row | undefined =>
     db.prepare(sql).get(...params) as Row | undefined
@@ -1109,8 +1122,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         try {
           state[row['key'] as string] = JSON.parse(row['value'] as string)
         } catch {
+          // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
           throw new StoreError(
             `the state database holds an unreadable value for '${String(row['key'])}'`,
+            'sqlite-11',
           )
         }
       }

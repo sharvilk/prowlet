@@ -12,6 +12,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
+  `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
+  keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause
+  and approvals switches, the repository pins and the records of every approval PRowlet posted that still stands, so a new
+  commit still takes each back. It stops the background service while it works and starts it again, refuses while a PRowlet
+  runs in a terminal or when a history file is a symbolic link, goes ahead on a database it cannot read (starting paused with
+  approving off), settles a review that died mid-approval the way the service does at its next start, prints a line before each slow step, cancels (moving nothing, starting the service again) on a stop signal before anything moves and otherwise finishes the move and starts the service first, and asks first at a terminal (`--yes` asks nothing; without a terminal it refuses). Pull requests
+  already waiting become the backlog.
 - The window's **Commented** and **Approved** lists have a **Now** column that says what happened to the pull request
   since PRowlet spoke: "new commits since", "follow-up queued", "follow-up reviewed", "approved after the fix",
   "merged", "closed", "approval withdrawn" or "no change". The words come from what the background pass stored the last

@@ -12,6 +12,7 @@ import type { AttemptGate } from './stopGate.js'
 import type { ApprovalWriter, SubmitWriter, WithdrawWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
+import type { WatchState } from './watch-types.js'
 
 /** The current time, in milliseconds since the Unix epoch. */
 export type Clock = {
@@ -115,6 +116,75 @@ export type ConfigFile =
       writableByOthers?: boolean
     }
 
+/** What `prowlet reset` moved aside, and the way back. */
+export type MovedAside = {
+  /** The new backup folder. */
+  folder: string
+  /** The file names that went into it. */
+  moved: readonly string[]
+  /** Puts them back, removing a fresh database made since; returns the names that could not be put back (empty when all are back). */
+  undo(): Promise<string[]>
+}
+
+/** The switches the owner (or PRowlet's own usage-limit pause) set in the state database, which a reset carries over. */
+export type CarriedSwitches = Pick<
+  WatchState,
+  'paused' | 'pausedAt' | 'pausedFor' | 'usageLimit' | 'approvalsOff' | 'login'
+>
+
+/** A pull request with an approval of PRowlet's own that still stands. */
+export type StandingPull = { repo: string; number: number }
+
+/** Rows read from the old database for the fresh one (opaque to the core): the table, its columns, the rows, and the pull request they belong to. */
+export type CarryPart = {
+  table: string
+  columns: string[]
+  rows: unknown[][]
+  pull: string | null
+}
+
+/** Everything a reset copies into the fresh database: the rows, and for each standing pull request how many approvals stand. */
+export type CarryData = {
+  parts: CarryPart[]
+  pulls: { repo: string; number: number; approved: number }[]
+}
+
+/** What the old state database says, read under the lock after a checkpoint. */
+export type OldHistory =
+  | { kind: 'none' }
+  /** It cannot be read: empty, corrupt, or from a newer PRowlet. */
+  | { kind: 'unreadable'; why: 'empty' | 'corrupt' | 'newer'; code: string }
+  /** It can be read but not checkpointed, or its standing approvals not listed: a reset must not go on. */
+  | { kind: 'failed'; step: 'open' | 'recovery' | 'checkpoint' | 'approvals'; code: string }
+  | { kind: 'read'; switches: CarriedSwitches; standing: StandingPull[]; carry: CarryData }
+
+/**
+ * PRowlet's history files (the state database with its write-ahead and shared-memory files, and the service log), for
+ * `prowlet reset`. It never touches anything else in the state folder.
+ */
+export type HistoryPort = {
+  /** The names of the history files that exist now. Rejects with `MoveRefusedError` when one of them, or `backups`, is a symbolic link. */
+  present(): Promise<string[]>
+  /**
+   * Opens the old database (its migrations run), runs `recover` on it (the service's start-up recovery), checkpoints its
+   * write-ahead log, reads the switches and the standing approvals, then closes it: no handle on it stays open. Never rejects.
+   */
+  readOld(recover: (store: WatchStore) => void): Promise<OldHistory>
+  /**
+   * Writes a manifest, then moves the history files into a new folder `backups/reset-<stamp>` (or `-2`, `-3` ... when that
+   * exists) in the state folder, mode 0700. Rejects with `MoveRefusedError` (a link), or with `MoveAsideError` (`code`,
+   * `left`, `folder`) after putting back whatever it had moved.
+   */
+  moveAside(stamp: string): Promise<MovedAside>
+  /**
+   * Copies what `readOld` read (the rows that keep each standing approval watched: its outcome rows, its unconfirmed
+   * holds, its approval log and its head record; and the repository pins) into the fresh database, in one
+   * transaction, and checks every standing approval came across. Rejects with `CarryError` when anything cannot be
+   * copied whole.
+   */
+  carryOver(carry: CarryData): Promise<{ approvals: number; pins: number }>
+}
+
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */
 export type AppPorts = {
   /** Where things live, for messages. */
@@ -136,6 +206,8 @@ export type AppPorts = {
   /** Opens an existing state database to read its values only: nothing is created, changed or migrated. Rejects like `openStore`. */
   openStateReadOnly(): Promise<Pick<WatchStore, 'getState' | 'listJobs' | 'listPins' | 'close'>>
   lock: LockPort
+  /** The history files `prowlet reset` moves aside. */
+  history: HistoryPort
   /**
    * The program's one GitHub login: the owner's `gh` account, with its short token cache. The same
    * instance every time. `github()` reads with it and `approvalWriter()` writes with it: a pending review is

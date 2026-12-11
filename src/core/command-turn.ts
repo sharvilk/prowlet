@@ -104,7 +104,10 @@ export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]
   )
 }
 
-export function logEvent({ store, context }: State, event: HistoryEvent): void {
+export function logEvent(
+  { store, context }: Pick<State, 'store' | 'context'>,
+  event: HistoryEvent,
+): void {
   store.addEvent(event, context.ports.clock.now())
 }
 
@@ -122,7 +125,7 @@ export function endReserveHold(state: State, detail: string): void {
 }
 
 /** Finishes each `reviewing` job whose approval record exists with no outcome for that head; returns how many. */
-function finishLoggedApprovals(state: State, now: number): number {
+function finishLoggedApprovals(state: Pick<State, 'store' | 'context'>, now: number): number {
   const { store } = state
   let finished = 0
   for (const job of store.listJobs(['reviewing'])) {
@@ -176,7 +179,12 @@ function finishLoggedApprovals(state: State, now: number): number {
  * marker and records it (and withdraws it when the head moved or the pull request closed), or gives up after a day. The
  * review ran, so its count stays on the day.
  */
-export function releaseInterruptedReviews(state: State): void {
+export function releaseInterruptedReviews(
+  state: Pick<State, 'store' | 'context'> & {
+    /** Only the time zone is read: it names the local day a count comes off. */
+    config: { schedule: Pick<State['config']['schedule'], 'timeZone'> }
+  },
+): void {
   const { config, store, context } = state
   const now = context.ports.clock.now()
   const unconfirmed = finishLoggedApprovals(state, now)

@@ -43,6 +43,7 @@ import {
   noScreen,
   scriptedRng,
   noAppletFiles,
+  noHistory,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
@@ -159,6 +160,7 @@ function rig() {
   const checkModels: (string | null)[] = []
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
+    history: noHistory,
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)
