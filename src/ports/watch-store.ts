@@ -770,18 +770,24 @@ function checkTurnOutcome(outcome: TurnOutcome): void {
       throw new StoreError('a turn outcome text must be text or null')
     }
   }
-  const numbers = [
-    outcome.costUsd,
+  if (outcome.cannotTell !== null && typeof outcome.cannotTell !== 'boolean') {
+    throw new StoreError('a turn outcome cannot-tell flag must be true, false or null')
+  }
+  for (const n of [outcome.costUsd, outcome.durationMs]) {
+    if (n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < 0)) {
+      throw new StoreError('a turn outcome figure must be a non-negative number or null')
+    }
+  }
+  const counts = [
     outcome.inputTokens,
     outcome.outputTokens,
     outcome.cacheReadTokens,
     outcome.cacheWriteTokens,
-    outcome.durationMs,
     outcome.redactions,
   ]
-  for (const n of numbers) {
-    if (n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < 0)) {
-      throw new StoreError('a turn outcome figure must be a non-negative number or null')
+  for (const n of counts) {
+    if (n !== null && (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) {
+      throw new StoreError('a turn outcome count must be a whole number from 0 or null')
     }
   }
 }
@@ -1986,17 +1992,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkTurnId(id)
       checkTurnOutcome(outcome)
       checkNow(now)
-      return (
-        run(
-          `UPDATE chat_turns SET state = ?, stage = NULL, answer = ?, sources = ?, cannot_tell = ?, failure = ?, model = ?,
-             cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
+      // A cancel request always wins: a flagged turn ends `cancelled` whatever the worker brings, keeps no answer, and
+      // keeps the cost and token figures so the spend still counts.
+      const none = outcome.state === 'cancelled'
+      const row = db
+        .prepare(
+          `UPDATE chat_turns SET
+             state = CASE WHEN cancel_requested = 1 THEN 'cancelled' ELSE ? END,
+             stage = NULL,
+             answer = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
+             sources = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
+             cannot_tell = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
+             failure = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
+             model = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              duration_ms = ?, redactions = ?, answered_at = ?
-           WHERE id = ? AND state = 'running'${outcome.state === 'cancelled' ? '' : ' AND cancel_requested = 0'}`,
+           WHERE id = ? AND state = 'running' RETURNING state`,
+        )
+        .get(
           outcome.state,
-          outcome.answer,
-          outcome.sources,
-          outcome.cannotTell === null ? null : outcome.cannotTell ? 1 : 0,
-          outcome.failure,
+          none ? null : outcome.answer,
+          none ? null : outcome.sources,
+          none || outcome.cannotTell === null ? null : outcome.cannotTell ? 1 : 0,
+          none ? null : outcome.failure,
           outcome.model,
           outcome.costUsd,
           outcome.inputTokens,
@@ -2007,8 +2024,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           outcome.redactions,
           now,
           id,
-        ) > 0
-      )
+        ) as Row | undefined
+      return row === undefined ? null : (row['state'] as TurnOutcome['state'])
     },
 
     requestTurnCancel(repo, number, now) {
@@ -2074,19 +2091,26 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(askTimeoutMs) || askTimeoutMs <= 0) {
         throw new StoreError('the ask timeout must be a positive whole number of milliseconds')
       }
-      return transaction(() => ({
-        restarted: run(
-          "UPDATE chat_turns SET state = 'failed', stage = NULL, failure = ?, answered_at = ? WHERE state = 'running'",
-          FAILURE_RESTART,
+      return transaction(() => {
+        // a running turn the owner cancelled ends cancelled, not failed
+        run(
+          "UPDATE chat_turns SET state = 'cancelled', stage = NULL, answered_at = ? WHERE state = 'running' AND cancel_requested = 1",
           now,
-        ),
-        expired: run(
-          "UPDATE chat_turns SET state = 'failed', failure = ?, answered_at = ? WHERE state = 'asked' AND asked_at < ?",
-          FAILURE_EXPIRED,
-          now,
-          now - askTimeoutMs,
-        ),
-      }))
+        )
+        return {
+          restarted: run(
+            "UPDATE chat_turns SET state = 'failed', stage = NULL, failure = ?, answered_at = ? WHERE state = 'running'",
+            FAILURE_RESTART,
+            now,
+          ),
+          expired: run(
+            "UPDATE chat_turns SET state = 'failed', failure = ?, answered_at = ? WHERE state = 'asked' AND asked_at < ?",
+            FAILURE_EXPIRED,
+            now,
+            now - askTimeoutMs,
+          ),
+        }
+      })
     },
 
     listPendingTurns() {

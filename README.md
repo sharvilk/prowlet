@@ -406,7 +406,8 @@ new commits can be reviewed again, so a busy repository costs more. There is no 
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
-until you set it in `config.toml`, a whole number, `0` or leaving it out meaning no limit. `prowlet status` and
+until you set it in `config.toml`. A limit is a whole number, with `0` or leaving it out meaning no limit; the one
+exception is `ask_scope`, which takes a word and means `"changed_files"` until set. `prowlet status` and
 `prowlet doctor` list the ones you have set. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
 items to a page, and the 250 commits GitHub lists for a pull request, whose messages PRowlet reads with `git log` when
 there are more), and so does the injection scan's protection, described under "What stays fixed" below. The give-up

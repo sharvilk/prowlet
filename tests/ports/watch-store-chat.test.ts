@@ -68,7 +68,7 @@ const settle = (store: WatchStore, over: Partial<NewChatTurn> = {}): number => {
   const id = enqueue(store, over)
   const claimed = store.claimNextTurn()
   assert.equal(claimed?.id, id)
-  assert.equal(store.finishTurn(id, answered(), (over.askedAt ?? 1000) + 1), true)
+  assert.equal(store.finishTurn(id, answered(), (over.askedAt ?? 1000) + 1), 'answered')
   return id
 }
 
@@ -177,7 +177,7 @@ describe('chat turns in the store', () => {
     const store = await openWatchStore(':memory:')
     const id = enqueue(store)
     store.claimNextTurn()
-    assert.equal(store.finishTurn(id, answered({ cannotTell: true }), 2500), true)
+    assert.equal(store.finishTurn(id, answered({ cannotTell: true }), 2500), 'answered')
     const [done] = store.listTurns('acme/api', 7, null, 5).turns
     assert.equal(done?.state, 'answered')
     assert.equal(done?.stage, null)
@@ -191,10 +191,10 @@ describe('chat turns in the store', () => {
   it('finishes only a running turn: a cancelled turn is never overwritten, nor an asked or finished one', async () => {
     const store = await openWatchStore(':memory:')
     const id = enqueue(store)
-    assert.equal(store.finishTurn(id, answered(), 2000), false, 'an asked turn is not finished')
+    assert.equal(store.finishTurn(id, answered(), 2000), null, 'an asked turn is not finished')
     store.claimNextTurn()
-    assert.equal(store.finishTurn(id, answered(), 2000), true)
-    assert.equal(store.finishTurn(id, answered({ answer: 'later' }), 3000), false, 'finished once')
+    assert.equal(store.finishTurn(id, answered(), 2000), 'answered')
+    assert.equal(store.finishTurn(id, answered({ answer: 'later' }), 3000), null, 'finished once')
     assert.equal(
       store.listTurns('acme/api', 7, null, 5).turns[0]?.answer,
       'because the page size is fixed',
@@ -202,7 +202,7 @@ describe('chat turns in the store', () => {
 
     const cancelled = enqueue(store, { askedAt: 4000 })
     assert.equal(store.requestTurnCancel('acme/api', 7, 4100), 'cancelled')
-    assert.equal(store.finishTurn(cancelled, answered(), 4200), false)
+    assert.equal(store.finishTurn(cancelled, answered(), 4200), null)
     const row = store.listTurns('acme/api', 7, null, 5).turns[0]
     assert.equal(row?.state, 'cancelled')
     assert.equal(row?.answer, null)
@@ -223,7 +223,10 @@ describe('chat turns in the store', () => {
       'running',
       'the worker ends it, not the cancel',
     )
-    assert.equal(worker.finishTurn(id, answered({ state: 'cancelled', answer: null }), 2100), true)
+    assert.equal(
+      worker.finishTurn(id, answered({ state: 'cancelled', answer: null }), 2100),
+      'cancelled',
+    )
     assert.equal(asker.listTurns('acme/api', 7, null, 5).turns[0]?.state, 'cancelled')
     worker.close()
     asker.close()
@@ -359,22 +362,39 @@ describe('chat turns in the store', () => {
     store.close()
   })
 
-  it('a cancel request always wins: a flagged running turn refuses an answer or a failure and takes a cancelled end', async () => {
+  it('a cancel request always wins: a flagged running turn finished as answered or failed ends cancelled, keeps no answer and keeps its cost', async () => {
+    for (const worker of [
+      answered(),
+      answered({ state: 'failed', answer: null, failure: 'timed_out' }),
+    ]) {
+      const store = await openWatchStore(':memory:')
+      const id = enqueue(store)
+      store.claimNextTurn()
+      assert.equal(store.requestTurnCancel('acme/api', 7, 1500), 'flagged')
+      assert.equal(store.finishTurn(id, worker, 2000), 'cancelled')
+      const [done] = store.listTurns('acme/api', 7, null, 5).turns
+      assert.equal(done?.state, 'cancelled')
+      assert.equal(done?.answer, null)
+      assert.equal(done?.sources, null)
+      assert.equal(done?.cannotTell, null)
+      assert.equal(done?.failure, null)
+      assert.equal(done?.stage, null)
+      assert.equal(done?.costUsd, 0.02, 'the spend is still counted')
+      assert.equal(done?.outputTokens, 20)
+      assert.equal(done?.answeredAt, 2000)
+      assert.equal(store.finishTurn(id, answered(), 3000), null, 'and it stays cancelled')
+      store.close()
+    }
+  })
+
+  it('an unflagged running turn finished as cancelled by its worker keeps no answer either', async () => {
     const store = await openWatchStore(':memory:')
     const id = enqueue(store)
     store.claimNextTurn()
-    assert.equal(store.requestTurnCancel('acme/api', 7, 1500), 'flagged')
-    const before = store.listPendingTurns()[0]
-    assert.equal(store.finishTurn(id, answered(), 2000), false)
-    assert.equal(
-      store.finishTurn(id, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 2000),
-      false,
-    )
-    assert.deepEqual(store.listPendingTurns()[0], before, 'the row is unchanged')
-    assert.equal(store.finishTurn(id, answered({ state: 'cancelled', answer: null }), 2100), true)
+    assert.equal(store.finishTurn(id, answered({ state: 'cancelled' }), 2000), 'cancelled')
     const [done] = store.listTurns('acme/api', 7, null, 5).turns
-    assert.equal(done?.state, 'cancelled')
     assert.equal(done?.answer, null)
+    assert.equal(done?.cannotTell, null)
     store.close()
   })
 
@@ -506,6 +526,56 @@ describe('chat turns in the store', () => {
       [b],
     )
     assert.equal(page.truncated, true)
+    store.close()
+  })
+
+  it('at a start a flagged running turn ends cancelled and an unflagged one failed as restart', async () => {
+    const store = await openWatchStore(':memory:')
+    const flagged = enqueue(store, { number: 1, askedAt: 100 })
+    const plain = enqueue(store, { number: 2, askedAt: 100 })
+    store.claimNextTurn()
+    store.claimNextTurn()
+    assert.equal(store.requestTurnCancel('acme/api', 1, 150), 'flagged')
+    assert.deepEqual(store.failStaleTurns(10 * MINUTE, 10 * MINUTE), { restarted: 1, expired: 0 })
+    const one = store.listTurns('acme/api', 1, null, 1).turns[0]
+    assert.equal(one?.id, flagged)
+    assert.equal(one?.state, 'cancelled')
+    assert.equal(one?.failure, null)
+    assert.equal(one?.stage, null)
+    assert.equal(one?.answeredAt, 10 * MINUTE)
+    const two = store.listTurns('acme/api', 2, null, 1).turns[0]
+    assert.equal(two?.id, plain)
+    assert.equal(two?.state, 'failed')
+    assert.equal(two?.failure, FAILURE_RESTART)
+    store.close()
+  })
+
+  it('refuses a cannot-tell flag that is not a boolean, and counts that are not whole numbers from 0', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    store.claimNextTurn()
+    const bad: Partial<TurnOutcome>[] = [
+      { cannotTell: 1 as unknown as boolean },
+      { cannotTell: 'yes' as unknown as boolean },
+      { inputTokens: 1.5 },
+      { outputTokens: -1 },
+      { cacheReadTokens: 2.5 },
+      { cacheWriteTokens: Number.NaN },
+      { redactions: 0.5 },
+      { redactions: -2 },
+    ]
+    for (const over of bad) {
+      assert.throws(
+        () => store.finishTurn(id, answered(over), 2000),
+        StoreError,
+        JSON.stringify(over),
+      )
+    }
+    assert.equal(store.listPendingTurns()[0]?.state, 'running', 'nothing was written')
+    assert.equal(
+      store.finishTurn(id, answered({ cannotTell: null, redactions: 0 }), 2000),
+      'answered',
+    )
     store.close()
   })
 

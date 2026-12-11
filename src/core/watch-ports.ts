@@ -491,12 +491,12 @@ export type WatchStore = NotificationStore & {
   /** Sets the stage of a turn that is still `running`; false (nothing written) when it is not running. */
   setTurnStage(id: number, stage: TurnStage): boolean
   /**
-   * Ends a turn, only while it is `running`. A cancel request always wins: an `answered` or `failed` end also needs the
-   * cancel flag to be clear, so it returns false for a flagged turn and writes nothing, and the worker then ends the
-   * turn as `cancelled`, which needs only `running`. A turn already `cancelled` is never overwritten. True when the
-   * turn now holds `outcome`.
+   * Ends a turn, only while it is `running`, in one statement. A cancel request always wins: when the turn's cancel
+   * flag is set it ends `cancelled` whatever `outcome` says, with no answer, sources, cannot-tell or failure kept, and
+   * with the cost and token figures kept so the spend still counts. Returns the state the turn now holds, or null (nothing
+   * written) when it was not running; a turn already `cancelled` is never overwritten.
    */
-  finishTurn(id: number, outcome: TurnOutcome, now: number): boolean
+  finishTurn(id: number, outcome: TurnOutcome, now: number): TurnOutcome['state'] | null
   /**
    * Cancels the pull request's pending turn: an `asked` one becomes `cancelled` ('cancelled'), a `running` one gets
    * its cancel flag set ('flagged') for the worker to act on; 'nothing_pending' when neither exists.
@@ -511,9 +511,10 @@ export type WatchStore = NotificationStore & {
    */
   listTurns(repo: string, number: number, before: number | null, limit: number): TurnPage
   /**
-   * For a service start: a `running` turn becomes `failed` with `restart` (its worker is gone), and an `asked` turn
+   * For a service start, in one transaction: a `running` turn whose cancel flag is set becomes `cancelled`, any other
+   * `running` turn becomes `failed` with `restart` (its worker is gone), and an `asked` turn
    * asked more than `askTimeoutMs` before `now` becomes `failed` with `expired`. Returns how many of each. Turns in any
-   * other state are never touched.
+   * other state are never touched. Only the process that holds the service lock calls it.
    */
   failStaleTurns(now: number, askTimeoutMs: number): { restarted: number; expired: number }
   /** Every `asked` and `running` turn, oldest first. */

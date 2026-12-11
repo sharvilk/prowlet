@@ -2,7 +2,8 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it. What is not a setting: a limit GitHub or the
+// Every key here is off until the owner sets it; all are whole numbers (0 is no limit) except `ask_scope`, a word that
+// means "changed_files" until set. What is not a setting: a limit GitHub or the
 // operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
 // and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as needs-you.
 // A key says what it holds back:

@@ -404,10 +404,10 @@ so no turn is ever stored in a normal run, and a later change adds the answering
           enqueueTurn ──► asked ──claimNextTurn──► running ──finishTurn──► answered | failed | cancelled
                             │                         │  ▲
         requestTurnCancel ──┤ cancelled               │  └── setTurnStage: gathering, reading, writing
-                            │                         └─ requestTurnCancel sets cancel_requested: from then on only
-                            │                            a `cancelled` end is written; answered and failed ends are refused
+                            │                         └─ requestTurnCancel sets cancel_requested: whatever the worker
+                            │                            then finishes with, the turn ends `cancelled`
         failStaleTurns ─────┴─ asked past the timeout ─► failed `expired`
-        failStaleTurns ───────────── running ──────────► failed `restart`
+        failStaleTurns ───────────── running ──────────► `cancelled` when flagged, else failed `restart`
 ```
 
 One index keeps the rule that a pull request has at most one pending turn, so two processes can never both queue one:
@@ -421,21 +421,21 @@ CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE st
 | `enqueueTurn(turn)` | One transaction: makes the pull request's `pull_retention` row when it has none, then one `INSERT` of an `asked` turn. Returns the new id. When the index refuses the insert (a turn is already `asked` or `running` for that pull request) it returns `null` and stores nothing, not even the retention row. Any other database error is thrown. |
 | `claimNextTurn()` | One transaction: the oldest `asked` turn (lowest id) becomes `running` at stage `gathering` and is returned; `null` when none waits. |
 | `setTurnStage(id, stage)` | Updates the stage only `WHERE state = 'running'`; returns whether a row changed. |
-| `finishTurn(id, outcome, now)` | Writes the end state, the answer, sources, cost and token figures and `answered_at`, and clears the stage. An `answered` or `failed` end is written `WHERE state = 'running' AND cancel_requested = 0`; a `cancelled` end `WHERE state = 'running'`. So a cancel request always wins over an answer or a failure: once the flag is set, the answer write returns false and changes nothing, and the worker ends the turn as `cancelled`. A turn cancelled while it waited is no longer running, so nothing overwrites it. Returns true when it wrote. |
-| `requestTurnCancel(repo, number, now)` | One transaction: an `asked` turn becomes `cancelled` (`cancelled`); otherwise a `running` turn gets `cancel_requested = 1` (`flagged`; the worker ends it with `finishTurn` as `cancelled`); with neither it returns `nothing_pending`. |
+| `finishTurn(id, outcome, now)` | One `UPDATE ... WHERE id = ? AND state = 'running' RETURNING state`. A cancel request always wins, without a second call: when the turn's `cancel_requested` is 1 the row ends `cancelled` whatever the worker brings, with `answer`, `sources`, `cannot_tell` and `failure` set to null, while the model, cost, token figures, duration and redaction count are kept so the spend is still counted. Otherwise it writes the outcome's end state (`answered` or `failed`) with all its fields. Always clears the stage and sets `answered_at`. Returns the state the turn now holds, or `null` (nothing written) when the turn was not running, so a turn already `cancelled` or finished is never overwritten. |
+| `requestTurnCancel(repo, number, now)` | One transaction: an `asked` turn becomes `cancelled` (`cancelled`); otherwise a `running` turn gets `cancel_requested = 1` (`flagged`; its worker's next `finishTurn` ends it `cancelled`, and so does a start); with neither it returns `nothing_pending`. |
 | `turnCancelRequested(id)` | True when the flag is set or the turn is already `cancelled`; false for an unknown id. The worker reads it from its own connection, so a cancel written by another process (the terminal command, the window) reaches it. |
 | `listTurns(repo, number, before, limit)` | A page of the pull request's turns, newest first: `limit` is 1 to 12 (`ASK_TURNS_SHOWN`), `before` is the cursor (only turns with a lower id). The page is also cut, oldest turn last, while its JSON would pass 900,000 characters (`MAX_TURNS_JSON_CHARS`), so a reply stays under the local API's cap; the newest turn is always kept. It returns `{ turns, truncated, before }`: `truncated` says older turns remain, and `before` is the id of the oldest turn returned, the cursor for the next page. |
-| `failStaleTurns(now, askTimeoutMs)` | For a service start, in one transaction: every `running` turn becomes `failed` with failure `restart` (its worker is gone), and every `asked` turn whose `asked_at` is more than `askTimeoutMs` before `now` becomes `failed` with failure `expired`. Returns the two counts. Answered, cancelled and already failed turns are never touched. |
+| `failStaleTurns(now, askTimeoutMs)` | For a service start, in one transaction: a `running` turn whose cancel flag is set becomes `cancelled` (with `answered_at`, no failure); every other `running` turn becomes `failed` with failure `restart` (its worker is gone); and every `asked` turn whose `asked_at` is more than `askTimeoutMs` before `now` becomes `failed` with failure `expired`. Returns `{ restarted, expired }`: `restarted` counts only the turns failed as `restart`. Answered, cancelled and already failed turns are never touched. Only the process that holds the service lock calls it. |
 | `listPendingTurns()` | Every `asked` and `running` turn, oldest first. |
 
 `sources` is stored as the JSON text the answering step gives it; the store does not read it. `answered_at` is the time the
 turn reached any end state, answered or not. The cost and token figures stay null when `claude` did not report them.
 
-Errors (all `StoreError`, nothing written): a repository that is empty; a pull request number that is not a positive
+Errors (all `StoreError`, nothing written): a repository that is empty or only blanks; a pull request number that is not a positive
 integer; a head that is not 40 lower-case hex digits; a question that is empty; a door other than `window`, `terminal` or
 `command`; a time that is not a non-negative integer; a turn id that is not a positive integer; a stage that is not one of
 the three; an outcome that is not an object, ends in a state other than `answered`, `failed` or `cancelled`, has text that
-is not text or null, or a figure that is negative or not finite; a page size outside 1 to 12; a `before` that is not a positive integer;
+is not text or null, a `cannotTell` that is not true, false or null, a cost or duration that is negative or not finite, or a token or redaction count that is not a whole number from 0; a page size outside 1 to 12; a `before` that is not a positive integer;
 an ask timeout that is not a positive whole number of milliseconds. A busy pull request is not an error: `enqueueTurn`
 returns `null`. A file from a newer PRowlet is refused as for every migration ("the state database is from a newer
 PRowlet ... update PRowlet"). Nothing here raises an alert: the `chat_turns` table is not watched by anything yet.
