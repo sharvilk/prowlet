@@ -85,9 +85,11 @@ export type Options = {
   find?: (name: string, search: string) => string | undefined
   heartbeat?: { waitMs: number; pollMs: number }
   /** What the state database says the running service was started with: this PRowlet, or one at another version. */
-  startedWith?: 'current' | 'other'
+  startedWith?: 'current' | 'other' | { version: string }
   /** The state database to use instead of a fresh in-memory one (to start from recorded repository ids). */
   store?: WatchStore
+  /** The version of this command (default `0`). */
+  version?: string
   /** GitHub's answers; without it any GitHub read fails the test. */
   github?: GithubHttp
   /** What `loginctl show-user --property=Linger --value` prints (default `yes`). */
@@ -101,10 +103,15 @@ export async function rig(options: Options = {}) {
   const files = memoryFiles(options.files)
   const appletFiles = memoryAppletFiles(files)
   if (options.startedWith !== undefined) {
-    const own = fakeSetup()
+    const own = fakeSetup(options.version === undefined ? {} : { version: options.version })
     store.patchState({
       startedWith: {
-        version: options.startedWith === 'current' ? own.version : '0-older',
+        version:
+          typeof options.startedWith === 'object'
+            ? options.startedWith.version
+            : options.startedWith === 'current'
+              ? own.version
+              : '0-older',
         nodePath: own.nodePath,
         cliPath: own.cliPath,
         at: clock.now() - 1000,
@@ -275,11 +282,13 @@ export async function rig(options: Options = {}) {
           getState: () => store.getState(),
           listJobs: (states) => store.listJobs(states),
           listPins: () => store.listPins(),
+          listRecordedRepositoryIds: (repo) => store.listRecordedRepositoryIds(repo),
           close: () => undefined,
         }),
     },
     setup: fakeSetup({
       platform,
+      ...(options.version === undefined ? {} : { version: options.version }),
       uid: options.uid ?? 501,
       ...(options.user === undefined ? {} : { user: options.user }),
       home: HOME,

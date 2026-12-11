@@ -33,6 +33,8 @@ export type GetOptions = {
   etag?: string
   /** Abandons the request when it aborts. */
   signal?: AbortSignal
+  /** Do not follow a redirect: the 301, 302, 307 or 308 comes back as the answer. */
+  noRedirect?: boolean
 }
 
 /**
@@ -441,6 +443,11 @@ export type WatchStore = NotificationStore & {
   getPin(repo: string): string | null
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
+  /**
+   * The repository ids PRowlet's own records carry for `repo`: its finished reviews' outcomes and its approval holds.
+   * Distinct, as stored; none when there are no such records (or the file predates them).
+   */
+  listRecordedRepositoryIds(repo: string): string[]
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
   /** How many times the owner asked for a review again (`prowlet review` on a finished review), by pull request, over the jobs that were asked. */

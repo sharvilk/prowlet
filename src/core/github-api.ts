@@ -12,13 +12,13 @@ import {
   parseDefaultBranch,
   parseNotifications,
   parsePull,
-  parseRepositoryId,
+  parseRepositoryFacts,
   parseSearch,
   parseTeams,
   parseViewerLogin,
   splitRepoKey,
 } from './github-parse.js'
-import type { NotificationThread, SearchPage } from './github-parse.js'
+import type { NotificationThread, RepositoryFacts, SearchPage } from './github-parse.js'
 import { pollSeconds } from './pacing.js'
 import type { GetOptions, GithubHttp, HttpResponse } from './watch-ports.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
@@ -331,13 +331,32 @@ export async function getPullWithText(
   }
 }
 
-/** The repository's numeric id as GitHub gives it now; null when the repository is not found. */
-export async function getRepositoryId(http: GithubHttp, repo: RepoKey): Promise<string | null> {
+/** What GitHub answers for a repository's own name: the repository, nothing there, or a redirect to somewhere else. */
+export type RepositoryAnswer =
+  { kind: 'found'; facts: RepositoryFacts } | { kind: 'missing' } | { kind: 'redirected' }
+
+const REDIRECTS = [301, 302, 307, 308]
+
+/** Reads the repository at its name without following a redirect, so a renamed or moved name is told apart from a repository. */
+export async function getRepository(
+  http: GithubHttp,
+  repo: RepoKey,
+  signal?: AbortSignal,
+): Promise<RepositoryAnswer> {
   const { owner, name } = splitRepoKey(repo)
   try {
-    return parseRepositoryId((await readGithub(http, `/repos/${owner}/${name}`)).body)
+    const res = await readGithub(
+      http,
+      `/repos/${owner}/${name}`,
+      { noRedirect: true, ...(signal === undefined ? {} : { signal }) },
+      REDIRECTS,
+    )
+    if (REDIRECTS.includes(res.status)) return { kind: 'redirected' }
+    return { kind: 'found', facts: parseRepositoryFacts(res.body) }
   } catch (error) {
-    if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
+    if (error instanceof GithubError && (error.status === 404 || error.status === 410)) {
+      return { kind: 'missing' }
+    }
     throw error
   }
 }

@@ -12,14 +12,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- `prowlet init` now repairs a repository id PRowlet recorded but can no longer read (while it cannot be read, PRowlet
-  approves nothing in that repository). It shows the repository and the id GitHub gives it now and asks `[y/N]`; `--yes`
-  records it without asking, and without a terminal it says what it found and to run `prowlet init --yes`. An id that reads
-  fine is never replaced: if GitHub gives that name a different id, `init` says it may be a different repository and
-  changes nothing.
-- `prowlet status` has a `version` row with this command's version and the running service's, and says to run
-  `prowlet restart` when the service is still on an older build after an update.
-
+- `prowlet init` can now record again a repository id PRowlet recorded but can no longer read (while it cannot be read,
+  PRowlet approves nothing in that repository). Only your own `y` at a terminal does it, never `--yes`: `init` shows the
+  name GitHub gives, its address, its creation date and id, and whether PRowlet's own records for the name carry the same
+  id, then asks `[y/N]`. It refuses, changing nothing, when GitHub redirects the name or answers with another name, or
+  when PRowlet's own records carry a different id. A recorded id that reads fine is never replaced: if GitHub gives the
+  name a different id, `init` says the ids differ and changes nothing. Only repositories you still watch are checked, with
+  a time limit on each read.
+- `prowlet status` has a new last row, `version`, with this command's version and, when the background service is
+  running, its version; it says to run `prowlet restart` when the service is still on an older build after an update.
+  Existing rows keep their places.
 - `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
   `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
   keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause

@@ -167,7 +167,7 @@ prowlet status
 
 `account` is `[github] account`: `@<login> (stays the same if you switch accounts in gh)`. While the last watch pass failed on the account (`account_mismatch` or `account_unavailable`) the row shows that failure's own sentence instead, the same one `doctor` and the pass line show: for example ``GitHub answered as another account than @<login>, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)``, or ``` `gh` has no sign-in for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account ```. A `config.toml` with no `[github] account` is refused before any row is printed (see "Configuration errors" in the core README).
 
-`version` is this command's version, then what the running service started with (`startedWith`, recorded by `prowlet start`): `0.3.1 (the running service is on the same version)`, ``0.3.1; the running service is still on 0.3.0: run `prowlet restart` `` (after an update the service keeps the old build until it restarts), `0.3.1 (no service is running)`, or `0.3.1 (the running service has not recorded its version)`. `status` has no `--json`.
+`version` is always the last row: this command's version, then what the process holding the lock started with (`startedWith`, recorded by `prowlet start`), compared only when that process is the background service (the service manager's process id equals the lock holder's). Versions are compared as versions (`0.1.0-beta.12` is newer than `0.1.0-beta.9` and older than `0.1.0`): `0.3.1 (the background service is on the same version)`; ``0.3.1; the background service is still on 0.3.0: run `prowlet restart` `` (after an update the service keeps the old build until it restarts); `0.3.1; the background service is on 0.3.2, newer than this command: this command is the older one`; `0.3.1 (no PRowlet is running)`; `0.3.1 (a PRowlet started in a terminal is running; its version is not compared)`; `0.3.1 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)` (no service manager here, or it names no process); `0.3.1 (the background service has not recorded its version)`; and `(the background service recorded a version PRowlet cannot read)` for a recorded value that is not a version, which is never printed. `status` has no `--json`.
 
 `service` is the single-instance lock. `background` is the startup file for the background service (macOS and
 Linux only; no row on another platform): `installed and loaded`, ``installed but not loaded; `prowlet service install` loads
@@ -748,19 +748,22 @@ block marked `Active account: true`, else the only one listed; when `gh` is sign
 defaults: team requests count, approval off). At a terminal, with no `--yes`, no `--repos` and no config yet, it first lists the repositories behind
 recent review requests ("Repository suggestions" above) and asks which to review; otherwise it makes no suggestion read.
 
-After the account line, `init` looks at the repository ids PRowlet recorded (the state database; none, or no state yet, means nothing to do) and asks GitHub for each repository's id now:
+After the account line, `init` looks at the repository ids PRowlet recorded (the state database; none, or no state yet, means nothing to do). An id that cannot be read says nothing about which repository it was for, so only the owner's own answer at a terminal records one again. Ids of repositories the configuration no longer watches are named in one line and not read. For each watched repository `init` asks GitHub for the name (`GET /repos/<owner>/<name>`, redirects not followed), at most 8 seconds per read and 30 seconds in all; a read that fails, is refused, is rate limited or has no usable id is counted, and one line says how many ids could not be checked.
 
 ```text
- recorded id reads fine, same as GitHub ─► nothing said
- recorded id reads fine, differs ────────► ``<repo>: GitHub now gives this name a different repository id (<new>) from the one PRowlet recorded (<old>). It may have been deleted and made again ... PRowlet changed nothing and will not approve there.``
-                                           never changed, with or without --yes: it is a different repository
- recorded id cannot be read (not 1 to 20 digits) ─► ``<repo>: PRowlet cannot read the GitHub id it recorded ... GitHub gives it id <new>.``
-     --yes ─► ``Recorded id <new> for <repo>.``
-     terminal ─► ``Record id <new> for <repo>? [y/N] ``; y records it, anything else prints ``Left <repo> as it was.``
-     no terminal, no --yes ─► ``Left it as it was. To record id <new>, run `prowlet init --yes` or answer at a terminal.``
+ recorded id reads fine ─► GitHub's full name is the pinned name and its id differs ─► ``<repo>: the repository id PRowlet recorded (<old>) is not the id GitHub gives this name now (<new>). PRowlet changed nothing and does not approve there.`` (never changed); same id, a redirect, nothing there or another name ─► nothing said
+ recorded id cannot be read (not 1 to 20 digits):
+     GitHub redirects the name, shows nothing there, or answers with another full name (compared without case) ─► said, nothing changed
+     PRowlet's own records for the name (the repository ids on its finished reviews' outcomes and on its approval holds) carry an id other than GitHub's ─► refused, nothing changed, nothing asked
+     otherwise it shows
+         <repo>: PRowlet cannot read the GitHub id it recorded for this repository, so it posts and approves nothing there.
+           GitHub names it <full name> (<https://github.com/...>), id <id>, created <date>.
+           PRowlet's own records for this name carry the same id.   |   PRowlet has no record of its own to confirm it.
+     at a terminal, without --yes ─► ``Is this the repository you approved for? Record id <id> for <repo>? [y/N] ``; only y or yes records it (``Recorded id <id> for <repo>.``), anything else ``Left <repo> as it was.``
+     with --yes, or without a terminal ─► ``  Left it as it was. Recording an id needs your own answer at a terminal: run `prowlet init` there, without --yes.``
 ```
 
-An unreadable id is the only one `init` ever records again, through one store call that refuses a readable id. While an id cannot be read, PRowlet approves nothing in that repository. If GitHub cannot be read, or no longer shows the repository, an unreadable id is left and said; a readable one is left without a word. None of this changes init's exit code, and there is no setting for it.
+Recording goes through one store call that refuses an id that reads fine (a readable id that appears between the read and the write is left, and `init` says so). The address and the date are shown only when they look like a GitHub address and a date. Nothing in this step can fail `init` or change its exit code: a state file that cannot be opened ends the step silently, and any other trouble (no GitHub, a terminal that cannot be asked) is one line saying the ids could not be checked. There is no setting for it.
 
 After the config step `init` always says which account PRowlet acts as: ``GitHub account: PRowlet acts as @<login>, even if you switch accounts in gh.`` Running `init` again on a config with no account (a file written by an older beta; it reads here, and nowhere else), or an account other than the active one (after a `gh auth switch`), lists `GitHub account: none -> @<login>` (or `@<old> -> @<login>`) among the changes, and applies it only on `--yes` or a yes at the terminal. A change of account declined that way leaves the file as it was and exits 0; an older file with no account that is left that way ends with ``prowlet: <path> still does not say which GitHub account PRowlet acts as, so PRowlet will not run; run `prowlet init --yes` to set it to @<login>`` and exit 1, with no service installed.
 

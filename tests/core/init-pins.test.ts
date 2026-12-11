@@ -1,5 +1,6 @@
-// `prowlet init` and a repository id PRowlet recorded but can no longer read: it shows the repository, asks,
-// and records GitHub's current id; a recorded id that reads fine is never touched, even when it differs.
+// `prowlet init` and a repository id PRowlet recorded but can no longer read. Only the owner's own "y" at a terminal
+// records one again, after seeing what GitHub says about the name and what PRowlet's own records say; every other
+// way ends with nothing changed. A recorded id that reads fine is never touched.
 
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -9,16 +10,30 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { approvalBlock, approvalFactsNow } from '../../src/core/approvalGates.js'
 import type { ApprovalFactsInput } from '../../src/core/approvalGates.js'
-import type { WatchStore } from '../../src/core/watch-ports.js'
+import { READ_LIMIT_MS, TOTAL_LIMIT_MS } from '../../src/core/init-pins.js'
+import type { GithubHttp, HttpResponse, WatchStore } from '../../src/core/watch-ports.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { clearState } from '../approvalFixtures.js'
 import { FakeGithub, json } from '../fake-github.js'
-import { HOOK, rig } from '../setup-rig.js'
+import { CONFIG, HOOK, rig } from '../setup-rig.js'
 
 const HEAD = 'a'.repeat(40)
 const REPO = 'acme/api'
 const NOW = 1_000
+const CONFIG_TEXT = [
+  '[watch]',
+  'allow = "list"',
+  '[schedule]',
+  'wait_for_interactive = false',
+  '[notify]',
+  `webhook = "${HOOK}"`,
+  '[github]',
+  'account = "octo-cat"',
+  `[repos."${REPO}"]`,
+  '[repos."acme/web"]',
+  '',
+].join('\n')
 
 let dir: string
 let path: string
@@ -33,23 +48,40 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function damage(repo: string): Promise<void> {
+async function raw(sql: string, ...params: (string | number)[]): Promise<void> {
   const { DatabaseSync } = await loadSqlite()
-  const raw = new DatabaseSync(path)
-  raw.prepare('UPDATE repo_pins SET repository_id = ? WHERE repo = ?').run('garbled', repo)
-  raw.close()
+  const db = new DatabaseSync(path)
+  db.prepare(sql).run(...params)
+  db.close()
 }
 
-function github(id: number | 'missing' | 'down'): FakeGithub {
-  const gh = new FakeGithub()
-  gh.on(
-    `/repos/${REPO}$`,
-    id === 'missing'
-      ? json(404, { message: 'Not Found' })
-      : id === 'down'
-        ? json(500, {})
-        : json(200, { id, default_branch: 'main' }),
+const damage = (repo: string): Promise<void> =>
+  raw('UPDATE repo_pins SET repository_id = ? WHERE repo = ?', 'garbled', repo)
+
+const hold = (repo: string, id: string): Promise<void> =>
+  raw(
+    `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
+     VALUES (1, 'held', ?, 1, ?, 'main', ?, 1, 1)`,
+    repo,
+    HEAD,
+    id,
   )
+
+type Facts = { id?: unknown; full_name?: string; html_url?: string; created_at?: string }
+
+const repoBody = (id: unknown, over: Facts = {}): unknown => ({
+  id,
+  full_name: 'Acme/API',
+  html_url: 'https://github.com/Acme/API',
+  created_at: '2024-03-01T10:00:00Z',
+  default_branch: 'main',
+  ...over,
+})
+
+function github(reply: HttpResponse): FakeGithub {
+  const gh = new FakeGithub()
+  gh.on('/repos/acme/api$', reply)
+  gh.on('/repos/acme/web$', json(200, repoBody(77, { full_name: 'acme/web' })))
   return gh
 }
 
@@ -78,77 +110,214 @@ function gate(repositoryId: string): ReturnType<typeof approvalBlock> {
   return approvalBlock(approvalFactsNow(input))
 }
 
-const INIT = ['init', '--repos', REPO, '--no-service']
+type Run = { interactive?: boolean; answers?: string[]; github?: GithubHttp; flags?: string[] }
 
-async function run(
-  over: { id: number | 'missing' | 'down'; answers?: string[]; interactive?: boolean },
-  ...flags: string[]
-) {
-  const gh = github(over.id)
+async function run(over: Run = {}) {
   const r = await rig({
     store,
-    github: gh,
+    ...(over.github === undefined ? {} : { github: over.github }),
     interactive: over.interactive ?? false,
     answers: over.answers ?? [],
-    env: { PROWLET_WEBHOOK: HOOK },
+    files: { [CONFIG]: CONFIG_TEXT },
   })
-  const result = await r.prowlet(...INIT, ...flags)
-  return { ...result, asked: r.terminal.asked, gh }
+  const result = await r.prowlet('init', '--no-service', ...(over.flags ?? []))
+  return { ...result, asked: r.terminal.asked, r }
 }
+
+const PROMPT = `Is this the repository you approved for? Record id 9001 for ${REPO}? [y/N] `
 
 describe('init and an unreadable recorded repository id', () => {
   beforeEach(async () => {
     store.pinRepository(REPO, '5001', NOW)
     await damage(REPO)
   })
+  const found = (): FakeGithub => github(json(200, repoBody(9001)))
 
-  it('with --yes records the id GitHub gives, and approvals are blocked before and allowed after', async () => {
+  it('at a terminal shows the evidence and asks; only y records it, and approvals follow the new pin', async () => {
     assert.equal(gate('9001'), 'not_opted_in')
-    const { code, out } = await run({ id: 9001 }, '--yes')
+    const gh = found()
+    const { code, out, asked } = await run({ interactive: true, answers: ['y'], github: gh })
     assert.equal(code, 0)
-    assert.match(out, /acme\/api: PRowlet cannot read the GitHub id it recorded/)
+    assert.deepEqual(asked, [PROMPT])
+    assert.ok(
+      out.includes(
+        `${REPO}: PRowlet cannot read the GitHub id it recorded for this repository, so it posts and approves nothing there.\n` +
+          '  GitHub names it Acme/API (https://github.com/Acme/API), id 9001, created 2024-03-01.\n' +
+          '  PRowlet has no record of its own to confirm it.\n',
+      ),
+      out,
+    )
     assert.match(out, /Recorded id 9001 for acme\/api\./)
+    assert.equal(gh.calls[0]?.options.noRedirect, true)
     assert.equal(store.getPin(REPO), '9001')
     assert.equal(gate('9001'), null)
     assert.equal(gate('5001'), 'not_opted_in')
   })
 
-  it('at a terminal asks, and y records it', async () => {
-    const { code, asked } = await run({ id: 9001, interactive: true, answers: ['y'] })
-    assert.equal(code, 0)
-    assert.deepEqual(asked, ['Record id 9001 for acme/api? [y/N] '])
-    assert.equal(store.getPin(REPO), '9001')
+  it('says when PRowlet’s own records carry the same id', async () => {
+    await hold(REPO, '9001')
+    const { out } = await run({ interactive: true, answers: ['n'], github: found() })
+    assert.match(out, /PRowlet's own records for this name carry the same id\./)
+    assert.doesNotMatch(out, /no record of its own/)
   })
 
-  it('at a terminal, n or Enter or no answer leaves the id as it was', async () => {
-    for (const answer of ['n', '', 'maybe']) {
-      const { code, out } = await run({ id: 9001, interactive: true, answers: [answer] })
-      assert.equal(code, 0)
-      assert.match(out, /Left acme\/api as it was\./)
-      assert.equal(store.getPin(REPO), null, `answer ${JSON.stringify(answer)}`)
-    }
-    const closed = await run({ id: 9001, interactive: true, answers: [] })
-    assert.equal(store.getPin(REPO), null)
-    assert.match(closed.out, /Left acme\/api as it was\./)
-  })
-
-  it('without a terminal and without --yes says what it found and the command that fixes it, and changes nothing', async () => {
-    const { code, out, asked } = await run({ id: 9001 })
+  it('refuses, asking nothing, when an own record carries another id', async () => {
+    await hold(REPO, '5001')
+    const { code, out, asked } = await run({ interactive: true, answers: ['y'], github: found() })
     assert.equal(code, 0)
     assert.deepEqual(asked, [])
-    assert.match(out, /GitHub gives it id 9001\./)
-    assert.match(out, /To record id 9001, run `prowlet init --yes` or answer at a terminal\./)
+    assert.match(
+      out,
+      /own records for this name carry the id 5001, and GitHub gives 9001: this is not the repository/,
+    )
+    assert.equal(store.getPin(REPO), null)
+  })
+
+  it('refuses when any one record differs among several', async () => {
+    await hold(REPO, '9001')
+    await raw(
+      `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
+       VALUES (2, 'held', ?, 2, ?, 'main', '123', 1, 1)`,
+      REPO,
+      HEAD,
+    )
+    const { out, asked } = await run({ interactive: true, answers: ['y'], github: found() })
+    assert.deepEqual(asked, [])
+    assert.match(out, /carry the id 123/)
+    assert.equal(store.getPin(REPO), null)
+  })
+
+  it('--yes never records it, at a terminal or not, and says to run init without --yes', async () => {
+    for (const interactive of [true, false]) {
+      const { code, out, asked } = await run({
+        interactive,
+        answers: ['y'],
+        github: found(),
+        flags: ['--yes'],
+      })
+      assert.equal(code, 0)
+      assert.deepEqual(asked, [])
+      assert.match(
+        out,
+        /Recording an id needs your own answer at a terminal: run `prowlet init` there, without --yes\./,
+      )
+      assert.equal(store.getPin(REPO), null)
+    }
+  })
+
+  it('without a terminal says the same and changes nothing', async () => {
+    const { code, out, asked } = await run({ github: found() })
+    assert.equal(code, 0)
+    assert.deepEqual(asked, [])
+    assert.match(out, /Recording an id needs your own answer at a terminal/)
     assert.equal(store.getPin(REPO), null)
     assert.equal(gate('9001'), 'not_opted_in')
   })
 
-  it('changes nothing when GitHub cannot be read or does not show the repository', async () => {
-    const down = await run({ id: 'down' }, '--yes')
-    assert.equal(down.code, 0)
-    assert.match(down.out, /GitHub could not be read just now\. Nothing was changed/)
-    const gone = await run({ id: 'missing' }, '--yes')
-    assert.equal(gone.code, 0)
-    assert.match(gone.out, /GitHub does not show the repository now\. Nothing was changed/)
+  it('at a terminal, n or Enter or anything else or no answer leaves it as it was', async () => {
+    for (const answers of [['n'], [''], ['maybe'], []]) {
+      const { out } = await run({ interactive: true, answers, github: found() })
+      assert.match(out, /Left acme\/api as it was\./)
+      assert.equal(store.getPin(REPO), null)
+    }
+  })
+
+  it('does not record when a readable id appeared between the read and the write', async () => {
+    const { r } = await (async () => {
+      const r = await rig({
+        store,
+        github: found(),
+        interactive: true,
+        answers: ['y'],
+        files: { [CONFIG]: CONFIG_TEXT },
+      })
+      const open = r.ports.app.openStore
+      r.ports.app.openStore = async () => {
+        await raw('UPDATE repo_pins SET repository_id = ? WHERE repo = ?', '5001', REPO)
+        return open()
+      }
+      return { r }
+    })()
+    const { code, out } = await r.prowlet('init', '--no-service')
+    assert.equal(code, 0)
+    assert.match(out, /acme\/api: the recorded id reads fine now; nothing was changed\./)
+    assert.equal(store.getPin(REPO), '5001')
+  })
+
+  it('changes nothing for a renamed name, another full name, nothing there, a refusal, a rate limit or a body with no id', async () => {
+    const cases: [HttpResponse, RegExp][] = [
+      [
+        json(301, null, { location: 'https://api.github.com/repositories/42' }),
+        /sends that name somewhere else/,
+      ],
+      [
+        json(200, repoBody(9001, { full_name: 'other/thing' })),
+        /with a repository called other\/thing/,
+      ],
+      [json(404, { message: 'Not Found' }), /does not show a repository by that name now/],
+      [
+        json(403, { message: 'Resource not accessible' }),
+        /could not be checked just now \(GitHub refused the request \(403\)/,
+      ],
+      [json(500, {}), /could not be checked just now \(GitHub had a problem \(500\)/],
+      [
+        json(
+          403,
+          { message: 'API rate limit exceeded' },
+          { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '9999999999' },
+        ),
+        /could not be checked just now \(GitHub is rate limiting this token/,
+      ],
+      [json(200, repoBody('abc')), /had no usable repository id/],
+      [json(200, repoBody(-4)), /had no usable repository id/],
+    ]
+    for (const [reply, expected] of cases) {
+      const { code, out, asked } = await run({
+        interactive: true,
+        answers: ['y'],
+        github: github(reply),
+      })
+      assert.equal(code, 0)
+      assert.deepEqual(asked, [])
+      assert.match(out, expected)
+      assert.equal(store.getPin(REPO), null, out)
+    }
+  })
+
+  it('treats the full name case-insensitively', async () => {
+    const { out } = await run({
+      interactive: true,
+      answers: ['n'],
+      github: github(json(200, repoBody(9001, { full_name: 'ACME/api' }))),
+    })
+    assert.match(out, /GitHub names it ACME\/api/)
+  })
+
+  it('shows no address or date it cannot vouch for', async () => {
+    const { out } = await run({
+      interactive: true,
+      answers: ['n'],
+      github: github(
+        json(200, repoBody(9001, { html_url: 'https://evil.example/x', created_at: 'sometime' })),
+      ),
+    })
+    assert.ok(out.includes('  GitHub names it Acme/API, id 9001.\n'), out)
+  })
+
+  it('does not fail init when GitHub is not available or the question cannot be asked', async () => {
+    const none = await run({ interactive: true, answers: ['y'] })
+    assert.equal(none.code, 0)
+    assert.match(none.out, /Recorded repository ids could not be checked/)
+    const r = await rig({
+      store,
+      github: found(),
+      interactive: true,
+      files: { [CONFIG]: CONFIG_TEXT },
+    })
+    r.terminal.ask = () => Promise.reject(new Error('terminal gone'))
+    const asked = await r.prowlet('init', '--no-service')
+    assert.equal(asked.code, 0)
+    assert.match(asked.out, /Recorded repository ids could not be checked/)
     assert.equal(store.getPin(REPO), null)
   })
 })
@@ -156,34 +325,127 @@ describe('init and an unreadable recorded repository id', () => {
 describe('init and a recorded repository id that reads fine', () => {
   beforeEach(() => store.pinRepository(REPO, '5001', NOW))
 
-  it('that differs from GitHub is said to be another repository and is never changed, even with --yes', async () => {
-    const { code, out } = await run({ id: 9001 }, '--yes')
+  it('that differs from GitHub is stated as a fact, never changed, even with --yes', async () => {
+    const { code, out } = await run({ github: github(json(200, repoBody(9001))), flags: ['--yes'] })
     assert.equal(code, 0)
-    assert.match(out, /different repository id \(9001\) from the one PRowlet recorded \(5001\)/)
-    assert.doesNotMatch(out, /Recorded id/)
-    assert.doesNotMatch(out, /cannot read/)
+    assert.match(
+      out,
+      /acme\/api: the repository id PRowlet recorded \(5001\) is not the id GitHub gives this name now \(9001\)\. PRowlet changed nothing and does not approve there\./,
+    )
+    assert.doesNotMatch(out, /deleted|made again|Recorded id/)
     assert.equal(store.getPin(REPO), '5001')
     assert.equal(store.listPins()[0]?.pinnedAt, NOW)
     assert.equal(gate('9001'), 'not_opted_in')
   })
 
-  it('that matches GitHub is not mentioned', async () => {
-    const { out } = await run({ id: 5001 }, '--yes')
-    assert.doesNotMatch(out, /acme\/api:/)
+  it('that matches GitHub, or whose name answers with a redirect or another name, is not mentioned', async () => {
+    for (const reply of [
+      json(200, repoBody(5001)),
+      json(301, null),
+      json(200, repoBody(9001, { full_name: 'other/thing' })),
+      json(404, {}),
+    ]) {
+      const { out } = await run({ github: github(reply) })
+      assert.doesNotMatch(out, /acme\/api/)
+    }
     assert.equal(store.getPin(REPO), '5001')
   })
 
-  it('is left alone, silently, when GitHub cannot be read', async () => {
-    const { code, out } = await run({ id: 'down' }, '--yes')
+  it('names, in one line and without reading, a recorded id for a repository that is not watched', async () => {
+    store.pinRepository('gone/repo', '8', NOW)
+    const gh = github(json(200, repoBody(5001)))
+    const { out } = await run({ github: gh })
+    assert.match(
+      out,
+      /Recorded ids for repositories PRowlet does not watch were not checked: gone\/repo\./,
+    )
+    assert.deepEqual(gh.paths('/repos/gone'), [])
+  })
+})
+
+describe('init and GitHub that does not answer', () => {
+  const hung: GithubHttp = { get: () => new Promise(() => undefined) }
+
+  /** Deadlines that pass at once for the lengths named, and never for any other. */
+  const passing = (...lengths: number[]) => ({
+    sleep: (ms: number, signal: AbortSignal): Promise<void> =>
+      new Promise((resolve) => {
+        if (lengths.includes(ms) || signal.aborted) return resolve()
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      }),
+  })
+
+  async function many(count: number, deadlines: ReturnType<typeof passing>) {
+    const repos = Array.from({ length: count }, (_, i) => `acme/r${i}`)
+    for (const repo of repos) store.pinRepository(repo, '5', NOW)
+    const text = [
+      '[watch]',
+      'allow = "list"',
+      '[schedule]',
+      'wait_for_interactive = false',
+      '[notify]',
+      `webhook = "${HOOK}"`,
+      '[github]',
+      'account = "octo-cat"',
+      ...repos.map((r) => `[repos."${r}"]`),
+      '',
+    ].join('\n')
+    let reads = 0
+    const r = await rig({
+      store,
+      github: {
+        get: () => {
+          reads++
+          return hung.get('/')
+        },
+      },
+      files: { [CONFIG]: text },
+    })
+    r.ports.deadlines = deadlines
+    const result = await r.prowlet('init', '--no-service')
+    return { ...result, reads: () => reads }
+  }
+
+  it('gives up on each read at the per-read limit and says once what it could not check', async () => {
+    const { code, out, reads } = await many(8, passing(READ_LIMIT_MS))
     assert.equal(code, 0)
-    assert.doesNotMatch(out, /acme\/api:/)
-    assert.equal(store.getPin(REPO), '5001')
+    assert.equal(reads(), 8)
+    assert.match(
+      out,
+      /Could not check 8 recorded repository ids against GitHub \(acme\/r0, acme\/r1, acme\/r2, acme\/r3, acme\/r4, acme\/r5 and 2 more\); nothing was changed\./,
+    )
+  })
+
+  it('stops reading at the overall limit', async () => {
+    const { code, out, reads } = await many(8, passing(TOTAL_LIMIT_MS))
+    assert.equal(code, 0)
+    assert.ok(reads() <= 1, `${reads()} reads`)
+    assert.match(out, /Could not check 8 recorded repository ids/)
+  })
+
+  it('says so for an unreadable id too, and keeps it', async () => {
+    store.pinRepository(REPO, '5001', NOW)
+    await damage(REPO)
+    const r = await rig({
+      store,
+      github: hung,
+      files: { [CONFIG]: CONFIG_TEXT },
+    })
+    r.ports.deadlines = passing(READ_LIMIT_MS)
+    const { code, out } = await r.prowlet('init', '--no-service')
+    assert.equal(code, 0)
+    assert.match(
+      out,
+      /acme\/api: PRowlet cannot read the GitHub id it recorded for this repository, and GitHub could not be checked just now \(GitHub did not answer in time\)/,
+    )
+    assert.equal(store.getPin(REPO), null)
   })
 })
 
 describe('init with no recorded repository ids', () => {
   it('asks GitHub nothing about repositories', async () => {
-    const { code, gh } = await run({ id: 9001 }, '--yes')
+    const gh = github(json(200, repoBody(9001)))
+    const { code } = await run({ github: gh, flags: ['--yes'] })
     assert.equal(code, 0)
     assert.deepEqual(gh.paths(`/repos/`), [])
   })

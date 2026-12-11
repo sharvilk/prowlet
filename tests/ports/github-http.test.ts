@@ -32,6 +32,16 @@ function recorder(reply: () => Response): {
 }
 
 describe('the GitHub HTTP port', () => {
+  it('follows redirects unless asked not to, then hands the redirect back as the answer', async () => {
+    const { fetchImpl, seen } = recorder(() => new Response('', { status: 301 }))
+    const http = githubHttp({ tokens: tokens(), fetchImpl })
+    await http.get('/repos/a/b')
+    assert.equal(seen[0]?.init.redirect, 'follow')
+    const res = await http.get('/repos/a/b', { noRedirect: true })
+    assert.equal(seen[1]?.init.redirect, 'manual')
+    assert.equal(res.status, 301)
+  })
+
   it('sends only GET, with the token, the API version and a user agent', async () => {
     const { fetchImpl, seen } = recorder(() => new Response('{"login":"riley"}', { status: 200 }))
     const http = githubHttp({ tokens: tokens(), fetchImpl })

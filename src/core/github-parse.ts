@@ -107,9 +107,17 @@ export function parseDefaultBranch(json: unknown): string {
   return branch
 }
 
-/** The repository's numeric id as digits, from `/repos/{owner}/{name}`. */
-export function parseRepositoryId(json: unknown): string {
-  return String(int(obj(json, 'repo'), 'id', 'repo'))
+export type RepositoryFacts = { id: string; fullName: string; htmlUrl: string; createdAt: string }
+
+/** What `/repos/{owner}/{name}` says about the repository itself: its numeric id, its full name, its address and when it was made. */
+export function parseRepositoryFacts(json: unknown): RepositoryFacts {
+  const o = obj(json, 'repo')
+  return {
+    id: String(int(o, 'id', 'repo')),
+    fullName: str(o, 'full_name', 'repo'),
+    htmlUrl: str(o, 'html_url', 'repo'),
+    createdAt: str(o, 'created_at', 'repo'),
+  }
 }
 
 /** The ids of the teams the owner belongs to, from `/user/teams`. */

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
-import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
+import { StoreError, openWatchStateReadOnly, openWatchStore } from '../../src/ports/watch-store.js'
 
 let dir: string
 let path: string
@@ -76,5 +76,64 @@ describe('rerecordUnreadablePin', () => {
       assert.throws(() => store.rerecordUnreadablePin('acme/api', bad, 5), StoreError)
     }
     assert.equal(store.getPin('acme/api'), null)
+  })
+})
+
+describe('listRecordedRepositoryIds', () => {
+  const A = 'a'.repeat(40)
+
+  async function record(repo: string, number: number, id: string): Promise<void> {
+    store.saveCheck(
+      {
+        repo,
+        number,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: 1,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo,
+        number,
+        headSha: A,
+        baseSha: 'c'.repeat(40),
+        baseRef: 'main',
+        title: 't',
+        author: 'sam',
+        via: 'user',
+        state: 'queued',
+        source: 'search',
+      },
+    )
+    const { DatabaseSync } = await loadSqlite()
+    const db = new DatabaseSync(path)
+    db.prepare('UPDATE jobs SET repository_id = ? WHERE repo = ? AND number = ?').run(
+      id,
+      repo,
+      number,
+    )
+    db.close()
+  }
+
+  it('gives the distinct ids of one repository’s outcomes and approval holds, and nothing of another', async () => {
+    await record('acme/api', 1, '9001')
+    await record('acme/api', 2, '9001')
+    await record('acme/web', 1, '77')
+    const { DatabaseSync } = await loadSqlite()
+    const db = new DatabaseSync(path)
+    db.exec(
+      `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
+       VALUES (50, 'held', 'acme/api', 3, '${A}', 'main', '123', 1, 1)`,
+    )
+    db.close()
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/api'), ['123', '9001'])
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/web'), ['77'])
+    assert.deepEqual(store.listRecordedRepositoryIds('acme/none'), [])
+    const reader = await openWatchStateReadOnly(path)
+    assert.deepEqual(reader.listRecordedRepositoryIds('acme/api'), ['123', '9001'])
+    reader.close()
   })
 })

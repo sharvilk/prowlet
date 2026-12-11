@@ -940,6 +940,8 @@ export type StateReader = {
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The pinned repository ids; none when the file predates the table. */
   listPins(): RepoPin[]
+  /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
+  listRecordedRepositoryIds(repo: string): string[]
   close(): void
 }
 
@@ -1007,8 +1009,27 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         throw new StoreError('the state database could not be read')
       }
     },
+    listRecordedRepositoryIds(repo) {
+      try {
+        return recordedIds((sql, ...params) => db.prepare(sql).all(...params) as Row[], repo)
+      } catch (error) {
+        if (/no such (table|column)/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
     close: () => db.close(),
   }
+}
+
+/** The distinct repository ids of a repository's outcome rows and approval holds, as stored. */
+function recordedIds(all: (sql: string, ...params: string[]) => Row[], repo: string): string[] {
+  return all(
+    `SELECT repository_id FROM jobs WHERE repo = ? AND repository_id IS NOT NULL
+     UNION SELECT repository_id FROM approval_holds WHERE repo = ?
+     ORDER BY 1`,
+    repo,
+    repo,
+  ).map((r) => String(r['repository_id']))
 }
 
 export async function openWatchStore(path: string): Promise<WatchStore> {
@@ -1690,6 +1711,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listPins() {
       return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
+    },
+
+    listRecordedRepositoryIds(repo) {
+      checkRepo(repo)
+      return recordedIds(all, repo)
     },
 
     listRereviews() {
