@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
+  repository's notes (with when each was written, where it came from and when it was last used), and `prowlet memory
+  remove <id>` removes one. The notes are plain files in `~/.prowlet/profile/` on your Mac, up to 500 characters each and
+  50 a repository, and you can edit them by hand. They are stored and listed but not yet used in reviews.
 - `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
   answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
   `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`

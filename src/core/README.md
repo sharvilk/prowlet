@@ -3584,6 +3584,113 @@ against them, each failing a test: dropping the severity floor of `dismissalReac
 carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
 same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
 
+## `prowlet remember` and `prowlet memory` (`command-memory.ts`, `memory.ts`, `memoryStore.ts`)
+
+Where this sits: the first step of a memory the owner writes. The owner keeps short notes about a repository ("acme/api:
+SQL migrations are applied by hand before the code deploys") as plain files on this Mac. This step only stores and lists
+them. **No review reads the notes yet**, and nothing sets a finding aside because of one. The notes are never uploaded or
+shared; no model touches their text.
+
+```text
+ prowlet remember acme/api "<fact>" ─┐
+ prowlet memory acme/api            ─┼─► command-memory.ts ─► memoryStore.ts ─► ProfilePort ─► <state folder>/profile/
+ prowlet memory remove m-3f9a1c20   ─┘        │                    │                              ├─ repos/acme__api.md   one file per repository
+                                              │                    └─ memory.ts (pure):           └─ log.md              what was added and removed
+                                              │                       the format, the checks,
+                                              │                       the fixed sentences
+                                              └─ config.toml: `remember` needs the repository on the allow-list
+```
+
+**Files.** `profile/` is made on the first note, mode 0700; every file in it is 0600 and written whole (a temporary file,
+then renamed over the old one). A symbolic link is refused wherever it sits: as a note file, as `profile/` itself or as `profile/repos/`
+(each of those is looked at without following a link; the state folder above `profile/` is not checked), and a file with
+more than one hard link is never written or appended to, so nothing is changed through a hard link either. A folder that
+already exists keeps the permissions it has, so a `profile/` made loose by hand stays loose until `chmod 700` is run on it.
+Only plain files are listed from `repos/`: a folder, a link or an editor's leftover with another name in it is skipped. A repository's file is named `<owner>__<name>.md`,
+lower case. An owner name cannot hold an underscore, so the first double underscore always ends it, and two repositories
+that run together never share a file (`a-b/c` is `a-b__c.md`, `a/b-c` is `a__b-c.md`). A file also names its repository on
+its first line; one copied or renamed by hand so that the two disagree is never read for the repository its name says.
+
+```text
+repo: acme/api
+
+## m-3f9a1c20
+fact: SQL migrations are applied by hand before the code deploys.
+from: remember
+added: 2026-12-11T18:02:11Z
+
+## m-8b21d4e7
+fact: The retry helper is allowed to sleep; do not ask for a timer.
+from: remember
+added: 2026-12-12T09:30:00Z
+```
+
+Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
+`fact`, `from` and `added`. `from` is the owner action the note came from (`remember` today); a note without it is
+refused when written and ignored when read. A note is only written with an origin this version knows (`remember`; the
+word `dismiss-finding` is reserved for a later step); a note found in a file with any other `from` text is kept and listed,
+marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
+characters (Unicode characters, so an emoji counts once), made plain first: a no-break, narrow no-break or ideographic space
+becomes a plain space. Then none of these may be left: control characters (a line break or tab included), zero-width and
+direction-changing characters, any other space, variation selectors, the combining grapheme joiner, the blank Hangul and
+braille fillers and tag characters. Three uses are let through: one variation selector straight after an emoji, a
+zero-width joiner between two emoji (as in a family or a heart on fire), and a zero-width non-joiner between two letters of
+a script other than Latin (Persian, and the Indic scripts). Accents and other scripts are fine. The refusal names the
+character and where it is (`U+202E at character 4`). A
+repository holds up to 50 notes; entries that are ignored do not count toward the 50. A file over 1,000,000 characters
+is unreadable; a leading byte-order mark before `repo:` is skipped. The id comes from the injected random source and the time from the injected clock.
+
+**Hand edits are safe.** The files can be edited, kept in git or copied between machines. A block that does not parse (an
+unknown line, a repeated field, a repeated id, a time that is not `YYYY-MM-DDTHH:MM:SSZ`, a note longer than the limit)
+or has no `from` line is *ignored*: `prowlet memory` lists it by line number and the reason, the rest of the file works,
+and the next write keeps its text (it is written after the notes, so it can move down the file). A file that does not start with `repo: owner/name`, or has text before
+its first note, is *unreadable*: it is reported with a fixed sentence, never rewritten, and never makes a command crash.
+
+**Usage.** "Last used" is `never` for every note, because nothing reads the notes yet. The counts will live in the state
+database when they are first needed; this step changes no table.
+
+**`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
+rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
+command with nothing stored and a retry never makes a second copy. A write that fails after the line was added leaves a
+line for a change that did not happen:
+
+```text
+- 2026-12-11T18:02:11Z added m-3f9a1c20 to acme/api (from remember): SQL migrations are applied by hand ...
+- 2026-12-12T09:00:00Z removed m-3f9a1c20 from acme/api (written 2026-12-11T18:02:11Z, from remember): SQL migrations ...
+```
+
+A removal takes the block out of the repository's file and nothing else; the log keeps the text, so putting it back is
+copying a line.
+
+**What the owner sees, every refusal** (standard error):
+
+| Cause | Line | Exit |
+| --- | --- | --- |
+| `remember` without two arguments, with extra ones, or with something that is not `owner/name` | `prowlet: usage: prowlet remember <owner/repo> "<fact>"` | 2 |
+| `memory` with no argument, an extra one, something that is not `owner/name`, or `remove` without exactly one well-formed id | `prowlet: usage: prowlet memory <owner/repo> \| memory remove <id>` (written without the backslash) | 2 |
+| `remember` for a repository that is not watched | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| an empty note | `prowlet: a note cannot be empty` | 1 |
+| a note over 500 characters | `prowlet: a note holds up to 500 characters` | 1 |
+| control, line-break or hidden characters in a note | `prowlet: a note cannot hold the control or hidden character U+<code> at character <n> (a line break included)` | 1 |
+| a note with no origin, or one this version does not write (the commands always give a good one) | `prowlet: a note needs to say where it came from` | 1 |
+| a repository that already has 50 notes | `prowlet: <repo> already has 50 notes; remove one first with prowlet memory remove <id>` | 1 |
+| a file that cannot be used as notes | `prowlet: profile/repos/<file> could not be read as notes (<reason>); fix or remove it by hand`, where the reason is one of `its first line must be "repo: owner/name"`, `there is text before the first note`, `it is over 1,000,000 characters`, `it is not valid UTF-8`, `it is not a plain file`, `it has more than one hard link` | 1 |
+| a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
+| `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read for any reason (a permission error included), held no usable `repo:` line, is not valid UTF-8, or names another repository than its own name does, or is named in another case than the lower-case form (the id may be in one of those; nothing is changed). One such file never stops `remember` or `memory remove` for the other repositories | 1 |
+| `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
+| a `profile/` or `profile/repos/` that is a link or not a folder, or `profile/log.md` that is a link, a folder or has several hard links | `prowlet: the notes could not be read or written (ENOTDIR)`, `(ENOTFILE)` or `(EMLINK)` | 1 |
+| `profile/repos/` that cannot be read (a permission error): never shown as "no notes" | `prowlet: the notes could not be read or written (EACCES)` | 1 |
+| no free id after twenty draws | `prowlet: a free note id could not be made; try again` | 1 |
+| a folder or file that cannot be read or written | `prowlet: the notes could not be read or written (<error code or unknown>)`; never the error's message, which can carry a path | 1 |
+| a bad `config.toml` (`remember` only) | the lines every stateful command prints | 1 |
+
+`memory <repo>` does not read `config.toml` and works for a repository that is not watched, so a note written before a
+repository left the allow-list can still be listed and removed. These commands do not open the state database, do not
+take the lock and call neither GitHub nor `claude`. Two commands run at the same moment can each read the file before the
+other writes it, and the later write wins, and two `remember` calls at the same moment can in theory draw the same id (`memory remove` then
+says the id is ambiguous). The notes are typed by one person, so there is no lock.
+
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
 `prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.

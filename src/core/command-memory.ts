@@ -1,0 +1,109 @@
+// `prowlet remember <owner/repo> "<fact>"`, `prowlet memory <owner/repo>` and `prowlet memory remove <id>`: the notes
+// the owner keeps about a repository, as plain files in the state folder's `profile/`. They only read and write
+// those files: nothing is asked of GitHub, the state database is not opened, and no review reads the notes yet.
+//
+//   remember acme/api "SQL migrations are applied by hand"   a repository on the allow-list; one line of text
+//   memory acme/api                                          every note with its id, when it was written, where it
+//                                                            came from and when it was last used (never, for now)
+//   memory remove m-3f9a1c20                                 takes the note out of its file; log.md keeps a line
+//
+// Exit codes: 0 done, 1 refused (a limit, a file that cannot be used, an unknown id), 2 a command line or a
+// repository that is not understood.
+
+import type { CommandContext } from './commands.js'
+import { errorCodeOf } from './engineTypes.js'
+import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, repoKey } from './memory.js'
+import { notesStore } from './memoryStore.js'
+import { resolveRepo } from './watch-scope.js'
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
+
+const REMEMBER_SYNOPSIS = 'remember <owner/repo> "<fact>"'
+const MEMORY_SYNOPSIS = 'memory <owner/repo> | memory remove <id>'
+/** What `from` says for a note typed with `remember`. */
+export const REMEMBER_SOURCE = 'remember'
+
+const refuse = (context: CommandContext, sentence: string): number => {
+  context.io.err(`prowlet: ${sentence}\n`)
+  return EXIT_FAILED
+}
+
+/** Runs `work`; a file that cannot be read or written becomes one line with its error code, never the error's text. */
+async function guarded(context: CommandContext, work: () => Promise<number>): Promise<number> {
+  try {
+    return await work()
+  } catch (error) {
+    return refuse(context, `the notes could not be read or written (${errorCodeOf(error)})`)
+  }
+}
+
+const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
+  notesStore({
+    profile: context.ports.app.profile,
+    clock: context.ports.clock,
+    rng: context.ports.rng,
+  })
+
+export async function rememberCommand(context: CommandContext): Promise<number> {
+  const [text, fact, ...rest] = context.args
+  if (text === undefined || fact === undefined || rest.length > 0) {
+    return usage(context, REMEMBER_SYNOPSIS)
+  }
+  const repo = repoKey(text)
+  if (repo === null) return usage(context, REMEMBER_SYNOPSIS)
+
+  const loaded = await loadConfig(context)
+  if (!loaded.ok) return loaded.code
+  if (!resolveRepo(loaded.config.watch, repo).allowed) {
+    context.io.err(`prowlet: ${SENTENCES.notWatched(repo)}\n`)
+    return EXIT_USAGE
+  }
+
+  return guarded(context, async () => {
+    const added = await storeOf(context).add(repo, fact, REMEMBER_SOURCE)
+    if (!added.ok) return refuse(context, added.sentence)
+    context.io.out(
+      `noted ${added.note.id} for ${repo}; notes are stored and listed, and reviews do not use them yet\n`,
+    )
+    return EXIT_OK
+  })
+}
+
+export async function memoryCommand(context: CommandContext): Promise<number> {
+  const [first, second, ...rest] = context.args
+  if (first === undefined) return usage(context, MEMORY_SYNOPSIS)
+  if (first === 'remove') {
+    if (second === undefined || rest.length > 0 || !NOTE_ID_PATTERN.test(second)) {
+      return usage(context, MEMORY_SYNOPSIS)
+    }
+    return guarded(context, async () => {
+      const removed = await storeOf(context).remove(second)
+      if (!removed.ok) return refuse(context, removed.sentence)
+      context.io.out(
+        `removed ${removed.note.id} from ${removed.repo}; profile/log.md keeps a line with its text\n`,
+      )
+      return EXIT_OK
+    })
+  }
+
+  const repo = repoKey(first)
+  if (repo === null || second !== undefined) return usage(context, MEMORY_SYNOPSIS)
+  return guarded(context, async () => {
+    const opened = await storeOf(context).list(repo)
+    if (!opened.ok) return refuse(context, opened.sentence)
+    const { notes, ignored } = opened.file
+    if (notes.length === 0) {
+      context.io.out(`${repo}: no notes; add one with prowlet remember ${repo} "<fact>"\n`)
+    } else {
+      context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
+      for (const note of notes) {
+        context.io.out(
+          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used never\n`,
+        )
+      }
+    }
+    for (const entry of ignored) {
+      context.io.out(`ignored: line ${entry.line} (${entry.why}); it stays in the file as it is\n`)
+    }
+    return EXIT_OK
+  })
+}

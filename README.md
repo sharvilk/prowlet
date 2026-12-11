@@ -21,6 +21,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
 - [Dismissing a finding](#dismissing-a-finding)
+- [Notes about a repository](#notes-about-a-repository)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
 - [How links open](#how-links-open)
@@ -756,6 +757,30 @@ dismissed changes nothing; undoing one that is not dismissed exits 1. In the ter
 it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's **Dismiss
 finding** button, on the pull request page, asks for the reason in its dialog and calls the local API below.
 
+## Notes about a repository
+
+You can keep short notes about a repository, such as "SQL migrations are applied by hand before the code deploys".
+`prowlet remember acme/api "<fact>"` adds one (the repository must be on the allow-list), `prowlet memory acme/api` lists
+them with their ids, when each was written, where it came from and when it was last used, and `prowlet memory remove
+m-3f9a1c20` removes one. **Notes are stored and listed but not yet used in reviews**: for now a review ignores them.
+
+```text
+$ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
+noted m-3f9a1c20 for acme/api; notes are stored and listed, and reviews do not use them yet
+$ prowlet memory acme/api
+acme/api: 1 note
+m-3f9a1c20  SQL migrations are applied by hand before the code deploys
+    written 2026-12-11T18:02:11Z · from remember · last used never
+ignored: line 8 (no provenance); it stays in the file as it is
+```
+
+The last line appears only when the file holds an entry PRowlet cannot use (here one with no `from:` line); it goes to
+standard output and the command still exits 0. Notes are plain text files in `~/.prowlet/profile/`, one per repository (`repos/acme__api.md`), readable by you only. They
+stay on this Mac and nothing is uploaded. You can edit them by hand: an entry PRowlet cannot read (or one with no `from:`
+line) is listed as ignored and its text is kept, and a file it cannot read at all is reported and never overwritten. A note
+is one line of up to 500 characters with no control or invisible characters (a pasted no-break space becomes a plain one, and an emoji's own selectors and joiners are fine; the refusal says which character and where), and a repository holds up to 50 (ignored entries do not count). Removing a note takes it
+out of the file; `profile/log.md` keeps a line with its text and the time. `prowlet reset` leaves your notes alone.
+
 ## The terminal UI
 
 `prowlet tui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
@@ -1190,7 +1215,7 @@ remove` deletes it.
 `prowlet reset` clears PRowlet's history and keeps everything you set up. It moves the state database (`state.db`, and its
 `-wal` and `-shm` files when there are any) and `prowlet.log` into a new folder, `backups/reset-<local time>/` inside
 `~/.prowlet`, with a `manifest.txt` that lists what moved. `config.toml` and its `.bak` files, `clones/`, the GitHub
-sign-in (PRowlet stores no token) and the window token stay where they are. Nothing is deleted: delete the backup folder
+sign-in (PRowlet stores no token), the window token and your notes (`profile/`) stay where they are. Nothing is deleted: delete the backup folder
 by hand when you no longer want the old history. A second reset in the same second gets a folder of its own.
 
 Some of the old state is not history, so it is copied into the new database:
