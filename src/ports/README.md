@@ -1038,6 +1038,14 @@ empty. The sanitizer runs on whatever was written exactly as for a whole checkou
 name is renamed to its inert name, a link is removed, and anything left fails the checkout. `treePaths` still lists the whole
 index, because it reads the index and not the folder. A failure reads as for a whole checkout (`checkout-failed`, `aborted`); when a narrowed write fails, only the paths it wrote are checked for names a file system refuses, so a long name elsewhere in the index cannot turn an ordinary failure into `unreadable-tree`.
 
+### Counting a file's lines (`fileLines.ts`)
+
+`nodeFileLines().lineCount(root, path)` tells the answer engine how many lines a file of a checkout has, so a source that
+names a line can be held to one that exists. It resolves the path inside `root` (a path that leaves it is null), reads
+only a regular file that is not a link and is at most 8 MiB, and counts newline-ended lines plus a last line with no
+newline (an empty file has none). A missing path, a folder, a link, a file with a NUL byte and a file over the bound are all null,
+which the answer engine reads as "no such line". Any other file system error rejects.
+
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 
 `read-tree` and `checkout-index` failing on a commit that is in the clone is `unreadable-tree` (one needs-you notice, no

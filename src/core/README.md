@@ -2854,6 +2854,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. Nothing calls them yet. |
+| `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. Nothing calls them yet. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
@@ -3100,6 +3101,113 @@ only when it passes the login rule and its state only when it is `APPROVED`, `CH
 A stop request at any point ends the build with `aborted`. The signal is checked before every GitHub request (each page of a
 list included) and handed to the request so one in flight is abandoned, so once it has aborted no further request is sent; a
 request already on the wire when it lands is the last one. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
+
+### Asking about a pull request (`askRun.ts`, `askAnswer.ts`, `askFailures.ts`)
+
+`answerTurn(deps, turn, signal?)` answers one stored chat question and returns what the question's row should end with.
+It starts `claude` the way a review pass does and can only read: the same tools (`Read,Grep,Glob` and nothing else), the
+same deny rules, the same cleaned environment with no token or credential in it, and nothing written to GitHub (its
+GitHub port can only `get`, its store type holds only reads, and a source scan in the tests keeps writer modules out of
+its imports). Nothing calls it yet: no command and no worker, so nothing a review or the window does has changed.
+
+```text
+ turn ──► usage limit in force? ──yes──► failed (usage_limit); no GitHub read, no process
+   │ no
+   ▼
+ buildAskContext ──no review record──► failed (no_review_record)
+   │            ──stopped──────────► aborted
+   ▼
+ nothing but the record left (no clone, no pull request, no comments)? ──► failed (github_unreadable)
+   ▼
+ withCheckout(only = the changed files at the reviewed head)      no clone or checkout failed: an empty folder,
+   ▼                                                              and the note "files not available"
+ runPass: claude -p, stdin = context + task + the question        (read-only tools, deny rules, allow-listed env)
+   ▼
+ outside read that worked? ──► failed (outside_read)       a stream that failed is judged the same way
+   ▼
+ readAnswerShape ─► cleanAnswerText ─► checkSources (inside the checkout, before it is removed)
+   │ malformed or unsafe: one more run in what is left of the time and budget, with a short reminder
+   ▼
+ answered { outcome, notes, sources }       or  failed { reason, sentence, outcome }   or  aborted { outcome }
+```
+
+**What it needs** (`AskDeps`): everything `buildAskContext` needs, the review runner's own deps (process port, workspace,
+cleaned environment, `claude` lookup), `lines` (how many lines a checked-out file has, `ports/fileLines.ts`),
+`emptyFolder` (a fresh empty folder for a question with no files, removed afterwards), the clock, the model (the ask
+model, else the review model, else the owner's default), `ask_budget_usd`, `ask_minutes` and the owner's time zone.
+The store is typed to the reads the context makes plus `getState`, so a write is not on its type.
+
+**The answer the model must give** is one JSON object of exactly three fields, the same strictness as a review's
+findings (anything else is rejected whole):
+
+```json
+{ "answer": "...", "sources": [ { "kind": "file", "path": "src/retry.ts", "line": 42 },
+                                { "kind": "finding", "id": "f1" }, { "kind": "comment", "id": "c-3" },
+                                { "kind": "review" }, { "kind": "check" } ], "cannot_tell": false }
+```
+
+At most 20 sources (21 is a malformed answer). `answer` is plain text. The model never writes an address: PRowlet builds
+each link from the fields. Every source is checked before the answer is returned:
+
+| Source | Held when | Link |
+| --- | --- | --- |
+| `file` | the path equals one of the changed paths as a string (never joined onto a folder, so `../x`, an absolute path, a different spelling and a file that was not changed all fail) and the line exists in that file in the checkout (a link, a folder, a binary file, a file over 8 MiB or a deleted file has no countable line) | `https://github.com/<repo>/blob/<reviewed head>/<path, each segment URL-encoded>#L<line>` |
+| `finding` | the id is in the review record | none |
+| `comment` | the id is one PRowlet gave a conversation entry (`c-N` or `r-N`) | the entry's own github.com address |
+| `review` | always (PRowlet's own record of its review) | the posted review's address when it was posted as a Comment or approval, else none |
+| `check` | the check runs were read | the pull request's checks page |
+
+A source that fails is dropped and counted, and the same source named twice is kept once. The answer's text is cleaned with
+the cleaners a finding's prose uses (hidden characters, secrets, home paths, addresses, Markdown and HTML, bot commands); the
+count of everything they removed is stored as the turn's redactions, and a count above zero marks the answer for a second look. Text that
+would still not be safe once cleaned makes the answer malformed. An answer longer than 20,000 characters is cut at its last
+paragraph break. `cannot_tell: true` puts "I cannot tell from the review, the diff or GitHub." ahead of the model's text.
+
+**The notes** are the sentences to show with an answer, in `notes`: everything the context cut or could not read (see "Chat
+context"), "N sources could not be checked and are not shown.", "The files at the reviewed commit are not available." when
+the checkout could not be made, "The answer was cut at 20,000 characters.", and "No source was given for this answer." when the
+model named none and did not say it cannot tell. The turn's row has no column for them, so the caller shows them beside the
+stored answer.
+
+**The retry.** An answer that is not of the required shape, or whose text cannot be made safe, gets one more run with the
+same prompt and a short reminder (nothing the first answer said is repeated). The second run gets the time left of
+`ask_minutes` and the budget left of `ask_budget_usd`, so two tries never cost more than one answer was allowed; with
+none left the question fails as `timed_out` or `budget`. A run that failed at the stream level (cut off, not JSON) is not retried.
+
+**Cost.** The outcome's cost and token figures are the sums of what the runs reported. A run that reported nothing
+adds nothing, and when no run reported a cost the stored cost is null, never zero. A failed or timed-out question keeps what
+its runs did report (a failed run's result line, when it had one).
+
+**Failures** are a closed list (`ASK_FAILURE_REASONS`); the turn stores the code and the owner reads the sentence, the same
+in every place. None of them touches a review, a job, the queue, the usage-limit pause, the circuit breaker or GitHub.
+
+| Reason | When | What the owner reads |
+| --- | --- | --- |
+| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time) |
+| `claude_unavailable` | `claude` was not found, did not start, was ended by a signal, exited with an error, was throttled or switched off by an administrator | `Claude did not answer; check `prowlet doctor`.` |
+| `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
+| `clone_unavailable` | there are no files to read and no empty folder could be made to answer in | `PRowlet could not make a folder to answer in; ask again.` |
+| `no_review_record` | PRowlet has no record of reviewing the pull request | `PRowlet has not reviewed this pull request yet, so there is nothing to answer from.` |
+| `timed_out` | `ask_minutes` passed, over both tries | `It took longer than N minutes and was stopped; ask a narrower question.` |
+| `bad_answer` | the answer was not usable twice, or the run's output was cut or not a stream | `PRowlet could not use the answer; ask again.` |
+| `outside_read` | a read outside the checkout worked (one that was refused is only counted) | `The answer tried to read outside the pull request and was stopped.` |
+| `forbidden_tool` | a call to a tool outside Read, Grep and Glob was not refused (a refused one is only counted) | `The answer tried to use a tool it is not given and was stopped.` |
+| `budget` | the run stopped on `ask_budget_usd`, or the first try used all of it | `The answer reached your ask_budget_usd and was stopped.` |
+| `too_large` | the model could not take the prompt whole | `The pull request was too large to send to the model in full; set ask_diff_chars to leave part of the diff out.` |
+| `expired`, `restart`, `stream_broken` | set by the service around the engine (a question left unanswered across a start, a stop while running, a cut stream); only their sentences live here | `Nobody answered this in time; ask again.` / `PRowlet restarted while answering; ask again.` / `The answer was cut off; ask again.` |
+
+A pull request that is closed, a head that moved, an unreadable GitHub part and a missing clone are not failures: the
+question is still answered and the context's notes say so. A stop request returns `aborted` with the cost so far and the
+`cancelled` state; the caller decides whether that is the owner's cancel or the service stopping.
+
+**Injection.** Everything a stranger wrote reaches the model only inside fenced data blocks (see "Chat context"), the task and
+the shape come after them, and the question is fenced too. If a pull request still steers the model, the effect is limited to
+the text of one answer: the tools cannot write, the environment holds no credential, a read outside the checkout fails the
+question, and the answer is cleaned and its sources checked before anyone sees it.
+
+**Not built yet.** Nothing starts it (no command, no worker), `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the
+changed files, and a streamed answer is a later change. A real run of this against a small pull request with a real `claude`
+has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
 ### `open_links_with` (`openLinks.ts`)
 
