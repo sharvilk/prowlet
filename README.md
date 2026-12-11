@@ -4,11 +4,12 @@ PRowlet is a background service and command line that watches GitHub for pull re
 reviews each one with your own `claude`, and leaves the review on GitHub as a private pending draft for you to edit
 and send, or posts it as a Comment on the repositories you name.
 
-**This is a beta. It works on macOS only, and there is no support during the beta.** Linux has not been tested.
+**This is a beta. The full feature set is macOS only, and there is no support during the beta.** Linux gets a smaller, untested feature set and Windows is not supported (see [Supported systems](#supported-systems)).
 
 ## Table of contents
 
 - [What you need](#what-you-need)
+- [Supported systems](#supported-systems)
 - [Install](#install)
 - [Set it up](#set-it-up)
 - [Which GitHub account](#which-github-account)
@@ -32,7 +33,7 @@ and send, or posts it as a Comment on the repositories you name.
 
 ## What you need
 
-- macOS
+- macOS (see [Supported systems](#supported-systems) for Linux)
 - Node 22.15 or newer
 - `git`
 - `gh`, signed in with the `repo` scope
@@ -40,6 +41,25 @@ and send, or posts it as a Comment on the repositories you name.
   Google Vertex are not supported: PRowlet removes those credentials (and every other variable name not on a short
   allow-list) from every review's environment, so a review can never read them.
 - Pull requests on github.com. GitHub Enterprise Server is not supported yet.
+
+## Supported systems
+
+The package declares `darwin` and `linux` in its `os` field. npm's `os` field makes `npm install` refuse a package on
+any other platform (the install fails with an `EBADPLATFORM` error, unless the install is forced), so on Windows
+`npm i -g prowlet@beta` stops at the install instead of failing later.
+
+| Feature | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Reviews, the terminal UI, the inbox and its JSON | yes | yes, untested | not supported |
+| Background service | launchd user agent | systemd user service, untested | not supported |
+| Desktop notifications | `osascript` | none: use the webhook | not supported |
+| Webhook for titles and summaries | yes | yes | not supported |
+| The window (in your browser) | yes | yes, untested | not supported |
+| Copying a link in the terminal UI | yes (`pbcopy`) | no: it shows the link to copy | not supported |
+| The menu bar owl | yes | no | not supported |
+
+On Linux the background service is a systemd user service, so it needs a running systemd user session. Windows is not supported at all;
+WSL with systemd may work, but that is untested.
 
 ## Install
 

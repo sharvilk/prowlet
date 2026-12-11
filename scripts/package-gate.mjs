@@ -37,13 +37,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// npm provenance requires `repository` to match the publishing repository exactly, case included. These
-// three package.json fields are the only place the owner's handle and a URL may appear in the manifest.
-const REPOSITORY_FIELDS = {
-  repository: { type: 'git', url: 'git+https://github.com/sharvilk/prowlet.git' },
-  homepage: 'https://github.com/sharvilk/prowlet#readme',
-  bugs: { url: 'https://github.com/sharvilk/prowlet/issues' },
-}
+import { identityOf, loadIdentity } from './release-identity.mjs'
+
+export { identityOf, loadIdentity }
 
 /** The owl's states and the pixel sizes of each one's picture; a test pins the states to the source's own list. */
 export const TILE_STATES = [
@@ -157,7 +153,7 @@ const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
  * name belongs in the LICENSE and the NOTICE, and in package.json's `author` field (see withoutAuthor). A bare letter-and-digits id (F3, V1) is a review finding id, so it is
  * a leak, except the tokens in LOOKALIKES that mean something else in the shipped code.
  */
-const LEAKS = [
+const buildLeaks = (identity) => [
   { name: 'requirement id', re: /\bR[0-9]{1,2}[a-z]?\b/ },
   { name: 'decision id', re: /\bD-0[0-9]{2}\b/ },
   { name: 'ledger id', re: /\bL-[0-9]{2,4}\b/ },
@@ -167,8 +163,12 @@ const LEAKS = [
     name: 'internal doc',
     re: /docs\/internal|\bPRD\b|DECISIONS|[0-9][0-9]-(?:PATH|ROADMAP|NORTH|ARCH|REVIEW|APPROVAL|PRODUCT)|99-ROADMAP/,
   },
-  { name: 'private repository', re: /sharvilk/i },
-  { name: 'owner name', re: /sharvil/i, skip: ['LICENSE', 'NOTICE'] },
+  { name: 'private repository', re: new RegExp(escapeRegExp(identity.handle), 'i') },
+  {
+    name: 'owner name',
+    re: new RegExp(escapeRegExp(identity.ownerName), 'i'),
+    skip: ['LICENSE', 'NOTICE'],
+  },
   { name: 'plan id', re: /\b[PLQAS][0-9]{1,2}\b|\b[SC]-[0-9]{1,3}\b/ },
   {
     name: 'dead pointer',
@@ -181,8 +181,6 @@ const LEAKS = [
     lookalikes: ['B64', 'C0', 'C1', 'F0', 'F1', 'F2'],
   },
 ]
-
-const OWNER = 'Sharvil Kadam'
 
 /**
  * The top-level fields of package.json other than `author`, as [name, text] pairs, for the owner-name rule:
@@ -270,9 +268,9 @@ function valueRegExp(value) {
   return `\\{\\s*${members.join('\\s*,\\s*')}\\s*\\}`
 }
 
-function withoutRepositoryFields(text) {
+function withoutRepositoryFields(text, fields) {
   let out = text
-  for (const [field, value] of Object.entries(REPOSITORY_FIELDS)) {
+  for (const [field, value] of Object.entries(fields)) {
     const body = valueRegExp(value)
     const re = new RegExp(`("${field}"\\s*:\\s*)(${body})`, 'g')
     out = out.replace(re, (_, key, found) => {
@@ -366,17 +364,22 @@ function makeRedactor(needles) {
 /**
  * The `leak` rules for one file: a message per planning id, private pointer, contact line or owner name in it.
  * The package gate runs them on every packed file; a check of a whole tree can run the same rules on every file
- * of it. `omit` names rules that do not apply to the caller's files (the LEAKS
+ * of it. `omit` names rules that do not apply to the caller's files (the buildLeaks
  * names, and `contact`); `strip` lists patterns blanked out of the text first, keeping every line where it was.
  *
  * @param {string} path the file's path relative to the folder being judged
  * @param {string} text the file's text
- * @param {{ omit?: string[], strip?: RegExp[] }} [options]
+ * @param {{ omit?: string[], strip?: RegExp[], identity?: ReturnType<typeof loadIdentity> }} [options] `identity` is
+ *   whose package this is (default: the repository's release-identity.json)
  * @returns {string[]}
  */
-export function leakFindings(path, rawText, { omit = [], strip = [] } = {}) {
+export function leakFindings(
+  path,
+  rawText,
+  { omit = [], strip = [], identity = loadIdentity() } = {},
+) {
   const messages = []
-  let text = path === 'package.json' ? withoutRepositoryFields(rawText) : rawText
+  let text = path === 'package.json' ? withoutRepositoryFields(rawText, identity.fields) : rawText
   for (const pattern of strip) text = text.replace(pattern, (found) => found.replace(/[^\n]/g, ' '))
   if ((path === 'NOTICE' || path === 'package.json') && !omit.includes('contact')) {
     text.split('\n').forEach((line, index) => {
@@ -384,7 +387,7 @@ export function leakFindings(path, rawText, { omit = [], strip = [] } = {}) {
       if (contact !== undefined) messages.push(`${path}:${index + 1} carries a contact ${contact}`)
     })
   }
-  for (const leak of LEAKS) {
+  for (const leak of buildLeaks(identity)) {
     if (omit.includes(leak.name)) continue
     if (leak.skip?.includes(path)) continue
     if (leak.only !== undefined && !leak.only.some((prefix) => path.startsWith(prefix))) continue
@@ -411,10 +414,19 @@ export function leakFindings(path, rawText, { omit = [], strip = [] } = {}) {
 }
 
 /**
- * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[] }} input
+ * `identity` is whose package this is (default: the repository's release-identity.json); a test passes another.
+ *
+ * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[], identity?: ReturnType<typeof loadIdentity> }} input
  * @returns {string[]} one line per problem; empty when the package may ship
  */
-export function checkPackage({ files, read, readBytes, manifest, needles = [] }) {
+export function checkPackage({
+  files,
+  read,
+  readBytes,
+  manifest,
+  needles = [],
+  identity = loadIdentity(),
+}) {
   const problems = []
   const live = needles.filter(
     (needle) => !(needle.startsWith('=') && needle.slice(1).trim() === ''),
@@ -432,7 +444,7 @@ export function checkPackage({ files, read, readBytes, manifest, needles = [] })
       add('dist', `${path} is a source map, a declaration or a source file`)
     }
     const raw = read(path)
-    const text = path === 'package.json' ? withoutRepositoryFields(raw) : raw
+    const text = path === 'package.json' ? withoutRepositoryFields(raw, identity.fields) : raw
     const hits = matcher(path, text)
     for (let i = 0; i < hits.pathHits; i++) {
       add('needle', `packed path ${path} matches a private needle`)
@@ -457,7 +469,7 @@ export function checkPackage({ files, read, readBytes, manifest, needles = [] })
       if (isBinary(raw)) continue
     }
     for (const line of hits.lines) add('needle', `${path}:${line} matches a private needle`)
-    for (const message of leakFindings(path, text)) add('leak', message)
+    for (const message of leakFindings(path, text, { identity })) add('leak', message)
   }
 
   if (files.includes('README.md')) {
@@ -476,19 +488,22 @@ export function checkPackage({ files, read, readBytes, manifest, needles = [] })
     const license = read('LICENSE')
     if (!/Apache License\s+Version 2\.0, January 2004/.test(license))
       add('license', 'LICENSE is not the Apache License 2.0')
-    if (!/Copyright 2026 Sharvil Kadam/.test(license))
+    if (!new RegExp(`Copyright 2026 ${escapeRegExp(identity.author)}`).test(license))
       add('license', 'LICENSE lacks its copyright line')
   } else {
     add('path', 'LICENSE is missing')
   }
 
   if (manifest.private === true) add('manifest', 'package.json is private')
-  for (const [field, value] of Object.entries(REPOSITORY_FIELDS)) {
+  for (const [field, value] of Object.entries(identity.fields)) {
     if (JSON.stringify(manifest[field]) !== JSON.stringify(value))
       add('manifest', `package.json ${field} must be exactly ${JSON.stringify(value)}`)
   }
-  if ('author' in manifest && manifest.author !== OWNER)
-    add('manifest', `package.json author must be exactly "${OWNER}": a name and no contact`)
+  if ('author' in manifest && manifest.author !== identity.author)
+    add(
+      'manifest',
+      `package.json author must be exactly "${identity.author}": a name and no contact`,
+    )
   if (manifest.license !== 'Apache-2.0')
     add('manifest', `package.json license is ${String(manifest.license)}, not Apache-2.0`)
   return problems
@@ -540,7 +555,13 @@ export function checkFolder(folder, env = process.env, options = {}) {
   } catch {
     return ['manifest: package.json is not valid JSON']
   }
-  return checkPackage({ files, read, readBytes, manifest, needles })
+  let identity
+  try {
+    identity = loadIdentity(options.identityRoot ?? defaultRoot)
+  } catch (error) {
+    return [`manifest: ${error.message}`]
+  }
+  return checkPackage({ files, read, readBytes, manifest, needles, identity })
 }
 
 /** The one line a run without needles prints, so a skipped private check is never silent. */

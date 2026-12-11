@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The package now says which systems it supports (`darwin` and `linux`), so installing it on Windows stops at the install with npm's
+  platform error instead of failing later, and the README has a **Supported systems** table: the launchd service,
+  desktop notifications and the menu bar are macOS only; Linux gets a systemd user service, the webhook and the window;
+  Windows is not supported.
 - `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
   `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
   keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause

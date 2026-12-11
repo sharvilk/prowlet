@@ -101,6 +101,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tarball_sha256: ${{ steps.pack.outputs.sha256 }}
+      repository: ${{ steps.identity.outputs.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,6 +113,12 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
+
+      # The repository the release must come from, from the committed identity file; the publish job runs nothing
+      # from the repository, so it receives the value here.
+      - name: Read the release identity
+        id: identity
+        run: node scripts/release-identity.mjs >> "$GITHUB_OUTPUT"
 
       - name: The tag is a version tag on main and equals the package version
         run: |
@@ -224,6 +231,8 @@ jobs:
 
       - name: Read the tarball's own manifest and work out the dist-tag
         id: manifest
+        env:
+          EXPECTED_REPOSITORY: ${{ needs.verify.outputs.repository }}
         run: |
           cd "$RUNNER_TEMP/release"
           tar -xzOf "$(ls prowlet-*.tgz)" package/package.json > "$RUNNER_TEMP/manifest.json"
@@ -241,8 +250,15 @@ jobs:
             fail('the tarball version is not a plain semver version')
           }
           if (tag !== `v${m.version}`) fail(`the tag ${tag} is not v${m.version} (the tarball)`)
-          if (m.repository?.url !== 'git+https://github.com/sharvilk/prowlet.git') {
-            fail('the tarball repository.url is not git+https://github.com/sharvilk/prowlet.git')
+          const shape = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
+          const expected = process.env.EXPECTED_REPOSITORY
+          const running = process.env.GITHUB_REPOSITORY
+          if (!shape.test(expected ?? '')) fail('the release identity is not owner/name')
+          if (!shape.test(running ?? '')) fail('GITHUB_REPOSITORY is not owner/name')
+          if (running !== expected) fail(`this release runs in ${running}, not in ${expected}`)
+          const wanted = `git+https://github.com/${expected}.git`
+          if (m.repository?.url !== wanted) {
+            fail(`the tarball repository.url is not ${wanted}`)
           }
           const distTag = m.version.includes('-') ? 'beta' : 'latest'
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${m.version}\ndist_tag=${distTag}\n`)
