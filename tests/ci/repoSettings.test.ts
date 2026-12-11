@@ -11,6 +11,11 @@ import { pathToFileURL } from 'node:url'
 import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
+// The recorded responses are this repository's own; the owner and repository are the identity file's.
+const REPO = (
+  JSON.parse(readFileSync(join(ROOT, 'release-identity.json'), 'utf8')) as { repository: string }
+).repository
+const OWNER = REPO.split('/')[0] as string
 
 type Json = Record<string, unknown>
 type Input = {
@@ -33,7 +38,11 @@ type Result = { item: string; problems: string[] }
 type Settings = {
   checkSettings(input: Input): Result[]
   parseGhResponse(text: string): { status: number; body: unknown } | null
-  main(argv: string[], get: (path: string) => { status: number; body: unknown }): number
+  main(
+    argv: string[],
+    get: (path: string) => { status: number; body: unknown },
+    root?: string,
+  ): number
 }
 const settings = (await import(
   pathToFileURL(join(ROOT, 'scripts', 'check-repo-settings.mjs')).href
@@ -53,7 +62,7 @@ const real = (): Input => ({
   rulesets: [load('ruleset-28837552.json'), load('ruleset-28837553.json')],
   environment: load('environment.json'),
   policies: load('deployment-branch-policies.json'),
-  owner: 'sharvilk',
+  owner: OWNER,
   community: load('community-profile.json'),
   securityFileStatus: 200,
   issueTemplates: loadList('contents-issue-template.json'),
@@ -329,7 +338,7 @@ describe('check-repo-settings command', () => {
     '/environments/release': 'environment.json',
     '/environments/release/deployment-branch-policies': 'deployment-branch-policies.json',
   }
-  const prefix = '/repos/sharvilk/prowlet'
+  const prefix = `/repos/${REPO}`
   const serve =
     (override: Record<string, { status: number; body: unknown }> = {}) =>
     (path: string): { status: number; body: unknown } => {
@@ -354,6 +363,32 @@ describe('check-repo-settings command', () => {
       console.error = error
     }
   }
+
+  it('is pinned to the recorded repository: the identity file names the repository the responses came from', () => {
+    assert.equal(load('repo.json').full_name, REPO)
+    assert.equal((load('repo.json').owner as { login: string }).login, OWNER)
+  })
+
+  it('exits 2 with a sentence, not a stack, when there is no readable identity file for the default', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'prowlet-noidentity-'))
+    try {
+      const { value, out } = quietly(() =>
+        settings.main([], () => assert.fail('nothing is read'), empty),
+      )
+      assert.equal(value, 2)
+      assert.match(
+        out,
+        /^check-repo-settings: release-identity\.json cannot be read, so there is no default/,
+      )
+      assert.equal(
+        quietly(() => settings.main([REPO], serve(), empty)).value,
+        0,
+        'a named repository needs no file',
+      )
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
 
   it('exits 0 and prints ok for every item on the real set', () => {
     const { value, out } = quietly(() => settings.main([], serve()))

@@ -20,6 +20,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `Makefile.PL`, Clojure `user.clj`, Lua `xmake.lua`, Julia `docs/make.jl`, MATLAB `finish.m`, R `_targets.R`, MSBuild `Directory.Build.props` and `Directory.Build.targets` and similar. With `unusual_files = "hold"`, the notice now names the extension PRowlet does not list.
 - A value named `passcode` or `passphrase` is now redacted before anything is posted: any quoted value, any unquoted value with a digit, and the value of a plain env or YAML line (`NAME=value`, `name: value`, several words, a `- ` list item, a `|` block) even without a digit, up to a trailing `#` comment. A type or keyword word, one capitalised word and a dotted word are left alone, so a one-word secret of that shape is posted. Passwords written with `:=` or `=>` are redacted too.
 - In a repository set to `unusual_files = "hold"`, a change that only touches files of the newly listed extensions (`sass m mm fs fsx vb lua r jl hs lhs clj cljs cljc erl hrl ml mli zig nim pl pm groovy kts`, and `.markdown`) can now be approved after a full review; before, `hold` handed it to you. Where that is not acceptable, keep `approve` off for the repository, or use the `no-ai-approve` label or `[skip]`.
+- The package now says which systems it supports (`darwin` and `linux`), so installing it on Windows stops at the install with npm's
+  platform error instead of failing later, and the README has a **Supported systems** table: the launchd service,
+  desktop notifications and the menu bar are macOS only; Linux gets a systemd user service, the webhook and the window;
+  Windows is not supported.
 - `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
   `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
   keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause
@@ -47,6 +51,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A finding dismissal with a reason longer than about 800 characters (fewer in multibyte text) was refused as too large
   before it was read. The two findings paths of the local API now take a body of up to 8 KiB; every other POST stays at
   1 KiB.
+- If PRowlet was killed just after it wrote its approval record and before it recorded the approval, the next start could
+  put the review back in the queue with nothing watching an approval that might be on GitHub, so a new commit would not
+  take it back. This happened when the repository's pin was missing, when the pull request already had a needs-you or
+  Comment result for that same commit (for example after you asked for another review), or when recording failed. Now
+  such a review is finished as an approval PRowlet looks for and withdraws on a new commit. When that cannot be done
+  (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get a needs-you notice
+  naming the commit and saying that if the code changed since, you should dismiss PRowlet's approval on GitHub, and the
+  review is not queued again. The same fix applies to a review asked for again after a Comment whose approval was held
+  back: the old settled hold no longer hides the new one, so an approval PRowlet could not confirm is watched. `prowlet reset` names such a pull
+  request with an `UNWATCHED` line and carries the notice into the fresh history.
 
 ## [0.1.0-beta.11] - 2026-12-10
 

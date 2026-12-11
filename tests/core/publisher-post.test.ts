@@ -31,7 +31,7 @@ const noBody = (outcome: object): object =>
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MOVED = 'f'.repeat(40)
-const OWNER = 'sharvilk'
+const OWNER = 'octocat'
 const REPO = 'octo/hello-world'
 const NUMBER = 12
 const MARKER = markerFor(HEAD) ?? ''

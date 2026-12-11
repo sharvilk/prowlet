@@ -29,7 +29,7 @@ describe('the allow-list', () => {
     for (const config of [DEFAULT_WATCH_CONFIG, ok(undefined), ok({})]) {
       assert.equal(watchesNothing(config), true)
       assert.equal(resolveRepo(config, 'acme/api').allowed, false)
-      assert.equal(resolveRepo(config, 'sharvilk/anything').allowed, false)
+      assert.equal(resolveRepo(config, 'octocat/anything').allowed, false)
     }
   })
 

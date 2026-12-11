@@ -35,7 +35,7 @@ import { panelRun } from '../panelFixtures.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
-const OWNER = 'sharvilk'
+const OWNER = 'octocat'
 const REPO = 'octo/hello-world'
 
 const clean = (f: Finding) => {

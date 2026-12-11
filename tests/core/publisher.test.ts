@@ -29,7 +29,7 @@ import { githubWriter } from '../../src/ports/githubWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
-const OWNER = 'sharvilk'
+const OWNER = 'octocat'
 const REPO = 'octo/hello-world'
 const NUMBER = 12
 
@@ -390,7 +390,7 @@ describe('publish: the pull request is read again first', () => {
     ['the read fails', 'throw', 'facts_failed'],
     [
       'it is the owner own',
-      { ...open, author: { login: 'SharvilK', isBot: false } },
+      { ...open, author: { login: 'OctoCat', isBot: false } },
       'own_pull_request',
     ],
   ]

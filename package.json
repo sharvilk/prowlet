@@ -40,6 +40,10 @@
   "engines": {
     "node": ">=22.15"
   },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "scripts": {
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
