@@ -369,7 +369,8 @@ function makeRedactor(needles) {
  *
  * @param {string} path the file's path relative to the folder being judged
  * @param {string} text the file's text
- * @param {{ omit?: string[], strip?: RegExp[] }} [options]
+ * @param {{ omit?: string[], strip?: RegExp[], identity?: ReturnType<typeof loadIdentity> }} [options] `identity` is
+ *   whose package this is (default: the repository's release-identity.json)
  * @returns {string[]}
  */
 export function leakFindings(
@@ -413,7 +414,9 @@ export function leakFindings(
 }
 
 /**
- * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[] }} input
+ * `identity` is whose package this is (default: the repository's release-identity.json); a test passes another.
+ *
+ * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[], identity?: ReturnType<typeof loadIdentity> }} input
  * @returns {string[]} one line per problem; empty when the package may ship
  */
 export function checkPackage({

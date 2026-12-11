@@ -132,7 +132,7 @@ When the run is green:
    ```
 
    The version printed must be the one you published.
-5. Run the settings check, with your own `gh` login (a fork changes one file, `release-identity.json`, to name its own repository, handle and author): `node scripts/check-repo-settings.mjs`. Every line must say `ok`.
+5. Run the settings check, with your own `gh` login (a fork changes `release-identity.json` to name its own repository, handle and author, and `package.json`'s `repository`, `homepage`, `bugs` and `author` and the LICENSE copyright line to match it): `node scripts/check-repo-settings.mjs`. Every line must say `ok`.
 
 ## One-time setup
 

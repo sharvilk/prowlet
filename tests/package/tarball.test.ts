@@ -40,7 +40,7 @@ type Input = {
   needles?: string[]
   identity?: Identity
 }
-type Identity = { handle: string; repo: string; author: string; firstName: string; fields: unknown }
+type Identity = { handle: string; repo: string; author: string; ownerName: string; fields: unknown }
 type FolderOptions = { requireNeedles?: boolean; needleRoot?: string; identityRoot?: string }
 type Gate = {
   checkPackage(input: Input): string[]
@@ -1251,6 +1251,37 @@ describe('what the gate expects of the package comes from the committed identity
     }
   })
 
+  it('prints exactly the repository line the release workflow reads, and nothing on a bad identity file', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-identity-cli-')))
+    try {
+      mkdirSync(join(base, 'scripts'))
+      cpSync(
+        join(ROOT, 'scripts', 'release-identity.mjs'),
+        join(base, 'scripts', 'release-identity.mjs'),
+      )
+      const run = (): ReturnType<typeof nodeProcesses.run> =>
+        nodeProcesses.run(process.execPath, [join(base, 'scripts', 'release-identity.mjs')], {
+          cwd: base,
+          env: { PATH: process.env.PATH },
+          timeoutMs: 30_000,
+        })
+      writeFileSync(join(base, 'release-identity.json'), JSON.stringify(ANCHOR))
+      const good = await run()
+      assert.deepEqual(good.exit, { code: 0, signal: null })
+      assert.equal(good.stdout, `repository=${ANCHOR.repository}\n`)
+      writeFileSync(join(base, 'release-identity.json'), JSON.stringify({ ...ANCHOR, handle: 'x' }))
+      const bad = await run()
+      assert.deepEqual(bad.exit, { code: 1, signal: null })
+      assert.equal(bad.stdout, '')
+      assert.match(
+        bad.stderr,
+        /^release-identity: release-identity\.json handle is not the owner part/,
+      )
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it('does not take the identity from a package.json, even one beside the identity file', () => {
     const base = mkdtempSync(join(tmpdir(), 'prowlet-identity-pj-'))
     try {
@@ -1376,6 +1407,9 @@ describe('what the gate expects of the package comes from the committed identity
       { ...good, handle: 'b' },
       { ...good, author: ' Al Bo' },
       { ...good, ownerName: 'Zed' },
+      { ...good, ownerName: 'Bo' },
+      { ...good, ownerName: 'Al Bo' },
+      { ...good, ownerName: 'al' },
       { ...good, ownerName: '' },
       { repository: 'a/b', handle: 'a', author: 'Al Bo' },
     ]) {
