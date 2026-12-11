@@ -13,7 +13,7 @@
 // A dismissal reaches every holding finding with the same title in the same file; when it would reach others than the
 // one chosen, the command names them and refuses unless `--include-same-title` says the owner saw that.
 //
-// `--remember` on a dismissal also keeps the reason, word for word, as a note for the pull request's repository
+// `--remember` on a dismissal also keeps the reason, as cleaned, as a note for the pull request's repository
 // (see `command-memory.ts`), with the dismissal as its origin. The dismissal is made first; a note that cannot be
 // written afterwards leaves the dismissal standing and the command says both. The finding's title is never copied.
 //
@@ -32,6 +32,7 @@ import {
   withState,
 } from './command-common.js'
 import {
+  REASON_MAX,
   cleanReason,
   entryById,
   findingsViewOf,
@@ -41,9 +42,10 @@ import {
 import type { FindingsView, GoneDismissal, HoldingFinding } from './findingDismissals.js'
 import { keepNote } from './command-memory.js'
 import { shortSha } from './history.js'
-import { checkFact, isoSeconds } from './memory.js'
+import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
 import { cleanLine } from './notifyEvent.js'
 import type { WatchStore } from './watch-ports.js'
+import { resolveRepo } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
 
 const FINDINGS_SYNOPSIS = 'findings <owner/repo#N>'
@@ -138,6 +140,24 @@ const REMEMBER = '--remember'
 export const DISMISS_SOURCE = 'dismiss-finding'
 /** A finding's path is written by whoever opened the pull request, so only plain path characters reach a note. */
 const PATH_IN_NOTE_MAX = 40
+/** How a reason that `cleanReason` cut short ends. */
+const CUT_MARK = '\u2026'
+
+/**
+ * The `from` line of a note kept by a dismissal. The path keeps its end (the file name), at most 40 characters and
+ * fewer when a long repository name leaves less room; when even an empty path does not fit, the line drops the
+ * rating and path altogether. The result always fits the line limit.
+ */
+function provenanceOf(ref: Pull, finding: HoldingFinding, now: number): string {
+  const head = `${DISMISS_SOURCE} ${label(ref)} ${finding.id}`
+  const tail = ` at ${isoSeconds(now)}`
+  const rating = `${finding.severity}, ${finding.category}, `
+  const room = FROM_MAX_CHARS - (head.length + ` (${rating})`.length + tail.length)
+  if (room < 1) return `${head}${tail}`
+  const plain = finding.path.replace(/[^A-Za-z0-9._\-/@+~]/g, '?')
+  const path = plain.slice(-Math.min(PATH_IN_NOTE_MAX, room))
+  return `${head} (${rating}${path})${tail}`
+}
 
 /**
  * The pull request, the id and the flags after them: `--flag value` pairs, and the `bare` flags that stand alone.
@@ -267,6 +287,12 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     return EXIT_USAGE
   }
   const remember = given.flags.has(REMEMBER)
+  if (remember && Array.from(reason).length === REASON_MAX && reason.endsWith(CUT_MARK)) {
+    context.io.err(
+      `prowlet: the reason is longer than ${REASON_MAX} characters, so it would be cut; shorten it to keep it as a note\n`,
+    )
+    return EXIT_USAGE
+  }
   // A reason that cannot be a note is refused before anything is dismissed.
   const fit = checkFact(reason)
   if (remember && !fit.ok) {
@@ -278,8 +304,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     finding: HoldingFinding,
     now: number,
   ): Promise<{ line: string; ok: boolean }> => {
-    const path = finding.path.replace(/[^A-Za-z0-9._\-/@+~]/g, '?').slice(0, PATH_IN_NOTE_MAX)
-    const from = `${DISMISS_SOURCE} ${label(ref)} ${finding.id} (${finding.severity}, ${finding.category}, ${path}) at ${isoSeconds(now)}`
+    const from = provenanceOf(ref, finding, now)
     const kept = await keepNote(context, ref.repo, reason, from)
     if (!kept.ok) {
       return {
@@ -304,6 +329,10 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     async ({ config, store, view, entry }) => {
       if (entry.kind !== 'holding') return EXIT_FAILED
       const { finding } = entry
+      if (remember && !resolveRepo(config.watch, ref.repo).allowed) {
+        context.io.err(`prowlet: ${SENTENCES.notWatched(ref.repo)}\n`)
+        return EXIT_USAGE
+      }
       const now = context.ports.clock.now()
       const shown = `${finding.id} (${finding.title}) of ${label(ref)}`
       if (finding.dismissed !== null) {

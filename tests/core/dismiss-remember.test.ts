@@ -26,10 +26,12 @@ const NOTES_FILE = `${PROFILE}/repos/acme__api.md`
 const REASON = 'SQL migrations are applied by hand before the code deploys'
 
 let store: WatchStore
+let config = WATCH_ALL
 let rig: ReturnType<typeof notesRig>
 beforeEach(async () => {
   store = await openWatchStore(':memory:')
   rig = notesRig()
+  config = WATCH_ALL
 })
 afterEach(() => store.close())
 
@@ -39,7 +41,7 @@ function ports(): Ports {
     ...base,
     app: {
       ...base.app,
-      readConfig: () => Promise.resolve({ kind: 'text' as const, text: WATCH_ALL }),
+      readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       profile: rig.profile,
       github: () => {
@@ -72,9 +74,9 @@ const kept = (over: Partial<KeptFinding>): KeptFinding => ({
   ...over,
 })
 
-const record = (findings: KeptFinding[]): NewReviewRecord => ({
+const record = (findings: KeptFinding[], repo = 'acme/api'): NewReviewRecord => ({
   jobId: 1,
-  repo: 'acme/api',
+  repo,
   number: 412,
   headSha: HEAD,
   baseSha: 'b'.repeat(40),
@@ -97,8 +99,8 @@ const record = (findings: KeptFinding[]): NewReviewRecord => ({
   createdAt: T0 - 60_000,
 })
 
-const job: NewJob = {
-  repo: 'acme/api',
+const job = (repo: string): NewJob => ({
+  repo,
   number: 412,
   headSha: HEAD,
   baseSha: 'c'.repeat(40),
@@ -108,12 +110,12 @@ const job: NewJob = {
   via: 'user',
   state: 'queued',
   source: 'notification',
-}
+})
 
-const seed = (findings: KeptFinding[] = [kept({ id: 'f1' })]): void => {
+const seed = (findings: KeptFinding[] = [kept({ id: 'f1' })], repo = 'acme/api'): void => {
   store.saveCheck(
     {
-      repo: 'acme/api',
+      repo,
       number: 412,
       seenUpdatedAt: null,
       verdict: 'accepted',
@@ -123,9 +125,9 @@ const seed = (findings: KeptFinding[] = [kept({ id: 'f1' })]): void => {
       fingerprint: null,
       detail: null,
     },
-    job,
+    job(repo),
   )
-  store.saveReviewRecord(record(findings))
+  store.saveReviewRecord(record(findings, repo))
 }
 
 const dismiss = (...extra: string[]): ReturnType<typeof run> =>
@@ -330,6 +332,110 @@ describe('dismiss-finding --remember', () => {
       /the finding was dismissed, but the note was not kept: acme\/api already has 50 notes/,
     )
     assert.equal(store.listDismissals('acme/api', 412).length, 1)
+  })
+
+  it('refuses a reason the cleaning would cut, before dismissing anything; without the flag the cut stands', async () => {
+    seed()
+    const long = 'x'.repeat(301)
+    const refused = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      long,
+      '--remember',
+    )
+    assert.equal(refused.code, 2)
+    assert.equal(
+      refused.err,
+      'prowlet: the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note\n',
+    )
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    assert.equal(rig.files.writes.length, 0)
+    const exact = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'y'.repeat(300),
+      '--remember',
+    )
+    assert.equal(exact.code, 0)
+    assert.match(notesText() ?? '', /fact: y{300}\n/)
+    const plain = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', long)
+    assert.equal(plain.code, 0)
+  })
+
+  it('refuses a repository that is not on the allow-list before dismissing, as remember does', async () => {
+    seed()
+    config = '[github]\naccount = "octocat"\n[repos."acme/web"]\n'
+    const result = await dismiss('--remember')
+    assert.equal(result.code, 2)
+    assert.equal(
+      result.err,
+      'prowlet: acme/api is not on the allow-list; add it under [repos] in config.toml first\n',
+    )
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    assert.equal(rig.files.writes.length, 0)
+  })
+
+  it('an already dismissed finding whose note cannot be written says so, exit 1', async () => {
+    seed()
+    assert.equal((await dismiss()).code, 0)
+    rig.files.append = () => Promise.reject(Object.assign(new Error('disk'), { code: 'EACCES' }))
+    const result = await dismiss('--remember')
+    assert.equal(result.code, 1)
+    assert.match(result.out, /is already dismissed; nothing changed/)
+    assert.match(result.err, /the finding was dismissed, but the note was not kept: .*EACCES/)
+  })
+
+  it('a same-title refusal writes no note', async () => {
+    seed([
+      kept({ id: 'a' }),
+      kept({ id: 'b', text: 'The loop skips the last row\nA second, separate problem.' }),
+    ])
+    const result = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F2',
+      '--reason',
+      REASON,
+      '--remember',
+    )
+    assert.equal(result.code, 1)
+    assert.match(result.err, /also covers F1/)
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    assert.equal(rig.files.writes.length, 0)
+  })
+
+  it('keeps the end of a long path, the file name', async () => {
+    seed([
+      kept({ id: 'f1', file: 'src/deeply/nested/folders/of/a/large/project/handlers/uploader.ts' }),
+    ])
+    assert.equal((await dismiss('--remember')).code, 0)
+    const from = /^from: (.*)$/m.exec(notesText() ?? '')?.[1] ?? ''
+    assert.match(from, /\(major, correctness, [^,)]{1,40}\) at /)
+    assert.match(from, /, [^,)]*handlers\/uploader\.ts\) at /)
+    assert.doesNotMatch(from, /src\/deeply/)
+  })
+
+  it('a longest-possible repository name still gets its note, with a from line that fits', async () => {
+    const repo = `${'o'.repeat(39)}/${'n'.repeat(100)}`
+    seed([kept({ id: 'f1' })], repo)
+    const result = await run(
+      'dismiss-finding',
+      `${repo}#412`,
+      'F1',
+      '--reason',
+      REASON,
+      '--remember',
+    )
+    assert.equal(result.code, 0, result.err)
+    assert.equal(result.err, '')
+    const text = [...rig.files.files.entries()].find(([k]) => k.includes('/repos/'))?.[1].text ?? ''
+    const from = /^from: (.*)$/m.exec(text)?.[1] ?? ''
+    assert.ok(from.length > 0 && from.length <= 200, `${from.length}`)
+    assert.match(from, /^dismiss-finding /)
   })
 
   it('the usage line names the flag', async () => {

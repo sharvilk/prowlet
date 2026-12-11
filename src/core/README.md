@@ -3508,6 +3508,8 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 | a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
 | a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
 | `--remember` with a reason that cannot be a note (after cleaning, it holds a hidden character such as an em space) | `prowlet: the reason cannot be kept as a note: <the note's sentence>`; nothing is dismissed | 2 |
+| `--remember` with a reason over 300 characters | `prowlet: the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note`; nothing is dismissed | 2 |
+| `--remember` for a repository not on the allow-list | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first`; nothing is dismissed | 2 |
 | `--remember` on a dismissal that went through (or on a finding already dismissed), the note kept | one more stdout line: `noted <note id> for <repo>; reviews do not use notes yet`, or `already remembered for <repo> as <note id>` when the same text is already a note; for a security finding it ends `; this is a security finding, and a note can never set a security finding aside` | 0 |
 | `--remember`, the dismissal made, the note not written (a notes file that cannot be read or written, 50 notes already) | the dismissal's line on stdout, then on standard error `prowlet: the finding was dismissed, but the note was not kept: <the note's sentence>`; the dismissal stands | 1 |
 | an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (or `no review could be queued (...)`; the held approvals are settled either way) | 0 |
@@ -3519,11 +3521,15 @@ A bad configuration or a state database that cannot be opened prints the same li
 reason checks, the check that the reason can be a note, the stale-view checks and the same-title check (a refusal here
 writes neither), the dismissal and its review ask, and last the note. The note's text is the cleaned reason and nothing
 else: the finding's title and text come from the pull request, so they are never copied into a note. Its `from` line is
-`dismiss-finding <repo>#<N> <id> (<severity>, <category>, <path>) at <time>`, where the path is cut to 40 characters and
+`dismiss-finding <repo>#<N> <id> (<severity>, <category>, <path>) at <time>`, where the path is cut to its last 40 characters and
 every character but letters, digits and `._-/@+~` becomes `?`, because a path is written by whoever opened the pull
 request. A finding already dismissed still gets the note, and a note whose text is already kept for the repository is
-reported ("already remembered") and not written twice. A reason is cut at 300 characters by the cleaning, so the 500
-character note limit is never reached from here. The note is stored and listed only; no review reads it yet, and a
+reported ("already remembered") and not written twice. Without `--remember` a reason over 300 characters is cut by the cleaning; with it, one that would be cut is refused
+before anything is dismissed (exit 2, "shorten it to keep it as a note"), so the note is the reason whole and the 500
+character note limit is never reached from here. A repository that is not on the allow-list is refused first too, with
+`remember`'s sentence and exit 2. A path is cut to its last 40 characters (the file name), fewer when a long repository
+name leaves less room under the 200 character limit of a `from` line; when even none fits, the line leaves out the
+rating and path. The note is stored and listed only; no review reads it yet, and a
 note can never set a security finding aside, which the output says for one. The window's dismiss action takes the same
 flag as an optional last argument; no window button sends it yet. Tests: `tests/core/dismiss-remember.test.ts`.
 

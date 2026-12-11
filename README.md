@@ -782,11 +782,11 @@ is one line of up to 500 characters with no control or invisible characters, and
 out of the file; `profile/log.md` keeps a line with its text and the time. `prowlet reset` leaves your notes alone.
 
 `prowlet dismiss-finding acme/api#412 F2 --reason "SQL migrations are applied by hand before the code deploys"
---remember` dismisses the finding as usual and then keeps your reason, word for word, as a note for `acme/api`, with the
+--remember` dismisses the finding as usual and then keeps your reason, as cleaned (one line, secrets and home paths replaced), as a note for `acme/api`, with the
 finding's rating and file in its `from:` line (the finding's own title is not copied). The same reason already kept as a
 note is reported as "already remembered" and not written again. If the note cannot be written (the file is unreadable, or
 the repository already holds 50 notes) the dismissal still stands, and the command says both and exits 1.
-`--remember` needs `--reason`. A note can never set a security finding aside; for one, the command says so.
+`--remember` needs `--reason`, a reason short enough to be kept whole (over 300 characters is refused before anything is dismissed), and a repository on the allow-list. A note can never set a security finding aside; for one, the command says so.
 
 ## The terminal UI
 
