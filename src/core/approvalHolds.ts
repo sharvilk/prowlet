@@ -51,7 +51,7 @@ import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
 import { USER_LOGIN } from './github-parse.js'
-import type { GithubHttp, StoredApprovalHold, WatchStore } from './watch-ports.js'
+import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
 import type { PostSettings } from './watch-scope.js'
 import type { HistoryEvent } from './watch-types.js'
 
@@ -214,6 +214,40 @@ export function holdHasRecord(
   hold: StoredApprovalHold,
 ): boolean {
   return hold.kind === 'held' && store.approvalLogged(hold.repo, hold.number, hold.headSha)
+}
+
+/** Whether a hold's approval may be live on GitHub: an unconfirmed one, or a held one whose head has its record. */
+export function holdMayBeLive(
+  store: Pick<WatchStore, 'approvalLogged'>,
+  hold: StoredApprovalHold,
+): boolean {
+  return hold.kind === 'unconfirmed' || holdHasRecord(store, hold)
+}
+
+/** Whether an outcome is an approval PRowlet wrote and has not yet withdrawn or found gone. */
+export function outcomeStands(outcome: Pick<StoredOutcome, 'kind' | 'approvalSettled'>): boolean {
+  return outcome.kind === 'approved' && !outcome.approvalSettled
+}
+
+/**
+ * Whether an approval for exactly this head is already watched by the head-move pass, which withdraws it when the head
+ * moves: an approved outcome not settled and not forgotten, or an open hold whose approval may be live.
+ */
+export function approvalWatchedAtHead(
+  store: Pick<WatchStore, 'approvalLogged' | 'listOutcomes' | 'listOpenApprovalHolds'>,
+  repo: string,
+  number: number,
+  headSha: string,
+): boolean {
+  const head = asciiLower(headSha)
+  return (
+    store
+      .listOutcomes(repo, number)
+      .some((o) => outcomeStands(o) && asciiLower(o.postedHead) === head) ||
+    store
+      .listOpenApprovalHolds(repo, number)
+      .some((h) => asciiLower(h.headSha) === head && holdMayBeLive(store, h))
+  )
 }
 
 /**
