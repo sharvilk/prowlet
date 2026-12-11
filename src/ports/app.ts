@@ -7,6 +7,7 @@
 //     prowlet.log              the background service's output (written by launchd or systemd)
 //     clones/<owner>/<name>.git  PRowlet's own bare clones (cloneStore.ts)
 //     backups/reset-<time>/    the history `prowlet reset` moved aside (history.ts)
+//     profile/                 the owner's notes (profile.ts, core/memory.ts)
 
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -25,8 +26,10 @@ import { ghTokenSource } from './gh-token.js'
 import { githubWriter } from './githubWriter.js'
 import { githubHttp } from './github-http.js'
 import type { FetchLike } from './github-http.js'
+import { nodeFiles } from './files.js'
 import { nodeHistory } from './history.js'
 import { fileLock } from './lockfile.js'
+import { nodeProfile } from './profile.js'
 import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
 import { gateWriter } from '../core/stopGate.js'
@@ -154,6 +157,8 @@ export function nodeApp(deps: {
     lock: fileLock({ path: paths.lock, processes: deps.processes, selfPid: deps.selfPid }),
 
     history: nodeHistory(paths),
+
+    profile: nodeProfile(paths.folder, nodeFiles),
 
     tokens,
 

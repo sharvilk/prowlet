@@ -13,6 +13,7 @@ import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
+import { memoryCommand, rememberCommand } from './command-memory.js'
 import { menubarCommand } from './command-menubar.js'
 import { openCommand } from './command-open.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
@@ -156,6 +157,19 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]',
     summary: 'undo a dismissal: the finding holds the approval again at the next review',
     handler: undismissFindingCommand,
+  },
+  {
+    name: 'remember',
+    synopsis: 'remember <owner/repo> "<fact>"',
+    summary:
+      'keep a note about a repository, as a plain file on this Mac (up to 500 characters; reviews do not use notes yet)',
+    handler: rememberCommand,
+  },
+  {
+    name: 'memory',
+    synopsis: 'memory <owner/repo> | memory remove <id>',
+    summary: 'list the notes you keep about a repository, with their ids, or remove one by its id',
+    handler: memoryCommand,
   },
   {
     name: 'tui',

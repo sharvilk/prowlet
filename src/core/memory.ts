@@ -1,0 +1,215 @@
+// The owner's notes about a repository, as plain text: the file format, the checks every note passes and the
+// fixed sentences for what can be refused. Pure: reading and writing the files is `memoryStore.ts` through the
+// profile port.
+//
+//   profile/repos/acme__api.md                  repo: acme/api
+//                                               <blank>
+//                                               ## m-3f9a1c20
+//                                               fact: SQL migrations are applied by hand before the code deploys.
+//                                               from: remember
+//                                               added: 2026-12-11T18:02:11Z
+//
+// A file the owner edits by hand never crashes a command: a note that does not parse, or has no `from` line, is
+// set aside as "ignored" and written back untouched; a file without its `repo:` first line is "unreadable" and
+// never rewritten.
+
+import { REPO_NAME } from './config.js'
+
+/** A note holds up to this many characters. */
+export const NOTE_MAX_CHARS = 500
+/** A repository holds up to this many notes. */
+export const REPO_NOTES_MAX = 50
+/** A profile file is read only up to this size; a larger one is "unreadable". */
+export const NOTES_FILE_MAX_CHARS = 1_000_000
+/** How long a `from` line may be. */
+export const FROM_MAX_CHARS = 200
+
+export type OwnerNote = {
+  /** `m-` and eight hex digits. */
+  id: string
+  /** The owner's own words, one line, as given. */
+  fact: string
+  /** The owner action it came from, such as `remember`. */
+  from: string
+  /** When it was written, as `2026-12-11T18:02:11Z`. */
+  added: string
+}
+
+/** An entry in the file the program does not use and writes back as it found it. */
+export type IgnoredEntry = {
+  /** The line of the file its `## ` heading is on, from 1. */
+  line: number
+  why: 'no provenance' | 'not a valid note'
+  /** The entry's own text, kept so a rewrite loses nothing. */
+  raw: string
+}
+
+export type RepoNotes = { repo: string; notes: OwnerNote[]; ignored: IgnoredEntry[] }
+
+export type ParsedNotes =
+  | { kind: 'ok'; file: RepoNotes }
+  /** No `repo:` first line, text before the first note, or a file too large. */
+  | { kind: 'unreadable' }
+  /** The file names another repository than the one it was looked up for. */
+  | { kind: 'other-repo'; repo: string }
+
+const NOTE_ID = /^m-[0-9a-f]{8}$/
+const FIELD = /^(fact|from|added):[ \t]*(.*)$/
+const ADDED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+// Control characters (line breaks included), format characters (zero-width and bidirectional marks) and the
+// line and paragraph separators.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+export const NOTE_ID_PATTERN = NOTE_ID
+
+/** `acme/api` as a lower-case key, or null when it is not a plain `owner/name`. */
+export function repoKey(text: string): string | null {
+  if (!REPO_NAME.test(text)) return null
+  if (text.split('/').some((part) => part === '.' || part === '..')) return null
+  return text.toLowerCase()
+}
+
+/**
+ * The file a repository's notes live in: `acme__api.md`. An owner name cannot hold an underscore, so the first
+ * double underscore always ends it and no two repositories share a file (`a-b/c` is `a-b__c.md`, `a/b-c` is
+ * `a__b-c.md`).
+ */
+export function repoFileName(repo: string): string {
+  const [owner = '', name = ''] = repo.split('/')
+  return `${owner}__${name}.md`
+}
+
+/** The repository a file name stands for, or null when it is not a name `repoFileName` makes. */
+export function repoOfFileName(name: string): string | null {
+  const m = /^([^_]+)__(.+)\.md$/.exec(name)
+  if (m === null) return null
+  return repoKey(`${m[1]}/${m[2]}`)
+}
+
+export const SENTENCES = {
+  empty: 'a note cannot be empty',
+  tooLong: `a note holds up to ${NOTE_MAX_CHARS} characters`,
+  hidden: 'a note cannot hold control or hidden characters (a line break included)',
+  noProvenance: 'a note needs to say where it came from',
+  noFreeId: 'a free note id could not be made; try again',
+  notWatched: (repo: string): string =>
+    `${repo} is not on the allow-list; add it under [repos] in config.toml first`,
+  tooMany: (repo: string): string =>
+    `${repo} already has ${REPO_NOTES_MAX} notes; remove one first with prowlet memory remove <id>`,
+  unreadable: (name: string): string =>
+    `profile/repos/${name} could not be read as notes (its first line must be "repo: owner/name"); fix or remove it by hand`,
+  otherRepo: (name: string): string =>
+    `profile/repos/${name} belongs to another repository, so it is not used`,
+} as const
+
+/** The note's text as it will be stored, or the sentence that says why not. */
+export function checkFact(
+  text: string,
+): { ok: true; fact: string } | { ok: false; sentence: string } {
+  const fact = text.trim()
+  if (fact === '') return { ok: false, sentence: SENTENCES.empty }
+  if (HIDDEN.test(fact)) return { ok: false, sentence: SENTENCES.hidden }
+  if (fact.length > NOTE_MAX_CHARS) return { ok: false, sentence: SENTENCES.tooLong }
+  return { ok: true, fact }
+}
+
+/** Where a note came from, or the sentence that says it has no usable origin. */
+export function checkProvenance(
+  text: string,
+): { ok: true; from: string } | { ok: false; sentence: string } {
+  const from = text.trim()
+  if (from === '' || from.length > FROM_MAX_CHARS || HIDDEN.test(from)) {
+    return { ok: false, sentence: SENTENCES.noProvenance }
+  }
+  return { ok: true, from }
+}
+
+/** `2026-12-11T18:02:11Z` for a time in milliseconds. */
+export function isoSeconds(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
+/** A new id from the injected random source that is not in `taken`; null after twenty draws. */
+export function mintId(rng: { next(): number }, taken: ReadonlySet<string>): string | null {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    let hex = ''
+    for (let i = 0; i < 8; i += 1) hex += Math.floor(rng.next() * 16).toString(16)
+    const id = `m-${hex}`
+    if (NOTE_ID.test(id) && !taken.has(id)) return id
+  }
+  return null
+}
+
+type Block = { line: number; lines: string[] }
+
+/** One entry as a note, or why it is not one. */
+function readEntry(
+  block: Block,
+  seen: ReadonlySet<string>,
+): { note: OwnerNote } | { why: IgnoredEntry['why'] } {
+  const id = (block.lines[0] ?? '').replace(/^##[ \t]*/, '').trim()
+  if (!NOTE_ID.test(id) || seen.has(id)) return { why: 'not a valid note' }
+  const fields = new Map<string, string>()
+  for (const line of block.lines.slice(1)) {
+    if (line.trim() === '') continue
+    const m = FIELD.exec(line)
+    if (m === null || fields.has(m[1] as string)) return { why: 'not a valid note' }
+    fields.set(m[1] as string, (m[2] as string).trim())
+  }
+  const from = fields.get('from')
+  if (from === undefined || !checkProvenance(from).ok) return { why: 'no provenance' }
+  const fact = checkFact(fields.get('fact') ?? '')
+  const added = fields.get('added') ?? ''
+  if (!fact.ok || fact.fact !== fields.get('fact') || !ADDED.test(added)) {
+    return { why: 'not a valid note' }
+  }
+  return { note: { id, fact: fact.fact, from, added } }
+}
+
+/**
+ * Reads a notes file. `expected` is the repository the file was looked up for (null when it is read by its own
+ * header); a file that names another repository is not read. Never throws.
+ */
+export function parseRepoNotes(text: string, expected: string | null): ParsedNotes {
+  if (text.length > NOTES_FILE_MAX_CHARS) return { kind: 'unreadable' }
+  const lines = text.split(/\r?\n/)
+  let at = 0
+  while (at < lines.length && (lines[at] as string).trim() === '') at += 1
+  const header = /^repo:[ \t]*(\S+)[ \t]*$/.exec(lines[at] ?? '')
+  const repo = header === null ? null : repoKey(header[1] as string)
+  if (repo === null) return { kind: 'unreadable' }
+  if (expected !== null && repo !== expected) return { kind: 'other-repo', repo }
+
+  const blocks: Block[] = []
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] as string
+    if (line.startsWith('##')) blocks.push({ line: i + 1, lines: [line] })
+    else if (blocks.length > 0) (blocks[blocks.length - 1] as Block).lines.push(line)
+    else if (line.trim() !== '') return { kind: 'unreadable' }
+  }
+
+  const notes: OwnerNote[] = []
+  const ignored: IgnoredEntry[] = []
+  const seen = new Set<string>()
+  for (const block of blocks) {
+    const read = readEntry(block, seen)
+    if ('note' in read) {
+      notes.push(read.note)
+      seen.add(read.note.id)
+    } else {
+      const raw = block.lines.join('\n').replace(/\s+$/, '')
+      ignored.push({ line: block.line, why: read.why, raw })
+    }
+  }
+  return { kind: 'ok', file: { repo, notes, ignored } }
+}
+
+/** The file's text: the notes in order, then the ignored entries exactly as they were. */
+export function serializeRepoNotes(file: RepoNotes): string {
+  const parts = [`repo: ${file.repo}`]
+  for (const note of file.notes) {
+    parts.push(`## ${note.id}\nfact: ${note.fact}\nfrom: ${note.from}\nadded: ${note.added}`)
+  }
+  for (const entry of file.ignored) parts.push(entry.raw)
+  return `${parts.join('\n\n')}\n`
+}

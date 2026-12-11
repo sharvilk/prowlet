@@ -1104,7 +1104,7 @@ disk space, for `doctor`; it returns `null` when a folder cannot be read, never 
 folder as none.
 `makeCheckFolder` makes one fresh empty `check-*` folder under the same root, after the same ownership and permission checks, for the small `claude -p` check that ends a usage-limit wait; the app's `clearCheck` removes it in every outcome, and the check never runs in the state folder. The check is started with the same deny rules as a review pass (it is given `stateFolder`).
 
-`app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user.
+`app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user. `app.profile` is `nodeProfile(paths.folder, nodeFiles)` (see "profile.ts" below).
 
 `PROWLET_HOME` is the one way to point PRowlet at another state folder (tests and probes use it). The rule:
 
@@ -1128,6 +1128,30 @@ $ PROWLET_HOME=state prowlet status; echo $?
 prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
 2
 ```
+
+## profile.ts: the owner's notes folder
+
+`nodeProfile(stateFolder, files)` is the `ProfilePort` behind `app.profile`: three calls (`read`, `write`, `list`) on names
+relative to `<state folder>/profile/`, such as `repos/acme__api.md` or `log.md`. It is built over the same `files.ts`
+port as `init` and so inherits its whole-file writes.
+
+```text
+ core/memoryStore.ts ──► ProfilePort ──► profile.ts ──► files.ts (writeAtomic, stat, read, list)
+                                             └─ <state folder>/profile/            mode 0700, made on the first write
+                                                  ├─ repos/<owner>__<name>.md      mode 0600
+                                                  └─ log.md                        mode 0600
+```
+
+- `write` goes to a temporary file beside the target, is flushed and renamed over it, so a crash leaves the old file or
+  none, never half of a new one; the folders it makes are readable by the owner only.
+- `read` answers `undefined` for a file that is not there. A path that exists but is not a plain file (a symbolic link,
+  a folder) rejects with code `ENOTFILE`: a link to somewhere else is never followed.
+- Every name is checked first: any empty, `.` or `..` segment rejects with code `EINVAL` before the disk is touched, so a
+  name cannot leave the folder.
+- `list` gives the names in a folder, sorted, and an empty list when there is no such folder.
+
+`prowlet reset` moves the history files only and never touches `profile/`. What the files hold, and every refusal the
+commands print, is in [../core/README.md](../core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
 
 ## files.ts, terminal.ts and the service files
 

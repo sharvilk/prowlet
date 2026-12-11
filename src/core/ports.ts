@@ -228,6 +228,8 @@ export type AppPorts = {
   lock: LockPort
   /** The history files `prowlet reset` moves aside. */
   history: HistoryPort
+  /** The owner's notes about repositories (plain files in the state folder's `profile/`). */
+  profile: ProfilePort
   /**
    * The program's one GitHub login: the owner's `gh` account, with its short token cache. The same
    * instance every time. `github()` reads with it and `approvalWriter()` writes with it: a pending review is
@@ -270,6 +272,19 @@ export type AppPorts = {
     maxBudgetUsd: number | null,
     model: string | null,
   ): (signal?: AbortSignal) => Promise<ClearCheck>
+}
+
+/**
+ * The owner's notes folder (`<state folder>/profile`). Names are relative to it, such as `repos/acme__api.md` or
+ * `log.md`; the real one is ports/profile.ts.
+ */
+export type ProfilePort = {
+  /** The text of a file, or `undefined` when there is none. Rejects (code `ENOTFILE`) when the name is not a plain file, such as a link. */
+  read(name: string): Promise<string | undefined>
+  /** Writes the whole file or none of it, readable by the owner only; the folders are made private. */
+  write(name: string, text: string): Promise<void>
+  /** The file names in a folder of it, empty when there is none. */
+  list(folder: string): Promise<string[]>
 }
 
 /** The files `init` and `service` write and read; the real one is ports/files.ts. */

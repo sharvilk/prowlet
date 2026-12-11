@@ -13,6 +13,7 @@ import type {
   BrowserPort,
   FilePort,
   HistoryPort,
+  ProfilePort,
   LinkOutcome,
   LinkPort,
   Ports,
@@ -431,6 +432,13 @@ export const noHistory: HistoryPort = {
   carryOver: () => Promise.reject(new Error('no history may be copied in this test')),
 }
 
+/** A notes port for tests that are not about the notes: nothing may be read or written. */
+export const noProfile: ProfilePort = {
+  read: () => Promise.reject(new Error('no notes may be read in this test')),
+  write: () => Promise.reject(new Error('no notes may be written in this test')),
+  list: () => Promise.reject(new Error('no notes may be read in this test')),
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -468,6 +476,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
         inspect: () => Promise.reject(new Error('no lock may be read in this test')),
       },
       history: noHistory,
+      profile: noProfile,
       tokens: () => {
         throw new Error('no GitHub login in this test')
       },
