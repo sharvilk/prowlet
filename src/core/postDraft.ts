@@ -33,7 +33,7 @@ import {
   withState,
 } from './command-common.js'
 
-const SYNOPSIS = 'post-draft <owner/repo#N>'
+const SYNOPSIS = 'post-draft <owner/repo#N | link>'
 
 /** The refusals, in the words the window shows. */
 export const POST_REFUSALS = {

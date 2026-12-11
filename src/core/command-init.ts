@@ -35,13 +35,13 @@ import { INIT_NO_ACCOUNT_SENTENCE } from './account.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
-import { PULL_LINK_FOR_REPO_REFUSED } from './github-ref.js'
+import { HOST_REFUSED, PULL_LINK_FOR_REPO_REFUSED } from './github-ref.js'
 import { runChecks } from './init-checks.js'
 import { installMenubar, menubarPaths, menubarStatus } from './menubar-install.js'
 import {
   applyEdits,
   describeChanges,
-  listHasPullLink,
+  listRefusal,
   newConfigText,
   parseRepoList,
 } from './init-config.js'
@@ -57,6 +57,12 @@ import {
 import { watchesNothing } from './watch-scope.js'
 import { checkWebhookUrl } from './webhookPayload.js'
 
+/** The sentence for a list that did not read: a pull request link, another host, or the general one. */
+function reposRefusal(text: string): string {
+  const why = listRefusal(text)
+  return why === 'pull' ? REPOS_PULL_LINK : why === 'host' ? REPOS_OTHER_HOST : REPOS_MALFORMED
+}
+
 /** Exit code for a configured PRowlet whose background service is not running. */
 export const EXIT_BACKGROUND_FAILED = 3
 
@@ -67,10 +73,11 @@ export const INIT_SYNOPSIS =
 export const WEBHOOK_ENV = 'PROWLET_WEBHOOK'
 
 const REPOS_NEEDED =
-  'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"'
+  'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)'
 const REPOS_PULL_LINK = `prowlet: ${PULL_LINK_FOR_REPO_REFUSED}`
+const REPOS_OTHER_HOST = `prowlet: ${HOST_REFUSED}`
 const REPOS_MALFORMED =
-  'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries'
+  'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes'
 const ROOT_REFUSED =
   "prowlet: run as yourself, not as root: a root service would review with root's files in reach"
 const WEBHOOK_SENDS =
@@ -136,7 +143,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
   if (flags.repos !== undefined) {
     wantRepos = parseRepoList(flags.repos) ?? undefined
     if (wantRepos === undefined) {
-      fail(listHasPullLink(flags.repos) ? REPOS_PULL_LINK : REPOS_MALFORMED)
+      fail(reposRefusal(flags.repos))
       return EXIT_USAGE
     }
   }
@@ -216,8 +223,8 @@ export async function initCommand(context: CommandContext): Promise<number> {
       }
       const answer = await setup.terminal.ask(
         suggested.kind === 'found'
-          ? 'Repositories to review (comma-separated owner/name or owner/*; Enter = all of these): '
-          : 'Repositories to review (comma-separated owner/name or owner/*): ',
+          ? 'Repositories to review (comma-separated owner/name, owner/* or links; Enter = all of these): '
+          : 'Repositories to review (comma-separated owner/name, owner/* or links): ',
       )
       const everything =
         suggested.kind === 'found' && answer !== null && answer.trim() === ''
@@ -225,13 +232,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
           : (answer ?? '')
       wantRepos = parseRepoList(everything) ?? undefined
       if (wantRepos === undefined) {
-        fail(
-          answer === null || answer.trim() === ''
-            ? REPOS_NEEDED
-            : listHasPullLink(everything)
-              ? REPOS_PULL_LINK
-              : REPOS_MALFORMED,
-        )
+        fail(answer === null || answer.trim() === '' ? REPOS_NEEDED : reposRefusal(everything))
         return EXIT_USAGE
       }
     }

@@ -114,6 +114,55 @@ describe('init: repositories given as links', () => {
     }
   })
 
+  it('takes a repository link typed at the question', async () => {
+    const r = await rig({
+      interactive: true,
+      answers: ['https://github.com/Octo/App, git@github.com:octo/lib.git', '', 'n'],
+    })
+    const { code, err } = await r.prowlet('init')
+    assert.equal(code, 0, err)
+    const text = r.files.files.get(CONFIG)?.text ?? ''
+    assert.ok(text.includes('[repos."octo/app"]') && text.includes('[repos."octo/lib"]'))
+  })
+
+  it('refuses a pull request link typed at the question, with its own sentence', async () => {
+    const r = await rig({
+      interactive: true,
+      answers: ['https://github.com/octo/app/pull/5'],
+    })
+    const { code, err } = await r.prowlet('init')
+    assert.equal(code, 2)
+    assert.ok(
+      err.includes(
+        'prowlet: that is a pull request link; give the repository instead, as owner/repo\n',
+      ),
+    )
+    assert.ok(!r.files.files.has(CONFIG))
+  })
+
+  it('refuses a repository on another host in --repos with the host sentence', async () => {
+    const r = await rig()
+    for (const list of ['https://gitlab.com/octo/app', 'octo/x,git@gitlab.com:octo/app.git']) {
+      const { code, err } = await r.prowlet('init', '--yes', '--repos', list)
+      assert.equal(code, 2)
+      assert.equal(err, 'prowlet: PRowlet reviews pull requests on github.com only\n')
+    }
+  })
+
+  it('says links and SSH remotes work when --repos is malformed or missing', async () => {
+    const r = await rig()
+    const bad = await r.prowlet('init', '--yes', '--repos', 'octo')
+    assert.equal(
+      bad.err,
+      'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes\n',
+    )
+    const none = await r.prowlet('init', '--yes')
+    assert.equal(
+      none.err,
+      'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)\n',
+    )
+  })
+
   it('refuses a pull request link where repositories are listed, with its own sentence', async () => {
     const r = await rig()
     const { code, err } = await r.prowlet(
@@ -354,7 +403,7 @@ describe('init: a usage error (exit 2)', () => {
     assert.equal(code, 2)
     assert.equal(
       err,
-      'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries\n',
+      'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes\n',
     )
   })
 
@@ -376,7 +425,7 @@ describe('init: a usage error (exit 2)', () => {
     assert.equal(code, 2)
     assert.equal(
       err,
-      'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"\n',
+      'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)\n',
     )
     assert.equal(r.calls.length, 0)
   })
@@ -453,7 +502,7 @@ describe('init: the questions', () => {
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.deepEqual(r.terminal.asked, [
-      'Repositories to review (comma-separated owner/name or owner/*): ',
+      'Repositories to review (comma-separated owner/name, owner/* or links): ',
       'Webhook address (blank = none): ',
       'Run PRowlet in the background now? [Y/n] ',
       'Add the PRowlet owl to your menu bar? [Y/n] ',
@@ -469,7 +518,7 @@ describe('init: the questions', () => {
     const r = await rig({ interactive: true, answers: ['octo/app', '', 'y'], passOnSleep: 1 })
     await r.prowlet('init')
     assert.equal(
-      r.terminal.asked.some((q) => /link|browser|chrome/i.test(q)),
+      r.terminal.asked.some((q) => /open|browser|chrome/i.test(q)),
       false,
     )
     assert.equal((r.files.files.get(CONFIG)?.text ?? '').includes('open_links_with'), false)

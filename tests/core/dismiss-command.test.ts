@@ -130,6 +130,19 @@ describe('prowlet dismiss', () => {
     assert.equal((await needsYou()).length, 1)
   })
 
+  it('never repeats a refused argument back', async () => {
+    sent()
+    for (const arg of [
+      'https://ghe.zebra-quartz.example/acme/api/pull/412',
+      'https://github.com/acme/api/issues/412?zebra-quartz=1',
+      'zebra-quartz/not a ref',
+      'zebra-quartz',
+    ]) {
+      const { err, out } = await run('dismiss', arg)
+      assert.ok(!err.includes('zebra-quartz') && !out.includes('zebra-quartz'), arg)
+    }
+  })
+
   it('dismisses one item by the id the inbox prints', async () => {
     const keep = sent({ number: 7, title: 'Other' })
     const id = sent()

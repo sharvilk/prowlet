@@ -37,12 +37,14 @@ export function parseRepoList(text: string): string[] | null {
   return [...new Set(entries as string[])]
 }
 
-/** True when an entry of the list is a pull request link, which names a pull request and not a repository to watch. */
-export function listHasPullLink(text: string): boolean {
-  return listed(text).some((entry) => {
+/** Why a list that does not read was refused, when that is a pull request link or another host; else null. */
+export function listRefusal(text: string): 'pull' | 'host' | null {
+  const reasons = listed(text).map((entry) => {
     const result = parseRepoReference(entry)
-    return !result.ok && result.why === 'pull'
+    return result.ok ? null : result.why
   })
+  if (reasons.includes('pull')) return 'pull'
+  return reasons.includes('host') ? 'host' : null
 }
 
 const quote = (text: string): string => JSON.stringify(text)

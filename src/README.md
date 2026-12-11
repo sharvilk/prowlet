@@ -266,8 +266,8 @@ No alert watches it. The review log line and the `status` row are the same total
 
 ### review `<owner/repo#N | link>`
 
-Takes `owner/repo#N` or the link of the pull request as pasted from the browser (`https://github.com/acme/api/pull/7`, with a tab such as `/files` or a `#discussion_r1` fragment, in angle brackets or quotes, or without the scheme); the forms, and the sentence for an issue link or another host, are in "Naming a pull request or a repository" in [core/README.md](core/README.md). Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
-from there, and no GitHub request is made.
+Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
+from there, and no GitHub request is made. Takes `owner/repo#N` or the link of the pull request as pasted from the browser (`https://github.com/acme/api/pull/7`, with a tab such as `/files` or a `#discussion_r1` fragment, in angle brackets or quotes, or without the scheme); the forms, and the sentence for an issue link or another host, are in "Naming a pull request or a repository" in [core/README.md](core/README.md).
 
 | The pull request's newest job (not superseded) is | Result | Exit |
 | --- | --- | --- |
@@ -692,7 +692,7 @@ that succeeded:
 Recent review requests came from:
   1. acme/api (7)
   2. acme/web (3)
-Repositories to review (comma-separated owner/name or owner/*; Enter = all of these): 
+Repositories to review (comma-separated owner/name, owner/* or links; Enter = all of these): 
 ```
 
 An empty answer (or only spaces) takes every listed repository; anything typed replaces them and is read exactly as
@@ -725,7 +725,7 @@ read at all.
 | a check failed, nothing written | 1 | one stderr line per failed check, then `prowlet: nothing was written`: ``GitHub: `gh` was not found; install it (https://cli.github.com), then run `gh auth login` ``, ``GitHub: not signed in; run `gh auth login` ``, ``GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo` ``, ``Claude: `claude` was not found; install Claude Code, then run `claude auth login` ``, ``Claude: not signed in; run `claude auth login` ``, ``git: `git` was not found; install it`` |
 | the existing config does not read | 1 | its problems, one per line, then `prowlet: fix the file, or move it aside, then run init again` |
 | the config could not be read, written, or edited safely | 1 | `prowlet: <path> could not be read` / `... could not be written (<code>)` / `... could not be edited safely; change it by hand` |
-| a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
+| a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes`; `prowlet: PRowlet reviews pull requests on github.com only` (a repository on another host); `prowlet: that is a pull request link; give the repository instead, as owner/repo`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
 | configured, but the background failed | 3 | ``configured ✔, background ✗: <reason>. Fix it, then run `prowlet service install`.`` then `The service's output goes to <log path>`. The reason is one of the service reasons below, `installed but not running yet (check <log path>)` when no sign of life showed within the wait, or `its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>` when the first watch pass failed (when the reason is the network, the machine may simply be offline at login: the service keeps retrying, so this is not broken setup, and a later `prowlet status` shows the check passing) |
 | configured, a PRowlet is running in the foreground | 0 | `Another PRowlet is running in the foreground (process <n>); the background service starts by itself when it stops.` The service is installed; it exits 75 while the foreground one holds the lock and is restarted every 30 s until the lock is free |
 

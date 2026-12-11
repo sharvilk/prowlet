@@ -4,45 +4,43 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  HOST_REFUSED,
-  ISSUE_LINK_REFUSED,
-  parsePullReference,
-  parseRepoReference,
-} from '../../src/core/github-ref.js'
+import { parsePullReference, parseRepoReference } from '../../src/core/github-ref.js'
 
-const PULL = { ok: true, ref: { repo: 'acme/api', number: 20452 } }
+const PULL = { ok: true, ref: { repo: 'acme/api', number: 123 } }
 
 describe('a pull request reference', () => {
   const accepted: string[] = [
-    'acme/api#20452',
-    'ACME/Api#20452',
-    ' acme/api#20452 ',
-    'https://github.com/acme/api/pull/20452',
-    'http://github.com/acme/api/pull/20452',
-    'HTTPS://GitHub.COM/Acme/API/pull/20452',
-    'https://www.github.com/acme/api/pull/20452',
-    'www.github.com/acme/api/pull/20452',
-    'github.com/acme/api/pull/20452',
-    'acme/api/pull/20452',
-    'https://github.com/acme/api/pull/20452/',
-    'https://github.com/acme/api/pull/20452/files',
-    'https://github.com/acme/api/pull/20452/commits',
-    'https://github.com/acme/api/pull/20452/commits/0123abc',
-    'https://github.com/acme/api/pull/20452/checks',
-    'https://github.com/acme/api/pull/20452/changes',
-    'https://github.com/acme/api/pull/20452/files/0123abc..4567def',
-    'https://github.com/acme/api/pull/20452?diff=split',
-    'https://github.com/acme/api/pull/20452/files?w=1#diff-abc',
-    'https://github.com/acme/api/pull/20452#discussion_r1',
-    'https://github.com/acme/api/pull/20452#issuecomment-2',
-    'https://github.com/acme/api/pull/20452#pullrequestreview-3',
-    '<https://github.com/acme/api/pull/20452>',
-    '"https://github.com/acme/api/pull/20452"',
-    "'acme/api#20452'",
-    ' < "https://github.com/acme/api/pull/20452" > ',
-    'https://api.github.com/repos/acme/api/pulls/20452',
-    'https://API.github.com/repos/Acme/api/pulls/20452/',
+    'acme/api#123',
+    'ACME/Api#123',
+    ' acme/api#123 ',
+    'https://github.com/acme/api/pull/123',
+    'http://github.com/acme/api/pull/123',
+    'HTTPS://GitHub.COM/Acme/API/pull/123',
+    'https://www.github.com/acme/api/pull/123',
+    'www.github.com/acme/api/pull/123',
+    'github.com/acme/api/pull/123',
+    'acme/api/pull/123',
+    'https://github.com/acme/api/pull/123/',
+    'https://github.com/acme/api/pull/123/files',
+    'https://github.com/acme/api/pull/123/commits',
+    'https://github.com/acme/api/pull/123/commits/0123abc',
+    'https://github.com/acme/api/pull/123/checks',
+    'https://github.com/acme/api/pull/123/changes',
+    'https://github.com/acme/api/pull/123/files/0123abc..4567def',
+    'https://github.com/acme/api/pull/123?diff=split',
+    'https://github.com/acme/api/pull/123/files?w=1#diff-abc',
+    'https://github.com/acme/api/pull/123#discussion_r1',
+    'https://github.com/acme/api/pull/123#issuecomment-2',
+    'https://github.com/acme/api/pull/123#pullrequestreview-3',
+    '<https://github.com/acme/api/pull/123>',
+    '"https://github.com/acme/api/pull/123"',
+    "'acme/api#123'",
+    ' < "https://github.com/acme/api/pull/123" > ',
+    'https://api.github.com/repos/acme/api/pulls/123',
+    'https://API.github.com/repos/Acme/api/pulls/123/',
+    'api.github.com/repos/acme/api/pulls/123',
+    'acme/api.git#123',
+    'https://github.com/acme/api.git/pull/123',
   ]
   for (const text of accepted) {
     it(`reads ${JSON.stringify(text)}`, () => {
@@ -81,6 +79,28 @@ describe('a pull request reference', () => {
     ['https://api.github.com/repos/acme/api/pull/5', 'other'],
     ['https://api.github.com/repos/acme/api/pulls/5/files', 'other'],
     ['https://api.github.com/acme/api/pulls/5', 'other'],
+    ['https://github.com/acme/api/Pull/5', 'other'],
+    ['https://github.com/acme/api/ISSUES/5', 'other'],
+    ['acme/api/pull/5?x=1', 'other'],
+    ['acme/api/pull/5#frag', 'other'],
+    ['github.com:8443/acme/api/pull/5', 'host'],
+    ['user@github.com/acme/api/pull/5', 'host'],
+    ['https://github.com/a/b/pull/7/../../c', 'other'],
+    ['https://github.com/a/b/pull/7/./files', 'other'],
+    ['a/b/pull/7/../../c', 'other'],
+    ['./a/b/pull/7', 'other'],
+    ['../a/b/pull/7', 'other'],
+    ['C:\\a\\b\\pull\\7', 'other'],
+    ['acme/api\t#5', 'other'],
+    ['acme/api#\n5', 'other'],
+    ['acme/api\n#5', 'other'],
+    ['acme/api#5\u001b', 'other'],
+    ['acme/api#5\u007f', 'other'],
+    ['https://github.com/acme/api/pull/5\u001b[0m', 'other'],
+    ['https://github.com/acme/api/pull/5/fi\u001bles', 'other'],
+    ['https://github.com/acme/api/pull/5/fi\u007fles', 'other'],
+    ['https://github.com/acme/api/pull/5/fi\tles', 'other'],
+    ['https://github.com/acme/api/pull/5/fi\nles', 'other'],
     ['acme/api#', 'other'],
     ['acme/api#0', 'other'],
     ['acme/api#1#2', 'other'],
@@ -108,11 +128,6 @@ describe('a pull request reference', () => {
       assert.deepEqual(parsePullReference(text), { ok: false, why })
     })
   }
-
-  it('words the three refusals as fixed sentences', () => {
-    assert.match(ISSUE_LINK_REFUSED, /issue, not a pull request/)
-    assert.match(HOST_REFUSED, /github\.com only/)
-  })
 })
 
 describe('a repository reference', () => {
@@ -144,6 +159,8 @@ describe('a repository reference', () => {
     'ssh://git@github.com/acme/api.git',
     'ssh://git@github.com/acme/api',
     'ssh://github.com/acme/api.git',
+    'ssh://git@github.com/acme/api.git/',
+    'https://github.com/acme/api/issues?q=is%3Aopen',
     '<https://github.com/acme/api>',
     '"git@github.com:acme/api.git"',
   ]
@@ -153,8 +170,30 @@ describe('a repository reference', () => {
     })
   }
 
-  const refused: Array<[string, 'pull' | 'host' | 'other']> = [
+  const refused: Array<[string, 'pull' | 'issue' | 'host' | 'other']> = [
     ['https://github.com/acme/api/pull/5', 'pull'],
+    ['https://github.com/acme/api/pull/5?diff=split', 'pull'],
+    ['https://github.com/acme/api/pulls/5', 'pull'],
+    ['https://github.com/acme/api/issues/5', 'issue'],
+    ['https://github.com/acme/api/issues/5#issuecomment-1', 'issue'],
+    ['https://github.com/acme/api/pull', 'other'],
+    ['https://github.com/acme/api/pull/abc', 'other'],
+    ['https://github.com/acme/api/issues/abc', 'other'],
+    ['https://github.com/acme/api/pulls/abc', 'other'],
+    ['https://github.com/acme/api/tree/main/../x', 'other'],
+    ['ssh://git@github.com/acme/api/tree/main', 'other'],
+    ['ssh://git@github.com:22/acme/api', 'other'],
+    ['ssh://git@gitlab.com:22/acme/api', 'host'],
+    ['git@github.com:acme/api/', 'other'],
+    ['git@github.com:acme/api/x', 'other'],
+    ['github.com:8443/acme/api', 'host'],
+    ['user@github.com/acme/api', 'host'],
+    ['./acme/api', 'other'],
+    ['../acme/api', 'other'],
+    ['C:\\acme\\api', 'other'],
+    ['https://github.com/acme/\tapi', 'other'],
+    ['https://github.com/acme/api/tree/ma\u001bin', 'other'],
+    ['https://github.com/acme/api/tree/ma\u007fin', 'other'],
     ['https://github.com/acme/api/pull/5/files#diff-1', 'pull'],
     ['acme/api#5', 'pull'],
     ['https://example.com/acme/api', 'host'],

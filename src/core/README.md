@@ -2762,6 +2762,8 @@ any letter case in the scheme and host, with a trailing slash, any tab after the
 dropped only from something that has a host. A bare `123` or `#123` is not accepted: the repository is never guessed
 from the current folder.
 
+An issue page number (`/issues/N`) in a repository slot gets the issue sentence; the bare `/pulls` and `/issues` pages are accepted, and `/tree/...` and `/blob/...` keep their path. `.git` is dropped in the pull request forms too.
+
 A repository is accepted as `owner/repo`; as `https://github.com/owner/repo` (the same scheme, `www.`, case and trailing
 slash rules, `.git`, `/tree/...`, `/blob/...`, `/pulls`, `/issues`, a query and a fragment); as `github.com/owner/repo`;
 as `git@github.com:owner/repo.git`; and as `ssh://git@github.com/owner/repo.git`. `init --repos` also takes `owner/*`.
@@ -2770,10 +2772,11 @@ as `git@github.com:owner/repo.git`; and as `ssh://git@github.com/owner/repo.git`
 | Cause | What the user sees | Exit |
 | --- | --- | --- |
 | a link to an issue (`/issues/N`) where a pull request is needed | `prowlet: that is a link to an issue, not a pull request` | 2 |
-| an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` address that is not github.com) | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
-| anything else: a bare number, `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
-| a pull request link (or `owner/repo#N`) in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
-| anything else in `init --repos` that is not a repository or `owner/*` | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries` | 2 |
+| an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` or `git@host:` address of another host in a repository slot). An address that names github.com but is malformed (`ssh://git@github.com/o/r/tree/main`, a port on an SSH address, `git@github.com:o/r/`), a relative path (`./o/r`) and a Windows path get the usage line instead | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else: a bare number, `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a `.` or `..` segment anywhere in a link, a control character in the text, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
+| a pull request link, a pull request page number (`/pull/N`, `/pulls/N`) or `owner/repo#N` in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
+| a repository on another host in `init --repos` or its question | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else in `init --repos` that is not a repository or `owner/*` | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes` | 2 |
 
 A refusal never repeats the text it was given. A pull request link given where a repository is expected is refused, not
 read for its repository: a pull request link names one change, and quietly putting its whole repository on the
@@ -3484,7 +3487,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N | link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N \| link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |

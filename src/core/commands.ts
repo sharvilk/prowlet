@@ -273,7 +273,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'eval',
-    synopsis: 'eval <owner/repo | link> [--last <n>]',
+    synopsis: 'eval <repo> [--last <n>]',
     summary: 'replay merged pull requests and score the reviews',
   },
   {
