@@ -1172,9 +1172,18 @@ export async function copyLink(url, writeText) {
   return { copied: false, say: COPY_FAILED }
 }
 
-/** A one-paragraph screen: a title and a sentence. */
+/** The mascot's illustrations the window ships, by the word the stylesheet names them with. */
+export const MASCOTS = ['watching', 'problem']
+
+/** A small decorative illustration (the stylesheet draws it); the words beside it say everything it does. */
+export function mascot(name) {
+  return h('div', { class: `mascot mascot-${name}`, 'aria-hidden': 'true' })
+}
+
+/** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
 export function messageView(title, text) {
   return [
+    mascot('problem'),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, title),
     h('p', { class: 'big' }, text),
   ]

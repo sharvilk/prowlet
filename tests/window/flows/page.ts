@@ -190,6 +190,18 @@ export class Page {
     })
   }
 
+  /** A screenshot of one element, scaled up, for looking at small drawings. */
+  async shotOf(name: string, selector: string, scale = 1): Promise<void> {
+    const box = await this.eval<{ x: number; y: number; width: number; height: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`,
+    )
+    const reply = (await this.send('Page.captureScreenshot', {
+      format: 'png',
+      clip: { ...box, scale },
+    })) as { data: string }
+    await writeFile(join(this.shots, `${name}.png`), Buffer.from(reply.data, 'base64'))
+  }
+
   async shot(name: string): Promise<void> {
     const reply = (await this.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
     await writeFile(join(this.shots, `${name}.png`), Buffer.from(reply.data, 'base64'))

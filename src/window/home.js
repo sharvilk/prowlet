@@ -2,6 +2,7 @@
 // comes from `inbox.home` and `inbox.health`; a number the service could not compute honestly is not drawn. The shared
 // helpers and the frame around the screen are in render.js.
 import {
+  mascot,
   absoluteTime,
   actionButton,
   compact,
@@ -369,7 +370,7 @@ function needsBody(inbox, now, ui) {
   const owner = sharedOwner(groups)
   return [
     groups.length === 0
-      ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
+      ? [mascot('watching'), h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')]
       : h(
           'ul',
           { class: 'groups' },

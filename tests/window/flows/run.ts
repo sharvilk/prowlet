@@ -108,26 +108,18 @@ flow('open', async ({ page }, step) => {
     async () => {
       assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
       const favicon = await readFile(FAVICON, 'utf8')
-      const body = await page.eval<string>(
-        'document.querySelector("#owl .owl-body").getAttribute("d")',
+      const head = await page.eval<string>(
+        'document.querySelector("#owl .owl-head").getAttribute("d")',
       )
-      assert.ok(favicon.includes(`d="${body}"`), 'the owl body is not the favicon path')
-      for (const eye of await page.eval<string[]>(
-        `[...document.querySelectorAll('#owl .eye')].map((e) => e.getAttribute('cx') + ',' + e.getAttribute('cy') + ',' + e.getAttribute('r'))`,
-      )) {
-        const [cx, cy, r] = eye.split(',')
-        assert.ok(
-          favicon.includes(`cx="${cx}" cy="${cy}" r="${r}"`),
-          `an eye differs from the favicon: ${eye}`,
-        )
-      }
+      assert.ok(favicon.includes(`d="${head}`.slice(0, 40)), 'the owl head is not the favicon face')
+      assert.ok(favicon.includes(head), 'the owl head is not the favicon face')
       assert.equal(
         await page.eval(
           'fetch(document.querySelector("link[rel=icon]").href).then((r) => r.status)',
         ),
         200,
       )
-      assert.equal(await page.count('#owl .eye'), 2)
+      assert.equal(await page.count('#owl .owl-eye'), 2)
     },
   )
   await step('the status bar words', async () => {
@@ -185,13 +177,13 @@ flow('open', async ({ page }, step) => {
   })
   await step('the owl moves while reviewing, and not at all under reduced motion', async () => {
     const moving = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
     )
     assert.notEqual(moving, 'none', 'the reviewing owl does not move')
     await page.reducedMotion(true)
     await sleep(150)
     const still = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
     )
     assert.equal(still, 'none')
     const all = await page.eval<number>(
@@ -919,6 +911,89 @@ flow('keyboard only', async ({ page }, step) => {
   })
 })
 
+flow('brand', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  const states = ['idle', 'needs', 'reviewing', 'paused', 'problem']
+  const shapeOf = (state: string): Promise<string> =>
+    page.eval<string>(`(() => {
+      const owl = document.getElementById('owl')
+      owl.dataset.state = ${JSON.stringify(state)}
+      return ['owl-open', 'owl-narrow', 'owl-closed', 'owl-x']
+        .map((part) => part + ':' + getComputedStyle(owl.querySelector('.owl-eye-left .' + part)).display)
+        .concat('owl-dot:' + getComputedStyle(owl.querySelector('.owl-dot')).display)
+        .join(' ')
+    })()`)
+  await step('the top bar has the face beside the wordmark in bold JetBrains Mono', async () => {
+    assert.equal(await page.text('.brand-name'), 'PRowlet')
+    const style = await page.eval<string>(
+      `(() => { const s = getComputedStyle(document.querySelector('.brand-name')); return s.fontFamily + '|' + s.fontWeight })()`,
+    )
+    assert.match(style, /JetBrains Mono.*\|700/)
+    assert.ok(await page.eval('document.fonts.check("700 16px \'JetBrains Mono\'")'))
+    await page.shotOf('brand-header-reviewing', '.topbar .brand', 4)
+  })
+  await step('each state draws a different shape in the real browser', async () => {
+    const seen = new Set<string>()
+    for (const state of states) {
+      seen.add(await shapeOf(state))
+      await page.shotOf(`brand-header-${state}`, '.topbar .brand', 4)
+    }
+    assert.equal(seen.size, states.length, 'two states draw the same shape')
+  })
+  await step('under reduced motion nothing in the owl is animated', async () => {
+    await page.reducedMotion(true)
+    for (const state of states) {
+      await shapeOf(state)
+      const running = await page.eval<number>(
+        `document.getElementById('owl').getAnimations({ subtree: true }).length`,
+      )
+      assert.equal(running, 0, `${state} animates under reduced motion`)
+    }
+    await page.reducedMotion(false)
+    await shapeOf('idle')
+    assert.ok(
+      (await page.eval<number>(
+        `document.getElementById('owl').getAnimations({ subtree: true }).length`,
+      )) > 0,
+      'the idle owl blinks when motion is allowed',
+    )
+  })
+  await step('the favicon and the mascot pictures are served and drawn', async () => {
+    for (const name of ['favicon', 'mascot-watching', 'mascot-problem']) {
+      const status = await page.eval<number>(`fetch('/${name}.svg').then((r) => r.status)`)
+      assert.equal(status, 200, name)
+      await page.eval(`(() => {
+        const img = document.createElement('img')
+        img.id = 'brand-probe'
+        img.src = '/${name}.svg'
+        img.style.cssText = 'position:fixed;left:20px;top:80px;width:256px;height:256px;z-index:99;background:#222'
+        document.body.append(img)
+        return img.decode()
+      })()`)
+      await page.shotOf(`brand-${name}`, '#brand-probe', 1)
+      await page.eval(`document.getElementById('brand-probe').remove()`)
+    }
+  })
+  await step('the empty Needs you list shows the watching mascot', async () => {
+    await page.eval(`(async () => {
+      const render = await import('/render.js')
+      const home = await import('/home.js')
+      const inbox = await fetch('/api/inbox').then((r) => r.json())
+      inbox.needsYou = []
+      inbox.home.groups = []
+      document
+        .getElementById('screen')
+        .replaceChildren(...home.homeView(inbox, Date.now()).map((n) => render.toDom(document, n)))
+    })()`)
+    assert.equal(await page.count('#screen .mascot-watching'), 1)
+    const image = await page.eval<string>(
+      `getComputedStyle(document.querySelector('#screen .mascot-watching')).backgroundImage`,
+    )
+    assert.match(image, /mascot-watching\.svg/)
+    await has(page, 'Nothing needs you right now.')
+  })
+})
+
 flow(
   'connection and session',
   async ({ page, server }, step) => {
@@ -948,15 +1023,19 @@ flow(
       await page.click('#refresh')
       await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
     })
-    await step('the session ending shows "Open PRowlet again"', async () => {
-      await server.signOut()
-      await page.click('#refresh')
-      await page.waitFor(
-        "document.body.innerText.includes('Open PRowlet again')",
-        'the signed-out message',
-      )
-      await has(page, 'prowlet open')
-    })
+    await step(
+      'the session ending shows "Open PRowlet again" with the problem mascot',
+      async () => {
+        await server.signOut()
+        await page.click('#refresh')
+        await page.waitFor(
+          "document.body.innerText.includes('Open PRowlet again')",
+          'the signed-out message',
+        )
+        await has(page, 'prowlet open')
+        assert.equal(await page.count('#screen .mascot-problem'), 1)
+      },
+    )
   },
   true,
 )

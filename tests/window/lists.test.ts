@@ -325,6 +325,7 @@ describe('Needs you', () => {
       NOW,
     )
     assert.match(words(view), /Nothing needs you right now\./)
+    assert.equal(byClass(view, 'mascot-watching').length, 1)
     assert.equal(byClass(view, 'chip').length, 0)
   })
 

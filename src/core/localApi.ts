@@ -171,6 +171,8 @@ export const PAGE_FILES = [
   'pull.js',
   'screens.js',
   'favicon.svg',
+  'mascot-watching.svg',
+  'mascot-problem.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
 ] as const
@@ -203,6 +205,8 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/pull.js', { file: 'pull.js', type: JS }],
   ['/screens.js', { file: 'screens.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
+  ['/mascot-watching.svg', { file: 'mascot-watching.svg', type: SVG }],
+  ['/mascot-problem.svg', { file: 'mascot-problem.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
 ])

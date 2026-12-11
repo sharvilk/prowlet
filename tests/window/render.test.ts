@@ -129,6 +129,7 @@ type Render = {
   topActionsView(health: unknown): Node[]
   owlState(inbox: unknown): string
   owlWords(inbox: unknown): string
+  messageView(title: string, text: string): Node[]
   comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
   tabAfterLoad(last: unknown, hash: string, tab: string): string
@@ -869,13 +870,16 @@ describe('the page file', () => {
   })
 
   it('asks for nothing outside this origin, in the page or its stylesheet and scripts', () => {
-    for (const name of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+    const own = ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']
+    for (const name of [...own, 'mascot-watching.svg', 'mascot-problem.svg']) {
       const text = readFileSync(join(FOLDER, name), 'utf8').replace(
         /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g,
         '',
       )
       assert.equal(
-        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/))/.test(text),
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/|\/mascot-(?:watching|problem)\.svg))/.test(
+          text,
+        ),
         false,
         name,
       )
@@ -2474,30 +2478,19 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(render.owlWords(null), '')
     })
 
-    it('moves only by the stylesheet: each state has its own rule, and none of it runs when less motion is asked for', () => {
-      const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-      assert.match(css, /\.owl\[data-state='idle'\] \.eye \{\s*animation: owl-blink/)
-      assert.match(css, /\.owl\[data-state='reviewing'\] \.eye \{\s*animation: owl-scan/)
-      assert.match(css, /\.owl\[data-state='needs'\] \.owl-body \{\s*animation: owl-pulse/)
-      assert.match(css, /\.owl\[data-state='paused'\] \.eye \{\s*transform: scaleY\(0\.12\)/)
-      const problem = /\.owl\[data-state='problem'\][^{]*\{[^}]*\}/.exec(css)?.[0] ?? ''
-      assert.equal(/animation/.test(problem), false, 'a problem is still')
-      const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
-      assert.match(reduced, /animation: none !important;/)
-      for (const name of ['owl-blink', 'owl-scan', 'owl-pulse']) {
-        assert.ok(css.includes(`@keyframes ${name}`), name)
-      }
-    })
-
-    it('is drawn inline in the top bar, from the favicon shape, and the app sets its state from the inbox', () => {
+    it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      const favicon = readFileSync(join(FOLDER, 'favicon.svg'), 'utf8')
-      const shape = /d="([^"]+)"/.exec(favicon)?.[1] ?? ''
-      assert.ok(shape.length > 10)
-      assert.ok(html.replace(/\s+/g, ' ').includes(`d="${shape}"`))
+      assert.match(html, /<svg\s+id="owl"/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /owl\.dataset\.state = owlState\(inbox\)/)
     })
+  })
+
+  it('puts the problem mascot above the signed-out message, hidden from assistive technology', () => {
+    const { elements, texts } = build(render.messageView('Open PRowlet again', 'Run prowlet open.'))
+    const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
+    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    assert.ok(texts.includes('Open PRowlet again'))
   })
 
   it('draws a plain page for an author list that is not built yet, with the heading that takes focus', () => {
@@ -3187,7 +3180,12 @@ describe('the frame as built', () => {
         assert.ok(served.has(u.url ?? ''), `${u.url} is served`)
         assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
       }
-      assert.equal([...css.matchAll(/url\(/g)].length, used.length, 'no other url()')
+      const mascots = [...css.matchAll(/url\('\/mascot-(?:watching|problem)\.svg'\)/g)].length
+      assert.equal(
+        [...css.matchAll(/url\(/g)].length,
+        used.length + mascots,
+        'no other url() than the fonts and the mascot pictures',
+      )
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
 

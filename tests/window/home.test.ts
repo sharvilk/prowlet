@@ -598,9 +598,11 @@ describe('Needs you, grouped by reason', () => {
   })
 
   it("says nothing needs you, in the page's words, when there are no groups", () => {
-    assert.match(
-      words(render.homeView(inbox({}, { groups: [] }), NOW)),
-      /Nothing needs you right now\./,
+    const empty = render.homeView(inbox({}, { groups: [] }), NOW)
+    assert.match(words(empty), /Nothing needs you right now\./)
+    assert.equal(
+      flat(empty).filter((n) => String(n.attrs['class'] ?? '').includes('mascot-watching')).length,
+      1,
     )
   })
 

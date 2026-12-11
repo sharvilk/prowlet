@@ -58,6 +58,11 @@
   --text-sidebar: #cad2cd; /* Sidebar items, secondary rows */
   --text-2: #a4afa9; /* Secondary text, refs */
   --text-3: #86918b; /* Meta, labels, counts */
+  --brand-black: #0b0e14; /* The owl's ink and the favicon tile */
+  --brand-green: #5cf25c; /* The owl: phosphor green */
+  --brand-mid: #2fb84a;
+  --brand-deep: #17702f;
+  --brand-pale: #d8ffd8; /* The wordmark */
   --accent: #62e08f; /* Running, reviewed, approved, progress, active tab */
   --accent-tonal-bg: #123020; /* Primary button, green tag */
   --accent-tonal-text: #9deab9; /* Text on accent-tonal-bg, additions */
@@ -248,7 +253,11 @@ dialog:focus-visible,
 }
 .brand-name {
   flex: none;
-  letter-spacing: 0.01em;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0;
+  color: var(--brand-pale);
 }
 .owl-word {
   font-weight: 500;
@@ -264,17 +273,77 @@ dialog:focus-visible,
 }
 .owl {
   flex: none;
-  width: 20px;
-  height: 19px;
-  fill: var(--accent);
+  width: 24px;
+  height: 24px;
 }
-.owl .eye {
+.owl .owl-head {
+  fill: var(--brand-green);
+  fill-rule: evenodd;
+}
+.owl .owl-dot {
+  fill: var(--brand-green);
+  stroke: var(--chrome);
+  stroke-width: 0.8;
+}
+.owl .owl-beak,
+.owl .owl-socket,
+.owl .owl-x {
   fill: var(--chrome);
+}
+.owl .owl-pupil {
+  fill: var(--brand-green);
+}
+.owl .owl-closed {
+  fill: none;
+  stroke: var(--chrome);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.owl .owl-open,
+.owl .owl-pupil,
+.owl .owl-dot {
   transform-box: fill-box;
   transform-origin: center;
 }
-.owl[data-state='problem'] .owl-body,
-.owl[data-state='unknown'] .owl-body {
+
+/* The face has one shape per state, so a state never rests on colour or movement alone: plain eyes (idle), plain eyes
+   and a dot (needs you), narrowed eyes (reviewing), closed eyes (paused), X eyes (problem). Idle eyes are the default;
+   a state shows its own parts and hides the rest. */
+.owl .owl-narrow {
+  display: none;
+}
+.owl .owl-closed {
+  display: none;
+}
+.owl .owl-x {
+  display: none;
+}
+.owl .owl-dot {
+  display: none;
+}
+.owl[data-state='needs'] .owl-dot {
+  display: inline;
+}
+.owl[data-state='reviewing'] .owl-open {
+  display: none;
+}
+.owl[data-state='reviewing'] .owl-narrow {
+  display: inline;
+}
+.owl[data-state='paused'] .owl-open {
+  display: none;
+}
+.owl[data-state='paused'] .owl-closed {
+  display: inline;
+}
+.owl[data-state='problem'] .owl-open {
+  display: none;
+}
+.owl[data-state='problem'] .owl-x {
+  display: inline;
+}
+.owl[data-state='unknown'] .owl-head,
+.owl[data-state='unknown'] .owl-pupil {
   fill: var(--text-3);
 }
 .tabbar {
@@ -1950,47 +2019,62 @@ h1.lh {
   }
 }
 
-/* The owl: a blink every few seconds when idle, eyes that scan while reviewing, closed eyes when paused, a gentle pulse
-   when something needs you, and nothing at all for a problem (the status bar says what it is). */
+/* The owl's motion lives on named parts of the face: a blink now and then at idle (the open eyes), the pupils scanning
+   while a review runs, a soft pulse of the dot when something needs you, nothing for a pause or a problem. Each
+   animation is one rule, so a livelier owl is a change here and nowhere else. */
 @keyframes owl-blink {
   0%,
-  92%,
+  93%,
   100% {
     transform: scaleY(1);
   }
-  95% {
+  96% {
     transform: scaleY(0.1);
   }
 }
 @keyframes owl-scan {
   0%,
   100% {
-    transform: translateX(-1.5px);
+    transform: translateX(-1.1px);
   }
   50% {
-    transform: translateX(1.5px);
+    transform: translateX(1.1px);
   }
 }
 @keyframes owl-pulse {
   0%,
   100% {
     opacity: 1;
+    transform: scale(1);
   }
   50% {
     opacity: 0.55;
+    transform: scale(0.85);
   }
 }
-.owl[data-state='idle'] .eye {
+.owl[data-state='idle'] .owl-open {
   animation: owl-blink 6s ease-in-out infinite;
 }
-.owl[data-state='reviewing'] .eye {
+.owl[data-state='reviewing'] .owl-narrow .owl-pupil {
   animation: owl-scan 1.8s ease-in-out infinite;
 }
-.owl[data-state='paused'] .eye {
-  transform: scaleY(0.12);
-}
-.owl[data-state='needs'] .owl-body {
+.owl[data-state='needs'] .owl-dot {
   animation: owl-pulse 2.4s ease-in-out infinite;
+}
+
+/* The mascot: the illustration of a full-page message or an empty list, small and quiet. */
+.mascot {
+  width: 96px;
+  height: 96px;
+  margin: 0 0 var(--space-12);
+  background: center / contain no-repeat;
+  opacity: 0.9;
+}
+.mascot-watching {
+  background-image: url('/mascot-watching.svg');
+}
+.mascot-problem {
+  background-image: url('/mascot-problem.svg');
 }
 /* The pull request screen */
 main > .pull-screen {

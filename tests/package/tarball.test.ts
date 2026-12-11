@@ -892,6 +892,8 @@ describe('the staged package', () => {
       'pull.js',
       'screens.js',
       'favicon.svg',
+      'mascot-watching.svg',
+      'mascot-problem.svg',
       ...FONT_FILES,
       ...FONT_LICENCES,
     ]) {

@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window now shows PRowlet's own owl: the owl's face beside the name in the top bar, and the same face on a black
+  tile as the browser tab's icon, instead of a placeholder. The owl's eyes show what PRowlet is doing (plain, narrowed
+  while a review runs, closed while paused, crossed on a problem, and a dot when something needs you), it blinks now and
+  then and keeps still for anyone who asks for less motion, and a small owl illustration sits on the empty "Nothing
+  needs you" lists and the "Open PRowlet again" page.
 - A pull request that changes a file named `settings.py` can be approved again after a full review, like any other
   Python file. Django loads it on every start, but it loads the rest of the application the same way, and the name also
   matched other projects' own settings modules. Django's `manage.py` is still never approved, because every Django

@@ -97,21 +97,51 @@ holds are amber; Running is green; the dot of the others is a ring, so colour is
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
 cost stay.
 
-**The owl.** The logo is the favicon's owl drawn inline so it can move. `owlState` picks its state from the inbox, and
-`app.js` writes it to `data-state`; the stylesheet does the rest. Every state is also said in words: beside the owl for a
-problem or a pause, and always in the status bar.
+**The brand.** The top bar's lockup is the owl's face beside the wordmark "PRowlet" in bold JetBrains Mono. The palette is
+tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green `#5CF25C` (the
+face), mid `#2FB84A`, deep `#17702F` and pale `#D8FFD8` (the wordmark). The face is drawn inline in `index.html` so the
+stylesheet can reach its parts, and it is the same face the menu bar's pictures use (`src/menubar-tiles`, which are
+built outside this repository, so the window keeps its own copy of the outline: `index.html` for the header,
+`favicon.svg` for the tab, and a test checks both draw the same head). `favicon.svg` is the green face on a black
+rounded tile.
 
-| State | When | Motion |
-| --- | --- | --- |
-| `idle` | running, nothing reviewing, nothing waiting | a blink every 6 seconds |
-| `reviewing` | a review is running | the eyes scan side to side |
-| `needs` | running and something waits on you | a gentle pulse of the body |
-| `paused` | reviewing is paused | eyes closed, no motion |
-| `problem` | stopped, breaker, usage limit or switched off by an administrator | still, grey, the state in words beside it |
-| `unknown` | the inbox could not be read | still, grey |
+```
+ <svg id="owl" data-state="...">
+   .owl-head  .owl-beak
+   .owl-eye-left / .owl-eye-right, each holding one set of eyes per state:
+       .owl-open    ringed eye: dark socket, green pupil        idle, needs
+       .owl-narrow  half-closed socket with a low pupil         reviewing
+       .owl-closed  a closed-eye arc                            paused
+       .owl-x       an X                                        problem
+   .owl-dot     a dot beside the ear                            needs
+ </svg>
+```
 
-Animations are CSS only. Under `prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none`
-for everything, so the owl does not move at all (closed eyes for a pause is a still pose, not an animation).
+**The owl's states.** `owlState` picks the state from the inbox, and `app.js` writes it to `data-state`; the stylesheet
+does the rest. Every state has its own shape, so none rests on colour or movement alone, and every state is also said in
+words: beside the owl for a problem or a pause, and always in the status bar. The stylesheet hides every part but the
+open eyes by default and each state switches its own parts on.
+
+| State | When | Shape | Motion |
+| --- | --- | --- | --- |
+| `idle` | running, nothing reviewing, nothing waiting | plain eyes | a blink about every 6 seconds |
+| `needs` | running and something waits on you | plain eyes and a dot | the dot pulses softly |
+| `reviewing` | a review is running | narrowed eyes | the pupils scan side to side |
+| `paused` | reviewing is paused | closed eyes | none |
+| `problem` | stopped, breaker, usage limit or switched off by an administrator | X eyes | none |
+| `unknown` | the inbox could not be read | plain eyes, grey | none |
+
+Animations are CSS only (no inline script or style is needed, which the page's Content-Security-Policy forbids) and each
+is one rule on a named part, so a livelier owl later is a change in `window.css` alone. Under
+`prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none` for everything, so the owl does
+not move at all; a pause's closed eyes are a still pose, not an animation.
+
+**The mascot.** A small, quiet illustration from PRowlet's mascot set, drawn by the stylesheet (`.mascot-watching`,
+`.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
+technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
+Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
+session is signed out. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
+stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
 Open Font License 1.1: Inter, copyright The Inter Project Authors (`LICENSE-Inter.txt`), and JetBrains Mono, copyright

@@ -3,6 +3,7 @@
 // (`/api/lists/...`), which read PRowlet's own records; a column the records cannot fill is left out. The shared helpers
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
+  mascot,
   absoluteTime,
   FINISHED_ROUTES,
   findingWords,
@@ -386,7 +387,10 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       'div',
       { class: 'lists-screen' },
       empty
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
+        ? [
+            mascot('watching'),
+            h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.'),
+          ]
         : [
             h(
               'p',
