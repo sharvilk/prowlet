@@ -878,7 +878,6 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       'src/Acme.SourceGenerators/Gen.cs',
       'src/Acme.Generators/Gen.cs',
       'manage.py',
-      'mysite/settings.py',
       'hooks/extra.pth',
       'build.zig',
       'Setup.hs',
@@ -899,7 +898,6 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       'tools/startup.m',
       'src/Acme.Analyzer/Rule.cs',
       'src/Generators/Gen.cs',
-      'src/myapp/settings.py',
       'buildfile.m',
       'finish.m',
       '_targets.R',
@@ -917,6 +915,9 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       assert.equal(kind(p), 'auto-run', p)
     }
     for (const p of [
+      'settings.py',
+      'mysite/settings.py',
+      'src/myapp/settings.py',
       'lib/Foo.pl',
       'lib/Foo.pm',
       'src/make.jl',
@@ -2531,7 +2532,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...BUILD_TOOL_NAMES].sort(),
       words(
-        'build.clj build.dart build.fsx build.groovy build.hs build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift _targets.r buildfile.m directory.build.props directory.build.targets finish.m gebconfig.groovy install.libs.r myocamlbuild.ml setup.ml spockconfig.groovy .rprofile premake4.lua premake5.lua shakefile.hs startup.m user.clj xmake.lua',
+        'build.clj build.dart build.fsx build.groovy build.hs build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift _targets.r buildfile.m directory.build.props directory.build.targets finish.m gebconfig.groovy install.libs.r myocamlbuild.ml setup.ml spockconfig.groovy .rprofile premake4.lua premake5.lua shakefile.hs startup.m user.clj xmake.lua',
       ),
     )
     assert.deepEqual(
@@ -2640,8 +2641,6 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'src/ACME.ANALYZERS/Rule.cs',
       'manage.py',
       'backend/manage.py',
-      'mysite/settings.py',
-      'settings.py',
       'site-packages/hook.pth',
       'build.zig',
       'deps/build.jl',
@@ -2683,7 +2682,6 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'src/Acme.CodeAnalysis/Rule.cs',
       'src/Analyzers/Rule.cs',
       'src/Generators/Gen.cs',
-      'src/myapp/settings.py',
       'buildfile.m',
       'matlab/buildfile.m',
       'finish.m',
@@ -2712,6 +2710,9 @@ describe('the allow-list: only ordinary source, test and documentation files are
 
   it('look-alikes of those build files stay ordinary', () => {
     for (const p of [
+      'settings.py',
+      'mysite/settings.py',
+      'src/myapp/settings.py',
       'src/config.exs',
       'src/config/mod.ex',
       'lib/tasks/gen.ex',

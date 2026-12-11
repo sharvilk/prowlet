@@ -585,7 +585,6 @@ export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
   'scoper.inc.php',
   'tools.go',
   'manage.py',
-  'settings.py',
   'build.zig',
   'build.jl',
   'setup.hs',
