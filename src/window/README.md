@@ -1,8 +1,8 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do five things
-(Pause, Resume, Review again, Dismiss, and Post as a Comment review) by running the terminal's own commands, except the last, which is the window's own and the only one that writes to GitHub. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do seven things
+(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding and Undo dismissal) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
@@ -219,7 +219,7 @@ not drawn.
 | --- | --- | --- | --- | --- |
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
 | A group's page | the rows of one group with their severities, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
-| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Approved adds "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
+| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 
 - **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
   (`countNotificationsSince`), and the list is read with the same predicate, so a list shorter than its count says
@@ -227,8 +227,36 @@ not drawn.
   (a plus when the inbox cut its waiting list) and carries at most the first 300 rows (group order, oldest first) and
   says "Showing N of M." when it cut; a group's page carries 50. A chip filters the rows the page holds; its count is the
   true count.
-- **Left out on purpose.** What happened since PRowlet posted (new commits, merged, closed, an approval taken back) is
-  not recorded yet, so no column, tab or total for it is drawn. There is no bulk selection and no "Post all". "Most common
+- **Now: what happened since PRowlet spoke.** Each Commented and Approved row has a Now cell with one word, and Approved
+  has tiles over the pull requests it lists, each counted once by its newest row: Standing (nothing changed, or approved
+  after the fix, with the age of the oldest read behind it), Merged, Withdrawn, and Kept (the held count). Nothing is
+  read from GitHub when the list is drawn: the words come from what the head-move pass stored the last time it read the
+  pull request, and the title of a cell says when that was ("As PRowlet last read it, ..."); a read made before
+  PRowlet spoke on the row is ignored. A follow-up or a withdrawn approval is known from PRowlet's own jobs, so those
+  words show without a stored read and their title says so. When neither a usable read nor the jobs say anything the
+  cell has a dash. Commented rows are read only while `[rereview] on_new_commits` is on (otherwise the pass has no
+  reason to read a pull request that only got a Comment), so with it off most show dashes.
+
+  ```text
+  row (job, head it spoke on) ─┐
+  head_seen: head last seen,    ├─► merged | closed | approved after the fix | approval withdrawn
+    state read, when            │      | follow-up reviewed | follow-up queued | new commits since | no change
+  the pull request's newest jobs┘   (the first that holds, in that order; none when no usable read or job says anything)
+  ```
+
+  | Word | Comes from |
+  | --- | --- |
+  | merged, closed | `head_seen.pull_state`, written by the pass at every read of the pull request (kept after the outcome is forgotten); ignored when it was read before the row's time |
+  | approved after the fix | a later re-review job on another head whose outcome is approved and whose approval was not settled |
+  | approval withdrawn | the row's own approval (or the follow-up's) has `approval_settled_at`: it was dismissed, or found dismissed |
+  | follow-up reviewed | a later re-review job on another head that finished (not a dry run) without an approval; a failed, backlog or dry follow-up is ignored |
+  | follow-up queued | a later re-review job on another head that is queued or reviewing (not a dry run) |
+  | new commits since | the head the pass last saw (`head_seen.head_sha`), in a read made after PRowlet spoke, is not the head PRowlet spoke on |
+  | no change | a successful read stored the state open and the head is the same; a pull request with no stored state (never read, only failed attempts, or last read before the state was kept) never says it |
+
+  The words and the tiles are made in `src/core/sinceNow.ts`; the document carries `since: { word, asOf }` on each row
+  and `tiles` on Approved, and no other list carries either. `asOf` is null for a word that rests on the jobs alone.
+- **Left out on purpose.** There is no bulk selection and no "Post all". "Most common
   findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index
   by time, so reading a window of records would scan the table and parse every record's findings on each refresh. It
   would need a migration and its own query plan; that is left until something needs it.
@@ -329,7 +357,9 @@ plain: every typed word must appear, in any order, case ignored, with no fuzzy m
 scores above one in the middle. Keys: up and down move (wrapping), Home and End jump, Enter runs, Esc closes; clicking an
 item runs it. Opening a pull request or a screen changes the address; Open in GitHub opens the pull request in a new tab;
 Review again, Dismiss and Post the draft close the palette and open the same confirmation dialog their buttons open, with
-the same facts, and nothing happens until it is confirmed. Focus returns to where it was when the palette closes.
+the same facts, and nothing happens until it is confirmed. On a pull request's page the palette also offers **Dismiss
+finding F2** (or **Undo dismissal of F2**) while keyboard focus is inside a finding's card (its button, for instance);
+with no finding focused it offers neither. Focus returns to where it was when the palette closes.
 
 ## What each screen shows
 
@@ -346,6 +376,7 @@ the same facts, and nothing happens until it is confirmed. Focus returns to wher
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
 | Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
+| Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
@@ -371,6 +402,10 @@ the same facts, and nothing happens until it is confirmed. Focus returns to wher
 | Review again                 | not allow-listed, never seen                    | "Could not do that: ..." with the command's sentence                                                                                     | `tests/core/window-actions.test.ts` (`review again for a pull request that never asked for a review is a refusal with the terminal sentence`) |
 | Dismiss                      | an item waits                                   | "dismissed X from your inbox on this Mac only; nothing changed on GitHub"; the card leaves at the re-read                               | `tests/core/window-actions.test.ts` (`dismiss marks the item touched on this Mac, logs it, and never reads the GitHub token`); `tests/core/dismiss-command.test.ts` (`dismisses a pull request by name and says so in one fixed line`) |
 | Dismiss                      | nothing waits (stale card)                      | "nothing to dismiss for X: ..." (success styling)                                                                                        | `tests/core/dismiss-command.test.ts` (`says so, and exits 0, when nothing is waiting`) |
+| Dismiss finding              | a finding of the newest review holds the approval | the command's sentence ("dismissed F1 (...) of X on this Mac only: ... nothing changes on GitHub until the next review posts; ..."); the card shows the reason and Undo at the re-read | `tests/window/findingActions.test.ts`; `tests/core/localApi.test.ts` (`the finding actions`); the flow `dismiss a finding` |
+| Dismiss finding              | the findings changed since the page was drawn (head or `ref` differs) | "Could not do that: The findings of this pull request changed since you looked. They are shown again; choose the finding again." Nothing is dismissed | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the screen will show it shortly."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the session is gone (403)                       | "Open PRowlet again"                                                                                                                     | `shows the command sentence on success and a lead in words on failure; a refused session signs out` |
@@ -402,7 +437,14 @@ cannot give is left out, not guessed.
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
 | Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
+| Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
+| Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |
+
+A finding action sends `POST /api/findings/dismiss` or `/api/findings/undismiss` with the pull request, the finding's id,
+the head of the review record the page was drawn from and the finding's `ref` (a short code of its fingerprint, severity
+and security flag), so the command refuses when the findings changed since the owner looked. The body may be up to 8 KiB
+(ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters can exceed it and gets 413); the other actions' bodies are `{}` and stay at 1 KiB.
 
 The Review again question reads "Review acme/api#412 again? It costs one review and posts a new review of the latest
 commit. A head PRowlet already approved stays as it is."
@@ -436,7 +478,8 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 
 `pnpm window:flows` drives the real page in headless Chrome against the real local API over a seeded store and a fake
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
-draft and their refusals, tabs, the palette, Activity, Usage, Settings, Pause and Resume, a lost connection, an error
+draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
+palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, a lost connection, an error
 reply, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.

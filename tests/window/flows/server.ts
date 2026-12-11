@@ -30,7 +30,7 @@ import { fakePorts } from '../../fakes.js'
 import { fakeWriter } from '../../fakeWriter.js'
 import type { FakeWriter } from '../../fakeWriter.js'
 import { pullJson } from '../../fixtures/github.js'
-import { ME, NUMBERS, draftIdOf, headOf, seed } from './seed.js'
+import { ME, NUMBERS, OWN_PULLS, draftIdOf, headOf, seed } from './seed.js'
 
 /** The page's own folder: the same files the build copies into the package. */
 const PAGE_FOLDER = fileURLToPath(new URL('../../../../src/window/', import.meta.url))
@@ -73,11 +73,12 @@ export async function startServer(): Promise<Server> {
 
   // GitHub as it answers while every seeded draft is still pending at its head.
   const github = new FakeGithub()
-  const heads = new Map<number, string>(NUMBERS.drafts.map((n) => [n, headOf(n)]))
+  const pending = [...NUMBERS.drafts, ...Object.values(OWN_PULLS)]
+  const heads = new Map<number, string>(pending.map((n) => [n, headOf(n)]))
   const writer = fakeWriter()
   // Any other pull request: open, no pending review of ours.
   github.on('/repos/', json(200, []))
-  for (const n of NUMBERS.drafts) {
+  for (const n of pending) {
     github.on(`/repos/acme/api/pulls/${n}$`, () =>
       json(200, pullJson({ repo: 'acme/api', number: n, head: heads.get(n) ?? headOf(n) })),
     )

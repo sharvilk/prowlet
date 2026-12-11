@@ -25,6 +25,7 @@ import type {
   OutcomeKind,
   PostedKind,
   PullRetention,
+  PullState,
   RepoPin,
   SaveResult,
   StoredApprovalHold,
@@ -490,6 +491,13 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX jobs_by_finish ON jobs (state, updated_at, id);
   CREATE INDEX notifications_by_time ON notifications (created_at, id);
   `,
+  // Version 21: what the head-move pass read a pull request to be (open, closed or merged) and when, kept on the
+  // pull request's `head_seen` row, so the window can say what happened since PRowlet spoke without a read of GitHub.
+  // Rows from before this version hold no state until the pass next reads the pull request.
+  `
+  ALTER TABLE head_seen ADD COLUMN pull_state TEXT CHECK (pull_state IN ('open', 'closed', 'merged'));
+  ALTER TABLE head_seen ADD COLUMN state_at INTEGER;
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -659,6 +667,12 @@ export const LIST_PULL_JOBS_SQL =
 export const LIST_PULL_NOTIFICATIONS_SQL =
   'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
 export const LIST_PULL_EVENTS_SQL = `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`
+
+/** The statement behind `pullSince`'s jobs (newest first, forgotten outcomes included); exported so a test can read its query plan. */
+export const PULL_SINCE_JOBS_SQL = `SELECT id, head_sha, rereview, dry, state, outcome, approval_settled_at FROM jobs
+         WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?`
+const PULL_SINCE_JOBS = 20
+const PULL_STATES: readonly string[] = ['open', 'closed', 'merged']
 
 export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
@@ -1820,10 +1834,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
-    noteHeadSeen(repo, number, head, now) {
+    noteHeadSeen(repo, number, head, now, state) {
       checkRepo(repo)
       checkNumber(number)
       checkNow(now)
+      if (state !== undefined && !PULL_STATES.includes(state)) {
+        throw new StoreError('the pull request state must be open, closed or merged')
+      }
       repo = repo.toLowerCase()
       return transaction(() => {
         const row = get(
@@ -1833,7 +1850,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         )
         if (row !== undefined && row['head_sha'] === head) {
           run(
-            'UPDATE head_seen SET last_read_at = ? WHERE repo = ? AND number = ?',
+            `UPDATE head_seen SET last_read_at = ?, pull_state = COALESCE(?, pull_state),
+               state_at = CASE WHEN ? IS NULL THEN state_at ELSE ? END WHERE repo = ? AND number = ?`,
+            now,
+            state ?? null,
+            state ?? null,
             now,
             repo,
             number,
@@ -1841,16 +1862,61 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return row['first_seen_at'] as number
         }
         run(
-          `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha, first_seen_at = excluded.first_seen_at, last_read_at = excluded.last_read_at`,
+          `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at, pull_state, state_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha, first_seen_at = excluded.first_seen_at, last_read_at = excluded.last_read_at,
+             pull_state = COALESCE(excluded.pull_state, pull_state), state_at = CASE WHEN excluded.pull_state IS NULL THEN state_at ELSE excluded.state_at END`,
           repo,
           number,
           head,
           now,
           now,
+          state ?? null,
+          state === undefined ? null : now,
         )
         return now
       })
+    },
+
+    pullSince(repo, number, jobId = null) {
+      checkRepo(repo)
+      checkNumber(number)
+      const seen = get(
+        'SELECT head_sha, last_read_at, pull_state, state_at FROM head_seen WHERE repo = ? AND number = ?',
+        repo.toLowerCase(),
+        number,
+      )
+      const rows = all(PULL_SINCE_JOBS_SQL, repo, number, PULL_SINCE_JOBS)
+      // the row's own job is always there, however many jobs came after it
+      if (jobId !== null && !rows.some((r) => r['id'] === jobId)) {
+        const own = get(
+          `SELECT id, head_sha, rereview, dry, state, outcome, approval_settled_at FROM jobs WHERE id = ? AND repo = ? AND number = ?`,
+          jobId,
+          repo,
+          number,
+        )
+        if (own !== undefined) rows.push(own)
+      }
+      return {
+        seen:
+          seen === undefined
+            ? null
+            : {
+                head: seen['head_sha'] as string,
+                lastReadAt: seen['last_read_at'] as number,
+                state: (seen['pull_state'] as PullState | null) ?? null,
+                stateAt: nullable(seen['state_at']),
+              },
+        jobs: rows.map((r) => ({
+          id: r['id'] as number,
+          headSha: r['head_sha'] as string,
+          rereview: r['rereview'] === 1,
+          dry: r['dry'] === 1,
+          state: r['state'] as QueueState,
+          outcome: (r['outcome'] as OutcomeKind | null) ?? null,
+          approvalSettled:
+            r['approval_settled_at'] !== null && r['approval_settled_at'] !== undefined,
+        })),
+      }
     },
 
     headSeenAt(repo, number, head) {

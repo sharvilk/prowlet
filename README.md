@@ -727,8 +727,8 @@ problem (--reason "<text>")` and exits 2; a pull request with no review record o
 with the "changed since you looked" sentence; dismissing a `D` id exits 1 with `D1 is a dismissal the newest review no
 longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1``; dismissing a finding that is already
 dismissed changes nothing; undoing one that is not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
-it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
-the new window designs and will call the local API below (the button is not built yet).
+it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's **Dismiss
+finding** button, on the pull request page, asks for the reason in its dialog and calls the local API below.
 
 ## The terminal UI
 
@@ -850,7 +850,15 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 - **The lists**: **Needs you** (everything waiting, in Drafts ready and Your call, by group, with filters), a group's page
   such as **Blockers** with a preview of the selected pull request's findings, and **Commented**, **Approved**,
   **No findings** and **Failed** for the last 24 hours. The sidebar and Home's "View all" open them. On a group's page
-  `j`/`k` (or the arrows) move and Enter opens the pull request.
+  `j`/`k` (or the arrows) move and Enter opens the pull request. **Commented** and **Approved** have a **Now** column that
+  says what happened to the pull request since PRowlet spoke: "new commits since", "follow-up queued", "follow-up
+  reviewed", "approved after the fix", "merged", "closed", "approval withdrawn" or "no change". It is made from what the
+  background pass stored the last time it read the pull request (hover a cell for when), so the window never asks GitHub;
+  a read made before PRowlet spoke is ignored, and "no change" needs a read that found the pull request open. A
+  follow-up or a withdrawn approval is known from PRowlet's own records, so those words show without a read; when
+  nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
+  on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
+  the oldest read behind it is), Merged, Withdrawn and Kept from approval.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
@@ -862,6 +870,9 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   it read; and its reviews, what PRowlet did on GitHub, its notices and its history. While a private draft waits, **Post as
   a Comment review** sits beside it (below). A value PRowlet did not store is left out, never guessed: there is no code
   excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
+  **Findings holding the approval** lists, below the review, each finding of the newest review that stops PRowlet
+  approving, with **Dismiss finding** (a dialog asks why, and names any findings with the same title in the same file that
+  the dismissal would also reach, which you must tick) and, once dismissed, the reason and **Undo dismissal**.
   **Ask** says that asking about a pull request comes in the next version. The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
 - **Activity**: everything PRowlet did, newest first, with filter chips by kind (reviews, posts, approvals, holds, failures,
@@ -870,17 +881,18 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   of the cost per day, the output tokens by pass, the attempts and the limits in force.
 - **Settings**, read only, grouped as `config.toml` is, with "Change settings in the terminal".
 - **The command palette** (the search button, or ⌘K on macOS and Ctrl+K elsewhere): jump to a pull request or a screen,
-  or run Open in GitHub, Review again, Dismiss or Post the draft on the pull request on screen. Each action asks the
-  same confirmation as its button. Up and down move, Enter runs, Esc closes.
+  or run Open in GitHub, Review again, Dismiss or Post the draft on the pull request on screen, and Dismiss finding (or
+  Undo dismissal) for a finding that has keyboard focus. Each action asks the same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly five things (the local API accepts two more, dismissing a finding and undoing that, which the page has no button for yet). Four are the very command the terminal runs, with the same checks; the fifth, **Post as a Comment review**, is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly seven things. Six are the very command the terminal runs, with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
 | **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve (see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
+| **Dismiss finding** and **Undo dismissal** | each finding that holds the approval, on the pull request screen | `prowlet dismiss-finding`, `prowlet undismiss-finding` | the command's sentence, for instance "dismissed F1 (...) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; ..."; a finding set that changed since the page was drawn is refused and nothing is dismissed |
 | **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
@@ -1048,6 +1060,9 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
+  The two findings paths take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
+  other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
+  and Approved gains `tiles`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
