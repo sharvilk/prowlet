@@ -228,31 +228,34 @@ not drawn.
   says "Showing N of M." when it cut; a group's page carries 50. A chip filters the rows the page holds; its count is the
   true count.
 - **Now: what happened since PRowlet spoke.** Each Commented and Approved row has a Now cell with one word, and Approved
-  has tiles over its listed rows: Standing (nothing changed, or approved after the fix), Merged, Withdrawn, and Kept (the
-  held count). Nothing is read from GitHub when the list is drawn: the words come from what the head-move pass stored
-  the last time it read the pull request, and the title of a cell says when that was ("As PRowlet last read it, ..."). A
-  pull request the pass never read has a dash. Commented rows are read only while `[rereview] on_new_commits` is on
-  (otherwise the pass has no reason to read a pull request that only got a Comment), so with it off they show dashes.
+  has tiles over the pull requests it lists, each counted once by its newest row: Standing (nothing changed, or approved
+  after the fix, with the age of the oldest read behind it), Merged, Withdrawn, and Kept (the held count). Nothing is
+  read from GitHub when the list is drawn: the words come from what the head-move pass stored the last time it read the
+  pull request, and the title of a cell says when that was ("As PRowlet last read it, ..."); a read made before
+  PRowlet spoke on the row is ignored. A follow-up or a withdrawn approval is known from PRowlet's own jobs, so those
+  words show without a stored read and their title says so. When neither a usable read nor the jobs say anything the
+  cell has a dash. Commented rows are read only while `[rereview] on_new_commits` is on (otherwise the pass has no
+  reason to read a pull request that only got a Comment), so with it off most show dashes.
 
   ```text
   row (job, head it spoke on) ─┐
   head_seen: head last seen,    ├─► merged | closed | approved after the fix | approval withdrawn
     state read, when            │      | follow-up reviewed | follow-up queued | new commits since | no change
-  the pull request's newest jobs┘   (the first that holds, in that order; none when no state is stored)
+  the pull request's newest jobs┘   (the first that holds, in that order; none when no usable read or job says anything)
   ```
 
   | Word | Comes from |
   | --- | --- |
-  | merged, closed | `head_seen.pull_state`, written by the pass at every read of the pull request (kept after the outcome is forgotten) |
+  | merged, closed | `head_seen.pull_state`, written by the pass at every read of the pull request (kept after the outcome is forgotten); ignored when it was read before the row's time |
   | approved after the fix | a later re-review job on another head whose outcome is approved and whose approval was not settled |
   | approval withdrawn | the row's own approval (or the follow-up's) has `approval_settled_at`: it was dismissed, or found dismissed |
   | follow-up reviewed | a later re-review job on another head that finished (not a dry run) without an approval; a failed, backlog or dry follow-up is ignored |
   | follow-up queued | a later re-review job on another head that is queued or reviewing (not a dry run) |
-  | new commits since | the head the pass last saw (`head_seen.head_sha`) is not the head PRowlet spoke on |
+  | new commits since | the head the pass last saw (`head_seen.head_sha`), in a read made after PRowlet spoke, is not the head PRowlet spoke on |
   | no change | a successful read stored the state open and the head is the same; a pull request with no stored state (never read, only failed attempts, or last read before the state was kept) never says it |
 
   The words and the tiles are made in `src/core/sinceNow.ts`; the document carries `since: { word, asOf }` on each row
-  and `tiles` on Approved, and no other list carries either.
+  and `tiles` on Approved, and no other list carries either. `asOf` is null for a word that rests on the jobs alone.
 - **Left out on purpose.** There is no bulk selection and no "Post all". "Most common
   findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index
   by time, so reading a window of records would scan the table and parse every record's findings on each refresh. It

@@ -785,6 +785,14 @@ describe('what happened since, on Changes asked and Approved', () => {
     )
   })
 
+  it('ignores a read made before PRowlet spoke: a pull request closed, then reopened and approved again, is not "closed"', async () => {
+    const reopened = note({ kind: 'approved', counts: null, createdAt: T0 - 10 * MIN })
+    store.noteHeadSeen('acme/api', reopened, HEAD, T0 - HOUR, 'closed')
+    const doc = await getJson<Finished>('/api/lists/approved')
+    assert.deepEqual(wordsOf(doc), { [reopened]: null })
+    assert.deepEqual(doc.tiles, { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null })
+  })
+
   it('says each Changes asked row’s word, with a follow-up queued for a newer head', async () => {
     const closed = note({ kind: 'posted', counts: { major: 1 } })
     const queued = note({ kind: 'posted', counts: { major: 1 } })

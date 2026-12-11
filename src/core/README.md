@@ -3131,21 +3131,24 @@ reads (`localApi.ts`, `lists`):
   GitHub nothing:
 
   ```text
-  notification row (kind, job id, head) ──┐
-  store.pullSince(repo, number)           ├─► sinceOf ─► word (the first rule that holds) + asOf
+  notification row (kind, job id, head, time) ┐
+  store.pullSince(repo, number, job id)       ├─► sinceOf ─► word (the first rule that holds) + asOf
     head_seen: head, last_read_at,        │
       pull_state, state_at                │      merged | closed          the state the pass read (head_seen.pull_state)
-    newest 20 jobs: head, rereview,       │      approved after the fix   a later re-review job, other head, outcome approved, approval not settled
-      state, outcome, approval_settled    ┘      approval withdrawn       the row's own approval (or that follow-up's) was settled
+    newest 20 jobs + the row's own: head, │      approved after the fix   a later re-review job, other head, outcome approved, approval not settled
+      rereview, dry, state, outcome,      │
+      approval_settled                    ┘      approval withdrawn       the row's own approval (or that follow-up's) was settled
                                                follow-up reviewed | queued   a later re-review job on another head: finished without approving | queued or reviewing
-                                               new commits since         the head last seen is not the head PRowlet spoke on
+                                               new commits since         the head last seen (in a read after the row's time) is not the head PRowlet spoke on
                                                no change                 a read stored the state open, and the head is the same
-  rows' words ─► tilesOf ─► standing (no change, approved after the fix), merged, withdrawn   (counted over the listed rows)
+  rows' words ─► tilesOf ─► standing (no change, approved after the fix), merged, withdrawn   (by pull request, each counted once by its newest listed row)
   ```
 
-  A word needs a stored state to say "no change" (state `open` from a successful read); a pull request with no state
-  (never read, only failed attempts, or last read before migration 21) says nothing unless the jobs alone show something
-  (a follow-up, a withdrawn approval, new commits on a known head), and then `asOf` is null. A Comment is read only while
+  A stored read counts only when it was made at or after the row's time (`StoredNotification.createdAt`): PRowlet reviews
+  only open pull requests, so an older stored `closed` or `merged`, or a head stored before PRowlet spoke, is stale (a pull
+  request closed, reopened and reviewed again). A word needs a usable stored state to say "no change" (state `open`); a
+  pull request with no usable state (never read, only failed attempts, last read before migration 21 or before the row)
+  says nothing unless the jobs alone show something (a follow-up, a withdrawn approval), and then `asOf` is null. A Comment is read only while
   `[rereview] on_new_commits` is on. `asOf` is `head_seen.state_at`, the time of the last successful read that stored a
   state; a failed attempt never moves it. A job counts as a follow-up only when it is a re-review with a later job id on
   another head, not a dry run, and queued, reviewing or done (a failed, backlog, superseded or dropped one does not). An

@@ -320,7 +320,7 @@ head_seen  repo, number (primary key),   one row per pull request, never removed
                                          tried longest ago first). `repo` is stored lower-cased and the empty head
                                          marks a pull request tried but never read; `noteRead` stamps the attempt,
                                          `noteHeadSeen` the head and the state (a call without a state leaves it);
-                                         `pullSince` reads the row and the newest 20 jobs for the window's "Now" column
+                                         `pullSince` reads the row, the newest 20 jobs and the list row's own job for the window's "Now" column
 dismissed_findings
            id, repo, number,             one row per dismissal of one finding of one pull request, nothing deleted:
            fingerprint, title, reason,   the finding's fingerprint (path, category and normalised title), its title as

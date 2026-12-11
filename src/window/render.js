@@ -382,18 +382,20 @@ export function checkAnswers(view, typed) {
   }
 }
 
-/**
- * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
- * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
- * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
- * left out rather than guessed.
- */
 /** The finding an action names (a holding finding of the document, or a dismissal the newest review no longer shows); undefined when the screen is for another pull request. */
 function findingOf(doc, mine, { id }) {
   if (!mine || doc.findings === undefined || doc.findings === null) return undefined
   return [...doc.findings.holding, ...doc.findings.gone].find((f) => f.id === id)
 }
 
+/**
+ * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
+ * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
+ * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
+ * left out rather than guessed. Dismissing a finding also returns `reason` (a required text, at most `max` characters)
+ * and `siblings` (the findings with the same title in the same file the dismissal would also reach, which the owner
+ * must include); the page checks both with `checkAnswers`.
+ */
 export function confirmView(action, doc, now = Date.now(), today = null) {
   const name = `${action.repo}#${action.number}`
   const mine =

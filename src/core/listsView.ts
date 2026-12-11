@@ -376,6 +376,7 @@ export function finishedDocument(
             kind: n.kind,
             jobId: n.jobId,
             headSha: n.headSha,
+            at: n.createdAt,
             repo: n.repo,
             number: n.number,
           })
@@ -412,7 +413,13 @@ export function finishedDocument(
         url: item.url,
       }
     }),
-    ...(withSince && name === 'approved' ? { tiles: tilesOf(listed) } : {}),
+    ...(withSince && name === 'approved'
+      ? {
+          tiles: tilesOf(
+            listed.map(({ item, since }) => ({ repo: item.repo, number: item.number, since })),
+          ),
+        }
+      : {}),
     ...(held === undefined ? {} : { held }),
   }
 }

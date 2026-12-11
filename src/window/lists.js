@@ -701,13 +701,13 @@ function heldPanel(held) {
   )
 }
 
-/** The Approved list's tiles: what became of the listed approvals, and how many pull requests were kept from approval. */
 /** "as of 2 h ago": how old the oldest read behind a count is. */
 function asOfWords(iso, now) {
   const age = rowAge(now - Date.parse(iso))
   return age === 'now' ? 'as of now' : `as of ${age} ago`
 }
 
+/** The Approved list's tiles: what became of the listed pull requests' approvals, and how many were kept from approval. */
 function sinceTiles(doc, now) {
   if (doc.tiles === undefined) return null
   const kept = doc.held === undefined ? 0 : doc.held.count

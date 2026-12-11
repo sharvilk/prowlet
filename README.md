@@ -854,9 +854,11 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   says what happened to the pull request since PRowlet spoke: "new commits since", "follow-up queued", "follow-up
   reviewed", "approved after the fix", "merged", "closed", "approval withdrawn" or "no change". It is made from what the
   background pass stored the last time it read the pull request (hover a cell for when), so the window never asks GitHub;
-  a pull request the pass has not read successfully shows a dash ("no change" needs a read that found it open), which is
-  every Commented row unless `[rereview] on_new_commits` is on. Approved also has four tiles over its rows: Standing (with
-  how old the oldest read behind it is), Merged, Withdrawn and Kept from approval.
+  a read made before PRowlet spoke is ignored, and "no change" needs a read that found the pull request open. A
+  follow-up or a withdrawn approval is known from PRowlet's own records, so those words show without a read; when
+  nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
+  on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
+  the oldest read behind it is), Merged, Withdrawn and Kept from approval.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.

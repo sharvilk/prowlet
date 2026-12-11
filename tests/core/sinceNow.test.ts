@@ -31,8 +31,10 @@ const facts = (
   jobs: [...jobs].sort((x, y) => y.id - x.id),
 })
 
-const posted: SinceRow = { kind: 'posted', jobId: 1, headSha: A }
-const approved: SinceRow = { kind: 'approved', jobId: 1, headSha: A }
+// PRowlet spoke a minute before the stored read
+const SPOKE = READ - 60_000
+const posted: SinceRow = { kind: 'posted', jobId: 1, headSha: A, at: SPOKE }
+const approved: SinceRow = { kind: 'approved', jobId: 1, headSha: A, at: SPOKE }
 const word = (row: SinceRow, f: PullSince): SinceWord | null => sinceOf(row, f)?.word ?? null
 
 describe('what happened since PRowlet spoke', () => {
@@ -66,13 +68,19 @@ describe('what happened since PRowlet spoke', () => {
   it('says nothing for a pull request whose only row came from a failed read, and never counts it as standing', () => {
     const failedOnly = facts({ head: '', state: null, stateAt: null }, job({ outcome: 'approved' }))
     assert.equal(sinceOf(approved, failedOnly), null)
-    assert.equal(tilesOf([{ since: sinceOf(approved, failedOnly) }]).standing, 0)
+    assert.equal(
+      tilesOf([{ repo: 'acme/api', number: 1, since: sinceOf(approved, failedOnly) }]).standing,
+      0,
+    )
   })
 
   it('never says "no change" for a row from before the state was kept, whatever the head', () => {
     const old = facts({ state: null, stateAt: null }, job({ outcome: 'approved' }))
     assert.equal(sinceOf(approved, old), null)
-    assert.equal(tilesOf([{ since: sinceOf(approved, old) }]).standing, 0)
+    assert.equal(
+      tilesOf([{ repo: 'acme/api', number: 1, since: sinceOf(approved, old) }]).standing,
+      0,
+    )
   })
 
   it('still shows what the jobs alone prove when no state is stored, with no read time', () => {
@@ -89,7 +97,8 @@ describe('what happened since PRowlet spoke', () => {
     })
     assert.equal(
       word(posted, facts({ ...noState, head: B }, job({ outcome: 'posted' }))),
-      'new commits since',
+      null,
+      'a head whose read time was not kept proves nothing',
     )
     assert.equal(
       sinceOf(posted, facts(null, job({ outcome: 'posted' }), follow))?.word,
@@ -190,7 +199,7 @@ describe('what happened since PRowlet spoke', () => {
 
   it('ignores jobs that are not follow-ups of this row: older ones, the same head, replaced or dropped ones', () => {
     const base = job({ id: 5, outcome: 'posted' })
-    const row: SinceRow = { kind: 'posted', jobId: 5, headSha: A }
+    const row: SinceRow = { kind: 'posted', jobId: 5, headSha: A, at: SPOKE }
     const older = job({ id: 3, headSha: B, rereview: true, outcome: 'approved' })
     const sameHead = job({ id: 6, headSha: A, rereview: true, outcome: 'approved' })
     const replaced = job({ id: 7, headSha: B, rereview: true, state: 'superseded' })
@@ -209,8 +218,45 @@ describe('what happened since PRowlet spoke', () => {
     assert.equal(unstated, null, 'a failed attempt time is never the time of a read')
   })
 
+  it('ignores a read made before PRowlet spoke: a closed pull request reopened and reviewed again does not say closed', () => {
+    const before = { stateAt: SPOKE - 1, lastReadAt: SPOKE - 1 }
+    assert.equal(
+      word(posted, facts({ ...before, state: 'closed' }, job({ outcome: 'posted' }))),
+      null,
+    )
+    assert.equal(
+      word(approved, facts({ ...before, state: 'merged' }, job({ outcome: 'approved' }))),
+      null,
+    )
+    // read at the moment PRowlet spoke, or later: it counts
+    assert.equal(
+      word(posted, facts({ stateAt: SPOKE, state: 'closed' }, job({ outcome: 'posted' }))),
+      'closed',
+    )
+  })
+
+  it('does not say new commits for a head that moved before PRowlet spoke and was last read then', () => {
+    const before = { stateAt: SPOKE - 5000, lastReadAt: SPOKE - 5000, head: B }
+    assert.equal(word(posted, facts(before, job({ outcome: 'posted' }))), null)
+    assert.equal(
+      word(posted, facts({ ...before, stateAt: SPOKE + 1 }, job({ outcome: 'posted' }))),
+      'new commits since',
+    )
+  })
+
+  it('still shows the jobs’ words when the stored read is older than the row', () => {
+    const follow = job({ id: 2, headSha: B, rereview: true, state: 'queued' })
+    const stale = facts({ stateAt: SPOKE - 1, state: 'closed' }, job({ outcome: 'posted' }), follow)
+    assert.deepEqual(sinceOf(posted, stale), { word: 'follow-up queued', asOf: null })
+  })
+
   it('takes the oldest read behind the standing count, and none when no standing row has one', () => {
-    const at = (word: SinceWord, asOf: string | null) => ({ since: { word, asOf } })
+    let n = 0
+    const at = (word: SinceWord, asOf: string | null) => ({
+      repo: 'acme/api',
+      number: ++n,
+      since: { word, asOf },
+    })
     assert.equal(
       tilesOf([
         at('no change', '2026-12-01T10:00:00.000Z'),
@@ -223,10 +269,36 @@ describe('what happened since PRowlet spoke', () => {
     assert.equal(tilesOf([at('approved after the fix', null)]).standingAsOf, null)
   })
 
+  it('counts a pull request once, by its newest row: an approval and an approved follow-up are one standing', () => {
+    const asOf = '2026-12-01T10:00:00.000Z'
+    const row = (repo: string, number: number, word: SinceWord) => ({
+      repo,
+      number,
+      since: { word, asOf },
+    })
+    assert.deepEqual(
+      tilesOf([
+        row('acme/api', 7, 'approved after the fix'),
+        row('Acme/Api', 7, 'approved after the fix'),
+        row('acme/api', 8, 'merged'),
+        row('acme/api', 8, 'merged'),
+        row('acme/web', 7, 'approval withdrawn'),
+      ]),
+      { standing: 1, merged: 1, withdrawn: 1, standingAsOf: asOf },
+    )
+  })
+
   it('counts the Approved tiles from the words, and leaves unread rows out', () => {
+    let n = 0
     const since = (
       w: SinceWord | null,
-    ): { since: { word: SinceWord; asOf: string | null } | null } => ({
+    ): {
+      repo: string
+      number: number
+      since: { word: SinceWord; asOf: string | null } | null
+    } => ({
+      repo: 'acme/api',
+      number: ++n,
       since: w === null ? null : { word: w, asOf: '2026-12-01T10:00:00.000Z' },
     })
     assert.deepEqual(
