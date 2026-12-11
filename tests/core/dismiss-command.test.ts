@@ -143,6 +143,18 @@ describe('prowlet dismiss', () => {
     }
   })
 
+  it('reads a bare number as the inbox item id, never as a pull request number', async () => {
+    const first = sent({ number: 2 })
+    const second = sent({ number: 412 })
+    const missing = await run('dismiss', '412')
+    assert.equal(missing.code, 0)
+    assert.equal(missing.out, 'nothing to dismiss for item 412: no item of it is waiting on you\n')
+    assert.equal((await needsYou()).length, 2, 'pull request 412 was not dismissed')
+    const done = await run('dismiss', String(first))
+    assert.equal(done.code, 0)
+    assert.deepEqual(await needsYou(), [second])
+  })
+
   it('dismisses one item by the id the inbox prints', async () => {
     const keep = sent({ number: 7, title: 'Other' })
     const id = sent()

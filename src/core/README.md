@@ -2758,25 +2758,24 @@ and not `.` or `..`; number 1 to 999,999,999), and the key comes back lower case
 A pull request is accepted as `owner/repo#N`; as a link on `github.com` or `www.github.com` with or without a scheme, in
 any letter case in the scheme and host, with a trailing slash, any tab after the number (`/files`, `/commits`,
 `/commits/<sha>`, `/checks`, `/changes`), a query and a fragment (`#discussion_r1`, `#issuecomment-2`,
-`#pullrequestreview-3`); as `owner/repo/pull/N`; and as the API address of a pull request. A query and a fragment are
-dropped only from something that has a host. A bare `123` or `#123` is not accepted: the repository is never guessed
-from the current folder.
+`#pullrequestreview-3`); as `owner/repo/pull/N`; and as the API address of a pull request. A bare `123` or `#123` never names a pull request, because PRowlet works independently of any checkout. A query and a fragment are
+dropped only from something that has a host. The repository is never guessed from the current folder.
 
-An issue page number (`/issues/N`) in a repository slot gets the issue sentence; the bare `/pulls` and `/issues` pages are accepted, and `/tree/...` and `/blob/...` keep their path. `.git` is dropped in the pull request forms too.
+An issue link (`/issues/N`) in a repository slot is refused, and `init` prints its `--repos` sentence for it (the issue sentence is for a pull request slot only). The bare `/pulls` and `/issues` pages are accepted, and `/tree/...` and `/blob/...` may carry any path after them. A `.` or `..` segment, written literally or as `%2e`, is refused, and so is an empty host (`https:///...`). `.git` is dropped in the pull request forms too.
 
 A repository is accepted as `owner/repo`; as `https://github.com/owner/repo` (the same scheme, `www.`, case and trailing
 slash rules, `.git`, `/tree/...`, `/blob/...`, `/pulls`, `/issues`, a query and a fragment); as `github.com/owner/repo`;
-as `git@github.com:owner/repo.git`; and as `ssh://git@github.com/owner/repo.git`. `init --repos` also takes `owner/*`.
+as `git@github.com:owner/repo.git`; as `ssh://git@github.com/owner/repo.git`; and as GitHub's SSH-over-443 address `ssh://git@ssh.github.com:443/owner/repo.git`. An SSH config alias such as `git@github.com-work:owner/repo.git` gets the usage line. `init --repos` also takes `owner/*`.
 `.git` is dropped in every form.
 
 | Cause | What the user sees | Exit |
 | --- | --- | --- |
 | a link to an issue (`/issues/N`) where a pull request is needed | `prowlet: that is a link to an issue, not a pull request` | 2 |
 | an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` or `git@host:` address of another host in a repository slot). An address that names github.com but is malformed (`ssh://git@github.com/o/r/tree/main`, a port on an SSH address, `git@github.com:o/r/`), a relative path (`./o/r`) and a Windows path get the usage line instead | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
-| anything else: a bare number, `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a `.` or `..` segment anywhere in a link, a control character in the text, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
-| a pull request link, a pull request page number (`/pull/N`, `/pulls/N`) or `owner/repo#N` in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
+| anything else: a bare number (for `dismiss` a bare number is the inbox item id that `prowlet inbox` prints, not a pull request number), `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a `.` or `..` segment anywhere in a link, a control character in the text, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
+| a github.com pull request link, a pull request page number (`/pull/N`, `/pulls/N`) or `owner/repo#N` in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
 | a repository on another host in `init --repos` or its question | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
-| anything else in `init --repos` that is not a repository or `owner/*` | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes` | 2 |
+| anything else in `init --repos` that is not a repository or `owner/*`, including an issue link and an API pull address | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes` | 2 |
 
 A refusal never repeats the text it was given. A pull request link given where a repository is expected is refused, not
 read for its repository: a pull request link names one change, and quietly putting its whole repository on the

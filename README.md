@@ -525,7 +525,7 @@ Wherever a command takes a pull request (`review`, `dismiss`, `findings`, `dismi
 it as `owner/repo#N` or paste its link: `https://github.com/acme/api/pull/7`, with or without the scheme, with a tab
 (`/files`, `/commits`) or a fragment (`#discussion_r1`), inside `<...>` or quotes. A link to an issue gets `that is a
 link to an issue, not a pull request`, and an address on another host gets `PRowlet reviews pull requests on github.com
-only`; a bare number is a usage error, because PRowlet does not guess the repository. `prowlet init --repos` takes
+only`; a bare number never names a pull request, because PRowlet works independently of any checkout (for `dismiss`, a bare number is the item id that `prowlet inbox` prints). `prowlet init --repos` takes
 repositories as `owner/repo`, `https://github.com/owner/repo`, `git@github.com:owner/repo.git` or `owner/*`.
 
 ## The inbox and its JSON

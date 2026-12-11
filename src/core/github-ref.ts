@@ -76,6 +76,7 @@ function locate(text: string): Located | null {
     const cut = rest.search(/[?#]/)
     if (cut >= 0) rest = rest.slice(0, cut)
   }
+  if (scheme !== null && /^[/?#]|^$/.test(rest)) return null
   const slash = rest.indexOf('/')
   const head = slash < 0 ? rest : rest.slice(0, slash)
   let path = rest
@@ -99,8 +100,9 @@ function split(path: string): string[] {
   return segments
 }
 
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i
 const dotted = (segments: readonly string[]): boolean =>
-  segments.some((part) => part === '.' || part === '..')
+  segments.some((part) => DOT_SEGMENT.test(part))
 
 /** The key of owner and name, with a `.git` ending dropped (GitHub never names a repository that way). */
 function keyOf(owner: string, name: string): string | null {
@@ -148,12 +150,15 @@ export function parseRepoReference(text: string): RepoRefResult {
   const scp = /^git@github\.com:([^/]+)\/([^/]+)$/i.exec(t)
   if (scp !== null) return fromParts(scp[1] as string, scp[2] as string)
   if (SHORT_PULL.test(t)) return { ok: false, why: 'pull' }
-  const ssh = /^ssh:\/\/(?:git@)?github\.com\/([^/]+)\/([^/]+?)\/?$/i.exec(t)
+  const ssh = /^ssh:\/\/(?:git@)?(?:github\.com|ssh\.github\.com:443)\/([^/]+)\/([^/]+?)\/?$/i.exec(
+    t,
+  )
   if (ssh !== null) return fromParts(ssh[1] as string, ssh[2] as string)
   const sshHost =
     /^ssh:\/\/(?:[^@/]*@)?([^/:?#]*)/i.exec(t) ?? /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):/.exec(t)
   if (sshHost !== null) {
-    const github = (sshHost[1] as string).toLowerCase() === 'github.com'
+    // GitHub's own names, and an alias that starts with one (`github.com-work`), are malformed, not another host.
+    const github = /^(?:ssh\.)?github\.com(?:$|-)/i.test(sshHost[1] as string)
     return { ok: false, why: github ? 'other' : 'host' }
   }
   const at = locate(t)
