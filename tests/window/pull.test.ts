@@ -512,3 +512,101 @@ describe('the one confirmation dialog', () => {
     )
   })
 })
+
+describe('a pull request whose head moved during the review', () => {
+  const EARLIER = 'a1c2e3f'.padEnd(40, '0')
+  const story = {
+    head: HEAD,
+    state: {
+      label: 'The new commit b7d4e90 is waiting for you',
+      next: 'PRowlet reviews it when you ask.',
+      review: true,
+    },
+    review: {
+      line: 'Posted nothing: the author pushed a new commit while PRowlet was reviewing. Not approved: 1 blocker',
+      commit: EARLIER,
+      moved: true,
+    },
+    happened: 'PRowlet left it for you on commit a1c2e3f.',
+    next: 'PRowlet reviews it when you ask.',
+  }
+  const movedView = (over: Record<string, unknown> = {}): Node[] =>
+    view({
+      story,
+      jobs: [
+        { id: 2, state: 'backlog', headSha: HEAD, at: '2026-11-25T20:50:00.000Z', failure: null },
+      ],
+      draft: null,
+      detail: detail({
+        headSha: EARLIER,
+        postedKind: 'nothing',
+        counts: { blocker: 1, minor: 1, nit: 2 },
+        findings: [
+          finding({ id: 'b', severity: 'blocker', title: 'Blocker first' }),
+          finding({ id: 'm', severity: 'minor', title: 'A minor' }),
+          finding({ id: 'n1', severity: 'nit', title: 'Nit one' }),
+          finding({ id: 'n2', severity: 'nit', title: 'Nit two' }),
+        ],
+      }),
+      notifications: [
+        {
+          id: 9,
+          kind: 'needs_you',
+          repo: 'acme/api',
+          number: 412,
+          title: 'Add retry to the uploader',
+          counts: null,
+          why: 'The pull request changed after the review read it, so it needs a fresh look.',
+          commit: EARLIER,
+          at: '2026-11-25T20:36:00.000Z',
+          ageMs: 24 * 60_000,
+          waiting: true,
+        },
+      ],
+      ...over,
+    })
+
+  it('shows the item from the earlier commit with its reason and that commit', () => {
+    const why = textOf(nodesOf(movedView(), (n) => n.attrs['class'] === 'why')[0] as Node)
+    assert.ok(why.includes('needs a fresh look'))
+    assert.ok(why.includes('On commit a1c2e3f (an earlier commit).'))
+  })
+
+  it('opens the review with the outcome, the commit read, and that the pull request moved on', () => {
+    const nodes = movedView()
+    const line = textOf(nodesOf(nodes, (n) => n.attrs['class'] === 'outcome-line')[0] as Node)
+    assert.ok(line.startsWith('Posted nothing: the author pushed a new commit'))
+    assert.ok(line.includes('reviewed commit a1c2e3f'))
+    assert.ok(allText(nodes).includes('newer commit, b7d4e90'))
+  })
+
+  it('counts by severity above the list, worst first, with the nits folded', () => {
+    const nodes = movedView()
+    assert.equal(
+      textOf(nodesOf(nodes, (n) => n.attrs['class'] === 'counts-line')[0] as Node),
+      '1 blocker · 1 minor · 2 nits',
+    )
+    const titles = nodesOf(nodes, (n) => n.tag === 'h3').map(textOf)
+    assert.deepEqual(titles.slice(0, 2), ['Blocker first', 'A minor'])
+    const folded = nodesOf(
+      nodes,
+      (n) => n.tag === 'details' && String(n.attrs['class']).includes('nit-list'),
+    )
+    assert.equal(folded.length, 1)
+    assert.ok(textOf(folded[0] as Node).startsWith('2 nits'))
+  })
+
+  it('says in the header what the state means and what to do', () => {
+    const text = allText(movedView())
+    assert.ok(text.includes('The new commit b7d4e90 is waiting for you'))
+    assert.ok(text.includes('PRowlet reviews it when you ask.'))
+    assert.ok(nodesOf(movedView(), (n) => n.attrs['data-key'] === 'review-pull').length > 0)
+  })
+
+  it('says what happened and what comes next when nothing waits', () => {
+    const text = allText(movedView({ notifications: [] }))
+    assert.ok(
+      text.includes('Nothing is waiting on you here. PRowlet left it for you on commit a1c2e3f.'),
+    )
+  })
+})

@@ -128,7 +128,7 @@ flow('open', async ({ page }, step) => {
       'Running',
       '1 reviewing',
       '1 queued',
-      '1 backlog',
+      '2 backlog',
       '1 failed',
       'Usage limit: clear',
       'today',
@@ -277,14 +277,14 @@ flow('lists', async ({ page }, step) => {
   await step('chips filter the list', async () => {
     await go(page, '#/needs-you', title('Needs you'))
     const all = await page.count('#screen a.repo')
-    assert.equal(all, 11)
+    assert.equal(all, 12)
     await page.click('button[data-key="chip-group:blockers"]')
     assert.equal(await page.count('#screen a.repo'), 2)
     await page.click('button[data-key="chip-repo:acme/web"]')
     assert.equal(await page.count('#screen a.repo'), 0)
     await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
-    assert.equal(await page.count('#screen a.repo'), 11)
+    assert.equal(await page.count('#screen a.repo'), 12)
   })
   await step(
     'a group page moves with j and k, shows the preview, and Enter opens the pull request',
@@ -351,7 +351,7 @@ flow(
       await confirmAndWait(page)
       await waitNotice(page, 'dismissed')
       await go(page, '#/needs-you', title('Needs you'))
-      assert.equal(await page.count('#screen a.repo'), 10)
+      assert.equal(await page.count('#screen a.repo'), 11)
       await hasNot(page, 'acme/api#105')
     })
     await step(
@@ -991,6 +991,43 @@ flow('brand', async ({ page }, step) => {
     )
     assert.match(image, /mascot-watching\.svg/)
     await has(page, 'Nothing needs you right now.')
+  })
+})
+
+flow('head moved during a review', async ({ page }, step) => {
+  const n = NUMBERS.headMoved
+  await step(
+    'the item from the earlier commit is still listed, with its reason and commit',
+    async () => {
+      await go(page, `#/pull/acme/api/${n}`, title('Add the batch endpoint'))
+      await has(page, 'needs a fresh look')
+      await has(page, `On commit ${headOf(n).slice(0, 7)} (an earlier commit)`)
+    },
+  )
+  await step(
+    'the review says what it decided, which commit it read and that the pull request moved',
+    async () => {
+      await has(page, 'Posted nothing: the author pushed a new commit while PRowlet was reviewing')
+      await has(page, 'Not approved: 1 blocker')
+      await has(page, `reviewed commit ${headOf(n).slice(0, 7)}`)
+      await has(page, 'The pull request has a newer commit')
+    },
+  )
+  await step(
+    'the findings come worst first with the counts above and the nits folded',
+    async () => {
+      await has(page, '1 blocker · 2 minors · 2 nits')
+      const titles = await page.eval<string[]>(
+        `[...document.querySelectorAll('.review-block .finding-title')].map((n) => n.innerText)`,
+      )
+      assert.equal(titles[0], 'The batch size is never checked')
+      assert.equal(await page.count('.review-block details.nit-list'), 1)
+    },
+  )
+  await step('the header says what the new commit needs and offers Review again', async () => {
+    await has(page, 'is waiting for you')
+    await has(page, 'PRowlet reviews it when you ask.')
+    assert.equal(await page.count('[data-key="review-pull"]'), 1)
   })
 })
 

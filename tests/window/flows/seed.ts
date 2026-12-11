@@ -29,6 +29,7 @@ export type Seeded = {
   disagreed: number
   fork: number
   other: number
+  headMoved: number
   approved: number
   noFindings: number
   commented: number
@@ -56,6 +57,7 @@ export const NUMBERS: Seeded = {
   disagreed: 113,
   fork: 114,
   other: 115,
+  headMoved: 116,
   approved: 121,
   noFindings: 123,
   commented: 124,
@@ -115,6 +117,14 @@ const FINDINGS: Record<number, KeptFinding[]> = {
       ...finding('d4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 58),
       text: 'A log line prints the whole object\nThe second call site does the same with the request.',
     },
+  ],
+  // the review read the commit before the author pushed again, so nothing was posted
+  116: [
+    finding('h1', 'blocker', 'The batch size is never checked', 'src/batch/run.ts', 64),
+    finding('h2', 'minor', 'A log line prints the whole request', 'src/batch/log.ts', 12),
+    finding('h3', 'nit', 'A name that says the opposite', 'src/batch/names.ts', 3),
+    finding('h4', 'minor', 'The timeout is not configurable', 'src/batch/client.ts', 40),
+    finding('h5', 'nit', 'A trailing comma is missing', 'src/batch/list.ts', 5),
   ],
   143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
 }
@@ -336,6 +346,27 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     { n: 115, repo: 'acme/infra', title: 'Bump a pinned image', author: 'out-s', ageMin: 60 },
     'something PRowlet does not know',
   )
+  // The head moved while the review ran: nothing was posted, the owner was told, the new commit waits in the backlog.
+  {
+    const spec: Spec = { n: 116, title: 'Add the batch endpoint', author: 'ash-w', ageMin: 50 }
+    enqueue(spec)
+    const id = claim(spec)
+    const findings = FINDINGS[116] ?? []
+    store.finish(
+      id,
+      'done',
+      now - spec.ageMin * MIN,
+      findings.length,
+      false,
+      notice(spec, id, { kind: 'needs_you', summary: NEEDS_YOU_SUMMARIES.head_moved }),
+      { kind: 'needs_you', reviewId: null, postedHead: headOf(spec.n), repositoryId: '5001' },
+    )
+    store.saveReviewRecord(record(spec, id, findings, 'nothing', null, 0.4))
+    store.saveCheck(checkOf({ ...spec, ageMin: 5 }), {
+      ...jobOf(spec, 'backlog'),
+      headSha: headOf(1116),
+    })
+  }
   // Outcomes of the last day.
   finished(
     { n: 121, title: 'Fix the date parser', author: 'sam-r', ageMin: 45 },

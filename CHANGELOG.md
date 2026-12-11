@@ -10,8 +10,23 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A pull request you asked PRowlet to review, or that PRowlet has reviewed, is no longer put back in the first-start
+  backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
+- A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
+  backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
+
 ### Changed
 
+- The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit
+  (and says when that is an earlier one); when nothing waits, the page says what PRowlet did last and what comes next.
+  The review opens with its outcome in one line ("Not approved: 1 blocker", "Approved", "Posted a Comment with 3
+  findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing", "Kept as a private draft"),
+  names the commit it read and says when the pull request has a newer one. Findings are listed worst first, with the
+  counts above them and the nits folded behind "N nits". The state under the title says what it means and what to do
+  (for example "The new commit abc1234 is waiting for you" and "PRowlet reviews it when you ask"), in the same words
+  `prowlet queue` uses.
 - The window now shows PRowlet's own owl: the owl's face beside the name in the top bar, and the same face on a black
   tile as the browser tab's icon, instead of a placeholder. The owl's eyes show what PRowlet is doing (plain, narrowed
   while a review runs, closed while paused, crossed on a problem, and a dot when something needs you), it blinks now and

@@ -1,0 +1,315 @@
+// What the pull request page says in words: the item left at an earlier commit, the review's outcome line, the findings
+// from the worst down, and the header's state with what to do next.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { pullDetail } from '../../src/core/pullDetail.js'
+import type { PullDetail } from '../../src/core/pullDetail.js'
+import { pullStory, reviewLine } from '../../src/core/pullStory.js'
+import { QUEUE_SECTIONS, stateWords } from '../../src/core/stateWords.js'
+import type { StoredNotification } from '../../src/core/notifications.js'
+import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
+import type { QueuedJob } from '../../src/core/watch-types.js'
+import type { KeptFinding, NewReviewRecord } from '../../src/core/watch-ports.js'
+import { pullView } from '../../src/core/views.js'
+
+const NOW = Date.parse('2026-11-25T21:00:00Z')
+const MIN = 60_000
+const A = 'a'.repeat(40)
+const B = 'b'.repeat(40)
+const WHY = 'The pull request changed after the review read it, so it needs a fresh look.'
+
+const note = (over: Partial<StoredNotification> = {}): StoredNotification => ({
+  id: 1,
+  kind: 'needs_you',
+  jobId: 1,
+  repo: 'acme/api',
+  number: 412,
+  headSha: A,
+  title: 'Add retry',
+  summary: WHY,
+  counts: null,
+  reviewId: null,
+  condition: null,
+  episode: null,
+  dry: false,
+  createdAt: NOW - 10 * MIN,
+  notifiedAt: NOW - 10 * MIN,
+  attempts: 0,
+  retryAt: null,
+  lastTouchedAt: null,
+  reminded: false,
+  reminderOf: null,
+  touchRetryAt: null,
+  ...over,
+})
+
+const job = (over: Partial<QueuedJob> = {}): QueuedJob => ({
+  id: 1,
+  repo: 'acme/api',
+  number: 412,
+  headSha: A,
+  baseSha: 'c'.repeat(40),
+  baseRef: 'main',
+  title: 'Add retry',
+  author: 'octocat',
+  via: 'user',
+  state: 'done',
+  source: 'search',
+  attempts: 0,
+  failure: null,
+  findings: null,
+  dry: false,
+  promoted: true,
+  lastFailedAt: null,
+  rereview: false,
+  ownerRequested: true,
+  requestSpent: false,
+  asked: 0,
+  createdAt: NOW - 20 * MIN,
+  updatedAt: NOW - 10 * MIN,
+  ...over,
+})
+
+const finding = (
+  id: string,
+  severity: string,
+  file: string,
+  line: number,
+  kept = true,
+): KeptFinding =>
+  ({
+    id,
+    severity,
+    category: 'correctness',
+    file,
+    line,
+    endLine: null,
+    text: `${id} title\nbody`,
+    kept,
+    lens: 'correctness',
+    verdict: 'confirmed',
+  }) as KeptFinding
+
+const record = (over: Partial<NewReviewRecord> = {}): NewReviewRecord =>
+  ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 412,
+    headSha: A,
+    baseSha: 'c'.repeat(40),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [
+      finding('n1', 'nit', 'a.ts', 1),
+      finding('m1', 'minor', 'z.ts', 9),
+      finding('m0', 'minor', 'b.ts', 3),
+      finding('x1', 'blocker', 'q.ts', 40),
+      finding('j1', 'major', 'a.ts', 2),
+      finding('r1', 'blocker', 'a.ts', 1, false),
+    ],
+    draftText: '',
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'nothing',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: NOW - 10 * MIN,
+    ...over,
+  }) as unknown as NewReviewRecord
+
+const detailOf = (over: Partial<NewReviewRecord> = {}): PullDetail => {
+  const detail = pullDetail({ record: record(over), usage: [] })
+  assert.ok(detail)
+  return detail
+}
+
+// The review of commit A ended REVISE with a blocker; the author pushed commit B meanwhile, so nothing was posted
+// and the owner was told; B waits in the backlog.
+const moved = (jobB: Partial<QueuedJob> = {}) =>
+  pullView({
+    repo: 'acme/api',
+    number: 412,
+    notifications: [note()],
+    jobs: [
+      job(),
+      job({
+        id: 2,
+        headSha: B,
+        state: 'backlog',
+        createdAt: NOW - 5 * MIN,
+        updatedAt: NOW - 5 * MIN,
+        ...jobB,
+      }),
+    ],
+    outcomes: [
+      {
+        jobId: 1,
+        kind: 'needs_you',
+        repo: 'acme/api',
+        number: 412,
+        postedHead: A,
+        reviewId: null,
+        outcomeAt: NOW - 10 * MIN,
+      } as never,
+    ],
+    events: [],
+    state: INITIAL_WATCH_STATE,
+    now: NOW,
+  })
+
+describe('a head that moved during a review', () => {
+  it('still lists the item left at the earlier commit, with its commit', () => {
+    const view = moved()
+    const waiting = view.notifications.filter((n) => n.waiting)
+    assert.equal(waiting.length, 1)
+    assert.equal(waiting[0]?.commit, A)
+    assert.equal(waiting[0]?.why, WHY)
+  })
+
+  it('stops listing it once the new commit is queued or being reviewed', () => {
+    for (const state of ['queued', 'reviewing'] as const) {
+      const view = moved({ state })
+      assert.equal(view.notifications.filter((n) => n.waiting).length, 0, state)
+    }
+  })
+
+  it('says in one line what the review decided, which commit it read and that it is not the head now', () => {
+    const view = moved()
+    const story = pullStory(view, detailOf())
+    assert.equal(story.head, B)
+    assert.equal(story.review?.commit, A)
+    assert.equal(story.review?.moved, true)
+    assert.equal(
+      story.review?.line,
+      'Posted nothing: the author pushed a new commit while PRowlet was reviewing. Not approved: 1 blocker',
+    )
+  })
+
+  it('puts the backlog job in words with what it needs from the owner', () => {
+    const story = pullStory(moved(), detailOf())
+    assert.equal(story.state?.label, `The new commit ${B.slice(0, 7)} is waiting for you`)
+    assert.equal(story.state?.next, 'PRowlet reviews it when you ask.')
+    assert.equal(story.state?.review, true)
+  })
+})
+
+describe('the findings', () => {
+  it('come worst first, then by file and line, with the counts of those that stood', () => {
+    const detail = detailOf()
+    assert.deepEqual(
+      detail.findings.map((f) => f.id),
+      ['r1', 'x1', 'j1', 'm0', 'm1', 'n1'],
+    )
+    assert.deepEqual(detail.counts, { blocker: 1, major: 1, minor: 2, nit: 1 })
+  })
+})
+
+describe('the outcome line', () => {
+  const one = (
+    over: Partial<NewReviewRecord>,
+    movedNow = false,
+    why: string | null = null,
+  ): string => reviewLine(detailOf(over), movedNow, why)
+  const clean = { findings: [], gate: 'PASS' as const, reasons: [] }
+  it('says approved', () => assert.equal(one({ ...clean, postedKind: 'approval' }), 'Approved'))
+  it('counts the findings of a Comment', () =>
+    assert.equal(
+      one({
+        postedKind: 'comment',
+        findings: [
+          finding('a', 'minor', 'a.ts', 1),
+          finding('b', 'nit', 'a.ts', 2),
+          finding('c', 'nit', 'a.ts', 3),
+        ],
+      }),
+      'Posted a Comment with 3 findings',
+    ))
+  it('says a clean Comment found nothing blocking', () =>
+    assert.equal(
+      one({ ...clean, postedKind: 'comment' }),
+      'Posted a Comment: no blocking findings',
+    ))
+  it('names a blocker beside a private draft', () =>
+    assert.equal(
+      one({ postedKind: 'draft' }),
+      'Not approved: 1 blocker. Kept as a private draft with 5 findings',
+    ))
+  it('gives PRowlet’s own reason when it posted nothing and the head did not move', () =>
+    assert.equal(
+      one(
+        { findings: [], gate: 'PASS', postedKind: 'nothing' },
+        false,
+        'The change was too big to review in full, so it needs your own review.',
+      ),
+      'Posted nothing: The change was too big to review in full, so it needs your own review',
+    ))
+})
+
+describe('the header state', () => {
+  const words = (state: QueuedJob['state'], extra = {}) =>
+    stateWords({ state, commit: 'bbbbbbb', hasEarlier: true, ...extra })
+  it('says queued with its place, and what holds it', () => {
+    assert.equal(words('queued', { place: 2 })?.label, 'Queued for review · place 2')
+    assert.match(words('queued', { place: 1, held: 'paused' })?.label ?? '', /reviews are paused/)
+    assert.match(words('queued', { held: 'paused' })?.next ?? '', /Resume/)
+    assert.match(words('queued', { held: 'usage_limit' })?.label ?? '', /usage limit/)
+  })
+  it('says reviewing, failed and the backlog without an earlier review', () => {
+    assert.equal(words('reviewing')?.label, 'Reviewing now')
+    assert.match(
+      words('failed', { failure: 'the review ran out of time' })?.label ?? '',
+      /ran out of time/,
+    )
+    assert.equal(words('failed')?.review, true)
+    assert.match(
+      words('backlog', { hasEarlier: false })?.label ?? '',
+      /^In the backlog: open at the first start/,
+    )
+  })
+  it('shares the backlog words with `prowlet queue`', () => {
+    const note = QUEUE_SECTIONS.find((s) => s.state === 'backlog')?.note ?? ''
+    assert.ok(note.startsWith('open at the first start, not reviewed unless asked'))
+    assert.ok(
+      (words('backlog', { hasEarlier: false })?.label ?? '').includes(
+        'open at the first start, not reviewed unless asked',
+      ),
+    )
+  })
+})
+
+describe('when nothing waits', () => {
+  it('says what happened last and what comes next', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [job()],
+      outcomes: [
+        {
+          jobId: 1,
+          kind: 'approved',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: A,
+          reviewId: null,
+          outcomeAt: NOW,
+        } as never,
+      ],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const story = pullStory(view, null)
+    assert.equal(story.happened, `PRowlet approved commit ${A.slice(0, 7)}.`)
+    assert.match(story.next, /unless the author pushes a new commit/)
+  })
+})

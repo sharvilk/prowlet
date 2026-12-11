@@ -392,18 +392,36 @@ function filesPanel(detail) {
 const DRAFT_NOTE = 'private · not posted'
 const FROM_NEWEST = 'Findings from the newest review, which is not the one that left this draft.'
 
-/** The review block: the findings as cards, and for a waiting draft the Post button. */
+const COUNT_ORDER = ['blocker', 'major', 'minor', 'question', 'nit']
+
+/** "1 blocker · 10 minors · 7 nits": the findings that stood, by severity. */
+function countsLine(counts) {
+  const parts = COUNT_ORDER.filter((k) => (counts?.[k] ?? 0) > 0).map((k) => {
+    const n = counts[k]
+    const word = SEVERITY_WORDS[k].toLowerCase()
+    return `${n} ${n === 1 ? word : `${word}s`}`
+  })
+  return parts.join(' · ')
+}
+
+/** The review block: its outcome in one line, the findings as cards (worst first), and for a waiting draft the Post button. */
 function reviewBlock(doc, detail) {
   const draft = doc.draft ?? null
+  const story = doc.story?.review ?? null
   const kept = detail.findings.filter((f) => f.kept)
   const refuted = detail.findings.filter((f) => !f.kept)
+  const loud = kept.filter((f) => f.severity !== 'nit')
+  const nits = kept.filter((f) => f.severity === 'nit')
   const title = draft === null ? 'The review' : 'The draft review'
   // the findings come from the newest review record, the draft from the newest outcome; they can be two jobs
   const elsewhere = draft !== null && draft.jobId !== detail.jobId
   const note =
     draft === null
-      ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
+      ? story === null
+        ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
+        : ''
       : `${DRAFT_NOTE} · commit ${short(draft.headSha)}`
+  const counts = countsLine(detail.counts)
   return h(
     'section',
     { class: 'panel review-block', 'aria-labelledby': 'review-h' },
@@ -411,15 +429,39 @@ function reviewBlock(doc, detail) {
       'div',
       { class: 'review-title' },
       h('h2', { id: 'review-h' }, title),
-      h('span', { class: 'note' }, note),
+      note === '' ? null : h('span', { class: 'note' }, note),
       draft === null || githubUrl(doc.repo, doc.number) === null
         ? null
         : actionButton('post-draft', 'post-draft', { repo: doc.repo, number: doc.number }),
     ),
+    story === null
+      ? null
+      : h(
+          'p',
+          { class: 'outcome-line' },
+          h('b', {}, story.line),
+          h('span', { class: 'quiet' }, ` · reviewed commit ${short(story.commit)}`),
+        ),
+    story !== null && story.moved
+      ? h(
+          'p',
+          { class: 'panel-text quiet moved-note' },
+          `The pull request has a newer commit${doc.story?.head ? `, ${short(doc.story.head)}` : ''}: this review is of the earlier one.`,
+        )
+      : null,
+    counts === '' ? null : h('p', { class: 'counts-line' }, counts),
     elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
-      : kept.map((f) => findingCard(f)),
+      : loud.map((f) => findingCard(f)),
+    nits.length === 0
+      ? null
+      : h(
+          'details',
+          { class: 'refuted-list nit-list' },
+          h('summary', {}, plural(nits.length, 'nit', 'nits')),
+          nits.map((f) => findingCard(f)),
+        ),
     refuted.length === 0
       ? null
       : h(
@@ -562,7 +604,11 @@ function detailPanels(doc, now, empty, waiting) {
           'Why it needs you',
           null,
           waiting.length === 0
-            ? h('p', { class: 'panel-text quiet' }, 'Nothing is waiting on you here.')
+            ? h(
+                'p',
+                { class: 'panel-text quiet' },
+                `Nothing is waiting on you here. ${doc.story?.happened ?? ''} ${doc.story?.next ?? ''}`.trim(),
+              )
             : waiting.map((n) =>
                 h(
                   'div',
@@ -570,6 +616,17 @@ function detailPanels(doc, now, empty, waiting) {
                   kindTag(n.kind, n.counts),
                   ' ',
                   n.why === null ? null : h('span', {}, n.why),
+                  n.commit
+                    ? h(
+                        'span',
+                        { class: 'quiet' },
+                        ` On commit ${short(n.commit)}${
+                          doc.story?.head && doc.story.head !== n.commit
+                            ? ' (an earlier commit)'
+                            : ''
+                        }.`,
+                      )
+                    : null,
                   ' ',
                   waitNode(n.at, now),
                 ),
@@ -592,8 +649,15 @@ function detailPanels(doc, now, empty, waiting) {
   ]
 }
 
-/** The tag under the title: the review in progress, or what PRowlet's newest review decided. */
+/** The tag under the title: where the review stands in words, with what happens next; else the review in progress. */
 function stateTag(doc) {
+  const state = doc.story?.state ?? null
+  if (state !== null) {
+    return [
+      h('span', { class: 'tag t-neu review-now' }, state.label),
+      h('span', { class: 'state-next quiet' }, ` ${state.next}`),
+    ]
+  }
   const words = reviewWords(doc.review)
   return words === null ? null : h('span', { class: 'tag t-neu review-now' }, words)
 }
@@ -612,14 +676,14 @@ export function pullView(doc, now, tab = 'detail') {
     doc.activity.length === 0
   const waiting = doc.notifications.filter((n) => n.waiting)
   const selected = parseTab(tab)
-  const head = doc.detail?.headSha ?? doc.jobs[0]?.headSha
+  const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
   const facts = compact([
     typeof doc.author === 'string' && doc.author !== '' ? doc.author : null,
     head === undefined || head === '' ? null : `head ${short(head)}`,
-    doc.jobs.length === 0 ? null : (JOB_WORDS[doc.jobs[0].state] ?? null),
+    doc.jobs.length === 0 || doc.story?.state ? null : (JOB_WORDS[doc.jobs[0].state] ?? null),
   ])
   const tags = compact([
-    stateTag(doc),
+    ...[stateTag(doc)].flat(),
     ...waiting.slice(0, 1).map((n) => kindTag(n.kind, n.counts)),
   ])
   return [

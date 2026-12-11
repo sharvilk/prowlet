@@ -87,6 +87,7 @@ import {
 } from './views.js'
 import type { InboxView } from './views.js'
 import { pullDetail, waitingDraft } from './pullDetail.js'
+import { pullStory } from './pullStory.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
@@ -878,13 +879,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const newestJob = view.jobs[0]
     const author = jobs.find((j) => j.id === newestJob?.id)?.author ?? null
     const waiting = waitingDraft(store.listOutcomes(key, number))
+    const detail = pullDetail({
+      record,
+      usage: record === null ? [] : store.listJobUsage(record.jobId),
+    })
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
-      detail: pullDetail({
-        record,
-        usage: record === null ? [] : store.listJobUsage(record.jobId),
-      }),
+      detail,
+      story: pullStory(view, detail),
       draft:
         waiting === null
           ? null

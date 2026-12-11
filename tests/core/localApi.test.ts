@@ -3,6 +3,7 @@
 // once-a-minute refusal log.
 
 import assert from 'node:assert/strict'
+import { pullStory } from '../../src/core/pullStory.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1278,6 +1279,7 @@ describe('the endpoints', () => {
         ...pullDocument(expected),
         author: 'sam',
         detail: null,
+        story: pullStory(expected, null),
         draft: null,
         truncated: false,
       }),

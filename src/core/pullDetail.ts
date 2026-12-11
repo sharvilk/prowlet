@@ -77,6 +77,8 @@ export type PullDetail = {
   /** The attempt the passes belong to, counting every attempt of the job; null when no pass was recorded. */
   attempt: number | null
   findings: DetailFinding[]
+  /** How many findings that stood (not refuted) each severity has, over every finding kept, not only those shown. */
+  counts: Record<string, number>
   findingsCut: boolean
   passes: DetailPass[]
   /** The sum of the passes' own durations; null when none was recorded. */
@@ -97,31 +99,58 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 const cut = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max).trimEnd()}...` : text
 
+/** The severities from the worst down; one the list does not know comes last. */
+const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'question', 'nit']
+const severityRank = (severity: string): number => {
+  const at = SEVERITY_ORDER.indexOf(severity)
+  return at < 0 ? SEVERITY_ORDER.length : at
+}
+
+/** Findings from the worst down, then by file and line; a finding without a line comes before the lines of its file. */
+export function bySeverity<T extends { severity: string; file: string; line: number | null }>(
+  all: readonly T[],
+): T[] {
+  return [...all].sort(
+    (a, b) =>
+      severityRank(a.severity) - severityRank(b.severity) ||
+      (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+      (a.line ?? 0) - (b.line ?? 0),
+  )
+}
+
 function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
   const byId = new Map(all.map((f) => [f.id, f]))
-  return all.slice(0, DETAIL_FINDINGS).map((f) => {
-    const lenses = [f.lens]
-    const partners = [
-      ...(f.sameAs === undefined ? [] : [byId.get(f.sameAs)]),
-      ...all.filter((g) => g.sameAs === f.id),
-    ]
-    for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
-    const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
-    return {
-      id: f.id,
-      severity: f.severity,
-      category: f.category,
-      file: f.file,
-      line: f.line,
-      endLine: f.endLine,
-      title,
-      body: cut(body, DETAIL_BODY_CHARS),
-      kept: f.kept,
-      foundBy: lenses,
-      verdict: f.verdict,
-      tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
-    }
-  })
+  return bySeverity(all)
+    .slice(0, DETAIL_FINDINGS)
+    .map((f) => {
+      const lenses = [f.lens]
+      const partners = [
+        ...(f.sameAs === undefined ? [] : [byId.get(f.sameAs)]),
+        ...all.filter((g) => g.sameAs === f.id),
+      ]
+      for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
+      const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      return {
+        id: f.id,
+        severity: f.severity,
+        category: f.category,
+        file: f.file,
+        line: f.line,
+        endLine: f.endLine,
+        title,
+        body: cut(body, DETAIL_BODY_CHARS),
+        kept: f.kept,
+        foundBy: lenses,
+        verdict: f.verdict,
+        tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
+      }
+    })
+}
+
+function countsOf(all: readonly KeptFinding[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const f of all) if (f.kept) counts[f.severity] = (counts[f.severity] ?? 0) + 1
+  return counts
 }
 
 const sum = (values: readonly (number | null)[]): number | null => {
@@ -203,6 +232,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     outputTokens: record.outputTokens,
     attempt,
     findings: findingsOf(record.findings),
+    counts: countsOf(record.findings),
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
     totalMs: sum(passes.map((p) => p.durationMs)),

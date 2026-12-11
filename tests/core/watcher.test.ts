@@ -232,6 +232,40 @@ describe('the first start', () => {
     )
   })
 
+  it('does not put a pull request back in the backlog once the owner asked for it and it was reviewed', async () => {
+    const e = env()
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa1) })))
+    await watchOnce(e.deps)
+    assert.equal(store.promoteBacklog('acme/api', 1, T0 + MIN), true)
+    const job = store.claimNext(T0 + MIN)
+    assert.ok(job)
+    store.finish(job.id, 'done', T0 + 2 * MIN)
+
+    e.hits.length = 0
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    const report = await watchOnce(e.deps)
+    assert.deepEqual(outcomes(report), ['acme/api#1 queued'])
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.headSha.slice(-2)} ${j.state}`),
+      ['a1 done', 'a2 queued'],
+    )
+  })
+
+  it('keeps a listed pull request nobody asked for or reviewed in the backlog on a new head', async () => {
+    const e = env()
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa1) })))
+    await watchOnce(e.deps)
+    e.hits.length = 0
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    assert.deepEqual(outcomes(await watchOnce(e.deps)), ['acme/api#1 backlog'])
+  })
+
   it('confirms every pending pull request in one pass when confirmations_per_pass is not set', async () => {
     const e = env()
     for (let n = 1; n <= 205; n++) {

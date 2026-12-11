@@ -2165,6 +2165,23 @@ main > .pull-screen {
   font: 600 15px var(--font-sans);
   color: var(--text);
 }
+.outcome-line,
+.counts-line,
+.moved-note {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-8);
+  overflow-wrap: anywhere;
+}
+.counts-line {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pull-screen .moved-note {
+  padding-top: 0;
+}
+.pull-screen .meta .state-next {
+  font-size: 13px;
+}
 .review-title .note {
   flex: 1 1 auto;
   color: var(--text-3);
