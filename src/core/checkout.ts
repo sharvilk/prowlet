@@ -11,6 +11,7 @@
 //   git init --template=                (private folder) ─► an empty repository, no hooks, no config
 //   git read-tree <commit>                               ─► the index, objects read via the alternate
 //   git checkout-index --all --prefix=<tree>/            ─► the files
+//   (with a path list: git checkout-index -z --stdin ...  ─► only those files, named literally)
 
 import { cleanPath } from './pathEnv.js'
 
@@ -19,6 +20,8 @@ export type GitCommand = {
   name: string
   args: string[]
   env: Record<string, string>
+  /** Text written to git's standard input, when the command reads a list from it. */
+  stdin?: string
 }
 
 /** The only variables git gets from the caller. */
@@ -187,4 +190,28 @@ export function checkoutCommands(
       env,
     },
   ]
+}
+
+/**
+ * `checkout-index` for a literal list of paths instead of the whole index: the paths are written to
+ * standard input, NUL separated, so none is read as a pattern or an option. Each must be in the index (git
+ * fails on one that is not), so the caller narrows the list to the index first (`pathsInIndex`).
+ */
+export function checkoutPathsCommand(
+  treeDir: string,
+  paths: readonly string[],
+  env: Record<string, string>,
+): GitCommand {
+  return {
+    name: 'checkout-index',
+    args: [...BASE, 'checkout-index', '--force', '-z', '--stdin', `--prefix=${treeDir}/`],
+    env,
+    stdin: paths.map((path) => `${path}\0`).join(''),
+  }
+}
+
+/** The paths of `wanted` that are in the index listing `ls-files -z` printed, each once, in the order wanted. */
+export function pathsInIndex(wanted: readonly string[], listing: string): string[] {
+  const present = new Set(listing.split('\0').filter((path) => path !== ''))
+  return [...new Set(wanted)].filter((path) => present.has(path))
 }

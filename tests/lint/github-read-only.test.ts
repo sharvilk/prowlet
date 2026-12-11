@@ -67,15 +67,15 @@ export const HOLDERS: Record<string, string[]> = {
 }
 
 // The program `gh` (a quoted name, a quoted path ending in /gh, or a shell string starting with it)
-// may be named only on these lines. The token source asks it for the sign-in token; the review runner
-// (a file that may not exist on this branch) finds it to build git's credential helper.
+// may be named only on these lines. The token source asks it for the sign-in token; the repository access
+// finds it to build git's credential helper.
 const GH_NAME = /(['"])(?:[^'"\n]*\/)?gh\1|\/gh(?=['"\s])|['"]gh\s/
 export const GH_LINES: Record<string, RegExp[]> = {
   // The token source's whole argv, one literal call (the `--user=` flag is built on its own line).
   [join('ports', 'gh-token.ts')]: [
     /^\s*ran = await ps\.run\('gh', \['auth', 'token', '--hostname', GITHUB_HOST, userFlag\], opts\)$/,
   ],
-  [join('ports', 'reviewRunner.ts')]: [/programs\.find\('gh', /],
+  [join('ports', 'repoAccess.ts')]: [/programs\.find\('gh', /],
   // `init` and `service` only look for the program on the PATH; the sign-in question goes through the process port.
   [join('core', 'init-checks.ts')]: [/^\s*const gh = await setup\.programs\.find\('gh', search\)$/],
   [join('core', 'service.ts')]: [/^const TOOLS = \['claude', 'gh', 'git'\] as const$/],
@@ -269,16 +269,19 @@ describe('GitHub access is read-only, except the review writer', () => {
     assert.deepEqual(strays(join('ports', 'github-http.ts'), 'fetch(u)'), [])
     assert.equal(strays(join('ports', 'github-http.ts'), "run('gh', ['pr'])").length, 1)
     assert.equal(strays(join('ports', 'process.ts'), 'fetch(u)').length, 1)
-    assert.deepEqual(strays(join('ports', 'reviewRunner.ts'), "deps.programs.find('gh', env)"), [])
+    assert.deepEqual(strays(join('ports', 'repoAccess.ts'), "deps.programs.find('gh', env)"), [])
     assert.equal(
-      strays(
-        join('ports', 'reviewRunner.ts'),
-        "'-c', 'credential.helper=!x/gh auth git-credential'",
-      ).length,
+      strays(join('ports', 'repoAccess.ts'), "'-c', 'credential.helper=!x/gh auth git-credential'")
+        .length,
       1,
       'the unpinned helper is gone, so naming it is a stray',
     )
-    assert.equal(strays(join('ports', 'reviewRunner.ts'), "run('gh', ['pr', 'merge'])").length, 1)
+    assert.equal(strays(join('ports', 'repoAccess.ts'), "run('gh', ['pr', 'merge'])").length, 1)
+    assert.equal(
+      strays(join('ports', 'reviewRunner.ts'), "deps.programs.find('gh', env)").length,
+      1,
+      'the review runner no longer finds gh itself',
+    )
     const token = join('ports', 'gh-token.ts')
     const call =
       "      ran = await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST, userFlag], opts)"
