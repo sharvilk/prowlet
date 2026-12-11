@@ -3128,7 +3128,7 @@ its imports; the test scans the six `ask*` modules for writer names and the repo
  readAnswerShape ─► cleanAnswerText ─► checkSources (inside the checkout, before it is removed)
    │ malformed or unsafe: one more run in what is left of the time and budget, with a short reminder
    ▼
- answered { outcome, notes, sources }       or  failed { reason, sentence, outcome }   or  aborted { outcome }
+ answered { outcome, notes, sources, counts }   or  failed { reason, sentence, outcome }   or  aborted { outcome }
 ```
 
 **What it needs** (`AskDeps`): everything `buildAskContext` needs, the review runner's own deps (process port, workspace,
@@ -3160,23 +3160,38 @@ each link from the fields. Every source is checked before the answer is returned
 A source that fails is dropped and counted, and the same source named twice is kept once. A kept `file` path is plain text a page can show as it is: a changed file whose name holds a hidden or direction-changing character, HTML, a code span, a Markdown link, an address, a secret or a home path is dropped like any other bad source (a pull request chooses its file names), while ordinary punctuation such as underscores, brackets, `#` and `@` is kept. The answer's text is cleaned with
 the cleaners a finding's prose uses (hidden characters, secrets, home paths, addresses, Markdown and HTML, bot commands); the
 count of everything they removed is stored as the turn's redactions, for the window to use. Text that
-would still not be safe once cleaned makes the answer malformed. An answer longer than 20,000 characters is cut at its last
+would still not be safe once cleaned makes the answer malformed. **The stored answer is plain text.** The cleaner makes
+Markdown and HTML literal by escaping; the escaping is then decoded once, so code reads as written (`status >= 400 && a_b_c`,
+`*args`, `Map<string, number>`), and the tags of real HTML elements and comments are removed again. Links, images, hidden and
+control characters, secrets and home paths are already gone before the decoding. Every reader (the window, the terminal, the
+command) must show `answer` only as text and never render it as Markdown or HTML. An answer longer than 20,000 characters is cut at its last
 paragraph break. `cannot_tell: true` puts "I cannot tell from the review, the diff or GitHub." ahead of the model's text.
 
 **The notes** are the sentences to show with an answer, in `notes`: everything the context cut or could not read (see "Chat
 context"), "N sources could not be checked and are not shown.", "The files at the reviewed commit are not available." when
 the checkout could not be made, "The answer was cut at 20,000 characters.", and "No source was given for this answer." when the
-model named none and did not say it cannot tell. The turn's row has no column for them, so the caller shows them beside the
-stored answer.
+model named none and did not say it cannot tell. The turn's row has no column for them yet; the next change stores them in a new column of their own, so the window
+and the terminal can show them beside the answer. Until then `answerTurn` only returns them.
 
 **The retry.** An answer that is not of the required shape, or whose text cannot be made safe, gets one more run with the
 same prompt and a short reminder (nothing the first answer said is repeated). The second run gets the time left of
-`ask_minutes` and the budget left of `ask_budget_usd`, where a first run that reported no cost counts as having spent its whole budget, so two tries never cost more than one answer was allowed; with
+`ask_minutes` and the budget left of `ask_budget_usd`, where the leftover is rounded down to the cent and a first run that reported no cost counts as having spent its whole budget,
+so two tries are never given more than one answer was allowed (`--max-budget-usd` is `claude`'s own stop, checked between
+turns, so one run can still pass the figure it was given by a little); with
 none left the question fails as `timed_out` or `budget`. Both runs are judged the same way: a read outside the checkout or a forbidden tool call on either one fails the question, including after a run that failed for another reason. A run that failed at the stream level (cut off, not JSON) is not retried.
 
 **Cost.** The outcome's cost and token figures are the sums of what the runs reported. A run that reported nothing
 adds nothing, and when no run reported a cost the stored cost is null, never zero. A failed or timed-out question keeps what
-its runs did report (a failed run's result line, when it had one).
+its runs did report (a failed run's result line, when it had one, including the runs that stopped as `too_large` or
+`forbidden_tool`). `outcome.costPartial` is true when any run reported no cost, so the stored figure is at least that much; the
+next change stores it, as a review's record does. The model stored is the one asked for, or when the owner's default ran,
+the one the run reported.
+
+**The answered result** also carries `forbiddenRefused` and `outsideRefused` (refused calls, over both runs), `dropped`
+and `scanHit` (the pre-trust scan flagged some text the question read), so a reader can mark an answer for a second look.
+A turn is also never lost to an exception: a read that throws, or anything that throws after a paid run, ends the question
+as a failure of that question and never starts another run. Without files, the prompt says the folder is empty and that the
+files are not available. An empty folder's path is resolved and compared in lower case with the home folder before use.
 
 **Failures** are a closed list (`ASK_FAILURE_REASONS`); the turn stores the code and the owner reads the sentence, the same
 in every place. None of them touches a review, a job, the queue, the usage-limit pause, the circuit breaker or GitHub.
@@ -3190,10 +3205,11 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 | `no_review_record` | PRowlet has no record of reviewing the pull request | `PRowlet has not reviewed this pull request yet, so there is nothing to answer from.` |
 | `timed_out` | `ask_minutes` passed, over both tries | `It took longer than N minutes and was stopped; ask a narrower question.` |
 | `bad_answer` | the answer was not usable twice, or the run's output was cut or not a stream | `PRowlet could not use the answer; ask again.` |
-| `outside_read` | a read outside the checkout worked (one that was refused is only counted) | `The answer tried to read outside the pull request and was stopped.` |
-| `forbidden_tool` | a call to a tool outside Read, Grep and Glob was not refused (a refused one is only counted) | `The answer tried to use a tool it is not given and was stopped.` |
+| `outside_read` | a read outside the checkout worked (one that was refused is counted in `outsideRefused`) | `The answer tried to read outside the pull request and was stopped.` |
+| `forbidden_tool` | a call to a tool outside Read, Grep and Glob was not refused (a refused one is counted in `forbiddenRefused`) | `The answer tried to use a tool it is not given and was stopped.` |
 | `budget` | the run stopped on `ask_budget_usd`, or the first try used all of it | `The answer reached your ask_budget_usd and was stopped.` |
 | `too_large` | the model could not take the prompt whole | `The pull request was too large to send to the model in full; set ask_diff_chars to leave part of the diff out.` |
+| `internal_error` | something unexpected threw outside the model's run (a store read, for one) | `PRowlet could not answer because of an internal error; ask again.` |
 | `expired`, `restart`, `stream_broken` | set by the service around the engine (a question left unanswered across a start, a stop while running, a cut stream); only their sentences live here | `Nobody answered this in time; ask again.` / `PRowlet restarted while answering; ask again.` / `The answer was cut off; ask again.` |
 
 Two things differ from what a reader might expect of the reasons: a pull request PRowlet has not reviewed is refused (`no_review_record`) and not answered from GitHub alone, and `clone_unavailable` means no folder at all, since a missing clone alone is answered with a note. `budget` and `too_large` are extra reasons for a run that hit the spending cap and a prompt the model could not take whole.

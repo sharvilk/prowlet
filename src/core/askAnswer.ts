@@ -12,7 +12,7 @@ import { ambiguousDetail, readJson } from './passOutput.js'
 import { scrubTextWhy } from './findings.js'
 import type { TextSignals } from './findings.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
-import { removeAddresses, stripHidden } from './markup.js'
+import { decodeProse, removeAddresses, stripHidden } from './markup.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 
 /** The longest answer kept; a longer one is cut at a paragraph. */
@@ -125,13 +125,35 @@ export function readAnswerShape(
   return { ok: true, value: { answer, sources: kept, cannotTell } }
 }
 
+const HTML_ELEMENTS =
+  'a|abbr|address|article|aside|audio|b|base|blockquote|body|br|button|canvas|center|code|col|dd|del|details|dfn|div|dl|dt|em|embed|fieldset|figure|font|footer|form|frame|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|kbd|label|li|link|main|mark|meta|nav|noscript|object|ol|option|p|param|pre|q|s|samp|script|section|select|small|source|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|track|u|ul|var|video|wbr'
+const HTML_TAG = new RegExp(
+  `<!--[\\s\\S]*?(?:-->|$)|<[?!][^>\\n]*>|</?(?:${HTML_ELEMENTS})(?:[\\s/][^>\\n]*)?>`,
+  'gi',
+)
+
+/** HTML comments and the tags of real HTML elements removed, until none is left; `Map<string, number>` is not a tag. */
+function stripHtmlTags(text: string): string {
+  let out = text
+  for (let round = 0; round < 8; round++) {
+    const next = out.replace(HTML_TAG, '')
+    if (next === out) break
+    out = next
+  }
+  return out
+}
+
 /**
- * The answer text cleaned as a finding's prose is (hidden characters, secrets, home paths, addresses, markup, bot
- * commands); null when it still would not be safe to show once cleaned, which makes the answer unusable.
+ * The answer text as plain text for a reader that shows it as text (never renders Markdown): cleaned as a finding's
+ * prose is (hidden characters, secrets, home paths, addresses, Markdown and HTML made literal, bot commands), then the
+ * escaping the cleaner added is decoded once so code reads as written (`status >= 400 && a_b_c`), then the tags of
+ * real HTML elements are removed again. Addresses and images are already gone by then. Null when the text still would
+ * not be safe once cleaned, which makes the answer unusable.
  */
 export function cleanAnswerText(answer: string): { text: string; signals: TextSignals } | null {
   const done = scrubTextWhy(answer, 'prose')
-  return done.ok ? done.value : null
+  if (!done.ok) return null
+  return { text: stripHtmlTags(decodeProse(done.value.text)), signals: done.value.signals }
 }
 
 /** How many things the cleaners removed from the text, for the stored count. */
@@ -189,12 +211,22 @@ export async function checkSources(
 ): Promise<{ kept: CheckedSource[]; dropped: number }> {
   const kept: CheckedSource[] = []
   const seen = new Set<string>()
+  // A file is counted once per answer, however many sources name it.
+  const counts = new Map<string, Promise<number | null>>()
+  const countOnce = (path: string): Promise<number | null> => {
+    let count = counts.get(path)
+    if (count === undefined) {
+      count = (async () => lineCount(path))().catch(() => null)
+      counts.set(path, count)
+    }
+    return count
+  }
   let dropped = 0
   for (const source of sources) {
     const key = JSON.stringify(source)
     if (seen.has(key)) continue
     seen.add(key)
-    const checked = await checkOne(source, facts, lineCount)
+    const checked = await checkOne(source, facts, countOnce)
     if (checked === null) dropped += 1
     else kept.push(checked)
   }
@@ -210,8 +242,8 @@ async function checkOne(
     case 'file': {
       if (facts.changedPaths === null || !facts.changedPaths.has(source.path)) return null
       if (!isPlainPath(source.path)) return null
-      // A file that cannot be read (permissions, too many open files) is an unknown line count, not a failed answer.
-      const lines = await (async () => lineCount(source.path))().catch(() => null)
+      // A file that cannot be read is an unknown line count (the counter above turns an error into null).
+      const lines = await lineCount(source.path)
       if (lines === null || source.line > lines) return null
       return { ...source, url: fileLink(facts.repo, facts.headSha, source.path, source.line) }
     }

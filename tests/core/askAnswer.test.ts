@@ -249,3 +249,32 @@ describe('a file name a page may repeat', () => {
       assert.equal(isPlainPath(bad), false, bad)
   })
 })
+
+describe('the stored text and the line counts', () => {
+  it('keeps code readable and removes tags, links and images', () => {
+    const code = 'status >= 400 && status < 500, a_b_c, *args, Map<string, number>'
+    assert.equal(cleanAnswerText(code)?.text, code)
+    const hostile = cleanAnswerText(
+      '<script>x</script> &lt;img src=x&gt; [a](https://evil.test/a) ![i](http://evil.test/i.png)',
+    )
+    assert.ok(hostile !== null)
+    for (const gone of ['<script', '<img', 'https://', 'http://', 'evil.test'])
+      assert.ok(!hostile.text.includes(gone), gone)
+  })
+
+  it('counts a file once however many sources name it', async () => {
+    let reads = 0
+    const counted = async (): Promise<number | null> => {
+      reads += 1
+      return 50
+    }
+    const sources: AskSource[] = [
+      { kind: 'file', path: 'src/retry.ts', line: 1 },
+      { kind: 'file', path: 'src/retry.ts', line: 2 },
+      { kind: 'file', path: 'src/retry.ts', line: 3 },
+    ]
+    const { kept } = await checkSources(sources, facts(), counted)
+    assert.equal(kept.length, 3)
+    assert.equal(reads, 1)
+  })
+})

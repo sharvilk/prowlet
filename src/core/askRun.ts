@@ -33,13 +33,13 @@ import type { ChatTurn, TurnOutcome } from './chatTurns.js'
 import type { EngineFailure, Result } from './engineTypes.js'
 import type { TextSignals } from './findings.js'
 import { stripHidden } from './markup.js'
-import type { Clock } from './ports.js'
+import type { Clock, Ran } from './ports.js'
 import { redactSecrets } from './redact.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
 import type { StreamRun } from './streamRun.js'
 import { outsideTouches } from './tripwire.js'
-import { NO_USAGE, sumUsage } from './usage.js'
+import { NO_USAGE, readUsage, sumUsage } from './usage.js'
 import type { RunUsage } from './usage.js'
 import { readUsagePause } from './usageLimit.js'
 import { localParts } from './zonedTime.js'
@@ -70,14 +70,23 @@ export type AskDeps = Omit<AskContextDeps, 'store'> &
 /** The part of a stored turn the engine reads. */
 export type AskTurn = Pick<ChatTurn, 'repo' | 'number' | 'question'>
 
+/** What the question's row ends with, and whether the cost is only part of what was spent (a run reported none). */
+export type AskOutcome = TurnOutcome & { costPartial: boolean }
+
 export type AskAnswered = {
   kind: 'answered'
-  outcome: TurnOutcome
+  outcome: AskOutcome
   /** One sentence for everything cut, left out, unreadable or unchecked, to show with the answer. */
   notes: string[]
   sources: CheckedSource[]
   /** Sources that could not be checked and were dropped. */
   dropped: number
+  /** Calls to a forbidden tool that the sandbox refused, over every run. */
+  forbiddenRefused: number
+  /** Reads outside the checkout that were refused, over every run. */
+  outsideRefused: number
+  /** The pre-trust scan flagged some text the question read. */
+  scanHit: boolean
 }
 
 export type AskFailed = {
@@ -85,11 +94,11 @@ export type AskFailed = {
   reason: AskFailureReason
   /** The sentence the owner reads for the reason. */
   sentence: string
-  outcome: TurnOutcome
+  outcome: AskOutcome
 }
 
 /** A stop request ended the work. `outcome` is the `cancelled` outcome with whatever cost the runs reported. */
-export type AskAborted = { kind: 'aborted'; outcome: TurnOutcome }
+export type AskAborted = { kind: 'aborted'; outcome: AskOutcome }
 
 export type AskResult = AskAnswered | AskFailed | AskAborted
 
@@ -139,9 +148,34 @@ type Setting = {
   spent: RunUsage[]
   /** Per run, what it counts against `ask_budget_usd`: its reported cost, or its whole budget when it reported none. */
   charged: number[]
+  /** Refused calls over every run, for the answer's counts. */
+  refused: { forbidden: number; outside: number }
   signal: AbortSignal | undefined
   /** When the answer's own time began: after the context was gathered, so `ask_minutes` bounds the model and not the reads. */
   runStartedAt: number
+}
+
+/** What a run's last result line says it used, when its output has one; for failures that are decided before the line is read. */
+function usageFromStdout(ran: Ran | undefined): RunUsage | null {
+  if (ran === undefined) return null
+  const lines = ran.stdout.split('\n')
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const row = (lines[i] ?? '').trim()
+    if (!row.startsWith('{')) continue
+    try {
+      const parsed: unknown = JSON.parse(row)
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        (parsed as { type?: unknown }).type === 'result'
+      ) {
+        return readUsage(parsed)
+      }
+    } catch {
+      // not a JSON line; keep looking
+    }
+  }
+  return null
 }
 
 function usageOf(ran: Result<StreamRun>): RunUsage {
@@ -217,11 +251,40 @@ async function converse(
   facts: SourceFacts,
   root: string,
   realRoot: string | undefined,
+  noFiles: boolean,
+): Promise<Converse> {
+  // Whatever goes wrong after a paid run ends this question; it is never read as a failed checkout, which would run again.
+  try {
+    return await converseInner(deps, setting, facts, root, realRoot, noFiles)
+  } catch {
+    return { kind: 'fail', reason: 'claude_unavailable' }
+  }
+}
+
+async function converseInner(
+  deps: AskDeps,
+  setting: Setting,
+  facts: SourceFacts,
+  root: string,
+  realRoot: string | undefined,
+  noFiles: boolean,
 ): Promise<Converse> {
   const claude = await locateClaude(deps, root)
   if (!claude.ok) return { kind: 'fail', reason: 'claude_unavailable' }
   const spellings = realRoot === undefined ? [root] : [root, realRoot]
   const lineCount = (path: string): Promise<number | null> => deps.lines.lineCount(root, path)
+  const seen: { last: Ran | undefined } = { last: undefined }
+  const recording: AskDeps = {
+    ...deps,
+    processes: {
+      ...deps.processes,
+      run: async (file, args, options) => {
+        const ran = await deps.processes.run(file, args, options)
+        seen.last = ran
+        return ran
+      },
+    },
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (setting.signal?.aborted === true) return { kind: 'aborted' }
     const left = deps.timeoutMs - (deps.clock.now() - setting.runStartedAt)
@@ -231,15 +294,17 @@ async function converse(
     let budgetUsd = deps.budgetUsd
     if (budgetUsd !== null && attempt > 0) {
       const used = setting.charged.reduce((sum, n) => sum + n, 0)
-      budgetUsd = Math.round((budgetUsd - used) * 100) / 100
+      // Rounded down: a retry is never given more than is left.
+      budgetUsd = Math.floor((budgetUsd - used) * 100 + 1e-9) / 100
       if (budgetUsd < MIN_BUDGET_USD) return { kind: 'fail', reason: 'budget' }
     }
+    seen.last = undefined
     const ran = await runPass(
-      deps,
+      recording,
       claude.value,
       root,
       {
-        prompt: buildAskPrompt(setting.context, setting.question, attempt > 0),
+        prompt: buildAskPrompt(setting.context, setting.question, attempt > 0, noFiles),
         budgetUsd,
         timeoutMs: left,
         model: deps.model,
@@ -250,7 +315,14 @@ async function converse(
       },
       setting.signal,
     )
-    const usage = usageOf(ran)
+    let usage = usageOf(ran)
+    if (
+      !ran.ok &&
+      ran.failure.usage === undefined &&
+      (ran.failure.kind === 'forbidden-tool' || ran.failure.kind === 'prompt-too-large')
+    ) {
+      usage = usageFromStdout(seen.last) ?? usage
+    }
     setting.spent.push(usage)
     const reported = usage.costUsd
     setting.charged.push(
@@ -258,7 +330,10 @@ async function converse(
     )
     const calls = ran.ok ? ran.value.toolCalls : (ran.failure.toolCalls ?? [])
     if (!ran.ok && ran.failure.kind === 'aborted') return { kind: 'aborted' }
-    if (outsideTouches(calls, spellings).succeeded > 0) {
+    const outside = outsideTouches(calls, spellings)
+    setting.refused.outside += outside.refused
+    setting.refused.forbidden += calls.filter((c) => c.forbidden === true && c.ok === false).length
+    if (outside.succeeded > 0) {
       return { kind: 'fail', reason: 'outside_read' }
     }
     if (!ran.ok && calls.some((c) => c.forbidden === true && c.ok !== false)) {
@@ -290,12 +365,28 @@ function factsOf(context: AskContext, changed: readonly string[] | null): Source
   }
 }
 
-/** An empty folder to answer in must be an absolute path that is neither the owner's home folder nor inside it. */
+/** A path with `.` and `..` segments and repeated slashes resolved, in lower case (a file system may ignore case). */
+function folded(path: string): string {
+  const out: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part.toLowerCase())
+  }
+  return `/${out.join('/')}`
+}
+
+/**
+ * An empty folder to answer in must be an absolute path that is neither the owner's home folder nor inside it. Both
+ * paths are resolved and compared in lower case, so `..` segments and a different case do not get past it. A link is
+ * not followed here: whoever makes the folder gives its real path.
+ */
 export function isSafeFolder(dir: string, home: string | undefined): boolean {
   if (!dir.startsWith('/')) return false
   if (home === undefined || !home.startsWith('/')) return true
-  const root = home.replace(/\/+$/, '')
-  return root !== '' && dir.replace(/\/+$/, '') !== root && !dir.startsWith(`${root}/`)
+  const root = folded(home)
+  const target = folded(dir)
+  return root !== '/' && target !== root && !target.startsWith(`${root}/`)
 }
 
 /** Runs the conversation in the changed-files checkout, or in an empty folder when there is none to make. */
@@ -312,7 +403,7 @@ async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promi
         only: changed,
         ...(setting.signal === undefined ? {} : { signal: setting.signal }),
       },
-      (root, realRoot) => converse(deps, setting, facts, root, realRoot),
+      (root, realRoot) => converse(deps, setting, facts, root, realRoot, false),
     )
     if (!('stage' in worked)) return worked
     if (worked.failure.kind === 'aborted') return { kind: 'aborted' }
@@ -325,7 +416,7 @@ async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promi
     return { kind: 'fail', reason: 'clone_unavailable' }
   }
   try {
-    return await converse(deps, setting, factsOf(context, null), folder.dir, undefined)
+    return await converse(deps, setting, factsOf(context, null), folder.dir, undefined, true)
   } finally {
     await folder.remove().catch(() => undefined)
   }
@@ -333,7 +424,8 @@ async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promi
 
 /**
  * Answers one stored question. `signal` is the stop request: it ends the clone's git calls, every GitHub read that has
- * not been sent and the `claude` run. Never rejects for a failure of the question: every one is a `failed` result.
+ * not been sent and the `claude` run. Never rejects: every failure of the question, and an unexpected error such as a
+ * store read that throws, is a `failed` result.
  */
 export async function answerTurn(
   deps: AskDeps,
@@ -342,7 +434,7 @@ export async function answerTurn(
 ): Promise<AskResult> {
   const startedAt = deps.clock.now()
   const spent: RunUsage[] = []
-  const outcomeOf = (state: TurnOutcome['state'], rest: Partial<TurnOutcome> = {}): TurnOutcome => {
+  const outcomeOf = (state: TurnOutcome['state'], rest: Partial<TurnOutcome> = {}): AskOutcome => {
     const total = sumUsage(spent)
     return {
       state,
@@ -350,7 +442,8 @@ export async function answerTurn(
       sources: null,
       cannotTell: null,
       failure: null,
-      model: deps.model,
+      // The model asked for, or when the owner's default ran, the one the run reported.
+      model: deps.model ?? total.models[0] ?? null,
       costUsd: total.costUsd,
       inputTokens: total.inputTokens,
       outputTokens: total.outputTokens,
@@ -358,6 +451,7 @@ export async function answerTurn(
       cacheWriteTokens: total.cacheWriteTokens,
       durationMs: deps.clock.now() - startedAt,
       redactions: null,
+      costPartial: spent.some((u) => u.costUsd === null),
       ...rest,
     }
   }
@@ -369,55 +463,66 @@ export async function answerTurn(
   })
   const aborted = (): AskAborted => ({ kind: 'aborted', outcome: outcomeOf('cancelled') })
 
-  // A limit already in force starts nothing; the question does not write the limit, the breaker or the schedule.
-  const { pause } = readUsagePause(deps.store.getState().usageLimit, startedAt)
-  if (pause !== null && pause.until > startedAt) {
-    return failed('usage_limit', {
-      resetAt:
-        pause.resetText === null ? formatTime(pause.until, deps.timeZone) : whenOf(pause.resetText),
-    })
-  }
+  try {
+    // A limit already in force starts nothing; the question does not write the limit, the breaker or the schedule.
+    const { pause } = readUsagePause(deps.store.getState().usageLimit, startedAt)
+    if (pause !== null && pause.until > startedAt) {
+      // The limit's own wording only when the pause came from a stated reset; a back-off has no such time.
+      return failed('usage_limit', {
+        resetAt:
+          pause.source === 'reset' && pause.resetText !== null
+            ? whenOf(pause.resetText)
+            : formatTime(pause.until, deps.timeZone),
+      })
+    }
 
-  const built = await buildAskContext(deps, turn.repo, turn.number, signal)
-  if (!built.ok) return built.kind === 'aborted' ? aborted() : failed('no_review_record')
-  const { context } = built
-  if (context.live === null && context.conversation === null && context.repoDir === null) {
-    return failed('github_unreadable')
-  }
-  if (signal?.aborted === true) return aborted()
+    const built = await buildAskContext(deps, turn.repo, turn.number, signal)
+    if (!built.ok) return built.kind === 'aborted' ? aborted() : failed('no_review_record')
+    const { context } = built
+    if (context.live === null && context.conversation === null && context.repoDir === null) {
+      return failed('github_unreadable')
+    }
+    if (signal?.aborted === true) return aborted()
 
-  const notes = [...context.notes]
-  const setting: Setting = {
-    context,
-    question: cleanQuestion(turn.question),
-    spent,
-    charged: [],
-    signal,
-    runStartedAt: deps.clock.now(),
-  }
-  const done = await inFolder(deps, setting, notes)
-  if (done.kind === 'aborted') return aborted()
-  if (done.kind === 'fail') {
-    return failed(done.reason, { askMs: deps.timeoutMs, ...done.detail })
-  }
+    const notes = [...context.notes]
+    const setting: Setting = {
+      context,
+      question: cleanQuestion(turn.question),
+      spent,
+      charged: [],
+      refused: { forbidden: 0, outside: 0 },
+      signal,
+      runStartedAt: deps.clock.now(),
+    }
+    const done = await inFolder(deps, setting, notes)
+    if (done.kind === 'aborted') return aborted()
+    if (done.kind === 'fail') {
+      return failed(done.reason, { askMs: deps.timeoutMs, ...done.detail })
+    }
 
-  const { answer } = done
-  const lead = answer.cannotTell ? `${CANNOT_TELL_LEAD}\n\n${answer.text}` : answer.text
-  const cut = cutAnswer(lead)
-  const dropped = droppedNote(answer.dropped)
-  if (dropped !== null) notes.push(dropped)
-  if (cut.cut) notes.push(CUT_NOTE)
-  if (!answer.cannotTell && !answer.givenAny) notes.push(NO_SOURCE_NOTE)
-  return {
-    kind: 'answered',
-    notes,
-    sources: answer.sources,
-    dropped: answer.dropped,
-    outcome: outcomeOf('answered', {
-      answer: cut.text,
-      sources: answer.sources.length === 0 ? null : JSON.stringify(answer.sources),
-      cannotTell: answer.cannotTell,
-      redactions: redactionCount(answer.signals),
-    }),
+    const { answer } = done
+    const lead = answer.cannotTell ? `${CANNOT_TELL_LEAD}\n\n${answer.text}` : answer.text
+    const cut = cutAnswer(lead)
+    const dropped = droppedNote(answer.dropped)
+    if (dropped !== null) notes.push(dropped)
+    if (cut.cut) notes.push(CUT_NOTE)
+    if (!answer.cannotTell && !answer.givenAny) notes.push(NO_SOURCE_NOTE)
+    return {
+      kind: 'answered',
+      notes,
+      sources: answer.sources,
+      dropped: answer.dropped,
+      forbiddenRefused: setting.refused.forbidden,
+      outsideRefused: setting.refused.outside,
+      scanHit: context.scan.hit,
+      outcome: outcomeOf('answered', {
+        answer: cut.text,
+        sources: answer.sources.length === 0 ? null : JSON.stringify(answer.sources),
+        cannotTell: answer.cannotTell,
+        redactions: redactionCount(answer.signals),
+      }),
+    }
+  } catch {
+    return failed('internal_error')
   }
 }

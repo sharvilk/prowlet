@@ -21,6 +21,7 @@ export const ASK_FAILURE_REASONS = [
   'forbidden_tool',
   'budget',
   'too_large',
+  'internal_error',
   // Set by the service around the engine rather than by it.
   FAILURE_EXPIRED,
   FAILURE_RESTART,
@@ -66,6 +67,8 @@ export function askFailureSentence(reason: AskFailureReason, detail: FailureDeta
       return 'The answer reached your ask_budget_usd and was stopped.'
     case 'too_large':
       return 'The pull request was too large to send to the model in full; set ask_diff_chars to leave part of the diff out.'
+    case 'internal_error':
+      return 'PRowlet could not answer because of an internal error; ask again.'
     case 'expired':
       return 'Nobody answered this in time; ask again.'
     case 'restart':

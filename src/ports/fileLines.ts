@@ -27,7 +27,7 @@ export function nodeFileLines(): FileLines {
       const bytes = await readFile(full)
       if (bytes.includes(0)) return null
       let lines = 0
-      for (const byte of bytes) if (byte === 0x0a) lines += 1
+      for (let at = bytes.indexOf(0x0a); at !== -1; at = bytes.indexOf(0x0a, at + 1)) lines += 1
       return bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a ? lines + 1 : lines
     },
   }
