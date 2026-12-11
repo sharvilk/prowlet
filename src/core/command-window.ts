@@ -80,7 +80,7 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     resume: () => run(resumeCommand, []),
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
-    dismissFinding: (repo, number, id, reason, seen, includeSameTitle) =>
+    dismissFinding: (repo, number, id, reason, seen, includeSameTitle, remember) =>
       run(dismissFindingCommand, [
         `${repo}#${number}`,
         id,
@@ -91,6 +91,7 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
         '--ref',
         seen.ref,
         ...(includeSameTitle ? ['--include-same-title'] : []),
+        ...(remember === true ? ['--remember'] : []),
       ]),
     undismissFinding: (repo, number, id, seen) =>
       run(undismissFindingCommand, [

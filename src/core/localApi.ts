@@ -339,6 +339,8 @@ export type WindowActions = {
     reason: string,
     seen: FindingSeen,
     includeSameTitle: boolean,
+    /** Also keep the reason as a note for the repository (`--remember`). */
+    remember?: boolean,
   ): Promise<ActionResult>
   /** `prowlet undismiss-finding`. */
   undismissFinding(

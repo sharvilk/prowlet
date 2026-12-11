@@ -3428,7 +3428,7 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
         ▼                                                                       ▼
  prowlet findings ◄── holdingFindingsOf / findingsViewOf ──► the terminal UI's detail screen and GET /api/pull/...
 
- prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>] [--include-same-title]
+ prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>] [--include-same-title] [--remember]
         │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id, a D id, a head or ref that
         │ changed since the owner looked, other findings with the same title the dismissal would also reach and
         │ no --include-same-title (exit 1)
@@ -3496,7 +3496,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title] [--remember]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
@@ -3507,9 +3507,31 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 | dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
 | a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
 | a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
+| `--remember` with a reason that cannot be a note (after cleaning, it holds a hidden character such as an em space) | `prowlet: the reason cannot be kept as a note: <the note's sentence>`; nothing is dismissed | 2 |
+| `--remember` with a reason over 300 characters | `prowlet: the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note`; nothing is dismissed | 2 |
+| `--remember` for a repository not on the allow-list | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first`; nothing is dismissed | 2 |
+| `--remember` on a dismissal that went through (or on a finding already dismissed), the note kept | one more stdout line: `noted <note id> for <repo>; see: prowlet memory <repo>`, or `already remembered for <repo> as <note id>` when the same text is already a note; for a security finding it ends `; this is a security finding, and a note can never set a security finding aside` | 0 |
+| `--remember`, the dismissal made, the note not written (a notes file that cannot be read or written, 50 notes already) | the dismissal's line on stdout, then on standard error `prowlet: the finding was dismissed, but the note was not kept: <the note's sentence>`; the dismissal stands | 1 |
 | an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (or `no review could be queued (...)`; the held approvals are settled either way) | 0 |
 
 A bad configuration or a state database that cannot be opened prints the same lines as every stateful command.
+
+**`--remember`.** It also keeps the reason as a note for the pull request's repository, through `keepNote` in
+`command-memory.ts` (the same store as `prowlet remember`, so every note rule applies). The order is: the usage and
+reason checks, the check that the reason can be a note, the stale-view checks and the same-title check (a refusal here
+writes neither), the dismissal and its review ask, and last the note. The note's text is the cleaned reason and nothing
+else: the finding's title and text come from the pull request, so they are never copied into a note. Its `from` line is
+`dismiss-finding <repo>#<N> <id> (<severity>, <category>, <path>) at <time>`, where the path is cut to its last 40 characters and
+every character but letters, digits and `._-/@+~` becomes `?`, because a path is written by whoever opened the pull
+request. A finding already dismissed still gets the note, and a note whose text is already kept for the repository is
+reported ("already remembered") and not written twice. Without `--remember` a reason over 300 characters is cut by the cleaning; with it, one that would be cut is refused
+before anything is dismissed (exit 2, "shorten it to keep it as a note"), so the note is the reason whole and the 500
+character note limit is never reached from here. A repository that is not on the allow-list is refused first too, with
+`remember`'s sentence and exit 2. A path is cut to its last 40 characters (the file name), fewer when a long repository
+name leaves less room under the 200 character limit of a `from` line; when even none fits, the line leaves out the
+rating and path. The note is listed by `prowlet memory`, and a
+note can never set a security finding aside, which the output says for one. The window's dismiss action takes the same
+flag as an optional last argument; no window button sends it yet. Tests: `tests/core/dismiss-remember.test.ts`.
 
 **The reason** is cleaned by `cleanReason`: `cleanLine` (one line, no control or direction characters) cut to 300
 characters, then secrets and home paths replaced. It is stored with the dismissal, shown by `prowlet findings`, the
@@ -3626,9 +3648,9 @@ added: 2026-12-12T09:30:00Z
 ```
 
 Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
-`fact`, `from` and `added`. `from` is the owner action the note came from (`remember` today); a note without it is
-refused when written and ignored when read. A note is only written with an origin this version knows (`remember`; the
-word `dismiss-finding` is reserved for a later step); a note found in a file with any other `from` text is kept and listed,
+`fact`, `from` and `added`. `from` is the owner action the note came from (`remember`, or `dismiss-finding` with the pull request, finding and time, from `dismiss-finding --remember`); a note without it is
+refused when written and ignored when read. A note is only written with an origin this version knows (`remember` and
+`dismiss-finding`); a note found in a file with any other `from` text is kept and listed,
 marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
 characters (Unicode characters, so an emoji counts once), made plain first: a no-break, narrow no-break or ideographic space
 becomes a plain space. Then none of these may be left: control characters (a line break or tab included), zero-width and
