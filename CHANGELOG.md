@@ -29,8 +29,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - On the pull request page, a failed review gives its reason once (without the backticks), a review PRowlet did not run
   says so instead of "not kept a review", a held approval shows why on the review card, an item that waits says what to
   do next, and the timeline merges the rows of one event with the time in its own column. Finding labels use plain words
-  ("checked and confirmed", "not double-checked"). Every time in the window is shown in the computer's own time zone,
-  and the list rows and the Usage table no longer squeeze their titles and dates at a narrow window.
+  ("checked and confirmed", "not double-checked"). Every time in the window is shown in the time zone set in
+  Settings (the one "today" and Home's hourly chart are counted in), named once in the status bar, and the list rows and the Usage table no longer squeeze their titles and dates at a narrow window.
+- Home's "Arrived vs reviewed" chart draws its bars at full width again on wide windows, with Arrived in grey and
+  Reviewed in green as the legend says. The pull request timeline keeps a history line that says something no other
+  row does (for example that an approval was dismissed) and drops only the lines that repeat a review's own rows.
 - A last polish of the window. The tab strip shows whole tabs and a "N more" button for the rest, and Usage, the pull
   request page and Settings read well at 1024 pixels (Usage and the pull request page stack in one column below 1100
   pixels, Settings has two columns of about the same length). A failed review gives the same reason on the Failed list

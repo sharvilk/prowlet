@@ -14,6 +14,7 @@ const HOUR = 60 * MIN
 
 export const health = (over: Partial<HealthView> = {}): HealthView => ({
   service: { running: true, pid: 4123 },
+  zone: 'UTC',
   lastCheckAt: NOW - 40_000,
   paused: null,
   adminSwitchedOff: false,

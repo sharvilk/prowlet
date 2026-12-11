@@ -2460,7 +2460,7 @@ dialog h2 {
 .usage-grid .panel {
   margin: 0;
 }
-.bars {
+.usage-grid .bars {
   display: flex;
   align-items: flex-end;
   gap: 3px;
@@ -2469,20 +2469,20 @@ dialog h2 {
   padding: 0;
   list-style: none;
 }
-.bars .day {
+.usage-grid .bars .day {
   flex: 1;
   height: 100%;
   display: flex;
   align-items: flex-end;
 }
-.bars .bar {
+.usage-grid .bars .bar {
   display: block;
   width: 100%;
   min-height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--accent);
 }
-.bars .bar.partial {
+.usage-grid .bars .bar.partial {
   background: var(--accent-tonal-text);
   opacity: 0.55;
 }
@@ -2704,67 +2704,67 @@ dialog.palette .palette-keys {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.bars .bar.pct-0 {
+.usage-grid .bars .bar.pct-0 {
   height: 0%;
 }
-.bars .bar.pct-1 {
+.usage-grid .bars .bar.pct-1 {
   height: 5%;
 }
-.bars .bar.pct-2 {
+.usage-grid .bars .bar.pct-2 {
   height: 10%;
 }
-.bars .bar.pct-3 {
+.usage-grid .bars .bar.pct-3 {
   height: 15%;
 }
-.bars .bar.pct-4 {
+.usage-grid .bars .bar.pct-4 {
   height: 20%;
 }
-.bars .bar.pct-5 {
+.usage-grid .bars .bar.pct-5 {
   height: 25%;
 }
-.bars .bar.pct-6 {
+.usage-grid .bars .bar.pct-6 {
   height: 30%;
 }
-.bars .bar.pct-7 {
+.usage-grid .bars .bar.pct-7 {
   height: 35%;
 }
-.bars .bar.pct-8 {
+.usage-grid .bars .bar.pct-8 {
   height: 40%;
 }
-.bars .bar.pct-9 {
+.usage-grid .bars .bar.pct-9 {
   height: 45%;
 }
-.bars .bar.pct-10 {
+.usage-grid .bars .bar.pct-10 {
   height: 50%;
 }
-.bars .bar.pct-11 {
+.usage-grid .bars .bar.pct-11 {
   height: 55%;
 }
-.bars .bar.pct-12 {
+.usage-grid .bars .bar.pct-12 {
   height: 60%;
 }
-.bars .bar.pct-13 {
+.usage-grid .bars .bar.pct-13 {
   height: 65%;
 }
-.bars .bar.pct-14 {
+.usage-grid .bars .bar.pct-14 {
   height: 70%;
 }
-.bars .bar.pct-15 {
+.usage-grid .bars .bar.pct-15 {
   height: 75%;
 }
-.bars .bar.pct-16 {
+.usage-grid .bars .bar.pct-16 {
   height: 80%;
 }
-.bars .bar.pct-17 {
+.usage-grid .bars .bar.pct-17 {
   height: 85%;
 }
-.bars .bar.pct-18 {
+.usage-grid .bars .bar.pct-18 {
   height: 90%;
 }
-.bars .bar.pct-19 {
+.usage-grid .bars .bar.pct-19 {
   height: 95%;
 }
-.bars .bar.pct-20 {
+.usage-grid .bars .bar.pct-20 {
   height: 100%;
 }
 .fill.pct-0 {

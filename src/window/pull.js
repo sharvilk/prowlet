@@ -658,6 +658,14 @@ const NOTICE_REPEATS = {
 }
 
 const TIMELINE_SHOWN = 5
+/** The history lines that say again what a job, an outcome or a notice row of the timeline already says. */
+const HISTORY_ECHOES = new Set([
+  'review_started',
+  'review_done',
+  'review_failed',
+  'review_usage',
+  'notification',
+])
 const SAME_EVENT_MS = 90_000
 
 /**
@@ -701,6 +709,7 @@ function timelinePanel(doc, now) {
       iso: a.at,
       parts: [a.detail],
       history: true,
+      echoes: HISTORY_ECHOES.has(a.kind),
     })),
   ]
     .filter((item) => Number.isFinite(item.at))
@@ -733,9 +742,13 @@ function timelinePanel(doc, now) {
       m.parts = m.parts.slice(1)
     }
   }
-  // a history line that only repeats a merged row (same minute, same commit or none) is dropped
+  // a history line that only repeats a row of the same event (a review that started, finished or failed, a notice) is
+  // dropped; one that says something else (the head moved, an approval was dismissed, a draft was posted) stays
   const rows = merged.filter(
-    (m) => !m.history || !merged.some((o) => !o.history && Math.abs(o.at - m.at) <= SAME_EVENT_MS),
+    (m) =>
+      !m.history ||
+      !m.echoes ||
+      !merged.some((o) => !o.history && Math.abs(o.at - m.at) <= SAME_EVENT_MS),
   )
   if (rows.length === 0 && !doc.truncated) return null
   const li = (m) =>

@@ -203,6 +203,16 @@ flow('home', async ({ page }, step) => {
     await has(page, 'Arrived vs reviewed')
     await has(page, 'acme/web#131')
   })
+  await step('the arrived-versus-reviewed bars have a width and two colours', async () => {
+    const bar = (kind: string): Promise<{ w: number; bg: string }> =>
+      page.eval<{ w: number; bg: string }>(
+        `(() => { const e = document.querySelector('.chart .bar.${kind}'); return { w: e.getBoundingClientRect().width, bg: getComputedStyle(e).backgroundColor } })()`,
+      )
+    const [arrived, reviewed] = [await bar('arr'), await bar('rev')]
+    assert.ok(arrived.w > 4, `an Arrived bar is ${arrived.w}px wide`)
+    assert.ok(reviewed.w > 4, `a Reviewed bar is ${reviewed.w}px wide`)
+    assert.notEqual(arrived.bg, reviewed.bg, 'Arrived and Reviewed are one colour')
+  })
   await step('there is no alert while nothing is off', async () => {
     assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
   })

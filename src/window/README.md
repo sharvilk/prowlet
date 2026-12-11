@@ -540,9 +540,11 @@ Where the window differs from the design it was built from, each a decision chec
   item (hourly for the first day, then every 6 hours); the store alone cannot know.
 - Review again on an item whose review is refused for a fixed cause (too big, a `REVIEW.md` hit, an unreadable tree)
   queues a job that fails the same way; the only feedback is "queued" and then a new card with the same reason.
-- Today's figures, the chart's days and the absolute times on Activity and Usage use the owner's configured zone. Other
-  absolute times (the usage-limit end in the alert, some list times) can still use the browser's zone, which can differ
-  from the zone shown on Settings.
+- Every time in the window (absolute times in lists, the timeline, Activity and Usage, the usage-limit end, the banner
+  and the live region) is shown in the owner's configured zone (`schedule.time_zone`), the zone Home's hourly chart,
+  Usage's days and "today" are counted in. The service names it in `health.zone`; the status bar says "Times in <zone>"
+  once, and until the first answer arrives the computer's own zone is used. When the computer's zone differs, "5 minutes
+  ago" is still right but a clock reading is the owner's, not the computer's.
 - Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
 - Home's Today figure shows the cost; the terminal's health line does not show today's cost.
 - The unit tests do not run `app.js` or `render.js` against a DOM (the views are tested as node trees); focus, the

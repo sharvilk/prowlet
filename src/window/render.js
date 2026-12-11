@@ -133,8 +133,28 @@ export function agoWords(iso, now) {
   return ms < 60000 ? 'just now' : `${durationWords(ms)} ago`
 }
 
-/** A date and time for people, in the zone given (the browser's own when absent). */
-export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
+// The zone every time on the page is shown in: the one PRowlet counts its days in (`schedule.time_zone`), so a time and
+// "today" never disagree. Until the service has told the page its zone, the computer's own zone is used.
+let shownZone
+
+/** Sets the zone times are shown in; false when it is not a zone the browser knows (the old one stays). */
+export function setShownZone(zone) {
+  if (zone === shownZone) return false
+  if (typeof zone !== 'string' || zone === '') return false
+  try {
+    new Date(0).toLocaleString('en-US', { timeZone: zone })
+  } catch {
+    return false
+  }
+  shownZone = zone
+  return true
+}
+
+/** The zone times are shown in, once the service has named it; undefined before. */
+export const getShownZone = () => shownZone
+
+/** A date and time for people, in the zone given (the page's own zone when absent). */
+export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {}) {
   if (typeof iso !== 'string' || !ISO.test(iso)) return ''
   // `dateStyle` cannot be combined with a zone name, so the same look is spelled out when the zone is named.
   const look = withZoneName
@@ -155,7 +175,6 @@ export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
 export function timeNode(iso, now, _zone, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
-  // Every time is shown in the zone of the computer the window is open on, whatever zone a figure was counted in.
   return h(
     'time',
     { datetime: iso },
@@ -1050,13 +1069,14 @@ export function comesNextView(route) {
   ]
 }
 
-/** A time of day with its zone's short name, in the browser's own zone: "15:05 PST". */
+/** A time of day with its zone's short name, in the page's zone: "15:05 PST". */
 export function clockWithZone(ms) {
   return new Date(ms).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
     timeZoneName: 'short',
+    ...(shownZone === undefined ? {} : { timeZone: shownZone }),
   })
 }
 
@@ -1099,6 +1119,7 @@ export function statusBarView(health) {
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
+    shownZone === undefined ? null : seg(`Times in ${shownZone}`),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
@@ -1339,8 +1360,8 @@ export function signatureOf(data, now) {
   )
 }
 
-/** A time of day for the banner and the live region: "15:05" in the zone given (the browser's own when absent). */
-export function clockWords(ms, zone) {
+/** A time of day for the banner and the live region: "15:05" in the zone given (the page's zone when absent). */
+export function clockWords(ms, zone = shownZone) {
   return new Date(ms).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',

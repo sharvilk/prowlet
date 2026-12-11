@@ -49,6 +49,7 @@ import {
   refreshFailed,
   refreshSucceeded,
   sidebarView,
+  setShownZone,
   signatureOf,
   statusBarView,
   tabAfterLoad,
@@ -343,6 +344,11 @@ async function render({ moveFocus, manual, quiet = false }) {
     tab = tabAfterLoad(last, hash, tab)
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
+    // a change of zone moves every time on the page and the status bar
+    if (setShownZone(inbox?.health?.zone ?? data?.zone)) {
+      shown = null
+      frameShown = null
+    }
     const signature = screenSignature(data, now)
     markNav(route.name)
     document.title = `${route.title} - PRowlet`

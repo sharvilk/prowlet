@@ -132,7 +132,14 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       waiting: true,
     },
   ],
-  activity: [{ id: 1, at: '2026-11-25T20:36:00.000Z', detail: 'review done, 1 finding' }],
+  activity: [
+    {
+      id: 1,
+      at: '2026-11-25T20:36:00.000Z',
+      kind: 'review_done',
+      detail: 'review done, 1 finding',
+    },
+  ],
   detail: detail(),
   draft: { reviewId: 5150, headSha: HEAD, jobId: 1 },
   truncated: false,
@@ -936,6 +943,35 @@ describe('the timeline says each event once', () => {
     })
     assert.ok((row ?? '').includes('Failed'))
     assert.equal((row ?? '').includes('Review failed'), false)
+  })
+
+  it('keeps a history line that says something no other row of the event does', () => {
+    const line = 'the head moved after PRowlet approved: its approval was dismissed'
+    const rows = rowsOf({
+      ...base,
+      outcomes: [],
+      notifications: [],
+      jobs: [
+        {
+          id: 1,
+          state: 'done',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          dry: false,
+          attempts: 0,
+        },
+      ],
+      activity: [
+        { id: 2, at: '2026-11-25T20:36:30.000Z', kind: 'head_move', detail: line },
+        { id: 3, at: '2026-11-25T20:36:20.000Z', kind: 'review_done', detail: 'review done' },
+      ],
+    })
+    assert.equal(rows.length, 2)
+    assert.ok(rows.some((r) => r.includes(line)))
+    assert.equal(
+      rows.some((r) => r.includes('review done')),
+      false,
+    )
   })
 
   it('keeps a notice that says something the rest of the event does not', () => {

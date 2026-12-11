@@ -151,6 +151,8 @@ export type HealthView = {
   /** The service stopped while a review was running. */
   interrupted: boolean
   queue: { reviewing: number; queued: number; backlog: number; failed: number }
+  /** The zone the owner's days are counted in (`schedule.time_zone`); the window shows every time in it. */
+  zone: string
   today: {
     reviews: number
     attempts: number
@@ -179,6 +181,7 @@ export function healthView(input: HealthInput): HealthView {
   }
   return {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
+    zone: input.zone,
     lastCheckAt: state.lastPassAt,
     paused: state.paused
       ? { by: state.pausedFor === 'usage-limit' ? 'prowlet' : 'you', since: state.pausedAt }
