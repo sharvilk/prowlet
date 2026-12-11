@@ -11,6 +11,7 @@
 //   cross_minutes           the cross-examination pass                           10
 //   verify_minutes          the refuter pass                                     10
 //   tiebreak_minutes        the tie-break pass that settles split findings       10
+//   ask_minutes             one answer to a chat question about a pull request  10
 //   git_network_minutes     one git fetch                                       10
 //   clone_minutes           a first clone                                       30
 //   claim_attempts          tries at a job's own failures before it is failed    3
@@ -33,6 +34,7 @@ export type Timeouts = {
   crossMs: number
   verifyMs: number
   tiebreakMs: number
+  askMs: number
   gitNetworkMs: number
   cloneMs: number
 }
@@ -55,6 +57,7 @@ export const DEFAULT_TIMEOUTS: Timeouts = {
   crossMs: 10 * MINUTE,
   verifyMs: 10 * MINUTE,
   tiebreakMs: 10 * MINUTE,
+  askMs: 10 * MINUTE,
   gitNetworkMs: 10 * MINUTE,
   cloneMs: 30 * MINUTE,
 }
@@ -72,6 +75,7 @@ export const TIMEOUT_KEYS: Readonly<Record<keyof Timeouts, string>> = {
   crossMs: 'cross_minutes',
   verifyMs: 'verify_minutes',
   tiebreakMs: 'tiebreak_minutes',
+  askMs: 'ask_minutes',
   gitNetworkMs: 'git_network_minutes',
   cloneMs: 'clone_minutes',
 }

@@ -81,6 +81,9 @@ describe('the settings', () => {
         interactive_unknown: 'wait',
         review_budget_usd: 3,
         review_model: 'sonnet',
+        ask_stream: false,
+        ask_model: 'opus',
+        ask_budget_usd: 0.5,
       },
       LA,
     )
@@ -94,6 +97,9 @@ describe('the settings', () => {
         whenInteractiveUnknown: 'wait',
         reviewBudgetUsd: 3,
         reviewModel: 'sonnet',
+        askStream: false,
+        askModel: 'opus',
+        askBudgetUsd: 0.5,
       },
     })
   })
