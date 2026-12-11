@@ -2474,6 +2474,17 @@ describe('a review of a repository the owner keeps notes about', () => {
     assert.deepEqual(store.listNoteUse(), [])
   })
 
+  it('does not count the notes as used when the review was stopped before it finished', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    h.setReviewer(() => {
+      h.send('SIGTERM')
+      return Promise.resolve(okResult(0))
+    })
+    await h.run('run', '--once')
+    assert.deepEqual(store.listNoteUse(), [])
+  })
+
   it('runs without the notes when they cannot be read, and the history says so', async () => {
     enqueue(1)
     const rig = notesRig()

@@ -34,22 +34,26 @@ export function notesRig(initial: Record<string, string> = {}): {
 export function commandPorts(
   config: string,
   rig = notesRig(),
-  uses: readonly NoteUse[] | 'unreadable' = [],
+  uses: readonly NoteUse[] | 'unreadable' | 'no database' = 'no database',
 ): { ports: Ports; rig: ReturnType<typeof notesRig> } {
   const base = fakePorts({ clock: rig.clock, rng: lcg() })
+  if (uses !== 'no database') {
+    rig.files.files.set(base.app.paths.state, { text: '', mode: 0o600 })
+  }
   return {
     rig,
     ports: {
       ...base,
+      setup: { ...base.setup, files: rig.files },
       app: {
         ...base.app,
         readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
         profile: rig.profile,
         openStateReadOnly: () =>
-          uses === 'unreadable'
+          uses === 'unreadable' || uses === 'no database'
             ? Promise.reject(new Error('the state database could not be opened'))
             : Promise.resolve({
-                listNoteUse: () => [...uses],
+                listNoteUse: () => (typeof uses === 'string' ? [] : [...uses]),
                 close: () => undefined,
               } as unknown as Awaited<ReturnType<Ports['app']['openStateReadOnly']>>),
       },

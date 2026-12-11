@@ -117,6 +117,14 @@ describe('prowlet memory', () => {
     assert.match(unknown.out, / · last used unknown \(the state database could not be read\)\n$/)
   })
 
+  it('says never, not unknown, before any state database exists', async () => {
+    const first = commandPorts(CONFIG)
+    await run(first.ports, 'remember', 'acme/api', 'a fact')
+    const result = await run(first.ports, 'memory', 'acme/api')
+    assert.equal(result.code, 0)
+    assert.match(result.out, / · last used never\n$/)
+  })
+
   it('says there are none, and lists an unwatched repository without asking for the settings', async () => {
     const { ports } = commandPorts('')
     const result = await run(ports, 'memory', 'acme/web')

@@ -47,9 +47,11 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
 
 type Used = Map<string, { lastUsedAt: number; timesShown: number }> | null
 
-/** When each note was last given to a review; null when the state database cannot be read. */
+/** When each note was last given to a review; empty before the state database exists, null when it cannot be read. */
 async function noteUse(context: CommandContext): Promise<Used> {
   try {
+    // Before the first review there is no state database, so no note was ever used.
+    if (!(await context.ports.setup.files.exists(context.ports.app.paths.state))) return new Map()
     const reader = await context.ports.app.openStateReadOnly()
     try {
       return new Map(reader.listNoteUse().map((u) => [u.noteId, u]))

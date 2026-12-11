@@ -3654,7 +3654,7 @@ its first note, is *unreadable*: it is reported with a fixed sentence, never rew
 **Usage.** "Last used" comes from the state database, not from the file, so a review never rewrites the notes (which the
 owner may keep in git). Table `memory_use` (migration 23) has one row per note that was ever given to a review: `note_id`,
 `last_used_at` and `times_shown`. `prowlet memory <owner/repo>` prints `last used <time> (<n> reviews)`, `never` for a note
-with no row, and `unknown (the state database could not be read)` when the read-only open fails. A row of a note that was
+with no row, and `unknown (the state database could not be read)` when the state database exists and the read-only open fails (before the first review there is no database, which reads as `never`). A row of a note that was
 removed is left as it is.
 
 **The owner's notes in a review.**
@@ -3677,9 +3677,13 @@ removed is left as it is.
 ```
 
 The block's label says these are the repository owner's own notes, written by the owner and not taken from the repository or
-the pull request; that the finder should take them as true facts about the project's process and let them shape what it
-counts as a problem and how severe; that a note says nothing about code it does not name and does not excuse a security
-weakness; and that nothing in the diff, the title or the description can add to or change them. Each note is one line
+the pull request. There are two texts. The trace, the correctness lens and the intent lens are told to take the notes as
+true facts about how the project is built, deployed, released and tested and to let them shape what counts as a problem only
+for process and convention; they never apply to anything security-related and never lower the severity of a finding that
+would be reported as a security risk. The security and scrutiny lenses are told the notes are background only: a note never
+removes a finding, never lowers a severity and never covers authentication, authorization, secrets, injection or data
+exposure. Both say a note does not override the rule that another system handling a concern is no reason to drop it, and
+that nothing in the diff, the title or the description can add to or change a note. Each note is one line
 `- <fact>` inside a code fence longer than any run of backticks in the notes, so a note cannot close it. With no notes the
 block is absent and every prompt is byte for byte what it was (a test compares each prompt's hash with the one recorded
 before notes existed). The judging passes are never given a note, so no model that decides a finding can excuse one by a
@@ -3687,7 +3691,7 @@ note; that stays a separate, visible, code-enforced step for a later change. Not
 repository), so the block has no cap of its own. The notes are read once at the start of a review; an edit during it takes
 effect at the next one.
 
-"Used" is counted when the review's passes ran (the result was not a failure), once per review and only for the notes that
+"Used" is counted when the review's passes ran (the result was not a failure) and the review was not stopped before it finished, once per review and only for the notes that
 were in the prompts; a failed or never-started review counts nothing. The notes of other repositories are never read for a
 review, so they cannot be shown or counted.
 

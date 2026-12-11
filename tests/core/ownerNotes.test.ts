@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 
 import { earlierFindingsOf } from '../../src/core/earlierFindings.js'
-import { OWNER_NOTES_USE } from '../../src/core/prompts.js'
+import { OWNER_NOTES_BACKGROUND_USE, OWNER_NOTES_PROCESS_USE } from '../../src/core/prompts.js'
 import {
   crossPrompt,
   disprovePrompt,
@@ -116,7 +116,13 @@ describe('the owner’s notes in the prompts', () => {
     const all = prompts([FACT])
     for (const name of FINDERS) {
       assert.ok(all[name]?.includes(`- ${FACT}`), `${name} is told the notes`)
-      assert.ok(all[name]?.includes(OWNER_NOTES_USE), `${name} says how to take them`)
+      const text = ['security', 'scrutiny'].includes(name)
+        ? OWNER_NOTES_BACKGROUND_USE
+        : OWNER_NOTES_PROCESS_USE
+      assert.ok(all[name]?.includes(text), `${name} says how to take them`)
+      const other =
+        text === OWNER_NOTES_PROCESS_USE ? OWNER_NOTES_BACKGROUND_USE : OWNER_NOTES_PROCESS_USE
+      assert.ok(!all[name]?.includes(other), `${name} has only its own text`)
     }
     for (const name of OTHERS) {
       assert.ok(!all[name]?.includes(FACT), `${name} is not told the notes`)
@@ -144,9 +150,36 @@ describe('the owner’s notes in the prompts', () => {
     assert.deepEqual(notesBlock(undefined), [])
   })
 
-  it('says the notes are facts about how the repository is run and never excuse a security weakness', () => {
-    assert.match(OWNER_NOTES_USE, /written by the owner and not taken from the repository/)
-    assert.match(OWNER_NOTES_USE, /does not excuse a security weakness/)
+  it('tells the trace, correctness and intent passes the notes shape process and convention only, never security', () => {
+    assert.match(OWNER_NOTES_PROCESS_USE, /written by the owner and not taken from the repository/)
+    assert.match(OWNER_NOTES_PROCESS_USE, /built, deployed, released and tested/)
+    assert.match(OWNER_NOTES_PROCESS_USE, /only where it is about process and convention/)
+    assert.match(OWNER_NOTES_PROCESS_USE, /never apply to anything security-related/)
+    assert.match(
+      OWNER_NOTES_PROCESS_USE,
+      /never lowers the severity of a finding you would report as a security risk/,
+    )
+    assert.match(
+      OWNER_NOTES_PROCESS_USE,
+      /another system handles a concern is no reason to drop it/,
+    )
+  })
+
+  it('tells the security and scrutiny passes the notes are background with no permission to drop or lower anything', () => {
+    assert.match(OWNER_NOTES_BACKGROUND_USE, /never removes a finding, never lowers a severity/)
+    assert.match(
+      OWNER_NOTES_BACKGROUND_USE,
+      /authentication, authorization, secrets, injection or data exposure/,
+    )
+    assert.match(
+      OWNER_NOTES_BACKGROUND_USE,
+      /another system handles a concern is no reason to drop it/,
+    )
+    assert.doesNotMatch(
+      OWNER_NOTES_BACKGROUND_USE,
+      /do not report|shape what you count|only where/i,
+    )
+    assert.doesNotMatch(OWNER_NOTES_BACKGROUND_USE, /\b(skip|ignore|excuse)\b/i)
   })
 })
 

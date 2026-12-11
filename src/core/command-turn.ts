@@ -886,7 +886,7 @@ export async function claimAndReview(
   })
 
   // Every pass that reads the notes was built, so the notes count as used once for this review.
-  if (record.ok && notes.length > 0) {
+  if (record.ok && !stop.aborted && notes.length > 0) {
     settle(() =>
       store.markNotesShown(
         notes.map((n) => n.id),
