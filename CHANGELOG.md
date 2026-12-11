@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.12] - 2026-12-11
+
 ### Added
 
 - `prowlet init` can now record again a repository id PRowlet recorded but can no longer read (while it cannot be read,
