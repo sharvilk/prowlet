@@ -26,6 +26,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   four record lists became one Timeline showing the newest five ("Show all N" for the rest), and the review panel and
   the files read fold to one line each. A pull request with no review yet says why: queued, reviewing, failed (with the
   reason and how many times it was tried), a dry run, or never reviewed.
+- On the pull request page, a failed review gives its reason once (without the backticks), a review PRowlet did not run
+  says so instead of "not kept a review", a held approval shows why on the review card, an item that waits says what to
+  do next, and the timeline merges the rows of one event with the time in its own column. Finding labels use plain words
+  ("checked and confirmed", "not double-checked"). Every time in the window is shown in the computer's own time zone,
+  and the list rows and the Usage table no longer squeeze their titles and dates at a narrow window.
 - The owl's needs-you state is now a round bite out of the face with the green dot inside it, and the owl says
   "Checking" before PRowlet has answered, so no state rests on colour alone.
 - The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit

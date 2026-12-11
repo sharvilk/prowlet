@@ -197,7 +197,6 @@ select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 main:focus-visible,
-h1:focus-visible,
 dialog:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
@@ -2006,7 +2005,7 @@ h1.lh {
     position: static;
   }
 }
-@media (max-width: 899px) {
+@media (max-width: 1199px) {
   .lrow,
   .lrow.grow-row,
   .lrow.frow,
@@ -2941,6 +2940,43 @@ dialog.palette .palette-keys {
   border-top: 1px solid var(--line-row);
   color: var(--text-2);
   cursor: pointer;
+}
+
+/* The heading takes focus after a move so a screen reader says where it is; a ring around it helps nobody. */
+h1[tabindex='-1']:focus-visible {
+  outline: none;
+}
+.time .abs,
+time .abs {
+  display: block;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.timeline .tl-row {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: var(--space-12);
+  align-items: baseline;
+}
+.timeline .tl-text {
+  overflow-wrap: anywhere;
+}
+.pull-grid.no-side {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tw {
+  overflow-x: auto;
+}
+.tw td:first-child,
+.tw th {
+  white-space: nowrap;
+}
+.act-row .when .abs {
+  white-space: nowrap;
+}
+.tabbar {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

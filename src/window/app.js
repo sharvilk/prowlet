@@ -256,6 +256,9 @@ function drawFrame(inbox, now) {
   frameShown = signature
   drawOwl(inbox)
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+  tabbar
+    .querySelector('[aria-current="page"]')
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
   redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
   redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))

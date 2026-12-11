@@ -652,7 +652,11 @@ describe('words, not glyphs', () => {
     )
     const time = elements.find((e) => e.name === 'time')
     assert.equal(time?.attrs['datetime'], ago(3 * 3_600_000))
-    assert.ok(texts.some((x) => x.startsWith('3 hours ago (')))
+    assert.ok(texts.includes('3 hours ago'))
+    assert.ok(
+      elements.some((e) => e.attrs['class'] === 'abs'),
+      'the date and time beside the words',
+    )
   })
 
   it('says what the findings are only for a draft, and nothing for a draft without any', () => {

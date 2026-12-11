@@ -126,6 +126,16 @@ const FINDINGS: Record<number, KeptFinding[]> = {
     finding('h4', 'minor', 'The timeout is not configurable', 'src/batch/client.ts', 40),
     finding('h5', 'nit', 'A trailing comma is missing', 'src/batch/list.ts', 5),
   ],
+  // the verdict said pass while the findings include a blocker
+  113: [
+    finding(
+      'v1',
+      'blocker',
+      'The migration drops a column that is still read',
+      'src/billing/migrate.ts',
+      31,
+    ),
+  ],
   143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
 }
 
@@ -258,7 +268,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     )
     store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(spec.n), 0.37))
   }
-  const needsYou = (spec: Spec, summary: string): void => {
+  const needsYou = (spec: Spec, summary: string, findings: KeptFinding[] = []): void => {
     enqueue(spec)
     const id = claim(spec)
     store.finish(
@@ -270,6 +280,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       notice(spec, id, { kind: 'needs_you', summary }),
       { kind: 'needs_you', reviewId: null, postedHead: headOf(spec.n), repositoryId: '5001' },
     )
+    if (findings.length > 0)
+      store.saveReviewRecord(record(spec, id, findings, 'nothing', null, 0.3))
   }
   const finished = (
     spec: Spec,
@@ -337,6 +349,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   needsYou(
     { n: 113, title: 'Split the billing module', author: 'kai-m', ageMin: 150 },
     NEEDS_YOU_SUMMARIES.inconsistent_verdict,
+    FINDINGS[113],
   )
   needsYou(
     { n: 114, repo: 'acme/infra', title: 'Fix a typo in the guide', author: 'out-s', ageMin: 120 },
@@ -344,7 +357,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   )
   needsYou(
     { n: 115, repo: 'acme/infra', title: 'Bump a pinned image', author: 'out-s', ageMin: 60 },
-    'something PRowlet does not know',
+    NEEDS_YOU_SUMMARIES.unknown_gate,
   )
   // The head moved while the review ran: nothing was posted, the owner was told, the new commit waits in the backlog.
   {

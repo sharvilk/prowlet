@@ -15,6 +15,7 @@ import {
   githubUrl,
   h,
   kindTag,
+  kindWords,
   number,
   panel,
   parseTab,
@@ -67,10 +68,10 @@ const SEVERITY_WORDS = {
 
 /** What the verifier said of a finding, in words. */
 export function verdictWords(finding) {
-  if (finding.kept === false) return 'refuted by the verifier'
-  if (finding.verdict === 'confirmed') return 'kept by the verifier'
-  if (finding.verdict === 'unsure') return 'the verifier was unsure'
-  return 'not put to the verifier'
+  if (finding.kept === false) return 'checked and ruled out'
+  if (finding.verdict === 'confirmed') return 'checked and confirmed'
+  if (finding.verdict === 'unsure') return 'checked, not sure'
+  return 'not double-checked'
 }
 
 const lineText = (finding) => {
@@ -302,9 +303,9 @@ const GATE_WORDS = {
   STOP: 'The review stopped before it could judge the change.',
 }
 const SHORT_GATE = {
-  PASS: 'nothing above a nit stood',
-  REVISE: 'a finding above a nit stood',
-  STOP: 'the review stopped',
+  PASS: 'nothing serious found',
+  REVISE: 'something needs fixing',
+  STOP: 'the review stopped early',
 }
 const REASON_WORDS = {
   diff_truncated: 'the diff was cut',
@@ -461,12 +462,13 @@ const GROUP_WORDS = {
 }
 const OPEN_SEVERITIES = ['blocker', 'major']
 
-/** Findings of one severity, a small heading per file (the list is already in file order). */
+/** Findings of one severity; a small heading per file only when the severity spans more than one (the list is in file order). */
 function fileGroups(findings, card) {
+  const many = new Set(findings.map((f) => f.file)).size > 1
   const out = []
   let file = null
   for (const f of findings) {
-    if (f.file !== file) {
+    if (many && f.file !== file) {
       file = f.file
       out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
     }
@@ -507,7 +509,7 @@ export function summaryLine(detail) {
   return [
     countsLine(detail.counts) || 'No finding stood',
     files === 0 ? null : plural(files, 'file read', 'files read'),
-    `gate ${detail.gate}: ${SHORT_GATE[detail.gate] ?? ''}`.replace(/: $/, ''),
+    SHORT_GATE[detail.gate] ?? null,
     posted ?? null,
     detail.passes.length === 0
       ? null
@@ -563,6 +565,7 @@ function reviewBlock(doc, detail, now, shown) {
           'p',
           { class: 'outcome-line' },
           h('b', {}, story.line),
+          doc.story?.held ? h('span', {}, ` · ${doc.story.held}`) : null,
           h('span', { class: 'quiet' }, ` · reviewed commit ${short(story.commit)}`),
         ),
     story !== null && story.moved
@@ -645,78 +648,88 @@ function waitNode(iso, now) {
 }
 
 const TIMELINE_SHOWN = 5
+const SAME_EVENT_MS = 90_000
 
 /**
  * One timeline from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
- * first: the newest few shown, the rest behind "Show all N".
+ * first, rows of one event (one commit, within a minute and a half) merged into one: the newest few shown, the rest
+ * behind "Show all N". The reason a review failed or needed you is given once, on the review card and in "Why it
+ * needs you", so the rows only name what happened.
  */
 function timelinePanel(doc, now) {
-  const row = (at, kind, ...text) => ({
-    at: Date.parse(at),
-    node: h(
-      'li',
-      {},
-      timeNode(at, now, undefined, true),
-      ' ',
-      h('span', { class: 'tl-kind' }, kind),
-      ' ',
-      ...text,
-    ),
-  })
   const items = [
-    ...doc.jobs.map((j) =>
-      row(
-        j.at,
-        'Review',
+    ...doc.jobs.map((j) => ({
+      at: Date.parse(j.at),
+      commit: j.headSha,
+      iso: j.at,
+      parts: [
         `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)}`,
-        j.dry ? ' · dry run, nothing posted' : '',
-        j.failure ? ` · ${j.failure}` : '',
+        j.dry ? 'dry run, nothing posted' : null,
         j.state === 'failed' && j.attempts > 0
-          ? ` · tried ${plural(j.attempts, 'time', 'times')}`
-          : '',
-      ),
-    ),
-    ...doc.outcomes.map((o) =>
-      row(o.at, 'Did', `${OUTCOME_WORDS[o.kind] ?? 'Did something'} · commit ${short(o.headSha)}`),
-    ),
-    ...doc.notifications.map((n) =>
-      row(
-        n.at,
-        'Notice',
-        kindTag(n.kind, n.counts),
-        ' ',
-        n.dry ? h('span', { class: 'tag t-neu' }, 'Dry run') : null,
-        n.dry ? ' ' : null,
-        n.why === null ? null : h('span', {}, n.why),
-      ),
-    ),
-    ...doc.activity.map((a) => row(a.at, 'History', a.detail)),
+          ? `tried ${plural(j.attempts, 'time', 'times')}`
+          : null,
+      ],
+    })),
+    ...doc.outcomes.map((o) => ({
+      at: Date.parse(o.at),
+      commit: o.headSha,
+      iso: o.at,
+      parts: [OUTCOME_WORDS[o.kind] ?? 'Did something'],
+    })),
+    ...doc.notifications.map((n) => ({
+      at: Date.parse(n.at),
+      commit: n.commit ?? null,
+      iso: n.at,
+      parts: [n.dry ? `${kindWords(n.kind)} (dry run)` : kindWords(n.kind)],
+    })),
+    ...doc.activity.map((a) => ({
+      at: Date.parse(a.at),
+      commit: null,
+      iso: a.at,
+      parts: [a.detail],
+      history: true,
+    })),
   ]
     .filter((item) => Number.isFinite(item.at))
     .sort((a, b) => b.at - a.at)
-  if (items.length === 0 && !doc.truncated) return null
-  const shown = items.slice(0, TIMELINE_SHOWN)
-  const rest = items.slice(TIMELINE_SHOWN)
+  const merged = []
+  for (const item of items) {
+    const into = merged.find(
+      (m) =>
+        !item.history &&
+        !m.history &&
+        m.commit === item.commit &&
+        Math.abs(m.at - item.at) <= SAME_EVENT_MS,
+    )
+    if (into === undefined) merged.push({ ...item, parts: item.parts.filter((x) => x !== null) })
+    else into.parts.push(...item.parts.filter((x) => x !== null))
+  }
+  // a history line that only repeats a merged row (same minute, same commit or none) is dropped
+  const rows = merged.filter(
+    (m) => !m.history || !merged.some((o) => !o.history && Math.abs(o.at - m.at) <= SAME_EVENT_MS),
+  )
+  if (rows.length === 0 && !doc.truncated) return null
+  const li = (m) =>
+    h(
+      'li',
+      { class: 'tl-row' },
+      timeNode(m.iso, now, undefined, true),
+      h('span', { class: 'tl-text' }, m.parts.join(' · ')),
+    )
+  const shown = rows.slice(0, TIMELINE_SHOWN)
+  const rest = rows.slice(TIMELINE_SHOWN)
   return panel(
     'timeline-h',
     'Timeline',
     null,
-    h(
-      'ul',
-      { class: 'rows timeline' },
-      shown.map((i) => i.node),
-    ),
+    h('ul', { class: 'rows timeline' }, shown.map(li)),
     rest.length === 0
       ? null
       : h(
           'details',
           { class: 'timeline-more' },
-          h('summary', {}, `Show all ${items.length}`),
-          h(
-            'ul',
-            { class: 'rows timeline' },
-            rest.map((i) => i.node),
-          ),
+          h('summary', {}, `Show all ${rows.length}`),
+          h('ul', { class: 'rows timeline' }, rest.map(li)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,
   )
@@ -727,6 +740,22 @@ function pendingPanel(doc) {
   const words = doc.story?.pending ?? null
   if (words === null) return null
   return panel('review-h', 'The review', null, h('p', { class: 'panel-text' }, words))
+}
+
+/** What the owner does about an item that waits, by its kind. */
+const NEXT_STEP = {
+  needs_you: 'Open it on GitHub and review it yourself.',
+  draft_ready: 'Open the draft on GitHub to edit and send it, or Post it here.',
+}
+
+/** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
+function quietWhy(doc) {
+  if (doc.draft) {
+    return `PRowlet left a private draft on commit ${short(doc.draft.headSha)} that is not posted. Post it here, or open it on GitHub to edit and send it.`
+  }
+  if (doc.story?.held) return `Nothing is waiting on you here. ${doc.story.held}`
+  if (doc.story?.pending) return 'Nothing is waiting on you here.'
+  return `Nothing is waiting on you here. ${doc.story?.happened ?? ''} ${doc.story?.next ?? ''}`.trim()
 }
 
 /**
@@ -750,7 +779,7 @@ function detailPanels(doc, now, empty, waiting) {
     detail === null ? null : h('p', { class: 'summary-line' }, summaryLine(detail)),
     h(
       'div',
-      { class: 'pull-grid' },
+      { class: detail === null ? 'pull-grid no-side' : 'pull-grid' },
       h(
         'div',
         { class: 'pull-main' },
@@ -759,19 +788,12 @@ function detailPanels(doc, now, empty, waiting) {
           'Why it needs you',
           null,
           waiting.length === 0
-            ? h(
-                'p',
-                { class: 'panel-text quiet' },
-                doc.story?.pending
-                  ? 'Nothing is waiting on you here.'
-                  : `Nothing is waiting on you here. ${doc.story?.happened ?? ''} ${doc.story?.next ?? ''}`.trim(),
-              )
+            ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
             : waiting.map((n) =>
                 h(
                   'div',
                   { class: 'why' },
-                  kindTag(n.kind, n.counts),
-                  ' ',
+                  waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
                   n.why === null ? null : h('span', {}, n.why),
                   n.commit
                     ? h(
@@ -784,6 +806,7 @@ function detailPanels(doc, now, empty, waiting) {
                         }.`,
                       )
                     : null,
+                  NEXT_STEP[n.kind] ? h('span', { class: 'quiet' }, ` ${NEXT_STEP[n.kind]}`) : null,
                   ' ',
                   waitNode(n.at, now),
                 ),

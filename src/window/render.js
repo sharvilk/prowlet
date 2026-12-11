@@ -152,11 +152,16 @@ export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
 }
 
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
-export function timeNode(iso, now, zone, withDate) {
+export function timeNode(iso, now, _zone, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
-  const text = withDate ? `${words} (${absoluteTime(iso, { zone })})` : words
-  return h('time', { datetime: iso }, text)
+  // Every time is shown in the zone of the computer the window is open on, whatever zone a figure was counted in.
+  return h(
+    'time',
+    { datetime: iso },
+    words,
+    withDate ? h('span', { class: 'abs' }, absoluteTime(iso)) : null,
+  )
 }
 
 export const number = (n) => new Intl.NumberFormat('en-US').format(n)
@@ -195,6 +200,9 @@ export function findingWords(counts) {
   if (total === 0) return null
   return `${plural(total, 'finding', 'findings')} (${parts.join(', ')})`
 }
+
+/** A notification's kind in words, as plain text. */
+export const kindWords = (kind) => KIND_WORDS[kind] ?? 'Update'
 
 /** The tag of a notification: its words, and for a draft how many findings it holds. */
 export function kindTag(kind, counts) {

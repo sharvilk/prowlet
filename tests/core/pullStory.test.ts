@@ -291,10 +291,7 @@ describe('the header state', () => {
   })
   it('says reviewing, failed and the backlog without an earlier review', () => {
     assert.equal(words('reviewing')?.label, 'Reviewing now')
-    assert.match(
-      words('failed', { failure: 'the review ran out of time' })?.label ?? '',
-      /ran out of time/,
-    )
+    assert.match(words('failed', { failure: 'the review ran out of time' })?.label ?? '', /failed/)
     assert.equal(words('failed')?.review, true)
     assert.match(
       words('backlog', { hasEarlier: false })?.label ?? '',

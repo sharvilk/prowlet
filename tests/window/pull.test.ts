@@ -124,6 +124,7 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       repo: 'acme/api',
       number: 412,
       title: 'Add retry to the uploader',
+      commit: HEAD,
       counts: { major: 1 },
       why: 'A blocker was found, so the review was left as a private draft.',
       at: '2026-11-25T20:36:00.000Z',
@@ -261,7 +262,7 @@ describe('a finding card', () => {
     const text = textOf(card)
     assert.ok(text.includes('Major'))
     assert.ok(text.includes('src/uploader.ts:57'))
-    assert.ok(text.includes('Correctness, Security · kept by the verifier'))
+    assert.ok(text.includes('Correctness, Security · checked and confirmed'))
     assert.ok(text.includes('The retry runs after the upload'))
     assert.ok(text.includes('A failed upload is retried once the file is gone.'))
     assert.ok(String(card.attrs['class']).includes('sev-major'))
@@ -274,12 +275,9 @@ describe('a finding card', () => {
       ),
     )
     assert.ok(!textOf(pull.findingCard(finding({ line: null }))).includes('uploader.ts:'))
-    assert.equal(pull.verdictWords({ kept: false, verdict: 'refuted' }), 'refuted by the verifier')
-    assert.equal(pull.verdictWords({ kept: true, verdict: 'unsure' }), 'the verifier was unsure')
-    assert.equal(
-      pull.verdictWords({ kept: true, verdict: 'unverified' }),
-      'not put to the verifier',
-    )
+    assert.equal(pull.verdictWords({ kept: false, verdict: 'refuted' }), 'checked and ruled out')
+    assert.equal(pull.verdictWords({ kept: true, verdict: 'unsure' }), 'checked, not sure')
+    assert.equal(pull.verdictWords({ kept: true, verdict: 'unverified' }), 'not double-checked')
   })
 
   it('draws no code excerpt: the record holds none', () => {
@@ -580,7 +578,9 @@ describe('a pull request whose head moved during the review', () => {
   it('counts by severity above the list, worst first, with the nits folded', () => {
     const nodes = movedView()
     const summary = textOf(nodesOf(nodes, (n) => n.attrs['class'] === 'summary-line')[0] as Node)
-    assert.ok(summary.startsWith('1 blocker · 1 minor · 2 nits · 2 files read · gate REVISE'))
+    assert.ok(
+      summary.startsWith('1 blocker · 1 minor · 2 nits · 2 files read · something needs fixing'),
+    )
     const titles = nodesOf(nodes, (n) => n.tag === 'h3').map(textOf)
     assert.deepEqual(
       titles.filter((t) => t.includes('Blocker') || t.includes('minor') || t.includes('Nit')),
@@ -652,7 +652,7 @@ describe('the page kept readable', () => {
       ['2 minors', '1 nit'],
     )
     const files = nodesOf(nodes, (n) => n.attrs['class'] === 'file-head')
-    assert.ok(files.length >= 4)
+    assert.equal(files.length, 0, 'one file: no file heading')
   })
 
   it('puts Dismiss on the card of the finding itself, once, and keeps no second list for it', () => {
@@ -694,7 +694,7 @@ describe('the page kept readable', () => {
 
   it('opens with one summary line', () => {
     const line = textOf(nodesOf(view(), (n) => n.attrs['class'] === 'summary-line')[0] as Node)
-    assert.ok(line.includes('gate REVISE: a finding above a nit stood'))
+    assert.ok(line.includes('something needs fixing'))
     assert.ok(line.includes('3 passes in 1 m 25 s'))
   })
 
@@ -711,7 +711,7 @@ describe('the page kept readable', () => {
       nodes,
       (n) => n.tag === 'details' && n.attrs['class'] === 'timeline-more',
     )[0]
-    assert.ok(textOf(more as Node).startsWith('Show all 12'))
+    assert.ok(textOf(more as Node).startsWith('Show all 10'))
     assert.ok(allText(nodes).includes('history 9'), 'every record stays in the page')
   })
 
@@ -754,8 +754,7 @@ describe('the page kept readable', () => {
       pending(
         {
           ...base,
-          pending:
-            'The review of b7d4e90 failed: it ran out of time. It was tried 2 times. Review again tries it again.',
+          pending: 'It ran out of time. It was tried 2 times.',
         },
         [{ ...job, state: 'failed', failure: 'it ran out of time', attempts: 2 }],
       ).includes('It was tried 2 times.'),
@@ -765,5 +764,61 @@ describe('the page kept readable', () => {
         { ...job, state: 'queued' },
       ]).includes('has not reviewed this pull request yet'),
     )
+  })
+
+  it('merges the rows of one event into one timeline row, with the time in its own column', () => {
+    const nodes = view()
+    const rows = nodesOf(nodes, (n) => n.attrs['class'] === 'tl-row')
+    assert.equal(rows.length, 1)
+    const text = textOf(rows[0] as Node)
+    assert.ok(text.includes('Finished'))
+    assert.ok(text.includes('Left a private draft'))
+    assert.ok(text.includes('Draft ready'))
+    assert.equal(nodesOf(rows, (n) => n.tag === 'time').length, 1)
+  })
+
+  it('names why a review failed once, on the review card, and leaves the timeline to name only the event', () => {
+    const reason = 'It could not be prepared for review (see prowlet log). It was tried 2 times.'
+    const nodes = view({
+      detail: null,
+      draft: null,
+      notifications: [],
+      activity: [],
+      outcomes: [],
+      jobs: [
+        {
+          id: 1,
+          state: 'failed',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          failure: 'could not be prepared for review (see `prowlet log`)',
+          attempts: 2,
+          dry: false,
+        },
+      ],
+      story: {
+        head: HEAD,
+        state: {
+          label: 'The review of b7d4e90 failed',
+          next: 'Review again tries it again.',
+          review: true,
+        },
+        review: null,
+        pending: reason,
+        happened: 'h.',
+        next: 'n.',
+      },
+    })
+    const text = allText(nodes)
+    assert.equal(text.split('could not be prepared').length - 1, 1)
+    assert.equal(text.includes('`'), false)
+    assert.ok(text.includes('tried 2 times'))
+  })
+
+  it('says a private draft still waits when nothing else does, and gives the next step of a waiting item', () => {
+    const quiet = allText(view({ notifications: [] }))
+    assert.ok(quiet.includes('a private draft on commit'))
+    assert.ok(quiet.includes('Post it here'))
+    assert.ok(allText(view()).includes('Open the draft on GitHub to edit and send it'))
   })
 })

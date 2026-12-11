@@ -39,7 +39,7 @@ export type StateWordsInput = {
   /** Its place in line when queued. */
   place?: number
   held?: 'paused' | 'usage_limit' | null
-  /** The failure sentence when failed or dropped. */
+  /** The failure sentence when failed or dropped; the page gives it once, on the review card, not in the header. */
   failure?: string | null
   /** The commit, shortened. */
   commit: string
@@ -85,7 +85,7 @@ export function stateWords(i: StateWordsInput): StateWords | null {
       }
     case 'failed':
       return {
-        label: `The review of ${i.commit} failed: ${i.failure ?? 'it did not finish'}`,
+        label: `The review of ${i.commit} failed`,
         next: 'Review again tries it again.',
         review: true,
       }

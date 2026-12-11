@@ -26,6 +26,8 @@ export type PullStory = {
   } | null
   /** Why there is no review to show yet (queued, reviewing, failed, a dry run, never reviewed); null when a review was kept. */
   pending: string | null
+  /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
+  held: string | null
   /** What happened last, in words; shown when nothing waits on the owner. */
   happened: string
   /** What comes next, in words. */
@@ -108,6 +110,12 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
         ? 'PRowlet has not looked at it yet.'
         : 'PRowlet has not reviewed it yet.'
       : `${OUTCOME_HAPPENED[last.kind] ?? 'PRowlet did something on'} commit ${shortSha(last.headSha)}.`
+  const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+  // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
+  const reasonOf = (text: string): string => cap(text.replace(/`/g, '').replace(/\.$/, ''))
+  const stoppedNeedsYou =
+    newest !== undefined &&
+    view.notifications.some((n) => n.kind === 'needs_you' && n.commit === newest.headSha && !n.dry)
   const pending =
     detail !== null
       ? null
@@ -115,21 +123,36 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
         ? 'PRowlet has not reviewed this pull request yet.'
         : newest.dry && newest.state === 'done'
           ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
-          : state === null
-            ? 'PRowlet has not kept a review of this pull request yet.'
-            : `${state.label}.${
-                newest.state === 'failed' && newest.attempts > 0
+          : newest.state === 'failed'
+            ? `${reasonOf(newest.failure ?? 'it did not finish')}.${
+                newest.attempts > 0
                   ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
                   : ''
-              } ${state.next}`
+              }`
+            : newest.state === 'done'
+              ? stoppedNeedsYou
+                ? 'PRowlet did not review this commit; the reason is above.'
+                : 'The review finished and kept no findings.'
+              : 'No review has been kept for this commit yet.'
+  const held =
+    detail === null
+      ? null
+      : (view.notifications.find(
+          (n) => n.kind === 'posted' && n.commit === detail.headSha && !n.dry && n.why !== null,
+        )?.why ?? null)
   return {
     head,
     state,
     pending,
+    held,
     review:
       detail === null
         ? null
-        : { line: reviewLine(detail, moved, whyNothing), commit: detail.headSha, moved },
+        : {
+            line: reviewLine(detail, moved, whyNothing),
+            commit: detail.headSha,
+            moved,
+          },
     happened,
     next:
       state !== null
