@@ -1368,7 +1368,7 @@ No text from the model or from the pull request is ever in a decision.
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
 | `gate_stop` | The review stopped with a serious concern, so it needs your own review. |
 | `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets, infrastructure or access policies). |
-| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. |
+| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. When a changed file's extension (either side of a rename) is on neither list and is plain (letters, digits, `_`, `+`, `-`, at most 16), the sentence names it instead: ``The change touches a `.xyz` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`` (`unlistedExtensionSentence`; `isUnlistedExtensionSentence` lets the home view and the menu bar treat the whole family as this reason). Setting `unusual_files = "post"` (the default) posts such a change like any other and lets it be approved when nothing else holds. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
@@ -1440,8 +1440,13 @@ path normalisation as above:
 
 - its extension (the text after the last dot of the base name, so `a.d.ts` is `ts`) is in the source set or the
   docs set, or the whole base name is one of four documentation text files:
-  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss`
-  - docs (`DOCS_EXTENSIONS`): `md rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
+  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss sass m mm fs fsx vb lua r jl hs lhs clj cljs cljc erl hrl ml mli zig nim pl pm groovy kts`. Left out on purpose:
+    - shell scripts (`sh`, `bash`, `zsh`, `ps1`): they are the build and install glue of most repositories. The listed script-like languages (`fsx`, `lua`, `jl`, `pl`, `groovy`, `kts`, `m`, `r`) are mostly application code, and the files among them that a build or test run starts by itself are named as hooks below, so they are not ordinary; a script that only a person or an unchanged pipeline step calls is the same case as a Python or JavaScript file;
+    - the data formats (`json`, `yaml`, `yml`, `toml`, `xml`), which are manifests, workflows and settings as often as data;
+    - `html` and `htm`, for the reason `mdx` is out: build tools evaluate code inside them (html-webpack-plugin runs `<% %>` JavaScript in `src/index.html`; Jinja, Django, Liquid and ERB templates are often kept in `.html`);
+    - `less`, because `@plugin "name"` loads and runs a JavaScript module when the stylesheet is compiled (the Less documentation's `@plugin` at-rule; only inline JavaScript is off by default). `sass` and `scss` stay: a Sass stylesheet can only load other Sass or CSS (`@use`, `@import`, `@forward`); custom functions and importers come from the options of the program that compiles it, not from the stylesheet.
+    Known limits of the added families, stated plainly: compile-time execution inside an ordinary file is not caught, the same as Rust procedural macros and Elixir macros are not. Nim's `staticExec` and `gorge` run shell commands while compiling; Haskell Template Haskell (`runIO`) and an `OPTIONS_GHC -pgmF` pragma run code while compiling; OCaml ppx rewriters, Erlang parse transforms, Groovy AST transforms, F# type providers, Clojure macros and Perl `BEGIN` blocks run code while the code loads or builds; R package code under `R/` is evaluated when the package is installed. (Zig `comptime` is the least of these: it cannot run programs, though `@embedFile` reads files. Julia top-level module code and precompile workloads run when a package is added or precompiled.) Not named as hooks, so ordinary: R testthat helpers (`tests/testthat/helper*.R`, `setup*.R`, sourced before every test run), and MATLAB `pathdef.m`, whose use at startup could not be confirmed from MATLAB's documentation. Secret shapes the redactor does not read: R `password <- "..."`, Clojure `{:db-password "..."}` and Erlang `{password, "..."}`. Setting `unusual_files = "hold"` does not help for these, because every one of these extensions is ordinary. The levers that do work for a repository that cannot accept that are: leave `approve` off for it (`approve = false`, or no `approve = true`), or put the `no-ai-approve` label on a pull request, or list its author or a label in `[skip]` so it is not reviewed at all. A change in any of the 24 newly listed extensions can now be approved after a full review in a repository set to `unusual_files = "hold"`; before, `hold` handed every one of them to the owner.
+  - docs (`DOCS_EXTENSIONS`): `md markdown rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
     are built.
   - docs text (`DOCS_TEXT_NAMES`): `readme.txt`, `changelog.txt`, `changes.txt`, `history.txt`. Any other `.txt` is
     not ordinary: `dev-requirements.txt` and `constraints-dev.txt` pin dependencies and `CMakeLists.txt` is a build
@@ -1471,7 +1476,28 @@ path normalisation as above:
     `Workspace.swift` (a bare `Project.swift` that is an app model goes to the owner too: it fails toward the owner),
     `toxfile.py`, `dodo.py`, `pavement.py`, `testem.js`, `robofile.php`, `knexfile.js`, `knexfile.ts`, `ormconfig.ts`,
     `ormconfig.js`, `jakefile.js`, `envoy.blade.php`, `pelicanconf.py`, `publishconf.py`, `castor.php`, `phinx.php`,
-    `scoper.inc.php` (`BUILD_TOOL_NAMES`), at any depth;
+    `scoper.inc.php`, and for other ecosystems `tools.go` (Go tool pins), `manage.py` and `settings.py` (Django: every
+    `manage.py` command, `test` and `collectstatic` included, imports `settings.py`, so both run at test and image-build
+    time, not only at deploy), `build.zig`, `build.jl`, `Setup.hs`, `Setup.lhs`, `project.clj`, `profiles.clj`,
+    `build.clj`, `build.fsx`, `Makefile.PL`, `Build.PL`, `build.groovy`, `settings.groovy`, `build.kts`,
+    `settings.kts`, `user.clj` (Clojure loads it on every start, `lein test` included), `xmake.lua`, `premake4.lua`,
+    `premake5.lua`, `Shakefile.hs`, `Build.hs` (Shake build programs; any depth, so a Haskell module that happens
+    to be named `Build` is held too, which fails toward the owner), `startup.m`, `finish.m` (MATLAB calls it when it exits) and `buildfile.m` (MATLAB), `_targets.R` (`targets::tar_make()` runs it), `Directory.Build.props` and `Directory.Build.targets` (MSBuild imports them on every build), `.Rprofile`, `install.libs.R` (run by `R CMD INSTALL`), `SpockConfig.groovy` and `GebConfig.groovy` (loaded from the test classpath on every test run), `myocamlbuild.ml` and `setup.ml` (OCaml build plugins)
+    (`BUILD_TOOL_NAMES`), at any depth. These names are matched wherever they sit on purpose: a `settings.py`
+    that is not Django's (an application's own settings module), a `tools.go` that pins nothing and a Prolog
+    `build.pl` are held too, which fails toward the owner; a change to one is posted but never approved;
+  - by where the path sits or how it ends (`runsAtBuildByPath`): an Elixir `config/` folder's `.exs` files
+    (`config.exs`, `runtime.exs`, `dev.exs`, `test.exs`, `prod.exs`) and anything under `lib/mix/tasks/`; a folder
+    named like a C# analyzer or source-generator project (`Analyzer`, `Analyzers`, `SourceGenerator`,
+    `SourceGenerators`, `Generator`, `Generators` or `CodeAnalysis`, alone or after a dot, compared in lower case: both
+    run inside the compiler of every project that references them). The folder rule applies to `.cs`, `.vb` and `.fs` files only: an analyzer or generator is a .NET assembly, so a Go `internal/analyzer/` or an Nx or Yeoman `generators/` folder stays ordinary. A folder named for a project that is analyzers plus a suffix (`Acme.Analyzers.CSharp`), `NetAnalyzers` or `SourceGeneration` counts too. A `gen/` folder is left out: from the path alone it cannot be told from any other generated-code folder. Names with a suffix on a generator (`Acme.SourceGenerators.CSharp`) or with no dot (`RequestDelegateGenerator`, `SourceGen`) are not caught either; a Python `.pth` file (a line starting `import` runs when the interpreter starts; a binary `model.pth` checkpoint is held too, which fails toward the owner); a
+    Gradle or Space Kotlin script (`*.gradle.kts`, `*.space.kts`); a Groovy file named like a Jenkinsfile or under a
+    `vars` folder, or under `grails-app/conf/`; Julia's `docs/make.jl`; R's `packrat/init.R` and any `data/*.R` (sourced when a package's data is loaded or installed); an OCaml `config/discover.ml`; R's
+    `renv/activate.R`; and any Perl `.PL` file written with capital letters (`Makefile.PL`, `Foo.pm.PL`: MakeMaker runs
+    them at `make`), while a lower-case `.pl` stays ordinary. A hook under an infrastructure or access-policy path
+    keeps that label. These also count as `auto-run` sensitive files, so they are never approved, whatever
+    `unusual_files` says. The lists are best-effort: they cover the ecosystems named here, and a build hook with a
+    name nobody listed is ordinary;
   - one of `build.js`, `build.mjs`, `build.cjs`, `build.mts`, `build.cts`, `build.ts`, `esbuild.js`, `esbuild.mjs`,
     `esbuild.cjs`, `esbuild.ts`, `esbuild.mts`, `esbuild.cts`, `build.py`, `tasks.py`, `fabfile.py`, `postinstall.js`,
     `postinstall.mjs`, `postinstall.cjs`, `preinstall.js`, `preinstall.mjs`, `preinstall.cjs`, `install.js`,

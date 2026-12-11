@@ -12,6 +12,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Pull requests in many more languages are treated as ordinary source: Objective-C, F#, Visual Basic, Lua, R, Julia,
+  Haskell, Clojure, Erlang, OCaml, Zig, Nim, Perl, Groovy, Kotlin scripts and Sass, and `.markdown` as documentation.
+  HTML and Less stay unusual, because build tools run code inside them. Build files of those and other ecosystems never count as ordinary and are never approved: Elixir
+  `config/*.exs` and Mix tasks, Go `tools.go`, C# analyzer and source-generator projects, Django `manage.py` and
+  `settings.py`, Python `.pth` files, Gradle Kotlin scripts, `build.zig`, `Setup.hs`, Leiningen `project.clj`,
+  `Makefile.PL`, Clojure `user.clj`, Lua `xmake.lua`, Julia `docs/make.jl`, MATLAB `finish.m`, R `_targets.R`, MSBuild `Directory.Build.props` and `Directory.Build.targets` and similar. With `unusual_files = "hold"`, the notice now names the extension PRowlet does not list.
+- A value named `passcode` or `passphrase` is now redacted before anything is posted: any quoted value, any unquoted value with a digit, and the value of a plain env or YAML line (`NAME=value`, `name: value`, several words, a `- ` list item, a `|` block) even without a digit, up to a trailing `#` comment. A type or keyword word, one capitalised word and a dotted word are left alone, so a one-word secret of that shape is posted. Passwords written with `:=` or `=>` are redacted too.
+- In a repository set to `unusual_files = "hold"`, a change that only touches files of the newly listed extensions (`sass m mm fs fsx vb lua r jl hs lhs clj cljs cljc erl hrl ml mli zig nim pl pm groovy kts`, and `.markdown`) can now be approved after a full review; before, `hold` handed it to you. Where that is not acceptable, keep `approve` off for the repository, or use the `no-ai-approve` label or `[skip]`.
 - The package now says which systems it supports (`darwin` and `linux`), so installing it on Windows stops at the install with npm's
   platform error instead of failing later, and the README has a **Supported systems** table: the launchd service,
   desktop notifications and the menu bar are macOS only; Linux gets a systemd user service, the webhook and the window;

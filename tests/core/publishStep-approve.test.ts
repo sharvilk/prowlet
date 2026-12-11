@@ -577,7 +577,10 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       const step = await t.step()
       assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
       assert.equal(step.notification?.kind, 'needs_you')
-      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.files_not_ordinary)
+      assert.equal(
+        step.notification?.summary,
+        'The change touches a `.yml` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.',
+      )
     })
   })
 

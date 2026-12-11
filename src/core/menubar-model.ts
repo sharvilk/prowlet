@@ -12,7 +12,7 @@
 //   link      only `https://github.com/<owner>/<repo>/pull/<n>`; any other address makes the row open the window
 
 import type { InboxDocument } from './views.js'
-import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { headline, cleanLine } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
@@ -158,7 +158,9 @@ const TAIL = /, so (?:it needs your own review|it needs a fresh look)\.?$/
 
 /** A reason sentence as a short row phrase: the table's words for PRowlet's own sentences, else the sentence without its tail. */
 export function shortReason(sentence: string): string {
-  const known = SHORT_BY_SENTENCE.get(sentence)
+  const known = isUnlistedExtensionSentence(sentence)
+    ? SHORT_REASONS.files_not_ordinary
+    : SHORT_BY_SENTENCE.get(sentence)
   if (known !== undefined) return known
   const bare = sentence.replace(TAIL, '').replace(/\.$/, '')
   const first = bare.charAt(0).toUpperCase() + bare.slice(1)

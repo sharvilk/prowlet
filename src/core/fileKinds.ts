@@ -46,7 +46,10 @@ const SCRUTINY_ONLY: readonly (readonly [RegExp, FileKind])[] = [
   [/(^|\/)\.(circleci|buildkite)\//, 'ci'],
   [/(^|\/)cfn\//, 'infrastructure'],
   [/(^|\/)copilot-instructions\.md$/, 'agent_instructions'],
-  [/(^|\/)([^/]*[^a-z/])?(secrets?|credentials?|passwords?|passwd)([^a-z/][^/]*)?$/, 'secrets'],
+  [
+    /(^|\/)([^/]*[^a-z/])?(secrets?|credentials?|passwords?|passwd|passcodes?|passphrases?)([^a-z/][^/]*)?$/,
+    'secrets',
+  ],
 ]
 
 /** The kinds of risk a path carries; empty for an ordinary file. `chartRoots` are the folders of changed `Chart.yaml` files. */

@@ -7,7 +7,7 @@
 //   notification counts ─► tab counts (last 24 hours) and "Done today" (the owner's calendar day)
 
 import { engineReason, failureSentence } from './history.js'
-import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { NeedsYouReason } from './publication-types.js'
 import type { NotificationCounts } from './watch-ports.js'
@@ -132,7 +132,9 @@ export function groupOf(item: Pick<HomeItem, 'kind' | 'why' | 'counts'>): HomeGr
     if ((c?.minor ?? 0) + (c?.nit ?? 0) + (c?.question ?? 0) > 0) return 'minors'
     return 'unrated'
   }
-  return (item.why !== null ? SENTENCE_GROUP.get(item.why) : undefined) ?? 'other'
+  if (item.why === null) return 'other'
+  if (isUnlistedExtensionSentence(item.why)) return REASON_GROUP.files_not_ordinary
+  return SENTENCE_GROUP.get(item.why) ?? 'other'
 }
 
 export type HomeRow = {

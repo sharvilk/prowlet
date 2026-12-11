@@ -395,6 +395,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
   ) {
     return 'infrastructure'
   }
+  if (runsAtBuildByPath(p, raw)) return 'auto-run'
   return null
 }
 
@@ -498,10 +499,34 @@ export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   'svelte',
   'css',
   'scss',
+  'sass',
+  'm',
+  'mm',
+  'fs',
+  'fsx',
+  'vb',
+  'lua',
+  'r',
+  'jl',
+  'hs',
+  'lhs',
+  'clj',
+  'cljs',
+  'cljc',
+  'erl',
+  'hrl',
+  'ml',
+  'mli',
+  'zig',
+  'nim',
+  'pl',
+  'pm',
+  'groovy',
+  'kts',
 ])
 
 /** Documentation text. MDX is left out because it imports and runs JavaScript when the docs are built. */
-export const DOCS_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'rst', 'adoc'])
+export const DOCS_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'markdown', 'rst', 'adoc'])
 
 /** The only `.txt` files that are documentation; other `.txt` files are pins (`dev-requirements.txt`) or build input. */
 export const DOCS_TEXT_NAMES: ReadonlySet<string> = new Set([
@@ -558,6 +583,41 @@ export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
   'castor.php',
   'phinx.php',
   'scoper.inc.php',
+  'tools.go',
+  'manage.py',
+  'settings.py',
+  'build.zig',
+  'build.jl',
+  'setup.hs',
+  'setup.lhs',
+  'project.clj',
+  'profiles.clj',
+  'build.clj',
+  'build.fsx',
+  'makefile.pl',
+  'build.pl',
+  'build.groovy',
+  'settings.groovy',
+  'build.kts',
+  'settings.kts',
+  'user.clj',
+  'xmake.lua',
+  'premake4.lua',
+  'premake5.lua',
+  'shakefile.hs',
+  'build.hs',
+  'startup.m',
+  '.rprofile',
+  'buildfile.m',
+  'install.libs.r',
+  'spockconfig.groovy',
+  'gebconfig.groovy',
+  'myocamlbuild.ml',
+  'setup.ml',
+  'finish.m',
+  '_targets.r',
+  'directory.build.props',
+  'directory.build.targets',
 ])
 
 /** Build and install scripts that count only at the repository root; deeper they are usually application code. */
@@ -596,6 +656,43 @@ export const ROOT_ONLY_BUILD_NAMES: ReadonlySet<string> = new Set([
 const BUILD_TOOL_PATTERN =
   /\.conf(?:ig)?\.[^.]+$|^gatsby-|^dangerfile|^(?:gulpfile|gruntfile|webpackfile)|^(?:vite|vitest|jest|webpack|rollup|karma|babel|eslint)(?:[.-]|$)/
 
+/** A folder holding a .NET analyzer or source generator, which runs inside the compiler of every project that references it. */
+const ANALYZER_FOLDER =
+  /(?:^|\.)(?:net)?analyzers?(?:\.[a-z0-9]+)*$|(?:^|\.)(?:sourcegenerators?|generators?|codeanalysis|sourcegeneration)$/
+
+/** The .NET source languages; the folder rule applies to their files only, so another language's `generators/` folder is not caught. */
+const DOTNET_SOURCE: ReadonlySet<string> = new Set(['cs', 'vb', 'fs'])
+
+/**
+ * Files that run code at build, test or install time because of where they sit or how their name ends, in
+ * languages whose build file names are too varied for a name list: Elixir's `config/**.exs` and Mix tasks
+ * (`lib/mix/tasks/`), C# analyzer and source-generator projects (a folder named or ending `analyzer(s)`,
+ * `sourcegenerator(s)`, `generator(s)`, `codeanalysis` or `sourcegeneration`, for `.cs`, `.vb` and `.fs` files only), Python `.pth` files (a line starting `import` runs
+ * at interpreter start), Gradle and Space Kotlin scripts (`*.gradle.kts`, `*.space.kts`), Groovy pipelines
+ * (a Jenkinsfile with an extension, anything under a `vars` folder) and Grails configuration, Julia's
+ * `docs/make.jl`, an OCaml `config/discover.ml`, R's `renv/activate.R`, and Perl `.PL` files (MakeMaker runs
+ * them at `make`; the capital letters are read from `raw`, the path as the pull request wrote it, because
+ * `p` is case-folded). Takes a normalised path.
+ */
+export function runsAtBuildByPath(p: string, raw: string = p): boolean {
+  const name = baseName(p)
+  const folders = p.split('/').slice(0, -1)
+  return (
+    /(^|\/)config\/(?:[^/]+\/)*[^/]+\.exs$/.test(p) ||
+    /(^|\/)lib\/mix\/tasks\//.test(p) ||
+    (DOTNET_SOURCE.has(extensionOf(name) ?? '') && folders.some((s) => ANALYZER_FOLDER.test(s))) ||
+    name.endsWith('.pth') ||
+    /\.(?:gradle|space)\.kts$/.test(name) ||
+    (name.endsWith('.groovy') && (name.startsWith('jenkinsfile') || folders.includes('vars'))) ||
+    /(^|\/)grails-app\/conf\/.*\.groovy$/.test(p) ||
+    /(^|\/)docs\/make\.jl$/.test(p) ||
+    /(^|\/)config\/discover\.ml$/.test(p) ||
+    /(^|\/)(?:renv\/activate|packrat\/init)\.r$/.test(p) ||
+    /(^|\/)data\/[^/]+\.r$/.test(p) ||
+    /\.PL$/.test(raw.replaceAll('\\', '/'))
+  )
+}
+
 /** A type declaration never runs, so it is never a build file. */
 const DECLARATION = /\.d\.(?:ts|mts|cts)$/
 
@@ -614,6 +711,16 @@ function inGradleIncludedBuild(segments: string[]): boolean {
     INCLUDED_BUILD_FOLDER.test(segments[0] ?? '') ||
     INCLUDED_BUILD_FOLDER.test(segments[at - 1] ?? '')
   )
+}
+
+/** The text after the last dot of a base name, or null for a name with no dot or only a leading one. */
+function extensionOf(name: string): string | null {
+  const dot = name.lastIndexOf('.')
+  return dot <= 0 ? null : name.slice(dot + 1)
+}
+
+function isListed(name: string, ext: string): boolean {
+  return SOURCE_EXTENSIONS.has(ext) || DOCS_EXTENSIONS.has(ext) || DOCS_TEXT_NAMES.has(name)
 }
 
 function ordinaryPath(raw: string): boolean {
@@ -638,15 +745,14 @@ function ordinaryPath(raw: string): boolean {
   if (inGradleIncludedBuild(segments)) return false
   if (/(^|\/)hook\/link\.dart$/.test(p)) return false
   if (/(^|\/)config\/deploy(\.rb$|\/)/.test(p)) return false
+  if (runsAtBuildByPath(p, raw)) return false
   const name = baseName(p)
-  const dot = name.lastIndexOf('.')
-  if (dot <= 0) return false
-  const ext = name.slice(dot + 1)
+  const ext = extensionOf(name)
+  if (ext === null) return false
   const folders = segments.slice(0, -1)
   if (ext === 'swift' && folders.includes('plugins')) return false
   if (ext === 'rb' && folders.includes('_plugins')) return false
-  const listed = SOURCE_EXTENSIONS.has(ext) || DOCS_EXTENSIONS.has(ext) || DOCS_TEXT_NAMES.has(name)
-  if (!listed) return false
+  if (!isListed(name, ext)) return false
   if (DECLARATION.test(name)) return true
   if (BUILD_TOOL_NAMES.has(name) || BUILD_TOOL_PATTERN.test(name)) return false
   return !(segments.length === 1 && ROOT_ONLY_BUILD_NAMES.has(name))
@@ -660,6 +766,26 @@ export function isOrdinaryFile(file: ChangedFile): boolean {
 /** The first changed file that is not ordinary, or null when every one is. */
 export function firstNotOrdinary(files: ChangedFile[]): ChangedFile | null {
   return files.find((f) => !isOrdinaryFile(f)) ?? null
+}
+
+/** An extension plain enough to show in a sentence: short, letters, digits, `_`, `+` and `-` only. */
+const PLAIN_EXTENSION = /^[a-z0-9][a-z0-9_+-]{0,15}$/
+
+/**
+ * The first extension (lower case, without the dot) among the changed files, either side of a rename, that
+ * is on neither the source nor the documentation list, so the owner can be told which one; null when every
+ * extension is listed or the odd one is not plain enough to quote.
+ */
+export function unlistedExtension(files: ChangedFile[]): string | null {
+  for (const f of files) {
+    for (const raw of [f.path, f.oldPath]) {
+      if (typeof raw !== 'string') continue
+      const name = baseName(norm(raw))
+      const ext = extensionOf(name)
+      if (ext !== null && !isListed(name, ext) && PLAIN_EXTENSION.test(ext)) return ext
+    }
+  }
+  return null
 }
 
 const B64 = '[A-Za-z0-9+/]+={0,2}'

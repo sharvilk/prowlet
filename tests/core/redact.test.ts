@@ -92,6 +92,169 @@ describe('redactSecrets', () => {
     for (const [text, expected] of cases) assert.equal(redactSecrets(text).text, expected)
   })
 
+  it('removes the value of passcode and passphrase assignments, keeping the name', () => {
+    const cases: [string, string][] = [
+      ['passcode = "482913"', 'passcode = "REDACTED-secret"'],
+      ['passcode: "ab"', 'passcode: "REDACTED-secret"'],
+      ['WIFI_PASSCODE=hunter2hunter2', 'WIFI_PASSCODE=REDACTED-secret'],
+      ['{"passphrase": "correct horse"}', '{"passphrase": "REDACTED-secret"}'],
+      ["const passphrase = 'x9y8z7w6'", "const passphrase = 'REDACTED-secret'"],
+    ]
+    for (const [text, expected] of cases) assert.equal(redactSecrets(text).text, expected)
+  })
+
+  it('removes a short, unquoted or numeric passcode or passphrase, in any file shape', () => {
+    const cases: [string, string][] = [
+      ['passcode=482913', 'passcode=REDACTED-secret'],
+      ['passcode: 4829', 'passcode: REDACTED-secret'],
+      ['{"passcode": 482913, "user": "a"}', '{"passcode": REDACTED-secret, "user": "a"}'],
+      ['PASSCODE=1234', 'PASSCODE=REDACTED-secret'],
+      ['passphrase: "ab"', 'passphrase: "REDACTED-secret"'],
+      ["passphrase = 'x'", "passphrase = 'REDACTED-secret'"],
+      ['passcode: "my pass code"', 'passcode: "REDACTED-secret"'],
+      ['{"passcode":4829}', '{"passcode":REDACTED-secret}'],
+      ['passcode := "4829"', 'passcode := "REDACTED-secret"'],
+      ["'passcode' => '4829'", "'passcode' => 'REDACTED-secret'"],
+      ['passphrase=abc123', 'passphrase=REDACTED-secret'],
+    ]
+    for (const [text, expected] of cases) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, expected)
+      assert.equal(redactSecrets(r.text).count, 0)
+    }
+  })
+
+  it('masks the value of a plain env or YAML entry for these names, with or without a digit', () => {
+    const cases: [string, string][] = [
+      ['BACKUP_PASSPHRASE=correct-horse-battery-staple', 'BACKUP_PASSPHRASE=REDACTED-secret'],
+      ['export WIFI_PASSCODE=opensesame', 'export WIFI_PASSCODE=REDACTED-secret'],
+      ['passphrase: hunter-horse', 'passphrase: REDACTED-secret'],
+      ['  signing_passphrase: hunter-horse  ', '  signing_passphrase: REDACTED-secret'],
+      ['a: 1\npasscode: swordfish\nb: 2', 'a: 1\npasscode: REDACTED-secret\nb: 2'],
+    ]
+    for (const [text, expected] of cases) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, expected)
+      assert.match(r.text, /REDACTED-secret/)
+      assert.ok(!/hunter-horse|correct-horse|opensesame|swordfish/.test(r.text), r.text)
+    }
+  })
+
+  it('masks a several-word value, a value with a comment, a list item and a block scalar', () => {
+    const cases: [string, string][] = [
+      ['backup_passphrase: correct horse battery staple', 'backup_passphrase: REDACTED-secret'],
+      ['PASSPHRASE=correct horse battery staple', 'PASSPHRASE=REDACTED-secret'],
+      ['passphrase: correct-horse  # rotated', 'passphrase: REDACTED-secret  # rotated'],
+      ['PASSPHRASE=correct-horse # rotated', 'PASSPHRASE=REDACTED-secret # rotated'],
+      [
+        '  - BACKUP_PASSPHRASE=correct-horse-battery-staple',
+        '  - BACKUP_PASSPHRASE=REDACTED-secret',
+      ],
+      ['- passphrase: correct-horse', '- passphrase: REDACTED-secret'],
+      ['passphrase: horse:battery', 'passphrase: REDACTED-secret'],
+      [
+        'a: 1\npassphrase: |\n  correct horse\n  battery staple\nb: 2',
+        'a: 1\npassphrase: |\n  REDACTED-secret\n  REDACTED-secret\nb: 2',
+      ],
+      [
+        'x:\n  passcode: >-\n    opensesame\n\n    again\n  next: 1',
+        'x:\n  passcode: >-\n    REDACTED-secret\n\n    REDACTED-secret\n  next: 1',
+      ],
+      ['passphrase: |\r\n  correct horse\r\nb: 2', 'passphrase: |\r\n  REDACTED-secret\r\nb: 2'],
+    ]
+    for (const [text, expected] of cases) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, expected, text)
+      assert.equal(redactSecrets(r.text).count, 0, text)
+    }
+    assert.equal(redactSecrets('passphrase: |\nnext: 1').count, 0)
+  })
+
+  it('leaves config and code that holds the name but not a secret', () => {
+    for (const text of [
+      'self.passphrase = passphrase',
+      'passcode: PasscodeHash',
+      'passphrase: SecretStr',
+      'passcode_enabled: off',
+      'require_passphrase: yes',
+      'passcode_type: numeric',
+      'passcode: ~',
+      'passcode: no',
+      'passphrase: os.environ',
+      'passphrase: string | null',
+      'passcode: number[]',
+      'passcode: required',
+    ]) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, text)
+      assert.equal(r.count, 0, text)
+    }
+  })
+
+  it('a bare passcode value stops at a closing bracket or a backtick', () => {
+    assert.equal(redactSecrets('["passcode":4829]').text, '["passcode":REDACTED-secret]')
+    assert.equal(
+      redactSecrets('set `passcode=4829` first').text,
+      'set `passcode=REDACTED-secret` first',
+    )
+  })
+
+  it('leaves code that only looks like an env or YAML entry for these names', () => {
+    for (const text of [
+      'passcode: string',
+      'passphrase: Passphrase;',
+      'passcode = undefined',
+      'passcode: null',
+      'const passcode = readPasscode()',
+      'passphrase: boolean',
+      'if (passcode === other) return',
+      'PASSCODE_LENGTH = 6',
+      'const PASSCODE_LENGTH = 6;',
+      'passcodeTtlSeconds: 300',
+      'MAX_PASSCODE_ATTEMPTS=5',
+      'passcode: "${PASSCODE}"',
+      'passphrase: "$PASSPHRASE"',
+      'the passcode: four digits are shown',
+    ]) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, text)
+      assert.equal(r.count, 0)
+    }
+  })
+
+  it('leaves a sentence or a declaration that only uses the word passcode or passphrase alone', () => {
+    for (const text of [
+      'the passcode is required to open the door',
+      'ask for your passphrase before signing',
+      'passcode: string',
+      'if (passcode === undefined) throw new Error("no passcode")',
+      'passphrase_hint is shown on the form',
+      'const passcode = readPasscode()',
+    ]) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, text)
+      assert.equal(r.count, 0)
+    }
+  })
+
+  it('removes the value of a password written with := or =>', () => {
+    for (const [text, expected] of [
+      ['password := "hunter2hunter2"', 'password := "REDACTED-secret"'],
+      ["'password' => 'hunter2hunter2'", "'password' => 'REDACTED-secret'"],
+    ] as [string, string][]) {
+      assert.equal(redactSecrets(text).text, expected)
+    }
+    for (const text of [
+      'const f = password => check(password)',
+      'tokens.map(token => token.slice(0, 8))',
+      'secrets.map(secret => secret[0])',
+      'apiKeys.forEach(apiKey => console.log(apiKey.substring(0, 4)))',
+      'logins.map(passcode => passcode.slice(0, 2))',
+    ]) {
+      assert.equal(redactSecrets(text).text, text)
+    }
+  })
+
   it('removes a bearer token and a password inside a URL', () => {
     const bearer = redactSecrets('Authorization: Bearer ' + rnd(ALNUM, 40, 30))
     assert.match(bearer.text, /REDACTED-bearer-token/)
