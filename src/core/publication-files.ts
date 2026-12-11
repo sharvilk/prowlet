@@ -608,6 +608,12 @@ export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
   'build.hs',
   'startup.m',
   '.rprofile',
+  'buildfile.m',
+  'install.libs.r',
+  'spockconfig.groovy',
+  'gebconfig.groovy',
+  'myocamlbuild.ml',
+  'setup.ml',
 ])
 
 /** Build and install scripts that count only at the repository root; deeper they are usually application code. */
@@ -646,11 +652,18 @@ export const ROOT_ONLY_BUILD_NAMES: ReadonlySet<string> = new Set([
 const BUILD_TOOL_PATTERN =
   /\.conf(?:ig)?\.[^.]+$|^gatsby-|^dangerfile|^(?:gulpfile|gruntfile|webpackfile)|^(?:vite|vitest|jest|webpack|rollup|karma|babel|eslint)(?:[.-]|$)/
 
+/** A folder holding a .NET analyzer or source generator, which runs inside the compiler of every project that references it. */
+const ANALYZER_FOLDER =
+  /(?:^|\.)(?:net)?analyzers?(?:\.[a-z0-9]+)*$|(?:^|\.)(?:sourcegenerators?|generators?|codeanalysis|sourcegeneration)$/
+
+/** The .NET source languages; the folder rule applies to their files only, so another language's `generators/` folder is not caught. */
+const DOTNET_SOURCE: ReadonlySet<string> = new Set(['cs', 'vb', 'fs'])
+
 /**
  * Files that run code at build, test or install time because of where they sit or how their name ends, in
  * languages whose build file names are too varied for a name list: Elixir's `config/**.exs` and Mix tasks
  * (`lib/mix/tasks/`), C# analyzer and source-generator projects (a folder named or ending `analyzer(s)`,
- * `sourcegenerator(s)`, `generator(s)` or `codeanalysis`), Python `.pth` files (a line starting `import` runs
+ * `sourcegenerator(s)`, `generator(s)`, `codeanalysis` or `sourcegeneration`, for `.cs`, `.vb` and `.fs` files only), Python `.pth` files (a line starting `import` runs
  * at interpreter start), Gradle and Space Kotlin scripts (`*.gradle.kts`, `*.space.kts`), Groovy pipelines
  * (a Jenkinsfile with an extension, anything under a `vars` folder) and Grails configuration, Julia's
  * `docs/make.jl`, an OCaml `config/discover.ml`, R's `renv/activate.R`, and Perl `.PL` files (MakeMaker runs
@@ -663,16 +676,15 @@ export function runsAtBuildByPath(p: string, raw: string = p): boolean {
   return (
     /(^|\/)config\/(?:[^/]+\/)*[^/]+\.exs$/.test(p) ||
     /(^|\/)lib\/mix\/tasks\//.test(p) ||
-    folders.some((s) =>
-      /(?:^|\.)(?:analyzers?|sourcegenerators?|generators?|codeanalysis)$/.test(s),
-    ) ||
+    (DOTNET_SOURCE.has(extensionOf(name) ?? '') && folders.some((s) => ANALYZER_FOLDER.test(s))) ||
     name.endsWith('.pth') ||
     /\.(?:gradle|space)\.kts$/.test(name) ||
     (name.endsWith('.groovy') && (name.startsWith('jenkinsfile') || folders.includes('vars'))) ||
     /(^|\/)grails-app\/conf\/.*\.groovy$/.test(p) ||
     /(^|\/)docs\/make\.jl$/.test(p) ||
     /(^|\/)config\/discover\.ml$/.test(p) ||
-    /(^|\/)renv\/activate\.r$/.test(p) ||
+    /(^|\/)(?:renv\/activate|packrat\/init)\.r$/.test(p) ||
+    /(^|\/)data\/[^/]+\.r$/.test(p) ||
     /\.PL$/.test(raw.replaceAll('\\', '/'))
   )
 }

@@ -121,17 +121,45 @@ const AWS_PAIR = new RegExp(
   'g',
 )
 
-// name = value, name: value, "name": "value" where the name says it is a secret. A quoted value of any
-// length counts for a name that ends in password, passwd, passcode, passphrase or secret (`password: "abcde"`); for the other
-// names a quoted value needs six characters, an unquoted one eight and a digit.
+// name = value, name: value, "name": "value", name := value and name => value where the name says it is a
+// secret. A quoted value of any length counts for a name that ends in password, passwd or secret
+// (`password: "abcde"`); for the other names a quoted value needs six characters, an unquoted one eight and a digit.
 const ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:password|passwd|passcode|passphrase|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
-// A passcode or passphrase is short by nature (a PIN, a few words), so any value counts: quoted of any length,
-// whatever it holds, and unquoted of any length when it holds a digit (`passcode=4829`, `"passcode": 4829`).
-// An unquoted word stays (`passcode: string`, `passcode === undefined`).
+  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*(?::=|=>|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+// A passcode or passphrase is short by nature (a PIN, a few words), so its value counts at any length: quoted
+// whatever it holds, unquoted when it holds a digit (`passcode=4829`, `"passcode": 4829`). The usual exemptions
+// apply (a number under a quantity name such as `PASSCODE_LENGTH`, an environment reference, a template
+// variable, a placeholder word). The bare value ends at a closing brace, bracket or backtick.
 const PASSCODE_ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]+))/gi
-const SHORT_QUOTED_NAME = /(?:password|passwd|passcode|passphrase|secret)$/i
+  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*(?::=|=>|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)}\]\x60]+))/gi
+// A line that is only `NAME=value` or `name: value` for such a name is an env or YAML entry: its value is masked
+// even without a digit (a diceware passphrase has none). Words that are types or keywords in code stay, so
+// `passcode: string` and `passcode = undefined` are left alone; a line with anything else on it is code, not an entry.
+const PASSCODE_ENTRY =
+  /^([ \t]*(?:export[ \t]+)?[A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*[ \t]*[:=][ \t]*)([^\s"'=:;,(){}[\]\x60<>]+)[ \t]*$/gim
+const CODE_WORDS: ReadonlySet<string> = new Set([
+  'string',
+  'str',
+  'number',
+  'int',
+  'integer',
+  'boolean',
+  'bool',
+  'bytes',
+  'any',
+  'unknown',
+  'object',
+  'secret',
+  'null',
+  'nil',
+  'none',
+  'undefined',
+  'true',
+  'false',
+  'required',
+  'optional',
+])
+const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
 
 // A quoted value is left alone only when it is plainly not a secret. It must hold no marker, no `= ; : @ & , { } /`,
 // no backslash and no whitespace, and then be one of: a placeholder word (letters, `-`, `_`, `.`, no digit, with
@@ -226,12 +254,21 @@ function redactSecretsOnce(input: string): Redacted {
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
       const value = quoted ?? bare ?? ''
       if (MARKERS.has(value)) return all
+      if (plainlyNotASecret(name, value)) return all
       if (quote === undefined && !/\d/.test(value)) return all
       count++
       kinds = addKinds(kinds, { secret: 1 })
       return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`
     },
   )
+  text = text.replace(PASSCODE_ENTRY, (all, head: string, value: string) => {
+    if (MARKERS.has(value) || CODE_WORDS.has(value.toLowerCase())) return all
+    const name = head.replace(/^[ \t]*(?:export[ \t]+)?/, '').replace(/[ \t]*[:=][ \t]*$/, '')
+    if (plainlyNotASecret(name, value)) return all
+    count++
+    kinds = addKinds(kinds, { secret: 1 })
+    return `${head}${mark('secret')}`
+  })
   text = text.replace(
     ASSIGNMENT,
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {

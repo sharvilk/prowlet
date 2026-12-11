@@ -900,10 +900,31 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       'src/Acme.Analyzer/Rule.cs',
       'src/Generators/Gen.cs',
       'src/myapp/settings.py',
+      'buildfile.m',
+      'pkg/src/install.libs.R',
+      'pkg/data/model.R',
+      'packrat/init.R',
+      'SpockConfig.groovy',
+      'GebConfig.groovy',
+      'myocamlbuild.ml',
+      'setup.ml',
+      'Acme.Analyzers.CSharp/Rule.cs',
     ]) {
       assert.equal(kind(p), 'auto-run', p)
     }
-    for (const p of ['lib/Foo.pl', 'lib/Foo.pm', 'src/make.jl', 'R/activate.R', 'src/user.cljs']) {
+    for (const p of [
+      'lib/Foo.pl',
+      'lib/Foo.pm',
+      'src/make.jl',
+      'R/activate.R',
+      'src/user.cljs',
+      'internal/analyzer/analyzer.go',
+      'libs/plugin/src/generators/app/generator.ts',
+      'generators/app/index.js',
+      'docs/generators/README.md',
+      'R/install.R',
+      'src/build.m',
+    ]) {
       assert.equal(kind(p), null, p)
     }
     // an infrastructure or access-policy path keeps its own label
@@ -2506,7 +2527,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...BUILD_TOOL_NAMES].sort(),
       words(
-        'build.clj build.dart build.fsx build.groovy build.hs build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift .rprofile premake4.lua premake5.lua shakefile.hs startup.m user.clj xmake.lua',
+        'build.clj build.dart build.fsx build.groovy build.hs build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift buildfile.m gebconfig.groovy install.libs.r myocamlbuild.ml setup.ml spockconfig.groovy .rprofile premake4.lua premake5.lua shakefile.hs startup.m user.clj xmake.lua',
       ),
     )
     assert.deepEqual(
@@ -2659,6 +2680,21 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'src/Analyzers/Rule.cs',
       'src/Generators/Gen.cs',
       'src/myapp/settings.py',
+      'buildfile.m',
+      'matlab/buildfile.m',
+      'pkg/src/install.libs.R',
+      'pkg/data/model.R',
+      'packrat/init.R',
+      'src/test/groovy/SpockConfig.groovy',
+      'GebConfig.groovy',
+      'myocamlbuild.ml',
+      'setup.ml',
+      'Acme.Analyzers.CSharp/Rule.cs',
+      'Acme.Analyzers.Tests/Rule.cs',
+      'Microsoft.CodeAnalysis.NetAnalyzers/Rule.cs',
+      'System.Text.Json.SourceGeneration/Gen.cs',
+      'src/Acme.Analyzers/Rule.vb',
+      'src/Acme.Generators/Gen.fs',
     ]) {
       assert.equal(ordinary(p), false, p)
     }
@@ -2686,11 +2722,24 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'src/startup.ml',
       'R/activate.R',
       'R/renv.r',
+      'src/build.m',
+      'R/install.R',
+      'src/data.R',
+      'app/data/model.ml',
+      'src/packrat/init.ml',
+      'src/Spock.groovy',
+      'src/myocamlbuild.mli',
+      'lib/setup.mli',
+      'internal/analyzer/analyzer.go',
+      'libs/plugin/src/generators/app/generator.ts',
+      'generators/app/index.js',
+      'docs/generators/README.md',
+      'tools/codeanalysis/run.py',
       'src/Generators.cs',
       'src/managed.py',
       'src/app/settings_view.py',
       'src/build.zig.md',
-      'src/Setup.ml',
+      'src/Setup.mli',
       'src/project.cljs',
       'lib/Build.pm',
       'src/Jenkins.groovy',
