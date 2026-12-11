@@ -1,0 +1,443 @@
+// The store's part of chat questions: one pending turn per pull request (a unique index), a claim in order, a finish
+// that never overwrites a cancel, a cancel from a second connection, pages with a character guard, the sweep at a start,
+// and the migration that adds the index.
+
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import {
+  ASK_TURNS_SHOWN,
+  FAILURE_EXPIRED,
+  FAILURE_RESTART,
+  MAX_TURNS_JSON_CHARS,
+} from '../../src/core/chatTurns.js'
+import type { NewChatTurn, TurnOutcome } from '../../src/core/chatTurns.js'
+import type { WatchStore } from '../../src/core/watch-ports.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
+import { MIGRATIONS, StoreError, migrate, openWatchStore } from '../../src/ports/watch-store.js'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-chat-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const HEAD = 'a'.repeat(40)
+const MINUTE = 60_000
+
+const turn = (over: Partial<NewChatTurn> = {}): NewChatTurn => ({
+  repo: 'acme/api',
+  number: 7,
+  headSha: HEAD,
+  question: 'why is the loop bounded?',
+  askedFrom: 'command',
+  askedAt: 1000,
+  ...over,
+})
+
+const answered = (over: Partial<TurnOutcome> = {}): TurnOutcome => ({
+  state: 'answered',
+  answer: 'because the page size is fixed',
+  sources: '[]',
+  cannotTell: false,
+  failure: null,
+  model: 'sonnet',
+  costUsd: 0.02,
+  inputTokens: 10,
+  outputTokens: 20,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  durationMs: 1500,
+  redactions: 0,
+  ...over,
+})
+
+const enqueue = (store: WatchStore, over: Partial<NewChatTurn> = {}): number => {
+  const id = store.enqueueTurn(turn(over))
+  assert.notEqual(id, null)
+  return id as number
+}
+
+/** Enqueues a turn and takes it to a final state, so the next one is allowed. */
+const settle = (store: WatchStore, over: Partial<NewChatTurn> = {}): number => {
+  const id = enqueue(store, over)
+  const claimed = store.claimNextTurn()
+  assert.equal(claimed?.id, id)
+  assert.equal(store.finishTurn(id, answered(), (over.askedAt ?? 1000) + 1), true)
+  return id
+}
+
+describe('chat turns in the store', () => {
+  it('enqueues an asked turn and reads it back', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    const [pending] = store.listPendingTurns()
+    assert.deepEqual(pending, {
+      id,
+      repo: 'acme/api',
+      number: 7,
+      headSha: HEAD,
+      state: 'asked',
+      cancelRequested: false,
+      stage: null,
+      question: 'why is the loop bounded?',
+      answer: null,
+      sources: null,
+      cannotTell: null,
+      failure: null,
+      model: null,
+      costUsd: null,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      durationMs: null,
+      redactions: null,
+      askedAt: 1000,
+      answeredAt: null,
+      askedFrom: 'command',
+    })
+    assert.deepEqual(
+      store.listPullRetention().map((r) => [r.repo, r.number, r.closedAt]),
+      [['acme/api', 7, null]],
+      'a question makes the pull request’s retention row',
+    )
+    store.close()
+  })
+
+  it('refuses a second pending turn for the same pull request, and allows one for another', async () => {
+    const store = await openWatchStore(':memory:')
+    enqueue(store)
+    assert.equal(store.enqueueTurn(turn({ question: 'and the second?' })), null)
+    assert.equal(store.listPendingTurns().length, 1, 'the refused question stored nothing')
+    assert.notEqual(store.enqueueTurn(turn({ number: 8 })), null)
+    assert.notEqual(store.enqueueTurn(turn({ repo: 'acme/web' })), null)
+    store.claimNextTurn()
+    assert.equal(store.enqueueTurn(turn()), null, 'a running turn is pending too')
+    store.close()
+  })
+
+  it('accepts a turn once the earlier one has ended, whichever way it ended', async () => {
+    const store = await openWatchStore(':memory:')
+    settle(store)
+    const second = enqueue(store, { askedAt: 2000 })
+    assert.equal(store.requestTurnCancel('acme/api', 7, 2100), 'cancelled')
+    const third = enqueue(store, { askedAt: 3000 })
+    store.claimNextTurn()
+    store.finishTurn(third, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 3100)
+    assert.notEqual(store.enqueueTurn(turn({ askedAt: 4000 })), null)
+    assert.ok(second < third)
+    store.close()
+  })
+
+  it('refuses a second pending turn from another connection, in one statement', async () => {
+    const path = join(dir, 'state.db')
+    const first = await openWatchStore(path)
+    const second = await openWatchStore(path)
+    assert.notEqual(first.enqueueTurn(turn()), null)
+    assert.equal(second.enqueueTurn(turn({ question: 'from the other process' })), null)
+    assert.equal(first.listPendingTurns().length, 1)
+    first.claimNextTurn()
+    assert.equal(second.enqueueTurn(turn()), null, 'the other connection sees the running turn')
+    first.close()
+    second.close()
+  })
+
+  it('claims the oldest asked turn, one at a time, at stage gathering', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = enqueue(store, { number: 1 })
+    const b = enqueue(store, { number: 2 })
+    const claimed = store.claimNextTurn()
+    assert.equal(claimed?.id, a)
+    assert.equal(claimed?.state, 'running')
+    assert.equal(claimed?.stage, 'gathering')
+    assert.equal(store.claimNextTurn()?.id, b, 'the next claim takes the next turn')
+    assert.equal(store.claimNextTurn(), null)
+    store.close()
+  })
+
+  it('sets a stage only while the turn is running', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    assert.equal(store.setTurnStage(id, 'reading'), false, 'an asked turn has no stage')
+    store.claimNextTurn()
+    assert.equal(store.setTurnStage(id, 'reading'), true)
+    assert.equal(store.listPendingTurns()[0]?.stage, 'reading')
+    store.finishTurn(id, answered(), 2000)
+    assert.equal(store.setTurnStage(id, 'writing'), false)
+    assert.throws(() => store.setTurnStage(id, 'dreaming' as 'reading'), StoreError)
+    store.close()
+  })
+
+  it('finishes a running turn with its outcome', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    store.claimNextTurn()
+    assert.equal(store.finishTurn(id, answered({ cannotTell: true }), 2500), true)
+    const [done] = store.listTurns('acme/api', 7, null, 5).turns
+    assert.equal(done?.state, 'answered')
+    assert.equal(done?.stage, null)
+    assert.equal(done?.answer, 'because the page size is fixed')
+    assert.equal(done?.cannotTell, true)
+    assert.equal(done?.costUsd, 0.02)
+    assert.equal(done?.answeredAt, 2500)
+    store.close()
+  })
+
+  it('finishes only a running turn: a cancelled turn is never overwritten, nor an asked or finished one', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    assert.equal(store.finishTurn(id, answered(), 2000), false, 'an asked turn is not finished')
+    store.claimNextTurn()
+    assert.equal(store.finishTurn(id, answered(), 2000), true)
+    assert.equal(store.finishTurn(id, answered({ answer: 'later' }), 3000), false, 'finished once')
+    assert.equal(
+      store.listTurns('acme/api', 7, null, 5).turns[0]?.answer,
+      'because the page size is fixed',
+    )
+
+    const cancelled = enqueue(store, { askedAt: 4000 })
+    assert.equal(store.requestTurnCancel('acme/api', 7, 4100), 'cancelled')
+    assert.equal(store.finishTurn(cancelled, answered(), 4200), false)
+    const row = store.listTurns('acme/api', 7, null, 5).turns[0]
+    assert.equal(row?.state, 'cancelled')
+    assert.equal(row?.answer, null)
+    store.close()
+  })
+
+  it('a cancel from a second connection flags a running turn and the worker sees it', async () => {
+    const path = join(dir, 'state.db')
+    const worker = await openWatchStore(path)
+    const asker = await openWatchStore(path)
+    const id = enqueue(asker)
+    assert.equal(worker.claimNextTurn()?.id, id)
+    assert.equal(worker.turnCancelRequested(id), false)
+    assert.equal(asker.requestTurnCancel('acme/api', 7, 2000), 'flagged')
+    assert.equal(worker.turnCancelRequested(id), true)
+    assert.equal(
+      worker.listPendingTurns()[0]?.state,
+      'running',
+      'the worker ends it, not the cancel',
+    )
+    assert.equal(worker.finishTurn(id, answered({ state: 'cancelled', answer: null }), 2100), true)
+    assert.equal(asker.listTurns('acme/api', 7, null, 5).turns[0]?.state, 'cancelled')
+    worker.close()
+    asker.close()
+  })
+
+  it('cancels an asked turn at once and reports a pull request with nothing pending', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.requestTurnCancel('acme/api', 7, 1000), 'nothing_pending')
+    const id = enqueue(store)
+    assert.equal(store.turnCancelRequested(id), false)
+    assert.equal(store.requestTurnCancel('acme/api', 7, 1500), 'cancelled')
+    assert.equal(store.turnCancelRequested(id), true)
+    assert.equal(store.requestTurnCancel('acme/api', 7, 1600), 'nothing_pending')
+    assert.equal(store.turnCancelRequested(9999), false, 'an unknown turn has no cancel')
+    assert.equal(
+      store.requestTurnCancel('acme/api', 8, 1700),
+      'nothing_pending',
+      'another pull request is untouched',
+    )
+    store.close()
+  })
+
+  it('pages 25 turns newest first with a before cursor', async () => {
+    const store = await openWatchStore(':memory:')
+    const ids: number[] = []
+    for (let i = 0; i < 25; i++) ids.push(settle(store, { askedAt: 1000 + i, question: `q${i}` }))
+    const first = store.listTurns('acme/api', 7, null, ASK_TURNS_SHOWN)
+    assert.equal(first.turns.length, 12)
+    assert.deepEqual(
+      first.turns.map((t) => t.id),
+      ids.slice(13).reverse(),
+    )
+    assert.equal(first.truncated, true)
+    assert.equal(first.before, ids[13])
+    const second = store.listTurns('acme/api', 7, first.before, ASK_TURNS_SHOWN)
+    assert.deepEqual(
+      second.turns.map((t) => t.id),
+      ids.slice(1, 13).reverse(),
+    )
+    assert.equal(second.truncated, true)
+    const last = store.listTurns('acme/api', 7, second.before, ASK_TURNS_SHOWN)
+    assert.deepEqual(
+      last.turns.map((t) => t.id),
+      [ids[0]],
+    )
+    assert.equal(last.truncated, false)
+    assert.deepEqual(store.listTurns('acme/api', 99, null, ASK_TURNS_SHOWN), {
+      turns: [],
+      truncated: false,
+      before: null,
+    })
+    assert.throws(() => store.listTurns('acme/api', 7, null, ASK_TURNS_SHOWN + 1), StoreError)
+    assert.throws(() => store.listTurns('acme/api', 7, 0, 5), StoreError)
+    store.close()
+  })
+
+  it('cuts a page while its JSON would pass the character guard, keeping the newest turn', async () => {
+    const store = await openWatchStore(':memory:')
+    const big = 'x'.repeat(Math.floor(MAX_TURNS_JSON_CHARS / 3))
+    const ids = [1, 2, 3, 4].map((i) => {
+      const id = enqueue(store, { askedAt: 1000 + i })
+      store.claimNextTurn()
+      store.finishTurn(id, answered({ answer: big }), 2000 + i)
+      return id
+    })
+    const page = store.listTurns('acme/api', 7, null, ASK_TURNS_SHOWN)
+    assert.equal(page.turns.length, 2, 'two of these fit; the third would pass the guard')
+    assert.deepEqual(
+      page.turns.map((t) => t.id),
+      [ids[3], ids[2]],
+    )
+    assert.equal(page.truncated, true)
+    assert.ok(JSON.stringify(page.turns).length <= MAX_TURNS_JSON_CHARS)
+    const next = store.listTurns('acme/api', 7, page.before, ASK_TURNS_SHOWN)
+    assert.deepEqual(
+      next.turns.map((t) => t.id),
+      [ids[1], ids[0]],
+      'the cursor reaches the rest',
+    )
+    const one = store.listTurns('acme/api', 7, null, 1)
+    assert.equal(one.turns.length, 1)
+    store.close()
+  })
+
+  it('at a start fails a running turn as restart and an old asked turn as expired, and leaves the rest', async () => {
+    const store = await openWatchStore(':memory:')
+    const finished = settle(store, { number: 1, askedAt: 100 })
+    const cancelled = enqueue(store, { number: 2, askedAt: 100 })
+    store.requestTurnCancel('acme/api', 2, 150)
+    const failed = enqueue(store, { number: 3, askedAt: 100 })
+    store.claimNextTurn()
+    store.finishTurn(failed, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 160)
+    const running = enqueue(store, { number: 4, askedAt: 200 })
+    const old = enqueue(store, { number: 5, askedAt: 1000 })
+    const fresh = enqueue(store, { number: 6, askedAt: 10 * MINUTE })
+    const boundary = enqueue(store, { number: 7, askedAt: 5 * MINUTE })
+    const justOver = enqueue(store, { number: 8, askedAt: 5 * MINUTE - 1 })
+    // claim takes the oldest asked turns first: number 4 is the running one
+    assert.equal(store.claimNextTurn()?.id, running)
+
+    const now = 15 * MINUTE
+    assert.deepEqual(store.failStaleTurns(now, 10 * MINUTE), { restarted: 1, expired: 2 })
+    const state = (n: number): { state: string; failure: string | null } => {
+      const t = store.listTurns('acme/api', n, null, 1).turns[0]
+      return { state: t?.state as string, failure: t?.failure ?? null }
+    }
+    assert.deepEqual(state(4), { state: 'failed', failure: FAILURE_RESTART })
+    assert.deepEqual(state(5), { state: 'failed', failure: FAILURE_EXPIRED })
+    assert.deepEqual(
+      state(7),
+      { state: 'asked', failure: null },
+      'exactly the timeout old is not over it',
+    )
+    assert.deepEqual(
+      state(8),
+      { state: 'failed', failure: FAILURE_EXPIRED },
+      'a millisecond over is',
+    )
+    assert.deepEqual(state(6), { state: 'asked', failure: null }, 'a recent one still waits')
+    assert.deepEqual(
+      state(1),
+      { state: 'answered', failure: null },
+      'an answered turn is never touched',
+    )
+    assert.deepEqual(state(2), { state: 'cancelled', failure: null })
+    assert.deepEqual(state(3), { state: 'failed', failure: 'timed_out' })
+    assert.deepEqual(
+      store.listPendingTurns().map((t) => t.id),
+      [fresh, boundary],
+    )
+    assert.ok(finished && cancelled && old && justOver)
+    assert.deepEqual(store.failStaleTurns(now, 10 * MINUTE), { restarted: 0, expired: 0 })
+    assert.throws(() => store.failStaleTurns(now, 0), StoreError)
+    store.close()
+  })
+
+  it('refuses a malformed question or outcome before writing anything', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const bad of [
+      turn({ repo: '' }),
+      turn({ number: 0 }),
+      turn({ headSha: 'abc' }),
+      turn({ question: '' }),
+      turn({ askedFrom: 'phone' as 'window' }),
+      turn({ askedAt: -1 }),
+    ]) {
+      assert.throws(() => store.enqueueTurn(bad), StoreError)
+    }
+    assert.deepEqual(store.listPendingTurns(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+    const id = enqueue(store)
+    store.claimNextTurn()
+    assert.throws(() => store.finishTurn(id, answered({ costUsd: -1 }), 2000), StoreError)
+    assert.throws(
+      () => store.finishTurn(id, answered({ state: 'running' as 'answered' }), 2000),
+      StoreError,
+    )
+    assert.equal(store.listPendingTurns()[0]?.state, 'running')
+    store.close()
+  })
+})
+
+describe('migration 22', () => {
+  it('migrates a version 21 file to 22 with its rows intact and the index in place', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v21.db')
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 21)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 21')
+    raw.exec(
+      `INSERT INTO chat_turns (repo, number, head_sha, state, question, answer, asked_at, answered_at, asked_from)
+       VALUES ('acme/api', 7, '${HEAD}', 'answered', 'q', 'a', 10, 20, 'command'),
+              ('acme/api', 7, '${HEAD}', 'answered', 'q2', 'a2', 30, 40, 'window')`,
+    )
+    raw.exec("INSERT INTO pull_retention (repo, number, closed_at) VALUES ('acme/api', 7, 99)")
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listTurns('acme/api', 7, null, 5).turns.map((t) => [t.question, t.answer]),
+      [
+        ['q2', 'a2'],
+        ['q', 'a'],
+      ],
+    )
+    assert.deepEqual(
+      store.listPullRetention().map((r) => r.closedAt),
+      [99],
+    )
+    assert.notEqual(store.enqueueTurn(turn()), null, 'the migrated file takes a question')
+    assert.equal(store.enqueueTurn(turn()), null, 'and enforces one pending')
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      22,
+    )
+    assert.equal(
+      (
+        after
+          .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'chat_turns_one_pending'")
+          .get() as { n: number }
+      ).n,
+      1,
+    )
+    after.close()
+  })
+
+  it('refuses a file from a newer version', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(join(dir, 'newer.db'))
+    raw.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    assert.throws(() => migrate(raw), /newer PRowlet/)
+    raw.close()
+  })
+})

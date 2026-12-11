@@ -5,6 +5,20 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import {
+  ASK_TURNS_SHOWN,
+  FAILURE_EXPIRED,
+  FAILURE_RESTART,
+  MAX_TURNS_JSON_CHARS,
+} from '../core/chatTurns.js'
+import type {
+  ChatTurn,
+  NewChatTurn,
+  TurnAskedFrom,
+  TurnOutcome,
+  TurnStage,
+  TurnState,
+} from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
@@ -499,6 +513,11 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE head_seen ADD COLUMN pull_state TEXT CHECK (pull_state IN ('open', 'closed', 'merged'));
   ALTER TABLE head_seen ADD COLUMN state_at INTEGER;
   `,
+  // Version 22: at most one chat question per pull request may be waiting or running. Enqueueing relies on this index,
+  // so two processes can never both queue a question for the same pull request.
+  `
+  CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE state IN ('asked', 'running');
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -709,6 +728,91 @@ function checkHead(head: unknown): void {
 function checkJobId(id: unknown): void {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
     throw new StoreError('the job id must be a positive integer')
+  }
+}
+
+const TURN_STAGES: readonly TurnStage[] = ['gathering', 'reading', 'writing']
+const TURN_DOORS: readonly TurnAskedFrom[] = ['window', 'terminal', 'command']
+const SQLITE_CONSTRAINT_UNIQUE = 2067
+
+function checkNewTurn(turn: NewChatTurn): void {
+  if (typeof turn !== 'object' || turn === null)
+    throw new StoreError('a question must be an object')
+  checkRepo(turn.repo)
+  checkNumber(turn.number)
+  checkNow(turn.askedAt)
+  if (typeof turn.headSha !== 'string' || !HEAD_PATTERN.test(turn.headSha)) {
+    throw new StoreError('a question head must be 40 lower-case hex characters')
+  }
+  if (typeof turn.question !== 'string' || turn.question === '') {
+    throw new StoreError('a question must be non-empty text')
+  }
+  if (!TURN_DOORS.includes(turn.askedFrom)) {
+    throw new StoreError('a question must come from the window, the terminal or the command')
+  }
+}
+
+function checkTurnId(id: unknown): void {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+    throw new StoreError('the turn id must be a positive integer')
+  }
+}
+
+function checkTurnOutcome(outcome: TurnOutcome): void {
+  if (typeof outcome !== 'object' || outcome === null) {
+    throw new StoreError('a turn outcome must be an object')
+  }
+  if (!['answered', 'failed', 'cancelled'].includes(outcome.state)) {
+    throw new StoreError('a turn ends answered, failed or cancelled')
+  }
+  for (const text of [outcome.answer, outcome.sources, outcome.failure, outcome.model]) {
+    if (text !== null && typeof text !== 'string') {
+      throw new StoreError('a turn outcome text must be text or null')
+    }
+  }
+  const numbers = [
+    outcome.costUsd,
+    outcome.inputTokens,
+    outcome.outputTokens,
+    outcome.cacheReadTokens,
+    outcome.cacheWriteTokens,
+    outcome.durationMs,
+    outcome.redactions,
+  ]
+  for (const n of numbers) {
+    if (n !== null && (typeof n !== 'number' || !Number.isFinite(n) || n < 0)) {
+      throw new StoreError('a turn outcome figure must be a non-negative number or null')
+    }
+  }
+}
+
+function toTurn(row: Row): ChatTurn {
+  const text = (key: string): string | null =>
+    typeof row[key] === 'string' ? (row[key] as string) : null
+  return {
+    id: row['id'] as number,
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    headSha: row['head_sha'] as string,
+    state: row['state'] as TurnState,
+    cancelRequested: row['cancel_requested'] === 1,
+    stage: row['stage'] === null ? null : (row['stage'] as TurnStage),
+    question: row['question'] as string,
+    answer: text('answer'),
+    sources: text('sources'),
+    cannotTell: row['cannot_tell'] === null ? null : row['cannot_tell'] === 1,
+    failure: text('failure'),
+    model: text('model'),
+    costUsd: nullable(row['cost_usd']),
+    inputTokens: nullable(row['input_tokens']),
+    outputTokens: nullable(row['output_tokens']),
+    cacheReadTokens: nullable(row['cache_read_tokens']),
+    cacheWriteTokens: nullable(row['cache_write_tokens']),
+    durationMs: nullable(row['duration_ms']),
+    redactions: nullable(row['redactions']),
+    askedAt: row['asked_at'] as number,
+    answeredAt: nullable(row['answered_at']),
+    askedFrom: row['asked_from'] as TurnAskedFrom,
   }
 }
 
@@ -1834,6 +1938,160 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         closedAt: nullable(row['closed_at']),
         checkedAt: nullable(row['checked_at']),
       }))
+    },
+
+    enqueueTurn(turn) {
+      checkNewTurn(turn)
+      try {
+        return transaction(() => {
+          run(
+            'INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)',
+            turn.repo,
+            turn.number,
+          )
+          db.prepare(
+            `INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
+             VALUES (?, ?, ?, 'asked', ?, ?, ?)`,
+          ).run(turn.repo, turn.number, turn.headSha, turn.question, turn.askedAt, turn.askedFrom)
+          return Number((get('SELECT last_insert_rowid() AS id') as Row)['id'])
+        })
+      } catch (error) {
+        // The unique index on pending turns is the busy check.
+        if ((error as { errcode?: unknown }).errcode === SQLITE_CONSTRAINT_UNIQUE) return null
+        throw error
+      }
+    },
+
+    claimNextTurn() {
+      return transaction(() => {
+        const next = get("SELECT * FROM chat_turns WHERE state = 'asked' ORDER BY id LIMIT 1")
+        if (next === undefined) return null
+        run(
+          "UPDATE chat_turns SET state = 'running', stage = 'gathering' WHERE id = ? AND state = 'asked'",
+          next['id'] as number,
+        )
+        return toTurn(get('SELECT * FROM chat_turns WHERE id = ?', next['id'] as number) as Row)
+      })
+    },
+
+    setTurnStage(id, stage) {
+      checkTurnId(id)
+      if (!TURN_STAGES.includes(stage)) throw new StoreError('a turn stage must be known')
+      return (
+        run("UPDATE chat_turns SET stage = ? WHERE id = ? AND state = 'running'", stage, id) > 0
+      )
+    },
+
+    finishTurn(id, outcome, now) {
+      checkTurnId(id)
+      checkTurnOutcome(outcome)
+      checkNow(now)
+      return (
+        run(
+          `UPDATE chat_turns SET state = ?, stage = NULL, answer = ?, sources = ?, cannot_tell = ?, failure = ?, model = ?,
+             cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
+             duration_ms = ?, redactions = ?, answered_at = ?
+           WHERE id = ? AND state = 'running'`,
+          outcome.state,
+          outcome.answer,
+          outcome.sources,
+          outcome.cannotTell === null ? null : outcome.cannotTell ? 1 : 0,
+          outcome.failure,
+          outcome.model,
+          outcome.costUsd,
+          outcome.inputTokens,
+          outcome.outputTokens,
+          outcome.cacheReadTokens,
+          outcome.cacheWriteTokens,
+          outcome.durationMs,
+          outcome.redactions,
+          now,
+          id,
+        ) > 0
+      )
+    },
+
+    requestTurnCancel(repo, number, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      return transaction(() => {
+        const asked = run(
+          "UPDATE chat_turns SET state = 'cancelled', answered_at = ? WHERE repo = ? AND number = ? AND state = 'asked'",
+          now,
+          repo,
+          number,
+        )
+        if (asked > 0) return 'cancelled'
+        const running = run(
+          "UPDATE chat_turns SET cancel_requested = 1 WHERE repo = ? AND number = ? AND state = 'running'",
+          repo,
+          number,
+        )
+        return running > 0 ? 'flagged' : 'nothing_pending'
+      })
+    },
+
+    turnCancelRequested(id) {
+      checkTurnId(id)
+      const row = get('SELECT state, cancel_requested FROM chat_turns WHERE id = ?', id)
+      return row !== undefined && (row['cancel_requested'] === 1 || row['state'] === 'cancelled')
+    },
+
+    listTurns(repo, number, before, limit) {
+      checkRepo(repo)
+      checkNumber(number)
+      if (before !== null) checkTurnId(before)
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > ASK_TURNS_SHOWN) {
+        throw new StoreError(`the page size must be a whole number from 1 to ${ASK_TURNS_SHOWN}`)
+      }
+      // One more than the page, to know whether older turns remain.
+      const rows = all(
+        `SELECT * FROM chat_turns WHERE repo = ? AND number = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+        repo,
+        number,
+        before ?? Number.MAX_SAFE_INTEGER,
+        limit + 1,
+      )
+      const turns: ChatTurn[] = []
+      let chars = 0
+      let truncated = rows.length > limit
+      for (const row of rows.slice(0, limit)) {
+        const turn = toTurn(row)
+        chars += JSON.stringify(turn).length
+        if (turns.length > 0 && chars > MAX_TURNS_JSON_CHARS) {
+          truncated = true
+          break
+        }
+        turns.push(turn)
+      }
+      return { turns, truncated, before: turns.length === 0 ? null : (turns.at(-1) as ChatTurn).id }
+    },
+
+    failStaleTurns(now, askTimeoutMs) {
+      checkNow(now)
+      if (!Number.isSafeInteger(askTimeoutMs) || askTimeoutMs <= 0) {
+        throw new StoreError('the ask timeout must be a positive whole number of milliseconds')
+      }
+      return transaction(() => ({
+        restarted: run(
+          "UPDATE chat_turns SET state = 'failed', stage = NULL, failure = ?, answered_at = ? WHERE state = 'running'",
+          FAILURE_RESTART,
+          now,
+        ),
+        expired: run(
+          "UPDATE chat_turns SET state = 'failed', failure = ?, answered_at = ? WHERE state = 'asked' AND asked_at < ?",
+          FAILURE_EXPIRED,
+          now,
+          now - askTimeoutMs,
+        ),
+      }))
+    },
+
+    listPendingTurns() {
+      return all("SELECT * FROM chat_turns WHERE state IN ('asked', 'running') ORDER BY id").map(
+        toTurn,
+      )
     },
 
     getLatestReviewRecord(repo, number) {

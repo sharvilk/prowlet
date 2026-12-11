@@ -14,6 +14,14 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type {
+  CancelResult,
+  ChatTurn,
+  NewChatTurn,
+  TurnOutcome,
+  TurnPage,
+  TurnStage,
+} from './chatTurns.js'
 import type { Severity } from './findings.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
@@ -471,6 +479,43 @@ export type WatchStore = NotificationStore & {
   saveReviewRecord(record: NewReviewRecord): void
   /** Every pull request that has a `pull_retention` row, by repository and number. */
   listPullRetention(): PullRetention[]
+  /**
+   * Stores a chat question as an `asked` turn and returns its id; also makes the pull request's `pull_retention` row
+   * when it has none. Returns null, and stores nothing, when the pull request already has a turn that is `asked` or
+   * `running`: the check is the insert itself (a unique index), so two processes cannot both enqueue. The fields are
+   * checked (a repo, a positive number, a 40-hex head, a non-empty question, a known door, a time), else a `StoreError`.
+   */
+  enqueueTurn(turn: NewChatTurn): number | null
+  /** The oldest `asked` turn, made `running` at stage `gathering` and returned; null when none waits. */
+  claimNextTurn(): ChatTurn | null
+  /** Sets the stage of a turn that is still `running`; false (nothing written) when it is not running. */
+  setTurnStage(id: number, stage: TurnStage): boolean
+  /**
+   * Ends a turn, only while it is `running` (the write is `WHERE state = 'running'`): a turn the owner cancelled in
+   * the meantime is never overwritten. True when the turn was running and now holds `outcome`; false when it was not.
+   */
+  finishTurn(id: number, outcome: TurnOutcome, now: number): boolean
+  /**
+   * Cancels the pull request's pending turn: an `asked` one becomes `cancelled` ('cancelled'), a `running` one gets
+   * its cancel flag set ('flagged') for the worker to act on; 'nothing_pending' when neither exists.
+   */
+  requestTurnCancel(repo: string, number: number, now: number): CancelResult
+  /** Whether a cancel was requested for the turn (the flag, or the turn already `cancelled`); false for an unknown id. */
+  turnCancelRequested(id: number): boolean
+  /**
+   * A page of the pull request's turns, newest first: at most `limit` (1 to `ASK_TURNS_SHOWN`), older than the turn
+   * `before` when given, and cut further while the page's JSON would pass `MAX_TURNS_JSON_CHARS` (the newest turn is
+   * always kept). `truncated` says older turns remain.
+   */
+  listTurns(repo: string, number: number, before: number | null, limit: number): TurnPage
+  /**
+   * For a service start: a `running` turn becomes `failed` with `restart` (its worker is gone), and an `asked` turn
+   * asked more than `askTimeoutMs` before `now` becomes `failed` with `expired`. Returns how many of each. Turns in any
+   * other state are never touched.
+   */
+  failStaleTurns(now: number, askTimeoutMs: number): { restarted: number; expired: number }
+  /** Every `asked` and `running` turn, oldest first. */
+  listPendingTurns(): ChatTurn[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
   /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */

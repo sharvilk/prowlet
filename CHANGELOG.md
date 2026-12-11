@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
+  answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
+  `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
+  and `ask_scope`, and `[timeouts]` takes `ask_minutes` (10 minutes by default). `prowlet status` and `prowlet doctor`
+  list the ones you set. PRowlet's state database also moves to version 22 to hold questions; a database at version 21
+  upgrades in place with its rows kept, and an older PRowlet will not open it.
+
 ## [0.1.0-beta.12] - 2026-12-11
 
 ### Added

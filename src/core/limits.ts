@@ -29,6 +29,14 @@
 //   reserve_requests             GitHub requests left alone: when a response shows fewer than this remain in the hour, the
 //                                  background passes stop and wait for the reset (reserve.ts)
 //
+// And the ones that bound a chat question about a pull request (nothing answers one yet; the keys are read and shown):
+//
+//   asks_per_day                 questions asked a local day
+//   ask_diff_chars               diff characters put in a question's prompt
+//   ask_conversation_entries     conversation entries read for a question
+//   ask_comment_chars            characters of one comment put in a question's prompt
+//   ask_scope                    the files an answer may read: "changed_files" (unset means this) or "whole_tree"
+//
 // A text cut in a prompt is still scanned whole by the pre-trust scan, and the cut says so in the text.
 
 import type { TomlTable } from './toml.js'
@@ -51,7 +59,17 @@ export type Limits = {
   historyRowsKept: number | null
   notificationsKept: number | null
   reserveRequests: number | null
+  asksPerDay: number | null
+  askDiffChars: number | null
+  askConversationEntries: number | null
+  askCommentChars: number | null
+  /** Which files a chat answer may read. */
+  askScope: AskScope
 }
+
+export const ASK_SCOPES = ['changed_files', 'whole_tree'] as const
+export type AskScope = (typeof ASK_SCOPES)[number]
+export const DEFAULT_ASK_SCOPE: AskScope = 'changed_files'
 
 export const NO_LIMITS: Limits = {
   maxDiffChars: null,
@@ -70,10 +88,18 @@ export const NO_LIMITS: Limits = {
   historyRowsKept: null,
   notificationsKept: null,
   reserveRequests: null,
+  asksPerDay: null,
+  askDiffChars: null,
+  askConversationEntries: null,
+  askCommentChars: null,
+  askScope: DEFAULT_ASK_SCOPE,
 }
 
-/** The `[limits]` key of each field. */
-export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
+/** The limits that are a count or a size; the others hold a word. */
+export type CountLimit = Exclude<keyof Limits, 'askScope'>
+
+/** The `[limits]` key of each count or size. */
+export const LIMIT_KEYS: Readonly<Record<CountLimit, string>> = {
   maxDiffChars: 'max_diff_chars',
   maxVerifiedFindings: 'max_verified_findings',
   maxCommits: 'max_commits',
@@ -90,7 +116,14 @@ export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
   historyRowsKept: 'history_rows_kept',
   notificationsKept: 'notifications_kept',
   reserveRequests: 'reserve_requests',
+  asksPerDay: 'asks_per_day',
+  askDiffChars: 'ask_diff_chars',
+  askConversationEntries: 'ask_conversation_entries',
+  askCommentChars: 'ask_comment_chars',
 }
+
+/** The `[limits]` key that holds a word, not a count. */
+export const ASK_SCOPE_KEY = 'ask_scope'
 
 export type Say = (key: string, message: string) => void
 
@@ -126,10 +159,16 @@ export function readCount(
 export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
   const limits: Limits = { ...NO_LIMITS }
   if (table === undefined) return limits
-  rejectUnknownKeys(table, Object.values(LIMIT_KEYS), 'limits', say)
-  for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
+  rejectUnknownKeys(table, [...Object.values(LIMIT_KEYS), ASK_SCOPE_KEY], 'limits', say)
+  for (const field of Object.keys(LIMIT_KEYS) as CountLimit[]) {
     const read = readCount(table, LIMIT_KEYS[field], say, 'limits')
     if (read !== undefined) limits[field] = read
+  }
+  const scope = table[ASK_SCOPE_KEY]
+  if (scope !== undefined) {
+    const known = ASK_SCOPES.find((name) => name === scope)
+    if (known !== undefined) limits.askScope = known
+    else say(`limits.${ASK_SCOPE_KEY}`, 'must be "changed_files" or "whole_tree"')
   }
   const { pullsPerPass, reservedNonApprovalPulls } = limits
   if (reservedNonApprovalPulls !== null && pullsPerPass === null) {
@@ -147,12 +186,13 @@ export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
   return limits
 }
 
-/** The settings that are set, as `key = value` text for `status` and `doctor`; empty when there is no limit. */
+/** The settings that are set, as `key = value` text for `status` and `doctor`; empty when there is no limit (`ask_scope` shows when it is not the default). */
 export function describeLimits(limits: Limits): string[] {
   const set: string[] = []
-  for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
+  for (const field of Object.keys(LIMIT_KEYS) as CountLimit[]) {
     const value = limits[field]
     if (value !== null) set.push(`${LIMIT_KEYS[field]} = ${value}`)
   }
+  if (limits.askScope !== DEFAULT_ASK_SCOPE) set.push(`${ASK_SCOPE_KEY} = "${limits.askScope}"`)
   return set
 }
