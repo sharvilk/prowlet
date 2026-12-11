@@ -1991,7 +1991,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           `UPDATE chat_turns SET state = ?, stage = NULL, answer = ?, sources = ?, cannot_tell = ?, failure = ?, model = ?,
              cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              duration_ms = ?, redactions = ?, answered_at = ?
-           WHERE id = ? AND state = 'running'`,
+           WHERE id = ? AND state = 'running'${outcome.state === 'cancelled' ? '' : ' AND cancel_requested = 0'}`,
           outcome.state,
           outcome.answer,
           outcome.sources,
@@ -2054,11 +2054,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         limit + 1,
       )
       const turns: ChatTurn[] = []
-      let chars = 0
+      // the page's JSON: two brackets, each turn, and a comma between turns
+      let chars = 2
       let truncated = rows.length > limit
       for (const row of rows.slice(0, limit)) {
         const turn = toTurn(row)
-        chars += JSON.stringify(turn).length
+        chars += JSON.stringify(turn).length + (turns.length > 0 ? 1 : 0)
         if (turns.length > 0 && chars > MAX_TURNS_JSON_CHARS) {
           truncated = true
           break

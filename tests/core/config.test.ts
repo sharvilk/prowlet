@@ -562,9 +562,8 @@ ask_minutes = 4
       'timeouts.ask_minutes': ['0', '-1', '"5"', 'true'],
     }
     it(`refuses a bad ${key} with its fixed sentence`, () => {
-      const line = key.startsWith('limits') ? 2 : 2
       for (const bad of bads[key] as string[]) {
-        assert.deepEqual(problems(text(key, bad)), [`line ${line}: '${key}': ${sentence}`])
+        assert.deepEqual(problems(text(key, bad)), [`line 2: '${key}': ${sentence}`])
       }
     })
   }

@@ -125,13 +125,12 @@ describe('chat turns in the store', () => {
   it('accepts a turn once the earlier one has ended, whichever way it ended', async () => {
     const store = await openWatchStore(':memory:')
     settle(store)
-    const second = enqueue(store, { askedAt: 2000 })
+    enqueue(store, { askedAt: 2000 })
     assert.equal(store.requestTurnCancel('acme/api', 7, 2100), 'cancelled')
     const third = enqueue(store, { askedAt: 3000 })
     store.claimNextTurn()
     store.finishTurn(third, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 3100)
     assert.notEqual(store.enqueueTurn(turn({ askedAt: 4000 })), null)
-    assert.ok(second < third)
     store.close()
   })
 
@@ -311,17 +310,17 @@ describe('chat turns in the store', () => {
 
   it('at a start fails a running turn as restart and an old asked turn as expired, and leaves the rest', async () => {
     const store = await openWatchStore(':memory:')
-    const finished = settle(store, { number: 1, askedAt: 100 })
-    const cancelled = enqueue(store, { number: 2, askedAt: 100 })
+    settle(store, { number: 1, askedAt: 100 })
+    enqueue(store, { number: 2, askedAt: 100 })
     store.requestTurnCancel('acme/api', 2, 150)
     const failed = enqueue(store, { number: 3, askedAt: 100 })
     store.claimNextTurn()
     store.finishTurn(failed, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 160)
     const running = enqueue(store, { number: 4, askedAt: 200 })
-    const old = enqueue(store, { number: 5, askedAt: 1000 })
+    enqueue(store, { number: 5, askedAt: 1000 })
     const fresh = enqueue(store, { number: 6, askedAt: 10 * MINUTE })
     const boundary = enqueue(store, { number: 7, askedAt: 5 * MINUTE })
-    const justOver = enqueue(store, { number: 8, askedAt: 5 * MINUTE - 1 })
+    enqueue(store, { number: 8, askedAt: 5 * MINUTE - 1 })
     // claim takes the oldest asked turns first: number 4 is the running one
     assert.equal(store.claimNextTurn()?.id, running)
 
@@ -355,9 +354,158 @@ describe('chat turns in the store', () => {
       store.listPendingTurns().map((t) => t.id),
       [fresh, boundary],
     )
-    assert.ok(finished && cancelled && old && justOver)
     assert.deepEqual(store.failStaleTurns(now, 10 * MINUTE), { restarted: 0, expired: 0 })
     assert.throws(() => store.failStaleTurns(now, 0), StoreError)
+    store.close()
+  })
+
+  it('a cancel request always wins: a flagged running turn refuses an answer or a failure and takes a cancelled end', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    store.claimNextTurn()
+    assert.equal(store.requestTurnCancel('acme/api', 7, 1500), 'flagged')
+    const before = store.listPendingTurns()[0]
+    assert.equal(store.finishTurn(id, answered(), 2000), false)
+    assert.equal(
+      store.finishTurn(id, answered({ state: 'failed', answer: null, failure: 'timed_out' }), 2000),
+      false,
+    )
+    assert.deepEqual(store.listPendingTurns()[0], before, 'the row is unchanged')
+    assert.equal(store.finishTurn(id, answered({ state: 'cancelled', answer: null }), 2100), true)
+    const [done] = store.listTurns('acme/api', 7, null, 5).turns
+    assert.equal(done?.state, 'cancelled')
+    assert.equal(done?.answer, null)
+    store.close()
+  })
+
+  it('a cancel touches only its own pull request: another number and another repository stay as they were', async () => {
+    for (const running of ['acme/api#7', 'acme/api#8', 'acme/web#7']) {
+      const store = await openWatchStore(':memory:')
+      const keys: [string, number][] = [
+        ['acme/api', 7],
+        ['acme/api', 8],
+        ['acme/web', 7],
+      ]
+      for (const [repo, number] of keys) enqueue(store, { repo, number })
+      // every turn is running; the cancel for one pull request must flag only that one
+      for (let i = 0; i < keys.length; i++) store.claimNextTurn()
+      const target = running.split('#') as [string, string]
+      assert.equal(store.requestTurnCancel(target[0], Number(target[1]), 5000), 'flagged')
+      for (const t of store.listPendingTurns()) {
+        assert.equal(t.cancelRequested, `${t.repo}#${t.number}` === running, running)
+        assert.equal(t.state, 'running')
+      }
+      store.close()
+    }
+  })
+
+  it('a cancel of an asked turn leaves the other pull requests’ asked turns alone', async () => {
+    for (const target of [
+      ['acme/api', 7],
+      ['acme/api', 8],
+      ['acme/web', 7],
+    ] as [string, number][]) {
+      const store = await openWatchStore(':memory:')
+      for (const [repo, number] of [
+        ['acme/api', 7],
+        ['acme/api', 8],
+        ['acme/web', 7],
+      ] as [string, number][]) {
+        enqueue(store, { repo, number })
+      }
+      assert.equal(store.requestTurnCancel(target[0], target[1], 5000), 'cancelled')
+      for (const t of store.listPendingTurns()) {
+        assert.equal(t.state, 'asked')
+        assert.equal(t.cancelRequested, false)
+        assert.notEqual(`${t.repo}#${t.number}`, `${target[0]}#${target[1]}`)
+      }
+      assert.equal(store.listPendingTurns().length, 2)
+      store.close()
+    }
+  })
+
+  it('answered_at is set when an asked turn is cancelled and stays empty when a running one is only flagged', async () => {
+    const store = await openWatchStore(':memory:')
+    enqueue(store)
+    store.requestTurnCancel('acme/api', 7, 1500)
+    assert.equal(store.listTurns('acme/api', 7, null, 1).turns[0]?.answeredAt, 1500)
+    enqueue(store, { askedAt: 2000 })
+    store.claimNextTurn()
+    store.requestTurnCancel('acme/api', 7, 2500)
+    const flagged = store.listPendingTurns()[0]
+    assert.equal(flagged?.cancelRequested, true)
+    assert.equal(flagged?.answeredAt, null)
+    store.close()
+  })
+
+  it('lists only the asked pull request’s turns, never another repository’s with the same number', async () => {
+    const store = await openWatchStore(':memory:')
+    const api = settle(store, { repo: 'acme/api', number: 7, askedAt: 1000 })
+    const web = settle(store, { repo: 'acme/web', number: 7, askedAt: 1100 })
+    assert.deepEqual(
+      store.listTurns('acme/api', 7, null, 5).turns.map((t) => t.id),
+      [api],
+    )
+    assert.deepEqual(
+      store.listTurns('acme/web', 7, null, 5).turns.map((t) => t.id),
+      [web],
+    )
+    store.close()
+  })
+
+  it('keeps the newest turn even when it alone is over the character guard', async () => {
+    const store = await openWatchStore(':memory:')
+    const old = settle(store, { askedAt: 1000 })
+    const id = enqueue(store, { askedAt: 2000 })
+    store.claimNextTurn()
+    store.finishTurn(id, answered({ answer: 'x'.repeat(MAX_TURNS_JSON_CHARS + 10) }), 2100)
+    const page = store.listTurns('acme/api', 7, null, ASK_TURNS_SHOWN)
+    assert.deepEqual(
+      page.turns.map((t) => t.id),
+      [id],
+    )
+    assert.equal(page.truncated, true)
+    assert.equal(page.before, id)
+    assert.deepEqual(
+      store.listTurns('acme/api', 7, page.before, ASK_TURNS_SHOWN).turns.map((t) => t.id),
+      [old],
+    )
+    store.close()
+  })
+
+  it('counts the brackets and commas: a page whose turns sum just under the guard is cut so the whole JSON fits', async () => {
+    const store = await openWatchStore(':memory:')
+    // two turns of the same shape: measure one with an empty answer, then fill so that
+    // len(a) + len(b) == MAX - 1, which the sum alone would accept but `[a,b]` (sum + 3) would not
+    const first = enqueue(store, { askedAt: 1000 })
+    store.claimNextTurn()
+    store.finishTurn(first, answered({ answer: '' }), 1100)
+    const base = JSON.stringify(store.listTurns('acme/api', 7, null, 1).turns[0]).length
+    const fill = Math.floor((MAX_TURNS_JSON_CHARS - 1) / 2) - base
+    const pad = 'y'.repeat(fill)
+    const rest = MAX_TURNS_JSON_CHARS - 1 - 2 * base - 2 * fill // 0 or 1 when MAX - 1 is odd
+    const a = enqueue(store, { askedAt: 2000 })
+    store.claimNextTurn()
+    store.finishTurn(a, answered({ answer: pad }), 2100)
+    const b = enqueue(store, { askedAt: 3000 })
+    store.claimNextTurn()
+    store.finishTurn(b, answered({ answer: pad + 'z'.repeat(rest) }), 3100)
+    const lenOf = (page: { turns: object[] }): number => JSON.stringify(page.turns[0]).length
+    const newest = store.listTurns('acme/api', 7, null, 1)
+    const older = store.listTurns('acme/api', 7, b, 1)
+    const sum = lenOf(newest) + lenOf(older)
+    assert.ok(sum <= MAX_TURNS_JSON_CHARS, 'a count of the turns alone would accept both')
+    assert.ok(
+      sum + 3 > MAX_TURNS_JSON_CHARS,
+      'but the array with its brackets and comma does not fit',
+    )
+    const page = store.listTurns('acme/api', 7, null, ASK_TURNS_SHOWN)
+    assert.ok(JSON.stringify(page.turns).length <= MAX_TURNS_JSON_CHARS)
+    assert.deepEqual(
+      page.turns.map((t) => t.id),
+      [b],
+    )
+    assert.equal(page.truncated, true)
     store.close()
   })
 

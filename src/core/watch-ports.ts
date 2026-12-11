@@ -491,8 +491,10 @@ export type WatchStore = NotificationStore & {
   /** Sets the stage of a turn that is still `running`; false (nothing written) when it is not running. */
   setTurnStage(id: number, stage: TurnStage): boolean
   /**
-   * Ends a turn, only while it is `running` (the write is `WHERE state = 'running'`): a turn the owner cancelled in
-   * the meantime is never overwritten. True when the turn was running and now holds `outcome`; false when it was not.
+   * Ends a turn, only while it is `running`. A cancel request always wins: an `answered` or `failed` end also needs the
+   * cancel flag to be clear, so it returns false for a flagged turn and writes nothing, and the worker then ends the
+   * turn as `cancelled`, which needs only `running`. A turn already `cancelled` is never overwritten. True when the
+   * turn now holds `outcome`.
    */
   finishTurn(id: number, outcome: TurnOutcome, now: number): boolean
   /**

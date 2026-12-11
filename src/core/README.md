@@ -3017,6 +3017,9 @@ square brackets, such as "sonnet" or "opus[1m]"`; `'schedule.ask_budget_usd': mu
 `'limits.ask_scope': must be "changed_files" or "whole_tree"` (any other word, capital letters included, and any other type);
 the four counts say `must be a whole number, or 0 for no limit`; `'timeouts.ask_minutes'` says `must be a number of minutes
 above 0`, or `must be at most 35791 minutes (Node's timer limit)`. A name that is not one of these (`ask_scopes`) is `unknown setting`.
+Where they show: `prowlet status` and `prowlet doctor` (the `limits` row and `limits.set`) and the window's Settings
+screen, all through `describeSettings`. The window's changed-settings list (`listedValues` in `views.ts`) does not
+include the ask keys yet; that comes with the window's Ask tab.
 The chat turns the store keeps are described in the ports README, "Chat turns".
 
 ### `open_links_with` (`openLinks.ts`)

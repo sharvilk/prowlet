@@ -404,7 +404,8 @@ so no turn is ever stored in a normal run, and a later change adds the answering
           enqueueTurn ──► asked ──claimNextTurn──► running ──finishTurn──► answered | failed | cancelled
                             │                         │  ▲
         requestTurnCancel ──┤ cancelled               │  └── setTurnStage: gathering, reading, writing
-                            │                         └─ requestTurnCancel sets cancel_requested; the worker ends it
+                            │                         └─ requestTurnCancel sets cancel_requested: from then on only
+                            │                            a `cancelled` end is written; answered and failed ends are refused
         failStaleTurns ─────┴─ asked past the timeout ─► failed `expired`
         failStaleTurns ───────────── running ──────────► failed `restart`
 ```
@@ -420,7 +421,7 @@ CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE st
 | `enqueueTurn(turn)` | One transaction: makes the pull request's `pull_retention` row when it has none, then one `INSERT` of an `asked` turn. Returns the new id. When the index refuses the insert (a turn is already `asked` or `running` for that pull request) it returns `null` and stores nothing, not even the retention row. Any other database error is thrown. |
 | `claimNextTurn()` | One transaction: the oldest `asked` turn (lowest id) becomes `running` at stage `gathering` and is returned; `null` when none waits. |
 | `setTurnStage(id, stage)` | Updates the stage only `WHERE state = 'running'`; returns whether a row changed. |
-| `finishTurn(id, outcome, now)` | Writes the end state, the answer, sources, cost and token figures and `answered_at`, and clears the stage, only `WHERE state = 'running'`. Returns true when it wrote, false when the turn was not running. A turn the owner cancelled while it waited is `cancelled`, so a late answer from a worker never overwrites it. |
+| `finishTurn(id, outcome, now)` | Writes the end state, the answer, sources, cost and token figures and `answered_at`, and clears the stage. An `answered` or `failed` end is written `WHERE state = 'running' AND cancel_requested = 0`; a `cancelled` end `WHERE state = 'running'`. So a cancel request always wins over an answer or a failure: once the flag is set, the answer write returns false and changes nothing, and the worker ends the turn as `cancelled`. A turn cancelled while it waited is no longer running, so nothing overwrites it. Returns true when it wrote. |
 | `requestTurnCancel(repo, number, now)` | One transaction: an `asked` turn becomes `cancelled` (`cancelled`); otherwise a `running` turn gets `cancel_requested = 1` (`flagged`; the worker ends it with `finishTurn` as `cancelled`); with neither it returns `nothing_pending`. |
 | `turnCancelRequested(id)` | True when the flag is set or the turn is already `cancelled`; false for an unknown id. The worker reads it from its own connection, so a cancel written by another process (the terminal command, the window) reaches it. |
 | `listTurns(repo, number, before, limit)` | A page of the pull request's turns, newest first: `limit` is 1 to 12 (`ASK_TURNS_SHOWN`), `before` is the cursor (only turns with a lower id). The page is also cut, oldest turn last, while its JSON would pass 900,000 characters (`MAX_TURNS_JSON_CHARS`), so a reply stays under the local API's cap; the newest turn is always kept. It returns `{ turns, truncated, before }`: `truncated` says older turns remain, and `before` is the id of the oldest turn returned, the cursor for the next page. |
