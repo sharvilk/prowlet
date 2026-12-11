@@ -160,7 +160,7 @@ ignored when looking for `fetch`):
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
 | `ports/gh-token.ts` | `gh` on its one `auth token` line, with its whole argument list written out (`--user=<login>`) | asks the owner's `gh` for the sign-in token |
-| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
+| `ports/repoAccess.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone and a fetch (a read of the sign-in) |
 
 Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
 ordinary file and each honest line must pass.
@@ -935,6 +935,31 @@ part is never stored. A run may also pass `stdoutCap` for standard output alone:
 `truncated` and is never read, so a stream cut in the middle can never pass as a complete one.
 
 What the engine does with a review pass's output once it is kept whole is in [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage): one JSON object per line, exactly one `result` line that ends the stream, tool calls recorded, a malformed stream failed closed (a repeated call id, a result with no earlier call, a non-boolean `is_error`) (a call outside Read, Grep and Glob that the sandbox refused is counted and does not fail the pass; one it did not refuse fails it as `forbidden-tool`), and a usage limit read only from the `result` line, `system` lines and standard error (a raw line on standard output that is not JSON is never read), never from the model's text or from tool results. For a person: a refused attempt shows nowhere yet (it is counted for a later gate), and a failed pass shows the failure kind's fixed sentence from that table.
+
+## repoAccess.ts: the clone, the commits and the diff
+
+`createRepoAccess({ processes, programs, env, clonesDir, maxClonesBytes, timeouts, account, remote?, remoteUrl? })` is PRowlet's
+own access to a repository, split out of the review runner so that anything that needs a pull request's code at two recorded
+commits uses the same rules. The review runner is its first caller and behaves as it did before the split.
+
+```text
+ prepare(owner, name, number, head, base)
+    ─► clone folder there? no ─► store at or over its cap ─► refused       gh not found / not a valid login ─► refused
+                               ─► git clone --bare --no-tags (temporary sibling, renamed in)
+    ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
+    ─► head in the clone? no ─► size check ─► git fetch +refs/pull/<n>/head ─► still missing ─► moved (the ref now names another commit) or refused
+    ─► base in the clone? no ─► size check ─► git fetch <base sha>            ─► still missing ─► refused
+ diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
+                                       the scan reads ─► diff-past-limit (tells which of the two)
+ changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
+ git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
+```
+
+Every step answers `{ ok: true, value }` or `{ ok: false, failure }`; a failure is `aborted` (a stop request landed during a git
+call, never a refusal), `refused` with the sentence to show (the same sentences the review shows), `moved`, `diff-past-limit` or
+`too-many-files`. Git ignores the owner's global and system configuration and the owner's attribute lookup; the sign-in is a credential
+helper named for that one command, so the token is never in an argument, a file, the remote address or git's environment. The read-only
+gate lists this file as the one that may find `gh`.
 
 ## reviewRunner.ts and cloneStore.ts: the review panel on one queued job
 
