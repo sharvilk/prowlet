@@ -130,7 +130,7 @@ type Finished = {
     withComments: boolean
     since?: { word: string; asOf: string } | null
   }[]
-  tiles?: { standing: number; merged: number; withdrawn: number }
+  tiles?: { standing: number; merged: number; withdrawn: number; standingAsOf: string | null }
   held?: {
     count: number
     cut: boolean
@@ -773,7 +773,12 @@ describe('what happened since, on Changes asked and Approved', () => {
       [moved]: 'new commits since',
       [unread]: null,
     })
-    assert.deepEqual(doc.tiles, { standing: 1, merged: 1, withdrawn: 0 })
+    assert.deepEqual(doc.tiles, {
+      standing: 1,
+      merged: 1,
+      withdrawn: 0,
+      standingAsOf: new Date(T0 - MIN).toISOString(),
+    })
     assert.equal(
       doc.rows.find((r) => r.number === merged)?.since?.asOf,
       new Date(T0 - MIN).toISOString(),

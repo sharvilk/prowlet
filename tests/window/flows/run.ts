@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { startChrome } from './chrome.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
-import { NUMBERS, headOf } from './seed.js'
+import { NUMBERS, OWN_PULLS, headOf } from './seed.js'
 import { startServer } from './server.js'
 import type { Server } from './server.js'
 
@@ -466,11 +466,15 @@ flow(
     await step(
       'the holding findings are cards with Dismiss, each with its id and file',
       async () => {
-        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+        await go(
+          page,
+          `#/pull/acme/api/${OWN_PULLS.plain}`,
+          title(`Own pull request ${OWN_PULLS.plain}`),
+        )
         await has(page, 'Findings holding the approval')
         assert.equal(await page.count('article[data-finding-card]'), 2)
         assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
-        await has(page, 'src/queue/retry.ts')
+        await has(page, 'src/db/cursor.ts')
         await page.shot('holding-findings')
       },
     )
@@ -480,13 +484,13 @@ flow(
       assert.equal(await page.eval('document.activeElement.id'), 'confirm-reason')
       await page.click('#confirm-no')
       await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
-      assert.equal(dismissals(101).length, 0)
+      assert.equal(dismissals(OWN_PULLS.plain).length, 0)
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       await page.click('#confirm-yes')
       assert.match(await reasonError(), /Say why this is not a problem/)
       assert.ok(await confirmOpen(page), 'the dialog stays open')
       await page.shot('dismiss-needs-reason')
-      assert.equal(dismissals(101).length, 0, 'nothing was asked for')
+      assert.equal(dismissals(OWN_PULLS.plain).length, 0, 'nothing was asked for')
     })
     await step(
       'with a reason it dismisses, says so, and the card shows the reason and Undo',
@@ -497,7 +501,7 @@ flow(
         await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
         const said = await waitNotice(page, 'dismissed F1')
         assert.match(said, /on this Mac only/)
-        const [kept] = dismissals(101)
+        const [kept] = dismissals(OWN_PULLS.plain)
         assert.equal(kept?.reason, 'Intended: the loop is bounded by the caller')
         await page.waitFor(
           `document.querySelector('${card('F1')}')?.dataset.dismissed === 'yes'`,
@@ -519,10 +523,14 @@ flow(
         `document.querySelector('${card('F1')}')?.dataset.dismissed === 'no'`,
         'the card to hold again',
       )
-      assert.equal(dismissals(101).filter((d) => d.revokedAt === null).length, 0)
+      assert.equal(dismissals(OWN_PULLS.plain).filter((d) => d.revokedAt === null).length, 0)
     })
     await step('findings with the same title need the owner to include them', async () => {
-      await go(page, '#/pull/acme/api/104', title('Format the audit log lines'))
+      await go(
+        page,
+        `#/pull/acme/api/${OWN_PULLS.siblings}`,
+        title(`Own pull request ${OWN_PULLS.siblings}`),
+      )
       assert.equal(await page.count('article[data-finding-card]'), 2)
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       assert.ok(await visible(page, 'Also dismiss F2', '#confirm'), 'the dialog names the sibling')
@@ -531,7 +539,7 @@ flow(
       await page.click('#confirm-yes')
       assert.match(await reasonError(), /Tick the box/)
       assert.ok(await confirmOpen(page), 'the dialog stays open')
-      assert.equal(dismissals(104).length, 0)
+      assert.equal(dismissals(OWN_PULLS.siblings).length, 0)
       await page.shot('dismiss-siblings')
       await page.click('#confirm-include')
       await page.click('#confirm-yes')
@@ -546,44 +554,22 @@ flow(
     await step(
       'a finding set that changed under the page is refused in words, and nothing is dismissed',
       async () => {
-        await go(page, '#/pull/acme/web/103', title('Cache the settings page'))
-        assert.equal(await page.count('article[data-finding-card]'), 1)
-        const record = server.store.getLatestReviewRecord('acme/web', 103)
-        assert.ok(record)
-        // a later review of the pull request, at another head, becomes the newest record
-        const later = headOf(999)
-        server.store.saveCheck(
-          {
-            repo: 'acme/web',
-            number: 103,
-            seenUpdatedAt: null,
-            verdict: 'accepted',
-            reason: null,
-            baseline: false,
-            checkedAt: Date.now(),
-            fingerprint: null,
-            detail: null,
-          },
-          {
-            repo: 'acme/web',
-            number: 103,
-            headSha: later,
-            baseSha: record.baseSha,
-            baseRef: 'main',
-            title: 'Cache the settings page',
-            author: 'sam-r',
-            via: 'user',
-            state: 'queued',
-            source: 'search',
-            rereview: true,
-          },
+        await go(
+          page,
+          `#/pull/acme/api/${OWN_PULLS.stale}`,
+          title(`Own pull request ${OWN_PULLS.stale}`),
         )
-        const newest = server.store.listPullJobs('acme/web', 103, 1)[0]
-        assert.ok(newest && newest.headSha === later)
+        assert.equal(await page.count('article[data-finding-card]'), 1)
+        const record = server.store.getLatestReviewRecord('acme/api', OWN_PULLS.stale)
+        assert.ok(record)
+        // a later review of the pull request, at another head, becomes the newest record; it borrows the id of the
+        // failed job (which has no record of its own), so no job is queued and no list changes
+        const borrowed = server.store.listPullJobs('acme/api', NUMBERS.failed, 1)[0]
+        assert.ok(borrowed)
         server.store.saveReviewRecord({
           ...record,
-          jobId: newest.id,
-          headSha: later,
+          jobId: borrowed.id,
+          headSha: headOf(999),
           createdAt: Date.now() + 1000,
         })
         await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
@@ -594,14 +580,18 @@ flow(
         const said = await waitNotice(page, 'Could not do that')
         assert.match(said, /changed since you looked/)
         assert.ok(!said.includes('prowlet findings'), 'no terminal command in the window')
-        assert.equal(server.store.listDismissals('acme/web', 103).length, 0)
+        assert.equal(dismissals(OWN_PULLS.stale).length, 0)
         await page.shot('dismiss-refused')
       },
     )
     await step(
       'the palette offers Dismiss finding only while a finding has focus, and asks first',
       async () => {
-        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+        await go(
+          page,
+          `#/pull/acme/api/${OWN_PULLS.plain}`,
+          title(`Own pull request ${OWN_PULLS.plain}`),
+        )
         const items = (): Promise<string> =>
           page.eval<string>(
             "[...document.querySelectorAll('#palette-list .palette-item')].map((n) => n.innerText).join('|')",
@@ -621,7 +611,7 @@ flow(
         await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
         assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
         await page.click('#confirm-no')
-        assert.equal(dismissals(101).filter((d) => d.revokedAt === null).length, 0)
+        assert.equal(dismissals(OWN_PULLS.plain).filter((d) => d.revokedAt === null).length, 0)
       },
     )
   },

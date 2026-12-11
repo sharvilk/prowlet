@@ -152,10 +152,10 @@ describe('pullSince: the pull request’s newest jobs', () => {
     saveJob(5, B, { rereview: true })
     const jobs = store.pullSince('acme/api', 5).jobs
     assert.deepEqual(
-      jobs.map((j) => [j.id, j.headSha, j.rereview, j.state, j.outcome, j.approvalSettled]),
+      jobs.map((j) => [j.id, j.headSha, j.rereview, j.dry, j.state, j.outcome, j.approvalSettled]),
       [
-        [first.id + 1, B, true, 'queued', null, false],
-        [first.id, A, false, 'done', 'approved', true],
+        [first.id + 1, B, true, false, 'queued', null, false],
+        [first.id, A, false, false, 'done', 'approved', true],
       ],
     )
   })
@@ -180,5 +180,34 @@ describe('pullSince: the pull request’s newest jobs', () => {
     saveJob(8, A)
     assert.equal(store.pullSince('acme/api', 7).jobs.length, 20)
     assert.equal(store.pullSince('acme/api', 8).jobs.length, 1)
+  })
+
+  it('tells a dry run from a live job', () => {
+    saveJob(9, A)
+    const claimed = store.claimNext(10)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 20, 0, true)
+    assert.equal(store.pullSince('acme/api', 9).jobs[0]?.dry, true)
+    saveJob(12, A)
+    assert.equal(store.pullSince('acme/api', 12).jobs[0]?.dry, false)
+  })
+
+  it('always carries the row’s own job, even with more than 20 newer jobs, and never another pull request’s', () => {
+    saveJob(10, A)
+    const own = store.pullSince('acme/api', 10).jobs[0]?.id as number
+    store.markApprovalSettled(own, 5)
+    for (let i = 1; i <= 25; i++) saveJob(10, i.toString(16).padStart(40, 'c'))
+    const plain = store.pullSince('acme/api', 10)
+    assert.equal(plain.jobs.length, 20)
+    assert.ok(!plain.jobs.some((j) => j.id === own), 'the newest 20 do not reach it')
+    const withOwn = store.pullSince('acme/api', 10, own)
+    assert.equal(withOwn.jobs.length, 21)
+    assert.equal(withOwn.jobs.find((j) => j.id === own)?.approvalSettled, true)
+    saveJob(11, A)
+    assert.equal(
+      store.pullSince('acme/api', 11, own).jobs.some((j) => j.id === own),
+      false,
+    )
+    assert.equal(store.pullSince('acme/api', 10, 999_999).jobs.length, 20)
   })
 })

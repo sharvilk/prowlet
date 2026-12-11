@@ -628,12 +628,15 @@ function nowCell(row) {
       '–',
     )
   }
-  const read = absoluteTime(since.asOf)
+  const title =
+    since.asOf === null
+      ? "From PRowlet's own records of its reviews of this pull request."
+      : `As PRowlet last read it, ${absoluteTime(since.asOf)}`
   return h(
     'span',
     {
       class: `now cut now-${since.word.replaceAll(' ', '-')}`,
-      title: `As PRowlet last read it, ${read}`,
+      title,
     },
     h('span', { class: 'sr' }, 'Now: '),
     since.word,
@@ -699,7 +702,13 @@ function heldPanel(held) {
 }
 
 /** The Approved list's tiles: what became of the listed approvals, and how many pull requests were kept from approval. */
-function sinceTiles(doc) {
+/** "as of 2 h ago": how old the oldest read behind a count is. */
+function asOfWords(iso, now) {
+  const age = rowAge(now - Date.parse(iso))
+  return age === 'now' ? 'as of now' : `as of ${age} ago`
+}
+
+function sinceTiles(doc, now) {
   if (doc.tiles === undefined) return null
   const kept = doc.held === undefined ? 0 : doc.held.count
   const tile = (label, value, line) =>
@@ -713,7 +722,13 @@ function sinceTiles(doc) {
   return h(
     'ul',
     { class: 'kpis since-tiles', 'aria-label': 'What became of these approvals' },
-    tile('Standing', doc.tiles.standing, 'approval still stands'),
+    tile(
+      'Standing',
+      doc.tiles.standing,
+      doc.tiles.standingAsOf === null
+        ? 'approval still stands'
+        : `approval still stands, ${asOfWords(doc.tiles.standingAsOf, now)}`,
+    ),
     tile('Merged', doc.tiles.merged, 'merged since'),
     tile('Withdrawn', doc.tiles.withdrawn, 'approval taken back'),
     tile('Kept', kept, 'kept from approval'),
@@ -730,7 +745,7 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
       { class: 'lists-screen' },
       h('p', { class: 'lintro' }, FINISHED_INTRO[route.list]),
       finishedTabs(route.list, doc.outcomes),
-      sinceTiles(doc),
+      sinceTiles(doc, now),
       h(
         'div',
         { class: doc.rows.some((x) => x.since !== undefined) ? 'fgrid stacked' : 'fgrid' },

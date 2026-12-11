@@ -238,7 +238,7 @@ not drawn.
   row (job, head it spoke on) ─┐
   head_seen: head last seen,    ├─► merged | closed | approved after the fix | approval withdrawn
     state read, when            │      | follow-up reviewed | follow-up queued | new commits since | no change
-  the pull request's newest jobs┘   (the first that holds, in that order; none when the pass never read it)
+  the pull request's newest jobs┘   (the first that holds, in that order; none when no state is stored)
   ```
 
   | Word | Comes from |
@@ -246,10 +246,10 @@ not drawn.
   | merged, closed | `head_seen.pull_state`, written by the pass at every read of the pull request (kept after the outcome is forgotten) |
   | approved after the fix | a later re-review job on another head whose outcome is approved and whose approval was not settled |
   | approval withdrawn | the row's own approval (or the follow-up's) has `approval_settled_at`: it was dismissed, or found dismissed |
-  | follow-up reviewed | a later re-review job on another head that finished without an approval |
-  | follow-up queued | a later re-review job on another head that is queued or reviewing |
+  | follow-up reviewed | a later re-review job on another head that finished (not a dry run) without an approval; a failed, backlog or dry follow-up is ignored |
+  | follow-up queued | a later re-review job on another head that is queued or reviewing (not a dry run) |
   | new commits since | the head the pass last saw (`head_seen.head_sha`) is not the head PRowlet spoke on |
-  | no change | the pass read the pull request and the head is the same |
+  | no change | a successful read stored the state open and the head is the same; a pull request with no stored state (never read, only failed attempts, or last read before the state was kept) never says it |
 
   The words and the tiles are made in `src/core/sinceNow.ts`; the document carries `since: { word, asOf }` on each row
   and `tiles` on Approved, and no other list carries either.
@@ -434,14 +434,14 @@ cannot give is left out, not guessed.
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
 | Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
-| Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("a review of the latest commit, which does not hold the approval on it"); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
+| Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
 | Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |
 
 A finding action sends `POST /api/findings/dismiss` or `/api/findings/undismiss` with the pull request, the finding's id,
 the head of the review record the page was drawn from and the finding's `ref` (a short code of its fingerprint, severity
 and security flag), so the command refuses when the findings changed since the owner looked. The body may be up to 8 KiB
-(a 2,000-character reason in UTF-8 and the other fields); the other actions' bodies are `{}` and stay at 1 KiB.
+(ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters can exceed it and gets 413); the other actions' bodies are `{}` and stay at 1 KiB.
 
 The Review again question reads "Review acme/api#412 again? It costs one review and posts a new review of the latest
 commit. A head PRowlet already approved stays as it is."

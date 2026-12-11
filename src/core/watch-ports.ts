@@ -236,6 +236,8 @@ export type PullSinceJob = {
   id: number
   headSha: string
   rereview: boolean
+  /** A dry run: it posts nothing. */
+  dry: boolean
   state: QueueState
   outcome: OutcomeKind | null
   /** An approved outcome whose approval was withdrawn or found already dismissed. */
@@ -365,8 +367,8 @@ export type WatchStore = NotificationStore & {
   listJobs(states?: readonly QueueState[]): QueuedJob[]
   /** The newest `limit` jobs of one pull request (any state), newest first; reads the `(repo, number)` index, never the whole table. */
   listPullJobs(repo: string, number: number, limit: number): QueuedJob[]
-  /** What PRowlet holds about what happened to a pull request since it spoke: its `head_seen` row and its newest jobs. Reads only. */
-  pullSince(repo: string, number: number): PullSince
+  /** What PRowlet holds about what happened to a pull request since it spoke: its `head_seen` row, its newest jobs and, when `jobId` is given, that job too however old. Reads only. */
+  pullSince(repo: string, number: number, jobId?: number | null): PullSince
   /**
    * A text that changes whenever anything in the database changes, whether this connection or another process wrote
    * it (SQLite's `data_version` and `total_changes()` together), so a reader can reuse an answer while it is unchanged.

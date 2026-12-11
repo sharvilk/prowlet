@@ -991,6 +991,17 @@ describe('the state the pass read is kept for the window', () => {
     assert.equal(seen(44)?.state ?? null, null)
   })
 
+  it('a read that answers for another repository (a rename or a transfer) writes neither the head nor the state', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(46, 'posted')
+    heads[46] = { repo: 'acme/elsewhere', state: 'closed', merged: true, head: sha(0xee) }
+    const report = await headMovePass(r.deps)
+    assert.equal(report.unread, 1)
+    assert.deepEqual(seen(46), { head: '', lastReadAt: T0, state: null, stateAt: null })
+    assert.equal(store.headSeenAt('acme/api', 46, sha(0xee)), null)
+    assert.deepEqual(store.listOutcomes('acme/api', 46).length, 1, 'and nothing was forgotten')
+  })
+
   it('a pull request that is not read (follow-ups off, a Comment) has no state to say', async () => {
     const r = rig(undefined)
     r.deps.onNewCommits = false

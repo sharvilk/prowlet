@@ -464,11 +464,11 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         .map((f) => ({ id: f.id, title: f.title, path: f.path }))
       return {
         title: 'Dismiss this finding?',
-        text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet queues a review of the pull request. Nothing changes on GitHub until that review posts.`,
+        text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
         facts: facts([
           ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
           ['On this Mac', 'kept with your reason; you can undo it'],
-          ['Next', 'a review of the latest commit, which does not hold the approval on it'],
+          ['Next', 'PRowlet tries to queue a review of the latest commit'],
         ]),
         reason: { max: REASON_MAX },
         siblings,
@@ -479,7 +479,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       const finding = findingOf(doc, mine, action)
       return {
         title: 'Undo the dismissal?',
-        text: `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet queues a review of the pull request.`,
+        text: `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
         facts: facts([
           ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],
         ]),

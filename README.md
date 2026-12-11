@@ -854,8 +854,9 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   says what happened to the pull request since PRowlet spoke: "new commits since", "follow-up queued", "follow-up
   reviewed", "approved after the fix", "merged", "closed", "approval withdrawn" or "no change". It is made from what the
   background pass stored the last time it read the pull request (hover a cell for when), so the window never asks GitHub;
-  a pull request the pass has not read shows a dash, which is every Commented row unless `[rereview] on_new_commits` is
-  on. Approved also has four tiles over its rows: Standing, Merged, Withdrawn and Kept from approval.
+  a pull request the pass has not read successfully shows a dash ("no change" needs a read that found it open), which is
+  every Commented row unless `[rereview] on_new_commits` is on. Approved also has four tiles over its rows: Standing (with
+  how old the oldest read behind it is), Merged, Withdrawn and Kept from approval.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
@@ -1057,7 +1058,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
-  The two findings paths take a body of up to 8 KiB (a 2,000-character reason in UTF-8 and the other fields); every
+  The two findings paths take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
   and Approved gains `tiles`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no

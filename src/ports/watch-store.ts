@@ -669,7 +669,7 @@ export const LIST_PULL_NOTIFICATIONS_SQL =
 export const LIST_PULL_EVENTS_SQL = `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`
 
 /** The statement behind `pullSince`'s jobs (newest first, forgotten outcomes included); exported so a test can read its query plan. */
-export const PULL_SINCE_JOBS_SQL = `SELECT id, head_sha, rereview, state, outcome, approval_settled_at FROM jobs
+export const PULL_SINCE_JOBS_SQL = `SELECT id, head_sha, rereview, dry, state, outcome, approval_settled_at FROM jobs
          WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?`
 const PULL_SINCE_JOBS = 20
 const PULL_STATES: readonly string[] = ['open', 'closed', 'merged']
@@ -1877,7 +1877,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       })
     },
 
-    pullSince(repo, number) {
+    pullSince(repo, number, jobId = null) {
       checkRepo(repo)
       checkNumber(number)
       const seen = get(
@@ -1885,6 +1885,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         repo.toLowerCase(),
         number,
       )
+      const rows = all(PULL_SINCE_JOBS_SQL, repo, number, PULL_SINCE_JOBS)
+      // the row's own job is always there, however many jobs came after it
+      if (jobId !== null && !rows.some((r) => r['id'] === jobId)) {
+        const own = get(
+          `SELECT id, head_sha, rereview, dry, state, outcome, approval_settled_at FROM jobs WHERE id = ? AND repo = ? AND number = ?`,
+          jobId,
+          repo,
+          number,
+        )
+        if (own !== undefined) rows.push(own)
+      }
       return {
         seen:
           seen === undefined
@@ -1895,10 +1906,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                 state: (seen['pull_state'] as PullState | null) ?? null,
                 stateAt: nullable(seen['state_at']),
               },
-        jobs: all(PULL_SINCE_JOBS_SQL, repo, number, PULL_SINCE_JOBS).map((r) => ({
+        jobs: rows.map((r) => ({
           id: r['id'] as number,
           headSha: r['head_sha'] as string,
           rereview: r['rereview'] === 1,
+          dry: r['dry'] === 1,
           state: r['state'] as QueueState,
           outcome: (r['outcome'] as OutcomeKind | null) ?? null,
           approvalSettled:

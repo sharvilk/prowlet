@@ -370,7 +370,9 @@ describe('the dialog', () => {
     assert.deepEqual(view.reason, { max: CORE_REASON_MAX })
     assert.equal(render.REASON_MAX, CORE_REASON_MAX)
     assert.ok(view.text.includes('F1 (The retry runs after the upload)'))
-    assert.ok(view.text.includes('Nothing changes on GitHub until that review posts'))
+    assert.ok(view.text.includes('Nothing changes on GitHub until a review posts'))
+    assert.ok(view.text.includes('Other findings may still hold the approval'))
+    assert.ok(!view.text.includes('PRowlet queues a review'), 'it does not promise one')
     assert.deepEqual(view.siblings, [])
   })
 

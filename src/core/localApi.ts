@@ -94,7 +94,7 @@ export const SESSION_COOKIE = 'prowlet_session'
 export const WINDOW_TOKEN_NAME = 'window-token'
 /** The largest body a POST reads unless its route says more: a code, a nonce or an action's `{}` is under 200 characters. */
 export const MAX_SESSION_BODY_BYTES = 1024
-/** The largest body of a finding dismissal or undo: a reason of `MAX_REASON_CHARS` characters in UTF-8 (up to 3 bytes each) and the other fields. */
+/** The largest body of a finding dismissal or undo: room for ordinary text of `MAX_REASON_CHARS` characters in UTF-8 (up to 3 bytes each) and the other fields. Text full of control characters, which JSON writes as six bytes each, can exceed it and gets 413. */
 export const MAX_FINDING_BODY_BYTES = 8 * 1024
 /** How long a one-time code works after it is made. */
 export const CODE_TTL_MS = 60_000
@@ -762,7 +762,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       held = heldFrom(posted, counts.posted)
     }
     const sinceOf = (row: SinceRow & { repo: string; number: number }): Since | null =>
-      sinceNow(row, store.pullSince(row.repo, row.number))
+      sinceNow(row, store.pullSince(row.repo, row.number, row.jobId))
     return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held, sinceOf))
   }
 

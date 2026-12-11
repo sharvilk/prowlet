@@ -3126,7 +3126,7 @@ reads (`localApi.ts`, `lists`):
 - **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
   No alert watches these endpoints: they are read by a person with the window open.
 - **Now, and the Approved tiles** (`sinceNow.ts`). On `changes` and `approved` only, each row carries
-  `since: { word, asOf } | null` and `approved` carries `tiles: { standing, merged, withdrawn }`; the other two lists carry
+  `since: { word, asOf } | null` (`asOf` is null when the word rests on the jobs alone) and `approved` carries `tiles: { standing, merged, withdrawn, standingAsOf }` (the oldest read behind the standing count); the other two lists carry
   neither. They say what happened to the pull request since PRowlet spoke, from what the head-move pass stored, and ask
   GitHub nothing:
 
@@ -3139,19 +3139,24 @@ reads (`localApi.ts`, `lists`):
       state, outcome, approval_settled    ┘      approval withdrawn       the row's own approval (or that follow-up's) was settled
                                                follow-up reviewed | queued   a later re-review job on another head: finished without approving | queued or reviewing
                                                new commits since         the head last seen is not the head PRowlet spoke on
-                                               no change                 the pass read it and the head is the same
+                                               no change                 a read stored the state open, and the head is the same
   rows' words ─► tilesOf ─► standing (no change, approved after the fix), merged, withdrawn   (counted over the listed rows)
   ```
 
-  `null` means `head_seen` has no row: the pass never read the pull request (a Comment is read only while
-  `[rereview] on_new_commits` is on). `asOf` is `head_seen.state_at`, the time of the read that stored the state, else
-  `last_read_at`. A job counts as a follow-up only when it is a re-review of a later job id on another head and is not
-  superseded or dropped; an outcome that was forgotten (the pull request closed) still counts, because the read is of
-  `jobs` directly (`PULL_SINCE_JOBS_SQL`, the `(repo, number)` index, 20 rows). One row costs two indexed reads, so a list
-  document makes at most 400; the document cache above bounds how often. The head-move pass writes the state: it calls
-  `noteHeadSeen(repo, number, head, now, state)` at every successful read, before it decides, so the state of a pull
-  request closed or merged is kept even though its outcomes are then forgotten and it is never read again. A dry run
-  writes nothing. The Approved list's "Kept" tile is the held count above.
+  A word needs a stored state to say "no change" (state `open` from a successful read); a pull request with no state
+  (never read, only failed attempts, or last read before migration 21) says nothing unless the jobs alone show something
+  (a follow-up, a withdrawn approval, new commits on a known head), and then `asOf` is null. A Comment is read only while
+  `[rereview] on_new_commits` is on. `asOf` is `head_seen.state_at`, the time of the last successful read that stored a
+  state; a failed attempt never moves it. A job counts as a follow-up only when it is a re-review with a later job id on
+  another head, not a dry run, and queued, reviewing or done (a failed, backlog, superseded or dropped one does not). An
+  outcome that was forgotten (the pull request closed) still counts, because `jobs` is read directly
+  (`PULL_SINCE_JOBS_SQL`, the `(repo, number)` index, the newest 20, and the row's own job by id when it is older). One
+  row costs two or three indexed reads, so a list document makes at most 600; the document cache above bounds how often.
+  The head-move pass writes the state: it calls `noteHeadSeen(repo, number, head, now, state)` at every successful read
+  that answered for the stored repository (a read that names another repository after a rename or transfer writes
+  neither head nor state), before it decides, so the state of a pull request closed or merged is kept even though its
+  outcomes are then forgotten and it is never read again. A dry run writes nothing. The Approved list's "Kept" tile is
+  the held count above.
 - **Left out.** Nothing is asked of GitHub when a list is drawn: a pull request the pass has not read has no word.
 
 ## `prowlet dismiss` (`command-dismiss.ts`)
@@ -3329,7 +3334,7 @@ when the item leaves the list. `loadSnapshot` reads the record and the dismissal
 `POST /api/findings/undismiss` with `{ "repository", "number", "id", "head", "ref" }` pass every guard of an action (a session, `Sec-Fetch-Site`
 `same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
 plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number (`isFindingId`, the one check), `head` 40 lower-case hex digits, `ref` 8, the reason a
-text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The body is read with its own limit, `MAX_FINDING_BODY_BYTES` (8 KiB: a 2,000-character reason in UTF-8, up to three bytes a character, and the other fields), because the 1 KiB every other POST has would refuse a reason longer than about 800 characters before this check ran; one byte over 8 KiB is a 413. The
+text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The body is read with its own limit, `MAX_FINDING_BODY_BYTES` (8 KiB: ordinary text of 2,000 characters in UTF-8, up to three bytes a character, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets 413), because the 1 KiB every other POST has would refuse a reason longer than about 800 characters before this check ran; one byte over 8 KiB is a 413. The
 handler runs the command through `WindowActions.dismissFinding` and `undismissFinding` and answers
 `{ ok, result, message }` as for the other actions (a refusing command is a 422). The pull request page's JSON
 (`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, ref, severity, category, security, path, title, kind, dismissed: { reason, at } | null, raised: 'severity' | 'security' | null }], gone: [{ id, ref, title, reason, at }] }`

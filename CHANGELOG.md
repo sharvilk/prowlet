@@ -16,7 +16,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   since PRowlet spoke: "new commits since", "follow-up queued", "follow-up reviewed", "approved after the fix",
   "merged", "closed", "approval withdrawn" or "no change". The words come from what the background pass stored the last
   time it read the pull request (a hover says when), so drawing the list asks GitHub nothing; a pull request the pass has
-  not read shows a dash. Approved also has tiles over its rows: Standing, Merged, Withdrawn and Kept from approval. The
+  not read successfully shows a dash. Approved also has tiles over its rows: Standing, Merged, Withdrawn and Kept from approval. The
   pass now keeps the state it read (open, closed or merged) with a new `pull_state` and `state_at` on its `head_seen` row
   (state database version 21; an older PRowlet refuses a version 21 file). `/api/lists/changes` and `/api/lists/approved`
   rows gain `since`, and Approved gains `tiles`.

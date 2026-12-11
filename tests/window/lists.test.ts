@@ -1169,6 +1169,18 @@ describe('what happened since, on Changes asked and Approved', () => {
     assert.equal(byClass(without, 'stacked').length, 0)
   })
 
+  it('says in the title of a word that rests on the jobs alone that it has no read time', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { since: { word: 'follow-up queued', asOf: null } })]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    const [cell] = byClass(view, 'now')
+    assert.match(String(cell?.attrs['title']), /own records/)
+    assert.deepEqual(nowOf(view), ['follow-up queued'])
+  })
+
   it('names the column for a screen reader on every cell', () => {
     const view = lists.finishedView(
       finDoc([fin(1, { since: since('no change') })]),
@@ -1216,13 +1228,13 @@ describe('what happened since, on Changes asked and Approved', () => {
   it('shows the Approved tiles from the document: standing, merged, withdrawn and the ones kept from approval', () => {
     const doc = finDoc([fin(1, { kind: 'approved', since: since('merged') })], {
       name: 'approved',
-      tiles: { standing: 5, merged: 3, withdrawn: 1 },
+      tiles: { standing: 5, merged: 3, withdrawn: 1, standingAsOf: ago(2 * 60 * MIN) },
       held: { count: 7, cut: false, reasonCount: 0, reasons: [] },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     const tiles = byClass(view, 'kpi').map((n) => [textOf(n)])
     assert.deepEqual(tiles, [
-      ['Standing5approval still stands'],
+      ['Standing5approval still stands, as of 2 h ago'],
       ['Merged3merged since'],
       ['Withdrawn1approval taken back'],
       ['Kept7kept from approval'],
@@ -1238,7 +1250,10 @@ describe('what happened since, on Changes asked and Approved', () => {
       route('comments'),
     )
     assert.equal(byClass(none, 'kpi').length, 0)
-    const doc = finDoc([], { name: 'approved', tiles: { standing: 0, merged: 0, withdrawn: 0 } })
+    const doc = finDoc([], {
+      name: 'approved',
+      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
+    })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     assert.equal(textOf(byClass(view, 'kpi')[3] ?? null), 'Kept0kept from approval')
   })

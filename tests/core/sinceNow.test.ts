@@ -16,6 +16,7 @@ const job = (over: Partial<PullSinceJob>): PullSinceJob => ({
   id: 1,
   headSha: A,
   rereview: false,
+  dry: false,
   state: 'done',
   outcome: null,
   approvalSettled: false,
@@ -56,7 +57,69 @@ describe('what happened since PRowlet spoke', () => {
   })
 
   it('does not call the empty head of a pull request never read a new commit', () => {
-    assert.equal(word(posted, facts({ head: '' }, job({ outcome: 'posted' }))), 'no change')
+    assert.equal(
+      word(posted, facts({ head: '', state: null, stateAt: null }, job({ outcome: 'posted' }))),
+      null,
+    )
+  })
+
+  it('says nothing for a pull request whose only row came from a failed read, and never counts it as standing', () => {
+    const failedOnly = facts({ head: '', state: null, stateAt: null }, job({ outcome: 'approved' }))
+    assert.equal(sinceOf(approved, failedOnly), null)
+    assert.equal(tilesOf([{ since: sinceOf(approved, failedOnly) }]).standing, 0)
+  })
+
+  it('never says "no change" for a row from before the state was kept, whatever the head', () => {
+    const old = facts({ state: null, stateAt: null }, job({ outcome: 'approved' }))
+    assert.equal(sinceOf(approved, old), null)
+    assert.equal(tilesOf([{ since: sinceOf(approved, old) }]).standing, 0)
+  })
+
+  it('still shows what the jobs alone prove when no state is stored, with no read time', () => {
+    const noState = { state: null, stateAt: null } as const
+    const follow = job({ id: 2, headSha: B, rereview: true, state: 'queued' })
+    assert.deepEqual(sinceOf(posted, facts(noState, job({ outcome: 'posted' }), follow)), {
+      word: 'follow-up queued',
+      asOf: null,
+    })
+    const own = job({ outcome: 'approved', approvalSettled: true })
+    assert.deepEqual(sinceOf(approved, facts(noState, own)), {
+      word: 'approval withdrawn',
+      asOf: null,
+    })
+    assert.equal(
+      word(posted, facts({ ...noState, head: B }, job({ outcome: 'posted' }))),
+      'new commits since',
+    )
+    assert.equal(
+      sinceOf(posted, facts(null, job({ outcome: 'posted' }), follow))?.word,
+      'follow-up queued',
+    )
+  })
+
+  it('ignores a follow-up that failed, is in the backlog or was a dry run, and falls through to the next rule', () => {
+    const base = job({ outcome: 'posted' })
+    for (const over of [
+      { state: 'failed' },
+      { state: 'backlog' },
+      { state: 'done', dry: true },
+      { state: 'queued', dry: true },
+    ] as const) {
+      const follow = job({ id: 2, headSha: B, rereview: true, ...over })
+      assert.equal(
+        word(posted, facts({ head: B }, base, follow)),
+        'new commits since',
+        JSON.stringify(over),
+      )
+      assert.equal(
+        word(posted, facts({ head: A }, base, follow)),
+        'no change',
+        JSON.stringify(over),
+      )
+    }
+    const failed = job({ id: 3, headSha: B, rereview: true, state: 'failed' })
+    const reviewed = job({ id: 2, headSha: B, rereview: true, state: 'done', outcome: 'posted' })
+    assert.equal(word(posted, facts({ head: B }, base, reviewed, failed)), 'follow-up reviewed')
   })
 
   it('says "merged" and "closed" from the state the pass read, over everything else', () => {
@@ -143,11 +206,27 @@ describe('what happened since PRowlet spoke', () => {
       posted,
       facts({ state: null, stateAt: null }, job({ outcome: 'posted' })),
     )
-    assert.equal(unstated?.asOf, new Date(READ).toISOString())
+    assert.equal(unstated, null, 'a failed attempt time is never the time of a read')
+  })
+
+  it('takes the oldest read behind the standing count, and none when no standing row has one', () => {
+    const at = (word: SinceWord, asOf: string | null) => ({ since: { word, asOf } })
+    assert.equal(
+      tilesOf([
+        at('no change', '2026-12-01T10:00:00.000Z'),
+        at('no change', '2026-11-30T09:00:00.000Z'),
+        at('approved after the fix', null),
+        at('merged', '2026-11-01T00:00:00.000Z'),
+      ]).standingAsOf,
+      '2026-11-30T09:00:00.000Z',
+    )
+    assert.equal(tilesOf([at('approved after the fix', null)]).standingAsOf, null)
   })
 
   it('counts the Approved tiles from the words, and leaves unread rows out', () => {
-    const since = (w: SinceWord | null): { since: { word: SinceWord; asOf: string } | null } => ({
+    const since = (
+      w: SinceWord | null,
+    ): { since: { word: SinceWord; asOf: string | null } | null } => ({
       since: w === null ? null : { word: w, asOf: '2026-12-01T10:00:00.000Z' },
     })
     assert.deepEqual(
@@ -162,7 +241,7 @@ describe('what happened since PRowlet spoke', () => {
         since('follow-up queued'),
         since(null),
       ]),
-      { standing: 2, merged: 2, withdrawn: 1 },
+      { standing: 2, merged: 2, withdrawn: 1, standingAsOf: '2026-12-01T10:00:00.000Z' },
     )
   })
 })
