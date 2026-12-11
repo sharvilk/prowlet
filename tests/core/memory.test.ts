@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 
 import {
   NOTE_MAX_CHARS,
+  SENTENCES,
   checkFact,
   checkNewProvenance,
   isKnownOrigin,
@@ -98,14 +99,19 @@ describe('the notes file', () => {
       '\u0000\u0001',
       '## m-3f9a1c20\nfact: x',
     ]) {
-      assert.deepEqual(
-        parseRepoNotes(junk, 'acme/api'),
-        { kind: 'unreadable' },
-        JSON.stringify(junk),
-      )
+      assert.equal(parseRepoNotes(junk, 'acme/api').kind, 'unreadable', JSON.stringify(junk))
     }
     assert.deepEqual(parseRepoNotes(`repo: acme/api\n${'x'.repeat(1_000_001)}`, 'acme/api'), {
       kind: 'unreadable',
+      why: 'it is over 1,000,000 characters',
+    })
+    assert.deepEqual(parseRepoNotes('repo: acme/api\nstray text\n## m-3f9a1c20', 'acme/api'), {
+      kind: 'unreadable',
+      why: 'there is text before the first note',
+    })
+    assert.deepEqual(parseRepoNotes('hello', 'acme/api'), {
+      kind: 'unreadable',
+      why: 'its first line must be "repo: owner/name"',
     })
   })
 
@@ -214,9 +220,7 @@ describe('the checks on a note', () => {
 describe('hidden look-alikes', () => {
   // each one is invisible or looks like a plain space, so a note cannot hide text behind it
   const hidden: [string, string][] = [
-    ['no-break space', '\u00A0'],
     ['em space', '\u2003'],
-    ['ideographic space', '\u3000'],
     ['variation selector', '\uFE0F'],
     ['variation selector supplement', '\u{E0100}'],
     ['Mongolian variation selector', '\u180B'],
@@ -234,6 +238,76 @@ describe('hidden look-alikes', () => {
       assert.equal(checkProvenance(`remember${character}x`).ok, false)
     })
   }
+
+  it('makes a no-break, narrow no-break and ideographic space plain, and refuses them in a from line', () => {
+    for (const space of ['\u00A0', '\u202F', '\u3000']) {
+      assert.deepEqual(checkFact(`a${space}b${space}`), { ok: true, fact: 'a b' })
+      assert.equal(checkProvenance(`remember${space}x`).ok, false)
+    }
+  })
+
+  it('names the character and where it is', () => {
+    assert.deepEqual(checkFact('abc\u202Edef'), {
+      ok: false,
+      sentence: SENTENCES.hiddenAt(0x202e, 4),
+    })
+    assert.equal(
+      SENTENCES.hiddenAt(0x202e, 4),
+      'a note cannot hold the control or hidden character U+202E at character 4 (a line break included)',
+    )
+    assert.deepEqual(checkFact('one\ntwo'), { ok: false, sentence: SENTENCES.hiddenAt(0x0a, 4) })
+    // characters, not UTF-16 units: the pictograph before it counts once
+    assert.deepEqual(checkFact('\u{1F600}\u202E'), {
+      ok: false,
+      sentence: SENTENCES.hiddenAt(0x202e, 2),
+    })
+  })
+
+  it('lets one variation selector follow a pictograph, and a joiner sit between two', () => {
+    for (const ok of [
+      'careful \u26A0\uFE0F here',
+      'text form \u2764\uFE0E',
+      'family \u{1F468}\u200D\u{1F469}\u200D\u{1F467}',
+      'fire heart \u2764\uFE0F\u200D\u{1F525}',
+    ]) {
+      assert.equal(checkFact(ok).ok, true, ok)
+    }
+  })
+
+  it('refuses a selector or joiner anywhere else, and runs of selectors', () => {
+    for (const bad of [
+      'a\uFE0Fb',
+      '\uFE0F',
+      '\u26A0\uFE0F\uFE0F',
+      '\u26A0\uFE0F\uFE0E',
+      '\u26A0\u{E0100}',
+      'a\u200Db',
+      '\u{1F468}\u200Db',
+      'a\u200D\u{1F468}',
+      '\u200D\u{1F468}',
+      '\u{1F468}\u200D',
+      '\u{1F600}\u200B',
+      '\u{1F600}\u202E\u{1F600}',
+      '\u{E0041}\u{E0042}',
+      'a\u200Cb',
+      '\u200C\u0645',
+      '\u0645\u200C',
+      '\u0645\u200Ca',
+    ]) {
+      assert.equal(checkFact(bad).ok, false, JSON.stringify(bad))
+    }
+  })
+
+  it('lets a zero-width non-joiner sit between letters of a script that spells with it', () => {
+    // Persian "mi-shavad", Devanagari with a non-joiner after a virama
+    assert.equal(checkFact('\u0645\u06CC\u200C\u0634\u0648\u062F').ok, true)
+    assert.equal(checkFact('\u0915\u094D\u200C\u0937').ok, true)
+  })
+
+  it('counts the limit in characters, not UTF-16 units', () => {
+    assert.equal(checkFact('\u{1F600}'.repeat(NOTE_MAX_CHARS)).ok, true)
+    assert.equal(checkFact('\u{1F600}'.repeat(NOTE_MAX_CHARS + 1)).ok, false)
+  })
 
   it('keeps a plain space, an accent and a letter in another script', () => {
     assert.equal(

@@ -48,8 +48,8 @@ export type RepoNotes = { repo: string; notes: OwnerNote[]; ignored: IgnoredEntr
 
 export type ParsedNotes =
   | { kind: 'ok'; file: RepoNotes }
-  /** No `repo:` first line, text before the first note, or a file too large. */
-  | { kind: 'unreadable' }
+  /** No `repo:` first line, text before the first note, or a file too large; `why` says which, for the owner. */
+  | { kind: 'unreadable'; why: string }
   /** The file names another repository than the one it was looked up for. */
   | { kind: 'other-repo'; repo: string }
 
@@ -90,18 +90,27 @@ export function repoOfFileName(name: string): string | null {
   return repoKey(`${m[1]}/${m[2]}`)
 }
 
+const NO_HEADER = 'its first line must be "repo: owner/name"'
+const TEXT_BEFORE_NOTES = 'there is text before the first note'
+const TOO_LARGE = `it is over ${NOTES_FILE_MAX_CHARS.toLocaleString('en-US')} characters`
+
 export const SENTENCES = {
   empty: 'a note cannot be empty',
   tooLong: `a note holds up to ${NOTE_MAX_CHARS} characters`,
   hidden: 'a note cannot hold control or hidden characters (a line break included)',
+  hiddenAt: (codePoint: number, position: number): string =>
+    `a note cannot hold the control or hidden character U+${codePoint
+      .toString(16)
+      .toUpperCase()
+      .padStart(4, '0')} at character ${position} (a line break included)`,
   noProvenance: 'a note needs to say where it came from',
   noFreeId: 'a free note id could not be made; try again',
   notWatched: (repo: string): string =>
     `${repo} is not on the allow-list; add it under [repos] in config.toml first`,
   tooMany: (repo: string): string =>
     `${repo} already has ${REPO_NOTES_MAX} notes; remove one first with prowlet memory remove <id>`,
-  unreadable: (name: string): string =>
-    `profile/repos/${name} could not be read as notes (its first line must be "repo: owner/name"); fix or remove it by hand`,
+  unreadable: (name: string, why: string = NO_HEADER): string =>
+    `profile/repos/${name} could not be read as notes (${why}); fix or remove it by hand`,
   ambiguousId: (id: string, names: readonly string[]): string =>
     `${id} is in more than one file (${names.join(', ')}); remove one of them by hand`,
   noSuchNote: (id: string, unusable: readonly string[]): string =>
@@ -111,14 +120,55 @@ export const SENTENCES = {
     `profile/repos/${name} belongs to another repository, so it is not used`,
 } as const
 
-/** The note's text as it will be stored, or the sentence that says why not. */
+const PICTOGRAPH = /\p{Extended_Pictographic}/u
+const LETTER_OR_MARK = /[\p{L}\p{M}]/u
+const LATIN = /\p{Script=Latin}/u
+/** Spaces that come from pasted text, formatted times and Japanese input; they become a plain space. */
+const LOOK_ALIKE_SPACES = /[\u00A0\u202F\u3000]/g
+
+/**
+ * The position (counting characters, from 1) and code point of the first character a note cannot hold, or null. A
+ * character that would be refused is let through when it does what it is for: one variation selector straight after a
+ * pictograph, a zero-width joiner between two pictographs (a selector may sit before it), and a zero-width non-joiner
+ * between two letters of a script other than Latin (Persian spelling, for one).
+ */
+function firstHidden(text: string): { codePoint: number; position: number } | null {
+  const characters = Array.from(text)
+  for (let i = 0; i < characters.length; i += 1) {
+    const c = characters[i] as string
+    if (!HIDDEN.test(c)) continue
+    const before = characters[i - 1] ?? ''
+    const after = characters[i + 1] ?? ''
+    const code = c.codePointAt(0) as number
+    const allowed =
+      ((code === 0xfe0f || code === 0xfe0e) && PICTOGRAPH.test(before)) ||
+      (code === 0x200d &&
+        (PICTOGRAPH.test(before) || before === '\uFE0F') &&
+        PICTOGRAPH.test(after)) ||
+      (code === 0x200c &&
+        LETTER_OR_MARK.test(before) &&
+        /\p{L}/u.test(after) &&
+        !LATIN.test(before) &&
+        !LATIN.test(after))
+    if (!allowed) return { codePoint: code, position: i + 1 }
+  }
+  return null
+}
+
+/**
+ * The note's text as it will be stored (trimmed; no-break, narrow no-break and ideographic spaces made plain), or the
+ * sentence that says why not. The 500-character limit counts Unicode code points.
+ */
 export function checkFact(
   text: string,
 ): { ok: true; fact: string } | { ok: false; sentence: string } {
-  const fact = text.trim()
+  const fact = text.replace(LOOK_ALIKE_SPACES, ' ').trim()
   if (fact === '') return { ok: false, sentence: SENTENCES.empty }
-  if (HIDDEN.test(fact)) return { ok: false, sentence: SENTENCES.hidden }
-  if (fact.length > NOTE_MAX_CHARS) return { ok: false, sentence: SENTENCES.tooLong }
+  const hidden = firstHidden(fact)
+  if (hidden !== null) {
+    return { ok: false, sentence: SENTENCES.hiddenAt(hidden.codePoint, hidden.position) }
+  }
+  if (Array.from(fact).length > NOTE_MAX_CHARS) return { ok: false, sentence: SENTENCES.tooLong }
   return { ok: true, fact }
 }
 
@@ -195,13 +245,13 @@ function readEntry(
  * header); a file that names another repository is not read. Never throws.
  */
 export function parseRepoNotes(text: string, expected: string | null): ParsedNotes {
-  if (text.length > NOTES_FILE_MAX_CHARS) return { kind: 'unreadable' }
+  if (text.length > NOTES_FILE_MAX_CHARS) return { kind: 'unreadable', why: TOO_LARGE }
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   let at = 0
   while (at < lines.length && (lines[at] as string).trim() === '') at += 1
   const header = /^repo:[ \t]*(\S+)[ \t]*$/.exec(lines[at] ?? '')
   const repo = header === null ? null : repoKey(header[1] as string)
-  if (repo === null) return { kind: 'unreadable' }
+  if (repo === null) return { kind: 'unreadable', why: NO_HEADER }
   if (expected !== null && repo !== expected) return { kind: 'other-repo', repo }
 
   const blocks: Block[] = []
@@ -209,7 +259,7 @@ export function parseRepoNotes(text: string, expected: string | null): ParsedNot
     const line = lines[i] as string
     if (line.startsWith('##')) blocks.push({ line: i + 1, lines: [line] })
     else if (blocks.length > 0) (blocks[blocks.length - 1] as Block).lines.push(line)
-    else if (line.trim() !== '') return { kind: 'unreadable' }
+    else if (line.trim() !== '') return { kind: 'unreadable', why: TEXT_BEFORE_NOTES }
   }
 
   const notes: OwnerNote[] = []

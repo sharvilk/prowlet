@@ -1,7 +1,18 @@
 // The notes folder on a real disk: private files and folders, whole-file writes, and no way out of the folder.
 
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -94,5 +105,52 @@ describe('the profile folder', () => {
     await profile.append('log.md', 'two\n')
     assert.equal(await profile.read('log.md'), 'one\ntwo\n')
     assert.equal((await stat(join(state, 'profile', 'log.md'))).mode & 0o777, 0o600)
+  })
+
+  it('says so when a file cannot be read, instead of reading it as missing', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('repos/acme__api.md', 'repo: acme/api\n')
+    const path = join(state, 'profile', 'repos', 'acme__api.md')
+    await chmod(path, 0o000)
+    try {
+      await assert.rejects(profile.read('repos/acme__api.md'), { code: 'EACCES' })
+    } finally {
+      await chmod(path, 0o600)
+    }
+  })
+
+  it('says so when repos/ cannot be read, instead of listing nothing or reading no notes', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('repos/acme__api.md', 'repo: acme/api\n')
+    const folder = join(state, 'profile', 'repos')
+    await chmod(folder, 0o000)
+    try {
+      await assert.rejects(profile.list('repos'), { code: 'EACCES' })
+      await assert.rejects(profile.read('repos/acme__api.md'), { code: 'EACCES' })
+    } finally {
+      await chmod(folder, 0o700)
+    }
+  })
+
+  it('does not write or append through a file with another hard link', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('log.md', 'one\n')
+    const outside = join(state, 'outside.md')
+    await link(join(state, 'profile', 'log.md'), outside)
+    await assert.rejects(profile.append('log.md', 'two\n'), { code: 'EMLINK' })
+    await assert.rejects(profile.write('log.md', 'two\n'), { code: 'EMLINK' })
+    assert.equal(await readFile(outside, 'utf8'), 'one\n')
+    assert.equal(await profile.read('log.md'), 'one\n')
+  })
+
+  it('refuses text that is not UTF-8 instead of replacing its bytes', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('log.md', 'x')
+    await writeFile(join(state, 'profile', 'log.md'), Buffer.from([0x63, 0x61, 0x66, 0xe9]))
+    await assert.rejects(profile.read('log.md'), { code: 'EBADUTF8' })
+    assert.deepEqual(
+      await readFile(join(state, 'profile', 'log.md')),
+      Buffer.from([0x63, 0x61, 0x66, 0xe9]),
+    )
   })
 })
