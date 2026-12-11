@@ -958,6 +958,17 @@ describe('doctor: config.toml and the state folder', () => {
       !named.message.includes('claim_attempts'),
       'a value equal to the built-in one is not listed',
     )
+
+    const asks = await machine({
+      files: {
+        [CONFIG]: `${PINNED}[schedule]\nask_model = "opus"\n[limits]\nasks_per_day = 5\nask_scope = "whole_tree"\n[timeouts]\nask_minutes = 3\n`,
+      },
+    })
+    asks.files.files.get(CONFIG)!.mode = 0o600
+    assert.match(
+      (await asks.checks()).by('limits.set').message,
+      /Set in `config.toml`: asks_per_day = 5, ask_scope = "whole_tree", ask_model = "opus", ask_minutes = 3\./,
+    )
   })
 
   it('names a [rereview] setting that is not the default among the settings it reports', async () => {
