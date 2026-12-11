@@ -540,6 +540,8 @@ Where the window differs from the design it was built from, each a decision chec
   item (hourly for the first day, then every 6 hours); the store alone cannot know.
 - Review again on an item whose review is refused for a fixed cause (too big, a `REVIEW.md` hit, an unreadable tree)
   queues a job that fails the same way; the only feedback is "queued" and then a new card with the same reason.
+- The owl says "Checking" until the window's first answer arrives; after a read that fails it says "PRowlet cannot be
+  reached" (with the banner), and goes back to the real state at the next good read.
 - Every time in the window (absolute times in lists, the timeline, Activity and Usage, the usage-limit end, the banner
   and the live region) is shown in the owner's configured zone (`schedule.time_zone`), the zone Home's hourly chart,
   Usage's days and "today" are counted in. The service names it in `health.zone`; the status bar says "Times in <zone>"

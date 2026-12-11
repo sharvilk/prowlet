@@ -129,7 +129,7 @@ type Render = {
   parseClose(data: unknown): Ref | null
   topActionsView(health: unknown): Node[]
   owlState(inbox: unknown): string
-  owlWords(inbox: unknown): string
+  owlWords(inbox: unknown, unreachable?: boolean): string
   messageView(title: string, text: string): Node[]
   comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
@@ -2492,6 +2492,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.equal(render.owlWords(inbox()), '')
       assert.equal(render.owlWords(null), 'Checking')
+      assert.equal(render.owlWords(null, true), 'PRowlet cannot be reached')
+      assert.equal(render.owlWords(inbox(), true), '')
     })
 
     it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
@@ -3288,9 +3290,9 @@ describe('the frame as built', () => {
     it('draws the owl from the inbox on every frame, and from nothing when the inbox could not be read', () => {
       assert.match(
         app,
-        /function drawOwl\(inbox\) \{\s*owl\.dataset\.state = owlState\(inbox\)\s*owlWord\.textContent = owlWords\(inbox\)/,
+        /function drawOwl\(inbox, unreachable = false\) \{\s*owl\.dataset\.state = owlState\(inbox\)\s*owlWord\.textContent = owlWords\(inbox, unreachable\)/,
       )
-      assert.match(app, /drawOwl\(null\)/)
+      assert.match(app, /drawOwl\(null, true\)/)
       assert.match(app, /drawOwl\(inbox\)/)
     })
 

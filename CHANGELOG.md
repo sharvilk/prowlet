@@ -34,6 +34,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Home's "Arrived vs reviewed" chart draws its bars at full width again on wide windows, with Arrived in grey and
   Reviewed in green as the legend says. The pull request timeline keeps a history line that says something no other
   row does (for example that an approval was dismissed) and drops only the lines that repeat a review's own rows.
+- Smaller fixes on the pull request page. A dropped review gives its reason; a page with nothing waiting says what
+  PRowlet last did instead of only "Nothing is waiting on you here", and a held approval's reason is given once; Dismiss
+  on a finding card goes to the finding that holds the approval, never to a refuted one with the same title; a draft is
+  called empty by the counts of findings that stood; and the empty-draft sentence no longer offers a Dismiss the page
+  has hidden. The owl says "PRowlet cannot be reached" when a read fails, and "Checking" only before the first answer.
 - A last polish of the window. The tab strip shows whole tabs and a "N more" button for the rest, and Usage, the pull
   request page and Settings read well at 1024 pixels (Usage and the pull request page stack in one column below 1100
   pixels, Settings has two columns of about the same length). A failed review gives the same reason on the Failed list

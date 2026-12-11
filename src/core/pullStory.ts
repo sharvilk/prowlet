@@ -247,15 +247,17 @@ export function pullStory(
                   ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
                   : ''
               }`
-            : newest.state === 'done'
-              ? stoppedNeedsYou
-                ? notRun
-                  ? 'No review ran for this commit: PRowlet stopped before reading it. The reason is above.'
-                  : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
-                    ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
-                    : 'PRowlet kept no review of this commit. The reason is above.'
-                : 'The review finished and kept no findings.'
-              : 'No review has been kept for this commit yet.'
+            : newest.state === 'dropped'
+              ? `Why it was dropped: ${reasonOf(newest.failure ?? 'PRowlet gave up on it').replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.`
+              : newest.state === 'done'
+                ? stoppedNeedsYou
+                  ? notRun
+                    ? 'No review ran for this commit: PRowlet stopped before reading it. The reason is above.'
+                    : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
+                      ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
+                      : 'PRowlet kept no review of this commit. The reason is above.'
+                  : 'The review finished and kept no findings.'
+                : 'No review has been kept for this commit yet.'
   const held =
     detail === null
       ? null

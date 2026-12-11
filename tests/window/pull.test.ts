@@ -90,6 +90,7 @@ const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => 
     finding({ id: 'f3', kept: false, verdict: 'refuted', title: 'A refuted one' }),
   ],
   findingsCut: false,
+  counts: { major: 1, blocker: 1 },
   passes: [
     { pass: 'trace', ran: true, result: null, durationMs: 37_000, costUsd: 0.2 },
     { pass: 'correctness', ran: true, result: '1 found', durationMs: 48_000, costUsd: null },
@@ -834,7 +835,7 @@ describe('the page kept readable', () => {
 
 describe('a private draft with nothing in it', () => {
   const emptyDoc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-    detail: detail({ findings: [finding({ kept: false, verdict: 'refuted' })] }),
+    detail: detail({ findings: [finding({ kept: false, verdict: 'refuted' })], counts: {} }),
     notifications: [
       {
         id: 9,
@@ -864,6 +865,19 @@ describe('a private draft with nothing in it', () => {
   it('says the same when the draft is the only thing that waits', () => {
     const text = allText(view(emptyDoc({ notifications: [] })))
     assert.ok(text.includes('PRowlet found nothing to flag, so its private draft is empty.'))
+  })
+
+  it('reads the counts of findings that stood, not the list the page was sent, which can be cut', () => {
+    const text = allText(
+      view(emptyDoc({ detail: detail({ findings: [], findingsCut: true, counts: { major: 3 } }) })),
+    )
+    assert.equal(text.includes('found nothing to flag'), false)
+  })
+
+  it('offers no Dismiss in the sentence when nothing waits, because the page has none', () => {
+    const text = allText(view(emptyDoc({ notifications: [] })))
+    assert.ok(text.includes('Post the empty review here.'))
+    assert.equal(text.includes('dismiss it'), false)
   })
 
   it('keeps the usual sentences for a draft that has findings', () => {
@@ -1014,6 +1028,87 @@ describe('the header of a page that has a waiting item and a review state', () =
     assert.deepEqual(line, [
       'The new commit c0ffee1 is waiting for you. PRowlet reviews it when you ask.',
     ])
+  })
+})
+
+describe('a page where nothing waits and a review is pending, held or dropped', () => {
+  const quiet = (story: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    allText(
+      view({
+        detail: null,
+        draft: null,
+        notifications: [],
+        activity: [],
+        outcomes: [],
+        story: {
+          head: HEAD,
+          state: null,
+          review: null,
+          pending: null,
+          held: null,
+          notRun: false,
+          happened: 'PRowlet has not reviewed it yet.',
+          next: 'n.',
+          ...story,
+        },
+        ...over,
+      }),
+    )
+
+  it('says what PRowlet last did, not only that nothing waits', () => {
+    const text = quiet({
+      state: { label: 'Queued for review', next: 'PRowlet starts it on its turn.', review: false },
+      pending: 'No review has been kept for this commit yet.',
+    })
+    assert.ok(text.includes('Nothing is waiting on you here. PRowlet has not reviewed it yet.'))
+  })
+
+  it('shows a held approval once, on the review card, not again under "Why it needs you"', () => {
+    const reason = 'The approval was held back because a file was not read in full.'
+    const text = allText(
+      view({
+        notifications: [],
+        draft: null,
+        outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+        story: {
+          head: HEAD,
+          state: null,
+          review: { line: 'Posted a Comment', commit: HEAD, moved: false },
+          pending: null,
+          held: reason,
+          notRun: false,
+          happened: 'PRowlet posted a Comment on commit a1c2e3f.',
+          next: 'n.',
+        },
+      }),
+    )
+    assert.equal(text.split(reason).length - 1, 1)
+  })
+
+  it('gives a dropped job its reason in the timeline', () => {
+    const text = allText(
+      view({
+        detail: null,
+        draft: null,
+        notifications: [],
+        activity: [],
+        outcomes: [],
+        jobs: [
+          {
+            id: 1,
+            state: 'dropped',
+            headSha: HEAD,
+            at: '2026-11-25T20:36:00.000Z',
+            failure: 'The pull request was closed',
+            attempts: 0,
+            dry: false,
+          },
+        ],
+        story: null,
+      }),
+    )
+    assert.ok(text.includes('Dropped · commit'))
+    assert.ok(text.includes('The pull request was closed'))
   })
 })
 

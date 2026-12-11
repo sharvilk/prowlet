@@ -1121,9 +1121,11 @@ flow(
         await page.click('#refresh')
         await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
         assert.match(await banner(), /reach/i)
+        assert.equal(await page.text('#owl-word'), 'PRowlet cannot be reached')
         await server.startListening()
         await page.click('#refresh')
         await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+        await page.waitFor("document.getElementById('owl-word').innerText.trim() === ''", 'the owl')
       },
     )
     await step('an error reply says the service answered with an error', async () => {

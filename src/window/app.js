@@ -262,9 +262,9 @@ function fitTabBar() {
 }
 
 /** The owl's state and, for a state that holds reviewing back, its words beside it. */
-function drawOwl(inbox) {
+function drawOwl(inbox, unreachable = false) {
   owl.dataset.state = owlState(inbox)
-  owlWord.textContent = owlWords(inbox)
+  owlWord.textContent = owlWords(inbox, unreachable)
 }
 
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
@@ -275,7 +275,7 @@ function drawFrame(inbox, now) {
     const failed = `error${location.hash}${open}`
     if (frameShown === failed) return
     frameShown = failed
-    drawOwl(null)
+    drawOwl(null, true)
     redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
     fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
@@ -374,6 +374,9 @@ async function render({ moveFocus, manual, quiet = false }) {
     state = result.state
     say(result.say)
     showBanner()
+    // the owl says so too, and the frame is drawn again once a read works
+    drawOwl(null, true)
+    frameShown = null
   }
 }
 

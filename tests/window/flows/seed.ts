@@ -6,6 +6,7 @@ import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
+import { localDay } from '../../../src/core/zonedTime.js'
 import type { PassUsage } from '../../../src/core/usage.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../../src/core/watch-ports.js'
 import { sha } from '../../fixtures/github.js'
@@ -532,6 +533,9 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+
+  // The daily counter agrees with the one review the usage rows show today (the window's zone is UTC).
+  store.addReviews(localDay(now, 'UTC'), 1)
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')

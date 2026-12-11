@@ -686,6 +686,7 @@ function timelinePanel(doc, now) {
         j.state === 'failed' && j.attempts > 0
           ? `tried ${plural(j.attempts, 'time', 'times')}`
           : null,
+        j.state === 'dropped' && j.failure ? j.failure : null,
       ],
       says: j.state === 'failed' ? ['failed'] : [],
     })),
@@ -793,6 +794,8 @@ const DEFAULT_WHY = {
 /** What a private draft with nothing in it says, in place of the usual draft sentences. */
 const EMPTY_DRAFT_WHY = 'PRowlet found nothing to flag, so its private draft is empty.'
 const EMPTY_DRAFT_NEXT = 'Post the empty review here, or dismiss it.'
+/** The same when nothing waits, so there is no Dismiss to offer. */
+const EMPTY_DRAFT_POST = 'Post the empty review here.'
 
 /** The waiting private draft is of a review that kept no finding. */
 function emptyDraft(doc) {
@@ -802,7 +805,7 @@ function emptyDraft(doc) {
     doc.draft !== undefined &&
     detail !== null &&
     detail.jobId === doc.draft.jobId &&
-    detail.findings.every((f) => !f.kept)
+    Object.values(detail.counts ?? {}).every((n) => n === 0)
   )
 }
 
@@ -818,14 +821,16 @@ const nextStep = (n, zeroDraft) =>
 /** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
 function quietWhy(doc) {
   if (doc.draft && emptyDraft(doc)) {
-    return `${EMPTY_DRAFT_WHY} The draft is on commit ${short(doc.draft.headSha)}. ${EMPTY_DRAFT_NEXT}`
+    return `${EMPTY_DRAFT_WHY} The draft is on commit ${short(doc.draft.headSha)}. ${EMPTY_DRAFT_POST}`
   }
   if (doc.draft) {
     return `PRowlet left a private draft on commit ${short(doc.draft.headSha)} that is not posted. Post it here, or open it on GitHub to edit and send it.`
   }
-  if (doc.story?.held) return `Nothing is waiting on you here. ${doc.story.held}`
-  if (doc.story?.pending) return 'Nothing is waiting on you here.'
-  return `Nothing is waiting on you here. ${doc.story?.happened ?? ''} ${doc.story?.next ?? ''}`.trim()
+  // what a held approval says is on the review card, and what a pending review says is under "The review": here, only
+  // what PRowlet last did, and what comes next when no review is on the way
+  const said = `Nothing is waiting on you here. ${doc.story?.happened ?? ''}`.trim()
+  if (doc.story?.held || doc.story?.pending || doc.story?.state) return said
+  return `${said} ${doc.story?.next ?? ''}`.trim()
 }
 
 /**

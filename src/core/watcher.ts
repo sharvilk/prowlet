@@ -404,16 +404,17 @@ async function confirmAll(
 }
 
 /**
- * How many of a pull request's newest jobs are read to learn whether it was asked for or reviewed: a pull request
- * with more than this many newer jobs than its asked-for or reviewed one is rare (one job per head), and reading all
- * of them on every confirmation would cost a table scan.
+ * How many of a pull request's newest jobs are read to learn whether it was asked for or reviewed. There is one job
+ * per head, so a pull request with more newer jobs than this after its asked-for or reviewed one is rare; the read
+ * stays short however long a pull request lives.
  */
 const JOBS_LOOKED_AT = 20
 
 /**
- * Whether the owner asked for this pull request (`prowlet review`, or the window's Review) or PRowlet reviewed it
- * since it was listed at the first start. Such a pull request is no longer waiting for the owner's say-so, so its next
- * head is not put back in the first-start backlog.
+ * Whether the owner asked for this pull request (`prowlet review`, or the window's Review) or PRowlet reviewed it,
+ * judged from its newest jobs whenever they ran (no time is compared). Such a pull request is no longer waiting for
+ * the owner's say-so, so its next head is not put back in the first-start backlog. After `prowlet reset` the jobs
+ * carried over for a standing approval count as reviewed.
  */
 function askedOrReviewed(store: WatchStore, repos: readonly string[], number: number): boolean {
   return repos.some((repo) =>

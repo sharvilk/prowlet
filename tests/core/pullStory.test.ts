@@ -362,6 +362,62 @@ describe('which finding carries Dismiss', () => {
   })
 })
 
+describe('which finding carries Dismiss when a refuted one shares its fingerprint', () => {
+  it('gives the id to the kept finding, never to the refuted one that sorts first', () => {
+    const same = (id: string, severity: string, kept: boolean): KeptFinding =>
+      ({ ...finding(id, severity, 'same.ts', 5, kept), text: 'same title\nbody' }) as KeptFinding
+    const rec = record({ findings: [same('r2', 'blocker', false), same('k2', 'minor', true)] })
+    const key = keyOfKept(rec.findings.find((f) => f.id === 'k2') as KeptFinding)
+    const detail = pullDetail({ record: rec, usage: [], holding: [{ id: 'F9', key }] })
+    assert.ok(detail)
+    assert.deepEqual(
+      detail.findings.map((f) => [f.id, f.holdId]),
+      [
+        ['r2', null],
+        ['k2', 'F9'],
+      ],
+    )
+  })
+})
+
+describe('a dropped job and a dry needs-you notice', () => {
+  it('gives the reason a job was dropped', () => {
+    const story = pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [],
+        jobs: [job({ state: 'dropped', failure: 'pull_request_closed' })],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      }),
+      null,
+    )
+    assert.match(story.pending ?? '', /^Why it was dropped: /)
+  })
+
+  it('takes the reason of the line from a real needs-you notice, never a dry one', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [
+        note({ id: 2, dry: true, summary: 'A dry run would have stopped here.', createdAt: NOW }),
+        note({ id: 1, dry: false }),
+      ],
+      jobs: [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const story = pullStory(view, detailOf({ postedKind: 'nothing' } as never))
+    assert.doesNotMatch(story.review?.line ?? '', /dry run would/)
+    assert.match(story.review?.line ?? '', /^Posted nothing/)
+  })
+})
+
 describe('a failed review', () => {
   const failed = (jobOver: Partial<QueuedJob>, notes: StoredNotification[]) =>
     pullStory(

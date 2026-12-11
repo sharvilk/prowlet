@@ -160,8 +160,9 @@ owner runs `prowlet review`) or new (queued for review). It is decided from time
 finished, in this order (`baseline.ts`):
 
 ```text
- 0. the owner asked for it, or PRowlet reviewed it, since the first
-    start ........................................................ never backlog: the rules below are skipped
+ 0. the owner asked for it, or PRowlet reviewed it, at any time:
+    one of its newest 20 jobs was promoted by the owner, is being
+    reviewed, or finished, and was not a dry run (no clock is read) .. never backlog: the rules below are skipped
  1. the pull request was backlog before ............................ backlog (sticky, see below)
  2. listed by the first search (open at the first start; a later
     notification for it, a push for example, changes nothing) ....... backlog
@@ -3261,7 +3262,9 @@ Not carried: an approval already settled or taken back, a held Comment with no a
 hold goes with the history), and everything else (review records, findings, dismissals, the queue,
 notifications, events, usage). A fresh database has no `firstStartAt`, so the watcher's first pass treats every request
 already waiting as the backlog (see "The first start and the backlog"): none is reviewed until `prowlet review
-<owner/repo#N>` asks.
+<owner/repo#N>` asks. The exception is a pull request whose approval was carried over: its carried job is a finished,
+non-dry job, so the backlog rule counts it as reviewed and a new head of it is queued like any other (the head-move pass
+would follow such a pull request up anyway).
 
 **The remaining window.** `prowlet pause`, `approvals` and `dismiss-finding` write `state.db` without the lock (the service
 holds it), so one run between `readOld` and the move is lost, or lands in a database the reset then moves. The window is the
