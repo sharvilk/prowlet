@@ -65,7 +65,7 @@ describe('prowlet remember', () => {
     const long = await run(ports, 'remember', 'acme/api', 'x'.repeat(NOTE_MAX_CHARS + 1))
     assert.deepEqual([long.code, long.err], [1, `prowlet: ${SENTENCES.tooLong}\n`])
     const broken = await run(ports, 'remember', 'acme/api', 'one\ntwo')
-    assert.deepEqual([broken.code, broken.err], [1, `prowlet: ${SENTENCES.hidden}\n`])
+    assert.deepEqual([broken.code, broken.err], [1, `prowlet: ${SENTENCES.hiddenAt(0x0a, 4)}\n`])
     assert.equal(rig.files.writes.length, 0)
   })
 

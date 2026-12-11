@@ -1,10 +1,14 @@
 // The owner's notes folder, `<state folder>/profile/`: whole-file writes, mode 0600 in folders of mode 0700, and a
 // refusal to go through a link. What the files hold is core/memory.ts.
 //
-// A link is refused wherever it sits: as the file itself, or as `profile/` or a folder inside it (the checks are on
-// each folder from `profile/` down to the file's parent, each looked at without following a link). The state folder
-// above `profile/` is not checked: it is the owner's own, and the other state files live in it too. A folder that
-// already exists with looser permissions is left as it is; only a folder this port makes is 0700.
+// A symbolic link is refused wherever it sits: as the file itself, or as `profile/` or a folder inside it (each folder
+// from `profile/` down to the file's parent is looked at without following a link). A file with more than one hard link
+// is not written or appended to, so a log that is a hard link to something elsewhere is never changed through it. The
+// state folder above `profile/` is not checked: it is the owner's own, and the other state files live in it too. A
+// folder that already exists with looser permissions is left as it is; only a folder this port makes is 0700.
+//
+// Only a missing path reads as "not there". Any other failure (a permission error, say) is an error, so a folder the
+// owner cannot read never looks like "no notes". File text must be valid UTF-8; anything else rejects with `EBADUTF8`.
 
 import { join } from 'node:path'
 
@@ -33,7 +37,7 @@ export function nodeProfile(stateFolder: string, files: FilePort): ProfilePort {
     let folder = root
     for (const part of [null, ...parts.slice(0, -1)]) {
       if (part !== null) folder = join(folder, part)
-      const facts = await files.stat(folder)
+      const facts = await files.inspect(folder)
       if (facts !== undefined && facts.kind !== 'dir') {
         throw refuse('a notes folder is a link or not a folder', 'ENOTDIR')
       }
@@ -41,37 +45,40 @@ export function nodeProfile(stateFolder: string, files: FilePort): ProfilePort {
     return join(root, ...parts)
   }
 
-  /** Refuses a path that exists and is not a plain file. */
-  async function plainOrMissing(path: string): Promise<boolean> {
-    const facts = await files.stat(path)
+  /** Whether the path is a plain file; refuses one that is something else, and (for a change) one with several hard links. */
+  async function plainOrMissing(path: string, forChange: boolean): Promise<boolean> {
+    const facts = await files.inspect(path)
     if (facts === undefined) return false
     if (facts.kind !== 'file') throw refuse('a notes file is not a plain file', 'ENOTFILE')
+    if (forChange && facts.nlink > 1) {
+      throw refuse('a notes file has more than one hard link', 'EMLINK')
+    }
     return true
   }
 
   return {
     async read(name) {
       const path = await checked(name)
-      return (await plainOrMissing(path)) ? files.read(path) : undefined
+      return (await plainOrMissing(path, false)) ? files.readStrict(path) : undefined
     },
 
     async write(name, text) {
       const path = await checked(name)
-      await plainOrMissing(path)
+      await plainOrMissing(path, true)
       await files.writeAtomic(path, text, FILE_MODE, true)
     },
 
     async append(name, text) {
       const path = await checked(name)
-      await plainOrMissing(path)
+      await plainOrMissing(path, true)
       await files.append(path, text, FILE_MODE, true)
     },
 
     async list(folder) {
-      const path = await checked(`${folder}/x`).then((p) => join(p, '..'))
+      const path = join(await checked(`${folder}/x`), '..')
       const names: string[] = []
-      for (const entry of await files.list(path)) {
-        if ((await files.stat(join(path, entry.name)))?.kind === 'file') names.push(entry.name)
+      for (const entry of await files.listStrict(path)) {
+        if ((await files.inspect(join(path, entry)))?.kind === 'file') names.push(entry)
       }
       return names.sort()
     },

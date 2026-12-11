@@ -784,7 +784,7 @@ The last line appears only when the file holds an entry PRowlet cannot use (here
 standard output and the command still exits 0. Notes are plain text files in `~/.prowlet/profile/`, one per repository (`repos/acme__api.md`), readable by you only. They
 stay on this Mac and nothing is uploaded. You can edit them by hand: an entry PRowlet cannot read (or one with no `from:`
 line) is listed as ignored and its text is kept, and a file it cannot read at all is reported and never overwritten. A note
-is one line of up to 500 characters with no control or invisible characters, and a repository holds up to 50 (ignored entries do not count). Removing a note takes it
+is one line of up to 500 characters with no control or invisible characters (a pasted no-break space becomes a plain one, and an emoji's own selectors and joiners are fine; the refusal says which character and where), and a repository holds up to 50 (ignored entries do not count). Removing a note takes it
 out of the file; `profile/log.md` keeps a line with its text and the time. `prowlet reset` leaves your notes alone.
 
 ## The terminal UI
