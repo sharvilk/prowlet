@@ -31,7 +31,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit
   (and says when that is an earlier one); when nothing waits, the page says what PRowlet did last and what comes next.
   The review opens with its outcome in one line ("Not approved: 1 blocker", "Approved", "Posted a Comment with 3
-  findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing", "Kept as a private draft"),
+  findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing" when that is the reason PRowlet stored, "Kept as a private draft"),
   names the commit it read and says when the pull request has a newer one. Findings are listed worst first, with the
   counts above them and the nits folded behind "N nits". The state under the title says what it means and what to do
   (for example "The new commit abc1234 is waiting for you" and "PRowlet reviews it when you ask"), in the same words

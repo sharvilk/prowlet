@@ -7,6 +7,7 @@
 
 import type { PullDetail } from './pullDetail.js'
 import { shortSha } from './history.js'
+import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
 import type { PullView } from './views.js'
@@ -58,9 +59,12 @@ export function reviewLine(detail: PullDetail, moved: boolean, whyNothing: strin
         .filter((x) => x !== null)
         .join('. ')
     default: {
-      const why = moved
-        ? 'the author pushed a new commit while PRowlet was reviewing'
-        : (whyNothing ?? 'it needs your own review')
+      // "the author pushed a new commit" is said only when the stored reason says the head moved; a pull request
+      // that gained a newer commit later keeps its own reason, and the page says there is a newer commit apart.
+      const why =
+        whyNothing === NEEDS_YOU_SUMMARIES.head_moved
+          ? 'the author pushed a new commit while PRowlet was reviewing'
+          : (whyNothing ?? 'it needs your own review')
       return [`Posted nothing: ${why.replace(/\.$/, '')}`, notApproved]
         .filter((x) => x !== null)
         .join('. ')

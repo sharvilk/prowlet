@@ -139,6 +139,9 @@ function findingsOf(
       ]
       for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
       const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      // Matched by fingerprint (file, category, title). Findings that share one (the same title in one file) pair with
+      // the holding findings in order, so two siblings can swap cards; they carry the same fingerprint and the same
+      // dismissal reach, so a dismissal of either covers both.
       const hold = holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
       if (hold !== undefined) claimed.add(hold.id)
       return {

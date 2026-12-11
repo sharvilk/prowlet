@@ -213,8 +213,8 @@ Known limits (written down, not fixed):
 - Backlog is sticky. A pull request listed as backlog stays backlog on later heads, even when the owner is
   re-requested after the first start (an unlisted one is not affected), until the owner asks for it
   (`prowlet review` or the window's Review) or PRowlet reviews it: from then on its heads are judged like any other
-  pull request's (a new head is queued while the owner is still asked for it, and the follow-up rules of
-  `[rereview] on_new_commits` apply), never put back in the backlog. The owner sees an untouched one in the queue
+  pull request's (a new head is queued while the owner is still asked for it; the follow-up settings
+  `[rereview] on_new_commits` belong to the head-move pass and are not read on this path), never put back in the backlog. The owner sees an untouched one in the queue
   listing and runs `prowlet review` for it; nothing is reviewed on its own. Detecting a fresh re-request on one would need the
   pull request's timeline.
 

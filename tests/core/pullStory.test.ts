@@ -203,6 +203,31 @@ describe('a head that moved during a review', () => {
   })
 })
 
+describe('a newer commit that was not the reason', () => {
+  it('keeps the stored reason and lets the page say apart that the pull request moved on', () => {
+    const view = moved()
+    const other = 'The change touches files that need your own review.'
+    const withOther = pullView({
+      ...{ repo: 'acme/api', number: 412 },
+      notifications: [note({ summary: other })],
+      jobs: view.jobs.length > 0 ? [job(), job({ id: 2, headSha: B, state: 'backlog' })] : [],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const story = pullStory(withOther, detailOf())
+    assert.equal(story.review?.moved, true)
+    assert.equal(
+      story.review?.line,
+      'Posted nothing: The change touches files that need your own review. Not approved: 1 blocker'.replace(
+        'The change',
+        'The change',
+      ),
+    )
+  })
+})
+
 describe('the findings', () => {
   it('come worst first, then by file and line, with the counts of those that stood', () => {
     const detail = detailOf()

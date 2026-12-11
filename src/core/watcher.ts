@@ -403,7 +403,11 @@ async function confirmAll(
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
 }
 
-/** How many of a pull request's newest jobs are read to learn whether it was asked for or reviewed. */
+/**
+ * How many of a pull request's newest jobs are read to learn whether it was asked for or reviewed: a pull request
+ * with more than this many newer jobs than its asked-for or reviewed one is rare (one job per head), and reading all
+ * of them on every confirmation would cost a table scan.
+ */
 const JOBS_LOOKED_AT = 20
 
 /**
@@ -411,10 +415,12 @@ const JOBS_LOOKED_AT = 20
  * since it was listed at the first start. Such a pull request is no longer waiting for the owner's say-so, so its next
  * head is not put back in the first-start backlog.
  */
-function askedOrReviewed(store: WatchStore, repo: string, number: number): boolean {
-  return store
-    .listPullJobs(repo, number, JOBS_LOOKED_AT)
-    .some((j) => !j.dry && (j.promoted || j.state === 'reviewing' || j.state === 'done'))
+function askedOrReviewed(store: WatchStore, repos: readonly string[], number: number): boolean {
+  return repos.some((repo) =>
+    store
+      .listPullJobs(repo, number, JOBS_LOOKED_AT)
+      .some((j) => !j.dry && (j.promoted || j.state === 'reviewing' || j.state === 'done')),
+  )
 }
 
 /** Reads one pending pull request and decides it. True means stop the pass (a global failure). */
@@ -513,7 +519,7 @@ async function confirmOne(
   const scope = scopeOf(config, pull.repo)
   // The first start's backlog is for what the owner has not said anything about yet.
   const baseline =
-    !askedOrReviewed(store, p.repo, p.number) &&
+    !askedOrReviewed(store, [...new Set([p.repo, pull.repo])], p.number) &&
     isBaseline({
       previouslyBaseline: previous?.baseline === true,
       listed: p.listed,
