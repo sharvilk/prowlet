@@ -333,11 +333,11 @@ export function findingButton(kind, key, pull, finding) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss }) {
+export function pullActions(repo, num, keys, { dismiss, review = true }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
-    actionButton('review-again', keys.review, pull),
+    review ? actionButton('review-again', keys.review, pull) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
   ]
 }

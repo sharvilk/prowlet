@@ -865,6 +865,16 @@ describe('a private draft with nothing in it', () => {
   })
 })
 
+describe('Review again on the page', () => {
+  const reviewButtons = (over: Record<string, unknown>): number =>
+    nodesOf(view(over), (n) => n.attrs['data-key'] === 'review-pull').length
+
+  it('is offered by default and hidden when the story says it cannot run', () => {
+    assert.equal(reviewButtons({ story: { head: HEAD, canReview: true } }), 1)
+    assert.equal(reviewButtons({ story: { head: HEAD, canReview: false, ended: 'merged' } }), 0)
+  })
+})
+
 describe('the timeline says each event once', () => {
   const rowsOf = (over: Record<string, unknown>): string[] =>
     nodesOf(view(over), (n) => n.attrs['class'] === 'tl-row').map((n) =>

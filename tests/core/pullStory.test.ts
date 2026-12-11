@@ -7,12 +7,17 @@ import { describe, it } from 'node:test'
 import { keyOfKept } from '../../src/core/earlierFindings.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
-import { pullStory, reviewLine } from '../../src/core/pullStory.js'
+import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
 import { QUEUE_SECTIONS, stateWords } from '../../src/core/stateWords.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { QueuedJob } from '../../src/core/watch-types.js'
-import type { KeptFinding, NewReviewRecord } from '../../src/core/watch-ports.js'
+import type {
+  KeptFinding,
+  NewReviewRecord,
+  PullSince,
+  StoredOutcome,
+} from '../../src/core/watch-ports.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { pullView } from '../../src/core/views.js'
 
@@ -422,5 +427,99 @@ describe('a commit left to the owner with no review kept', () => {
       assert.equal(story.notRun, false, reason)
       assert.match(story.pending ?? '', /^The review ran, but PRowlet kept nothing from it/, reason)
     }
+  })
+})
+
+// What the head-move pass saw after PRowlet spoke: a merge, a close or a push that brought no job. The page reads it
+// the way the Approved and Commented lists do, so the two never disagree about the same pull request.
+describe('what the head-move pass saw after the review', () => {
+  const C = 'c'.repeat(40)
+  const approved = {
+    jobId: 1,
+    kind: 'approved',
+    repo: 'acme/api',
+    number: 412,
+    postedHead: A,
+    reviewId: null,
+    outcomeAt: NOW,
+    approvalSettled: false,
+  } as unknown as StoredOutcome
+  const approvedView = () =>
+    pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [job()],
+      outcomes: [approved],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+  const facts = (head: string, state: 'open' | 'closed' | 'merged', at = NOW + MIN): PullSince => ({
+    seen: { head, lastReadAt: at, state, stateAt: at },
+    jobs: [],
+  })
+  const storyWith = (f: PullSince, onNewCommits = true, detail: PullDetail | null = null) => {
+    const view = approvedView()
+    return pullStory(view, detail, seenOf(view, f, approved, onNewCommits))
+  }
+
+  it('says merged, and offers no Review', () => {
+    const story = storyWith(facts(A, 'merged'))
+    assert.equal(story.ended, 'merged')
+    assert.equal(story.canReview, false)
+    assert.match(story.next, /is merged, so nothing more happens/)
+    assert.doesNotMatch(story.next, /unless the author pushes/)
+  })
+
+  it('says closed, and offers no Review', () => {
+    const story = storyWith(facts(A, 'closed'))
+    assert.equal(story.ended, 'closed')
+    assert.equal(story.canReview, false)
+    assert.match(story.next, /is closed, so nothing more happens/)
+  })
+
+  it('takes the head from the pass when it moved with no job queued, and says a follow-up is coming', () => {
+    const detail = detailOf({ postedKind: 'approval' } as never)
+    const story = storyWith(facts(C, 'open'), true, detail)
+    assert.equal(story.head, C)
+    assert.equal(story.review?.moved, true)
+    assert.equal(story.ended, null)
+    assert.equal(story.canReview, true)
+    assert.match(story.next, /follow-up once the quiet period passes/)
+    assert.doesNotMatch(story.next, /Nothing more happens/)
+  })
+
+  it('says nothing follows on its own when follow-up reviews are off', () => {
+    const story = storyWith(facts(C, 'open'), false)
+    assert.equal(story.head, C)
+    assert.match(story.next, /does not review it on its own: ask for a review/)
+  })
+
+  it('keeps the old words when the head is the one reviewed', () => {
+    const story = storyWith(facts(A, 'open'))
+    assert.equal(story.head, A)
+    assert.match(story.next, /Nothing more happens unless the author pushes/)
+    assert.equal(story.canReview, true)
+  })
+
+  it('ignores a read made before the review', () => {
+    const story = storyWith(facts(C, 'merged', NOW - MIN))
+    assert.equal(story.head, A)
+    assert.equal(story.ended, null)
+  })
+
+  it('offers no Review while one is queued or running', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [job({ state: 'reviewing' })],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.equal(pullStory(view, null).canReview, false)
   })
 })

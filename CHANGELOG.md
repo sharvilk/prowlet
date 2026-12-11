@@ -38,6 +38,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   it needs you; the timeline no longer says "Approved on GitHub · Approved"; Blockers rows have an Actions menu like
   the other lists; the finished lists have column headings; Usage words its limits and draws a scale; Activity hides a
   filter with nothing behind it and wraps long rows under the sentence.
+- The pull request page now agrees with the Approved and Commented lists. When the pull request was merged or closed, or
+  gained a commit PRowlet queued no review for, the page says so ("The pull request is merged, so nothing more
+  happens"; "A new commit arrived after the last review. PRowlet reviews it as a follow-up once the quiet period
+  passes", or that it does not review it on its own when follow-up reviews are off), shows the newer commit as the head
+  and hides Review again on a merged or closed pull request and while a review is queued or running.
 - The owl's needs-you state is now a round bite out of the face with the green dot inside it, and the owl says
   "Checking" before PRowlet has answered, so no state rests on colour alone.
 - The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit

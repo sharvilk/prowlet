@@ -313,6 +313,32 @@ flow(
   'pull request page',
   async ({ page, server }, step) => {
     await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await step(
+      'the pages of a merged and of a moved pull request agree with the lists',
+      async () => {
+        const screen = (): Promise<string> => page.text('#screen')
+        await go(page, '#/pull/acme/api/121', title('Fix the date parser'))
+        let said = (await screen()).replace(/\s+/g, ' ')
+        assert.match(said, /is merged, so nothing more happens/)
+        assert.doesNotMatch(said, /Nothing more happens unless the author pushes/)
+        assert.equal(
+          await page.count('button[data-key="review-pull"]'),
+          0,
+          'no Review on a merged pull request',
+        )
+        await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('newer commit')",
+          'the page of the moved pull request',
+        )
+        said = (await screen()).replace(/\s+/g, ' ')
+        assert.match(said, /newer commit/)
+        assert.match(said, /follow-up once the quiet period passes/)
+        assert.doesNotMatch(said, /Nothing more happens/)
+        assert.equal(await page.count('button[data-key="review-pull"]'), 1)
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      },
+    )
     await step('the finding cards and the pass panel', async () => {
       for (const text of [
         'The retry loop never stops',

@@ -7,11 +7,14 @@
 
 import type { PullDetail } from './pullDetail.js'
 import { shortSha } from './history.js'
+import { sinceOf } from './sinceNow.js'
+import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
 import type { PullView } from './views.js'
+import type { PullSince, StoredOutcome } from './watch-ports.js'
 
 export type PullStory = {
   /** The newest commit PRowlet knows of, in full; null when it knows none. */
@@ -35,6 +38,46 @@ export type PullStory = {
   happened: string
   /** What comes next, in words. */
   next: string
+  /** The head-move pass last read the pull request as merged or closed; null while it is open or unread. */
+  ended: 'merged' | 'closed' | null
+  /** The window offers Review here: not while one is queued or running, and not on a merged or closed pull request. */
+  canReview: boolean
+}
+
+/** What the head-move pass last saw of the pull request, as far as the page needs it. */
+export type PullSeen = {
+  /** The word "what happened since" gives for the newest outcome; null when nothing stored says one. */
+  since: Since | null
+  /** The head the pass last saw, when it saw it after the newest job and outcome; null otherwise. */
+  head: string | null
+  /** `[rereview] on_new_commits`: a push brings the pull request back for a follow-up review. */
+  onNewCommits: boolean
+}
+
+/** What the pass last saw, from the store's `pullSince` and the newest outcome (the row the lists' "Now" word is for). */
+export function seenOf(
+  view: PullView,
+  facts: PullSince,
+  outcome: StoredOutcome | undefined,
+  onNewCommits: boolean,
+): PullSeen {
+  const since =
+    outcome === undefined
+      ? null
+      : sinceOf(
+          {
+            kind: outcome.kind === 'approved' ? 'approved' : 'posted',
+            jobId: outcome.jobId,
+            headSha: outcome.postedHead,
+            at: outcome.outcomeAt,
+          },
+          facts,
+        )
+  // a read made before the newest job or outcome says nothing about a head that came after it
+  const after = Math.max(view.jobs[0]?.at ?? 0, outcome?.outcomeAt ?? 0)
+  const seen = facts.seen
+  const head = seen !== null && seen.head !== '' && seen.lastReadAt >= after ? seen.head : null
+  return { since, head, onNewCommits }
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -109,9 +152,32 @@ const OUTCOME_HAPPENED: Record<string, string> = {
   needs_you: 'PRowlet left it for you on',
 }
 
-export function pullStory(view: PullView, detail: PullDetail | null): PullStory {
+function nextOf(
+  state: StateWords | null,
+  ended: 'merged' | 'closed' | null,
+  newHead: boolean,
+  onNewCommits: boolean,
+): string {
+  if (state !== null && (ended === null || !state.review)) return state.next
+  if (ended !== null) return `The pull request is ${ended}, so nothing more happens.`
+  if (newHead) {
+    return onNewCommits
+      ? 'A new commit arrived after the last review. PRowlet reviews it as a follow-up once the quiet period passes.'
+      : 'A new commit arrived after the last review. PRowlet does not review it on its own: ask for a review when you want one.'
+  }
+  return 'Nothing more happens unless the author pushes a new commit or you ask for a review.'
+}
+
+export function pullStory(
+  view: PullView,
+  detail: PullDetail | null,
+  seen: PullSeen | null = null,
+): PullStory {
   const newest = view.jobs[0]
-  const head = newest?.headSha ?? null
+  // the head the pass saw last wins over the newest job's: a push that brought no job still moved the head
+  const head = seen?.head ?? newest?.headSha ?? null
+  const ended =
+    seen?.since?.word === 'merged' || seen?.since?.word === 'closed' ? seen.since.word : null
   const hasEarlier = view.outcomes.length > 0
   const state =
     newest === undefined
@@ -125,11 +191,17 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
           commit: shortSha(newest.headSha),
           hasEarlier,
         })
-  const moved = detail !== null && head !== null && head !== detail.headSha
+  const moved =
+    detail !== null && head !== null && head.toLowerCase() !== detail.headSha.toLowerCase()
+  const lastHead = view.outcomes[0]?.headSha ?? newest?.headSha ?? null
+  const newHead =
+    head !== null && lastHead !== null && head.toLowerCase() !== lastHead.toLowerCase()
   const stopNotice =
     detail === null
       ? undefined
-      : view.notifications.find((n) => n.commit === detail.headSha && n.kind === 'needs_you')
+      : view.notifications.find(
+          (n) => n.commit === detail.headSha && n.kind === 'needs_you' && !n.dry,
+        )
   const whyNothing = stopNotice?.why ?? null
   const last = view.outcomes[0]
   const happened =
@@ -205,9 +277,8 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
             moved,
           },
     happened,
-    next:
-      state !== null
-        ? state.next
-        : 'Nothing more happens unless the author pushes a new commit or you ask for a review.',
+    ended,
+    canReview: ended === null && (state === null || state.review),
+    next: nextOf(state, ended, newHead, seen?.onNewCommits === true),
   }
 }
