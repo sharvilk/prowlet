@@ -10,6 +10,7 @@ import {
   notificationText,
   safePullRequestUrl,
 } from '../../src/core/notifyEvent.js'
+import { unrecordedSummary } from '../../src/core/command-turn.js'
 import { claimFailedNotification } from '../../src/core/notifications.js'
 import type { NotifyEvent } from '../../src/core/notifyEvent.js'
 import { SEVERITIES } from '../../src/core/findings.js'
@@ -59,6 +60,20 @@ describe('cleanLine', () => {
 })
 
 describe('notificationText', () => {
+  it('a long pull request title gives way, so the whole summary survives in the body', () => {
+    const summary = unrecordedSummary('a'.repeat(40))
+    const text = notificationText({
+      ...event,
+      kind: 'needs_you',
+      counts: undefined,
+      title: 'x'.repeat(120),
+      summary,
+    })
+    assert.ok(text.body.endsWith(summary), text.body)
+    assert.ok(text.body.length <= 200, `${text.body.length}`)
+    assert.ok(text.body.startsWith('\u201cx'), text.body)
+  })
+
   it('shapes a draft-ready notification', () => {
     assert.deepEqual(notificationText(event), {
       title: 'PRowlet: Draft ready',

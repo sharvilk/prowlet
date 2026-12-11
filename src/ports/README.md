@@ -477,6 +477,8 @@ approval_holds    one row per job (job_id primary key): kind held|unconfirmed, r
                   held_at, next_check_at, settled_at, unread (version 15: 1 when the held review left required changed files unread;
                   read back as unread unless the stored value is exactly 0).  `held`: a posted Comment whose approval the pull request's state alone, or another reviewer's request for changes, held back.
                   `unconfirmed`: an approval whose write was not confirmed. Open while settled_at is NULL; due when next_check_at <= now.
+                  `finish` writes it as an upsert on job_id: a job reviewed again reopens its row with the new hold's columns and settled_at NULL;
+                  a live `unconfirmed` row at the same head stays unconfirmed and keeps its held_at (the start of its give-up day).
 jobs.approval_settled_at   set when an approved outcome was withdrawn or found already dismissed: the head-move pass reads its reviews no more
 ```
 
@@ -539,11 +541,11 @@ a wrongly typed argument is a `StoreError`, never a raw `TypeError` and never a 
 `listOutcomePulls` refuses a bad limit where `listEvents` clamps it (to 0, an empty list), because a silent clamp to 0
 would read as "nothing to do" and hide a caller's bug.
 
-`releaseInterrupted(now, dayOf)` puts every job found `reviewing` back to `queued` in one transaction; given `dayOf`
+`releaseInterrupted(now, dayOf, keep)` puts every job found `reviewing` back to `queued` in one transaction, except the ids in `keep` (jobs the start-up could not close after a possibly-posted approval; they stay `reviewing`, counted); given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
 (its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
-`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no outcome
-(see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
+`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no watched
+approval (see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
 `reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
 pass calls it once it has recorded an approval it found for an unconfirmed hold), so no reminder follows.
 

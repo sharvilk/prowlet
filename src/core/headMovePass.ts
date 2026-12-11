@@ -36,7 +36,13 @@
 // title in the notification's title field, as every other notification carries it.
 
 import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
-import { holdHasRecord, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
+import {
+  holdMayBeLive,
+  holdNeedsRead,
+  nextHoldCheck,
+  outcomeStands,
+  reDecideHold,
+} from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { sameLogin } from './account.js'
 import { stillRequested } from './gate.js'
@@ -753,11 +759,8 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       // standing one.
       const heldUntil = deps.reserve?.heldUntil() ?? null
       const holding = heldUntil !== null
-      const mayBeLive = (h: StoredApprovalHold): boolean =>
-        h.kind === 'unconfirmed' || holdHasRecord(store, h)
-      const standing =
-        outcomes.some((o) => o.kind === 'approved' && !o.approvalSettled) ||
-        pullHolds.some(mayBeLive)
+      const mayBeLive = (h: StoredApprovalHold): boolean => holdMayBeLive(store, h)
+      const standing = outcomes.some(outcomeStands) || pullHolds.some(mayBeLive)
       const passDeps =
         standing && deps.reserve !== undefined
           ? withoutReserve(deps, deps.reserve.approvedHttp)

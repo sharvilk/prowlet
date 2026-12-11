@@ -282,6 +282,11 @@ export type NotificationStore = {
   addEvent(event: HistoryEvent, now: number): void
   /** Writes one row; null when its `episode` was raised before (the first row is kept). */
   raiseNotification(notification: NewNotification): number | null
+  /**
+   * Writes the notice for a job closed with the reason `approval:unrecorded-untold` and, in the same transaction, sets
+   * its reason to `approval:unrecorded` (told). False, and nothing written, when the job is not in that state.
+   */
+  raiseUntoldApprovalNotice(jobId: number, notification: NewNotification): boolean
   /** Rows not yet sent, not a dry run and not waiting for a retry, oldest first. */
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
@@ -420,6 +425,8 @@ export type WatchStore = NotificationStore & {
     notification?: NewNotification,
     /** What PRowlet did on GitHub for this review; written with the state, only when the job was still being reviewed. Only with the `done` state and not for a dry run; an invalid one, or any other state, throws a `StoreError` and writes nothing. */
     outcome?: NewOutcome,
+    /** Stored as the job's failure reason, for `failureSentence` to read back; given with `failed`. Absent leaves the stored reason as it is. */
+    failure?: string,
   ): void
   /**
    * Pins the repository's GitHub id the first time it is read; a later call for a repository that has a pin
@@ -641,9 +648,14 @@ export type WatchStore = NotificationStore & {
    * `dayOf` (the local day a time falls on) each one's review is also taken back off the day's
    * count, the day its claim fell on, as an aborted review is: a crash does not cost the cap. A job
    * that crashed between its claim and its count takes back a count it never made, which can cost
-   * another review of that day its count (never below 0).
+   * another review of that day its count (never below 0). A job whose id is in `keep` stays `reviewing`, and its count
+   * stays on the day.
    */
-  releaseInterrupted(now: number, dayOf?: (claimedAt: number) => string): number
+  releaseInterrupted(
+    now: number,
+    dayOf?: (claimedAt: number) => string,
+    keep?: readonly number[],
+  ): number
   /**
    * Puts back to `queued`, with attempts at 0, the job of each pull request that finished `done` in a
    * dry run and is still its newest job that was not superseded, so a live run reviews it. Returns how
