@@ -223,7 +223,10 @@ export type AppPorts = {
   openStore(): Promise<WatchStore>
   /** Opens an existing state database to read its values only: nothing is created, changed or migrated. Rejects like `openStore`. */
   openStateReadOnly(): Promise<
-    Pick<WatchStore, 'getState' | 'listJobs' | 'listPins' | 'listRecordedRepositoryIds' | 'close'>
+    Pick<
+      WatchStore,
+      'getState' | 'listJobs' | 'listPins' | 'listNoteUse' | 'listRecordedRepositoryIds' | 'close'
+    >
   >
   lock: LockPort
   /** The history files `prowlet reset` moves aside. */

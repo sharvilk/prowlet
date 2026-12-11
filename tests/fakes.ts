@@ -448,6 +448,14 @@ export const noProfile: ProfilePort = {
   list: () => Promise.reject(new Error('no notes may be read in this test')),
 }
 
+/** A notes port with no notes: every read finds nothing, and no note may be written. */
+export const emptyProfile: ProfilePort = {
+  read: () => Promise.resolve(undefined),
+  write: () => Promise.reject(new Error('no notes may be written in this test')),
+  append: () => Promise.reject(new Error('no notes may be written in this test')),
+  list: () => Promise.resolve([]),
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),

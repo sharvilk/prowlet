@@ -1,6 +1,7 @@
 // A notes folder in memory and a random source that does not repeat, for the tests of the owner's notes.
 
 import type { Ports, ProfilePort } from '../src/core/ports.js'
+import type { NoteUse } from '../src/core/watch-ports.js'
 import { nodeProfile } from '../src/ports/profile.js'
 import { fakePorts, fixedClock, memoryFiles } from './fakes.js'
 import type { MemoryFiles } from './fakes.js'
@@ -33,6 +34,7 @@ export function notesRig(initial: Record<string, string> = {}): {
 export function commandPorts(
   config: string,
   rig = notesRig(),
+  uses: readonly NoteUse[] | 'unreadable' = [],
 ): { ports: Ports; rig: ReturnType<typeof notesRig> } {
   const base = fakePorts({ clock: rig.clock, rng: lcg() })
   return {
@@ -43,6 +45,13 @@ export function commandPorts(
         ...base.app,
         readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
         profile: rig.profile,
+        openStateReadOnly: () =>
+          uses === 'unreadable'
+            ? Promise.reject(new Error('the state database could not be opened'))
+            : Promise.resolve({
+                listNoteUse: () => [...uses],
+                close: () => undefined,
+              } as unknown as Awaited<ReturnType<Ports['app']['openStateReadOnly']>>),
       },
     },
   }

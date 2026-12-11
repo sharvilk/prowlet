@@ -762,15 +762,21 @@ finding** button, on the pull request page, asks for the reason in its dialog an
 You can keep short notes about a repository, such as "SQL migrations are applied by hand before the code deploys".
 `prowlet remember acme/api "<fact>"` adds one (the repository must be on the allow-list), `prowlet memory acme/api` lists
 them with their ids, when each was written, where it came from and when it was last used, and `prowlet memory remove
-m-3f9a1c20` removes one. **Notes are stored and listed but not yet used in reviews**: for now a review ignores them.
+m-3f9a1c20` removes one. **A review is told your notes up front**: before it starts, the pass that follows each change and
+the four lenses (correctness, intent, security and the closer look at risky files) are given the notes of the pull
+request's own repository, as facts about how it is run, so they do not report "the migration has not run" as a blocker when
+a note says migrations are applied by hand. The passes that judge the findings, the cross-examination, the check that tries
+to refute a finding and the tie-break, are never given them, so no note can talk one of them out of a finding. Nothing sets a
+finding aside because of a note yet, and a note never excuses a security concern. If your notes cannot be read, the review
+runs without them and its history line says so.
 
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
-noted m-3f9a1c20 for acme/api; notes are stored and listed, and reviews do not use them yet
+noted m-3f9a1c20 for acme/api; the next review of a pull request in it is told about it
 $ prowlet memory acme/api
 acme/api: 1 note
 m-3f9a1c20  SQL migrations are applied by hand before the code deploys
-    written 2026-12-11T18:02:11Z · from remember · last used never
+    written 2026-12-11T18:02:11Z · from remember · last used 2026-12-12T09:30:00Z (3 reviews)
 ignored: line 8 (no provenance); it stays in the file as it is
 ```
 

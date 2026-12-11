@@ -9,7 +9,9 @@ import { markerFor } from '../../src/core/marker.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
-import type { AppPorts, ConfigFile, Ports, StopSignal } from '../../src/core/ports.js'
+import type { AppPorts, ConfigFile, Ports, ProfilePort, StopSignal } from '../../src/core/ports.js'
+import { notesStore } from '../../src/core/memoryStore.js'
+import { PROFILE, lcg, notesRig } from '../memoryRig.js'
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { InteractiveState } from '../../src/core/interactive.js'
@@ -31,7 +33,7 @@ import {
   scriptedRng,
   noAppletFiles,
   noHistory,
-  noProfile,
+  emptyProfile,
 } from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -89,7 +91,10 @@ beforeEach(async () => {
 })
 afterEach(() => store.close())
 
-function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harness {
+function harness(
+  config: ConfigFile = { kind: 'text', text: WATCH_ALL },
+  profile: ProfilePort = emptyProfile,
+): Harness {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
   gh.on('/user', json(200, viewerJson()))
@@ -130,7 +135,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     history: noHistory,
-    profile: noProfile,
+    profile,
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)
@@ -2373,5 +2378,134 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
     const options = await optionsOfReview()
     assert.equal(options.earlier?.length, 1)
     assert.equal(options.dismissed, undefined)
+  })
+})
+
+describe('a review of a repository the owner keeps notes about', () => {
+  const NOTES_CONFIG = { kind: 'text' as const, text: WATCH_ALL }
+  const notedHarness = async (
+    notes: Record<string, string[]>,
+  ): Promise<{ h: Harness; ids: Record<string, string[]> }> => {
+    const rig = notesRig()
+    const ids: Record<string, string[]> = {}
+    const kept = notesStore({ profile: rig.profile, clock: rig.clock, rng: lcg() })
+    for (const [repo, facts] of Object.entries(notes)) {
+      ids[repo] = []
+      for (const fact of facts) {
+        const added = await kept.add(repo, fact, 'remember')
+        assert.ok(added.ok)
+        ids[repo]?.push(added.note.id)
+      }
+    }
+    return { h: harness(NOTES_CONFIG, rig.profile), ids }
+  }
+  const optionsOf = async (h: Harness): Promise<PanelOptions> => {
+    let seen: PanelOptions | undefined
+    h.setReviewer((_job, options) => {
+      seen = options
+      return Promise.resolve(okResult(0))
+    })
+    await h.run('run', '--once')
+    assert.ok(seen, 'the reviewer ran')
+    return seen
+  }
+
+  it('control: with no notes the review is given none and the history line is the usual one', async () => {
+    enqueue(1)
+    const h = harness()
+    const options = await optionsOf(h)
+    assert.equal(options.notes, undefined)
+    assert.ok(store.listEvents(9).some((e) => e.detail === 'review started'))
+    assert.deepEqual(store.listNoteUse(), [])
+  })
+
+  it('gives the review the notes of its own repository, and only those', async () => {
+    enqueue(1)
+    const { h, ids } = await notedHarness({
+      'acme/api': ['migrations are applied by hand'],
+      'acme/web': ['deploys wait for a green board'],
+    })
+    const options = await optionsOf(h)
+    assert.deepEqual(
+      options.notes?.map((n) => [n.id, n.fact]),
+      [[ids['acme/api']?.[0], 'migrations are applied by hand']],
+    )
+  })
+
+  it('gives a review nothing when the only notes are another repository’s', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/web': ['deploys wait for a green board'] })
+    const options = await optionsOf(h)
+    assert.equal(options.notes, undefined)
+    assert.deepEqual(store.listNoteUse(), [])
+  })
+
+  it('records once per review that the notes were used, with the time, for the notes that were shown', async () => {
+    enqueue(1)
+    const { h, ids } = await notedHarness({
+      'acme/api': ['first fact', 'second fact'],
+      'acme/web': ['not shown'],
+    })
+    await optionsOf(h)
+    const use = store.listNoteUse()
+    assert.deepEqual(use.map((u) => u.noteId).sort(), [...(ids['acme/api'] ?? [])].sort())
+    assert.ok(use.every((u) => u.lastUsedAt === T0 && u.timesShown === 1))
+    assert.ok(!use.some((u) => u.noteId === ids['acme/web']?.[0]))
+  })
+
+  it('counts a second review again', async () => {
+    enqueue(1)
+    const { h, ids } = await notedHarness({ 'acme/api': ['first fact'] })
+    await optionsOf(h)
+    enqueue(2)
+    h.clock.set(T0 + 5 * MIN)
+    await h.run('run', '--once')
+    const [row] = store.listNoteUse()
+    assert.equal(row?.noteId, ids['acme/api']?.[0])
+    assert.equal(row?.timesShown, 2)
+    assert.equal(row?.lastUsedAt, T0 + 5 * MIN)
+  })
+
+  it('does not count a review that did not run its passes', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
+    await h.run('run', '--once')
+    assert.deepEqual(store.listNoteUse(), [])
+  })
+
+  it('runs without the notes when they cannot be read, and the history says so', async () => {
+    enqueue(1)
+    const rig = notesRig()
+    const broken: ProfilePort = {
+      ...rig.profile,
+      read: () => Promise.reject(Object.assign(new Error('x'), { code: 'EACCES' })),
+    }
+    const h = harness(NOTES_CONFIG, broken)
+    const options = await optionsOf(h)
+    assert.equal(options.notes, undefined)
+    const details = store.listEvents(9).map((e) => e.detail)
+    assert.ok(
+      details.includes(
+        'review started; your notes about this repository could not be read, so this review ran without them',
+      ),
+      details.join(' | '),
+    )
+    assert.ok(
+      details.some((d) => d.startsWith('review done')),
+      'the review still finished',
+    )
+    assert.deepEqual(store.listNoteUse(), [])
+  })
+
+  it('runs without the notes when the file names another repository', async () => {
+    enqueue(1)
+    const rig = notesRig({
+      [`${PROFILE}/repos/acme__api.md`]:
+        'repo: acme/web\n\n## m-3f9a1c20\nfact: x\nfrom: remember\nadded: 2026-12-11T18:02:11Z\n',
+    })
+    const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
+    assert.equal(options.notes, undefined)
+    assert.ok(store.listEvents(9).some((e) => e.detail.includes('could not be read')))
   })
 })

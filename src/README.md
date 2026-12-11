@@ -583,18 +583,18 @@ problem or a state database that cannot be opened print the lines in the table a
 
 The owner's own notes about a repository, kept as plain files in `<state folder>/profile/` on this Mac. `remember`
 adds one (the repository must be on the allow-list; one line, up to 500 characters), `memory acme/api` lists a
-repository's notes with their ids, when each was written, where it came from and when it was last used (`never`: no review
-reads the notes yet), and `memory remove <id>` takes one out, leaving a line with its text in `profile/log.md`. They read
-`config.toml` (`remember` only) and the notes folder; they open no database, take no lock and call neither GitHub nor
-`claude`. The file format, the limits and every refusal are in [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
+repository's notes with their ids, when each was written, where it came from and when it was last given to a review
+(`never` before the first one; `unknown` when the state database cannot be read), and `memory remove <id>` takes one out,
+leaving a line with its text in `profile/log.md`. They read `config.toml` (`remember` only) and the notes folder; `memory
+<owner/repo>` also opens the state database read-only for the last-used times. They take no lock, write no database row and call neither GitHub nor `claude`. The file format, the limits and every refusal are in [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
 
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
-noted m-3f9a1c20 for acme/api; notes are stored and listed, and reviews do not use them yet
+noted m-3f9a1c20 for acme/api; the next review of a pull request in it is told about it
 $ prowlet memory acme/api
 acme/api: 1 note
 m-3f9a1c20  SQL migrations are applied by hand before the code deploys
-    written 2026-12-11T18:02:11Z · from remember · last used never
+    written 2026-12-11T18:02:11Z · from remember · last used 2026-12-12T09:30:00Z (3 reviews)
 $ prowlet memory remove m-3f9a1c20
 removed m-3f9a1c20 from acme/api; profile/log.md keeps a line with its text
 ```

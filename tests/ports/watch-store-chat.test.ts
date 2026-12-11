@@ -638,7 +638,7 @@ describe('migration 22', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      22,
+      MIGRATIONS.length,
     )
     assert.equal(
       (

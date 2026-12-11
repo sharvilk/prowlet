@@ -100,6 +100,7 @@ import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
+import type { OwnerNote } from './memory.js'
 import type { ReviewMd } from './watch-types.js'
 
 const COMMIT = /^[0-9a-f]{40}$/
@@ -167,6 +168,11 @@ export type PanelOptions = {
    * early stop, so the record keeps them and undoing the dismissal makes them hold at the next review.
    */
   dismissedEarlier?: readonly DismissedFinding[]
+  /**
+   * The owner's notes about this repository. The trace and the four lenses are told them up front; no pass that judges
+   * findings is, so a note never excuses a finding there. Empty or absent leaves every prompt as it was.
+   */
+  notes?: readonly OwnerNote[]
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -800,13 +806,15 @@ async function runPasses(
     commitsCut: request.commitsCut === true,
   }
 
+  const noteFacts = (options.notes ?? []).map((n) => n.fact)
+
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
   // an ordinary way the review goes on without it and the lens record says so.
   if (options.trace !== false) {
     const ran = await run(
       'trace',
-      tracePrompt(authorText),
+      tracePrompt({ ...authorText, notes: noteFacts }),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
@@ -843,12 +851,12 @@ async function runPasses(
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
-        ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null })
+        ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null, notes: noteFacts })
         : lens === 'intent'
-          ? intentPrompt(authorText)
+          ? intentPrompt({ ...authorText, notes: noteFacts })
           : lens === 'security'
-            ? securityPrompt({ ...input, paths })
-            : scrutinyPrompt(input, risk)
+            ? securityPrompt({ ...input, paths, notes: noteFacts })
+            : scrutinyPrompt(input, risk, noteFacts)
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }

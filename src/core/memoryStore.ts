@@ -165,3 +165,24 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
     },
   }
 }
+
+/**
+ * The notes a review is given for one repository, or `ok: false` when they cannot be read (a file that is not
+ * readable, one that names another repository, or a folder the program cannot open). It never throws: a review
+ * runs without notes rather than not at all.
+ */
+export async function notesForReview(
+  profile: ProfilePort,
+  repo: string,
+): Promise<{ ok: true; notes: OwnerNote[] } | { ok: false }> {
+  try {
+    const opened = await notesStore({
+      profile,
+      clock: { now: () => 0 },
+      rng: { next: () => 0 },
+    }).list(repo)
+    return opened.ok ? { ok: true, notes: opened.file.notes } : { ok: false }
+  } catch {
+    return { ok: false }
+  }
+}

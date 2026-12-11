@@ -79,6 +79,7 @@ import {
   withState,
 } from './command-common.js'
 import type { State } from './command-common.js'
+import { notesForReview } from './memoryStore.js'
 import { attemptGate } from './stopGate.js'
 
 const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
@@ -95,6 +96,9 @@ export const stopCode = (signal: StopSignal): number =>
 /** How far back the check for an already-written history line looks. */
 const RECENT_EVENTS = 1000
 
+/** What the history says when the owner's notes for a repository could not be read, so the review ran without them. */
+export const NOTES_UNREAD =
+  'your notes about this repository could not be read, so this review ran without them'
 export const DRY_NOTE = 'dry run: nothing posted'
 
 /** The closing words about a pass that did not finish and that the review went on without. */
@@ -812,7 +816,13 @@ export async function claimAndReview(
     title: job.title,
   }
   const ticket = scheduling.recordStart()
-  log({ kind: 'review_started', ...target, detail: 'review started' })
+  const owned = await notesForReview(context.ports.app.profile, target.repo)
+  const notes = owned.ok ? owned.notes : []
+  log({
+    kind: 'review_started',
+    ...target,
+    detail: owned.ok ? 'review started' : `review started; ${NOTES_UNREAD}`,
+  })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   const dismissed = new Map<string, DismissedFacts>(
@@ -835,6 +845,7 @@ export async function claimAndReview(
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
+      ...(notes.length === 0 ? {} : { notes }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
@@ -873,6 +884,16 @@ export async function claimAndReview(
       log({ kind: 'review_usage', ...target, detail: attemptSentence(attempt, totals) })
     }
   })
+
+  // Every pass that reads the notes was built, so the notes count as used once for this review.
+  if (record.ok && notes.length > 0) {
+    settle(() =>
+      store.markNotesShown(
+        notes.map((n) => n.id),
+        now,
+      ),
+    )
+  }
 
   if (record.ok) {
     if (stop.aborted) {

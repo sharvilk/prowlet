@@ -1,10 +1,12 @@
 // `prowlet remember <owner/repo> "<fact>"`, `prowlet memory <owner/repo>` and `prowlet memory remove <id>`: the notes
 // the owner keeps about a repository, as plain files in the state folder's `profile/`. They only read and write
-// those files: nothing is asked of GitHub, the state database is not opened, and no review reads the notes yet.
+// those files: nothing is asked of GitHub and nothing is written to the state database. Every review is told the
+// notes of its own repository before it starts (the finders only); the state database is opened read-only to show
+// when each note was last used.
 //
 //   remember acme/api "SQL migrations are applied by hand"   a repository on the allow-list; one line of text
 //   memory acme/api                                          every note with its id, when it was written, where it
-//                                                            came from and when it was last used (never, for now)
+//                                                            came from and when it was last used (or "never")
 //   memory remove m-3f9a1c20                                 takes the note out of its file; log.md keeps a line
 //
 // Exit codes: 0 done, 1 refused (a limit, a file that cannot be used, an unknown id), 2 a command line or a
@@ -12,7 +14,7 @@
 
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
-import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, repoKey } from './memory.js'
+import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, isoSeconds, repoKey } from './memory.js'
 import { notesStore } from './memoryStore.js'
 import { resolveRepo } from './watch-scope.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
@@ -43,6 +45,30 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     rng: context.ports.rng,
   })
 
+type Used = Map<string, { lastUsedAt: number; timesShown: number }> | null
+
+/** When each note was last given to a review; null when the state database cannot be read. */
+async function noteUse(context: CommandContext): Promise<Used> {
+  try {
+    const reader = await context.ports.app.openStateReadOnly()
+    try {
+      return new Map(reader.listNoteUse().map((u) => [u.noteId, u]))
+    } finally {
+      reader.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+function lastUsed(used: Used, id: string): string {
+  if (used === null) return 'unknown (the state database could not be read)'
+  const row = used.get(id)
+  return row === undefined
+    ? 'never'
+    : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
+}
+
 export async function rememberCommand(context: CommandContext): Promise<number> {
   const [text, fact, ...rest] = context.args
   if (text === undefined || fact === undefined || rest.length > 0) {
@@ -62,7 +88,7 @@ export async function rememberCommand(context: CommandContext): Promise<number> 
     const added = await storeOf(context).add(repo, fact, REMEMBER_SOURCE)
     if (!added.ok) return refuse(context, added.sentence)
     context.io.out(
-      `noted ${added.note.id} for ${repo}; notes are stored and listed, and reviews do not use them yet\n`,
+      `noted ${added.note.id} for ${repo}; the next review of a pull request in it is told about it\n`,
     )
     return EXIT_OK
   })
@@ -91,13 +117,14 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
     const opened = await storeOf(context).list(repo)
     if (!opened.ok) return refuse(context, opened.sentence)
     const { notes, ignored } = opened.file
+    const used = await noteUse(context)
     if (notes.length === 0) {
       context.io.out(`${repo}: no notes; add one with prowlet remember ${repo} "<fact>"\n`)
     } else {
       context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
       for (const note of notes) {
         context.io.out(
-          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used never\n`,
+          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used ${lastUsed(used, note.id)}\n`,
         )
       }
     }

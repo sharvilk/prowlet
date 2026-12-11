@@ -350,6 +350,9 @@ export type NotificationStore = {
   deferTouchCheck(id: number, at: number): void
 }
 
+/** When one of the owner's notes was last given to a review, and how many reviews it was given to. */
+export type NoteUse = { noteId: string; lastUsedAt: number; timesShown: number }
+
 /** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
 export type WatchStore = NotificationStore & {
   /** The `[limits]` that bound what the store keeps; until it is called nothing is removed. */
@@ -460,6 +463,10 @@ export type WatchStore = NotificationStore & {
   getPin(repo: string): string | null
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
+  /** What is known of the owner's notes being given to reviews: one row per note that was ever shown. Empty for a file from before the table. */
+  listNoteUse(): NoteUse[]
+  /** Records that the notes with these ids were given to one review at `now`: last used becomes `now` and each count goes up by one. */
+  markNotesShown(ids: readonly string[], now: number): void
   /**
    * The repository ids PRowlet's own records carry for `repo`: `all` from its finished reviews' outcomes and its
    * approval holds, `approvalBacked` from the approval holds and the outcomes that are approvals only. Only those

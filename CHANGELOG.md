@@ -15,7 +15,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
   repository's notes (with when each was written, where it came from and when it was last used), and `prowlet memory
   remove <id>` removes one. The notes are plain files in `~/.prowlet/profile/` on your Mac, up to 500 characters each and
-  50 a repository, and you can edit them by hand. They are stored and listed but not yet used in reviews.
+  50 a repository, and you can edit them by hand.
+- Reviews are now told your notes about the repository up front. The first pass and the four lenses (correctness, intent,
+  security and the closer look at risky files) read them as facts about how the repository is run, so a reviewer told "SQL
+  migrations are applied by hand" does not report that as a blocker to begin with. The passes that judge findings are never
+  told them, nothing sets a finding aside because of a note yet, and a note never excuses a security concern. A review whose
+  notes cannot be read still runs, and its history line says so. `prowlet memory` shows when each note was last given to a
+  review. PRowlet's state database moves to version 23 to hold that; an older PRowlet will not open it.
 - `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
   answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
   `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
