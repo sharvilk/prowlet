@@ -1,7 +1,7 @@
 // The notes folder on a real disk: private files and folders, whole-file writes, and no way out of the folder.
 
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -43,5 +43,56 @@ describe('the profile folder', () => {
       await assert.rejects(profile.read(bad), { code: 'EINVAL' }, bad)
       await assert.rejects(profile.write(bad, 'x'), { code: 'EINVAL' }, bad)
     }
+  })
+
+  it('lists plain files only: a folder and a link inside repos/ are left out', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('repos/acme__api.md', 'repo: acme/api\n')
+    await mkdir(join(state, 'profile', 'repos', 'a__folder.md'))
+    await symlink(join(state, 'profile', 'log.md'), join(state, 'profile', 'repos', 'a__link.md'))
+    await writeFile(join(state, 'profile', 'repos', '.tmp-leftover'), 'x')
+    assert.deepEqual(await profile.list('repos'), ['.tmp-leftover', 'acme__api.md'])
+    await assert.rejects(profile.read('repos/a__folder.md'), { code: 'ENOTFILE' })
+    await assert.rejects(profile.read('repos/a__link.md'), { code: 'ENOTFILE' })
+  })
+
+  it('refuses to write or append over a link or a folder, leaving what it points at alone', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.write('log.md', 'x')
+    await rm(join(state, 'profile', 'log.md'))
+    const outside = join(state, 'outside.md')
+    await writeFile(outside, 'secret')
+    await symlink(outside, join(state, 'profile', 'log.md'))
+    await assert.rejects(profile.write('log.md', 'new'), { code: 'ENOTFILE' })
+    await assert.rejects(profile.append('log.md', 'new'), { code: 'ENOTFILE' })
+    assert.equal(await readFile(outside, 'utf8'), 'secret')
+    await mkdir(join(state, 'profile', 'repos'))
+    await assert.rejects(profile.write('repos', 'new'), { code: 'ENOTFILE' })
+  })
+
+  it('refuses a profile folder or a folder in it that is a link', async () => {
+    const elsewhere = join(state, 'elsewhere')
+    await mkdir(elsewhere)
+    await symlink(elsewhere, join(state, 'profile'))
+    const profile = nodeProfile(state, nodeFiles)
+    await assert.rejects(profile.write('log.md', 'x'), { code: 'ENOTDIR' })
+    await assert.rejects(profile.read('log.md'), { code: 'ENOTDIR' })
+    await assert.rejects(profile.list('repos'), { code: 'ENOTDIR' })
+    assert.deepEqual(await readdir(elsewhere), [])
+
+    await rm(join(state, 'profile'))
+    await mkdir(join(state, 'profile'))
+    await symlink(elsewhere, join(state, 'profile', 'repos'))
+    await assert.rejects(profile.write('repos/acme__api.md', 'x'), { code: 'ENOTDIR' })
+    await assert.rejects(profile.append('repos/acme__api.md', 'x'), { code: 'ENOTDIR' })
+    assert.deepEqual(await readdir(elsewhere), [])
+  })
+
+  it('appends without rewriting, making the file private', async () => {
+    const profile = nodeProfile(state, nodeFiles)
+    await profile.append('log.md', 'one\n')
+    await profile.append('log.md', 'two\n')
+    assert.equal(await profile.read('log.md'), 'one\ntwo\n')
+    assert.equal((await stat(join(state, 'profile', 'log.md'))).mode & 0o777, 0o600)
   })
 })

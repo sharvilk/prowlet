@@ -3602,7 +3602,10 @@ shared; no model touches their text.
 ```
 
 **Files.** `profile/` is made on the first note, mode 0700; every file in it is 0600 and written whole (a temporary file,
-then renamed over the old one). A link in place of a file is refused. A repository's file is named `<owner>__<name>.md`,
+then renamed over the old one). A link is refused wherever it sits: as a note file, as `profile/` itself or as `profile/repos/`
+(each of those is looked at without following a link; the state folder above `profile/` is not checked). A folder that
+already exists keeps the permissions it has, so a `profile/` made loose by hand stays loose until `chmod 700` is run on it.
+Only plain files are listed from `repos/`: a folder, a link or an editor's leftover with another name in it is skipped. A repository's file is named `<owner>__<name>.md`,
 lower case. An owner name cannot hold an underscore, so the first double underscore always ends it, and two repositories
 that run together never share a file (`a-b/c` is `a-b__c.md`, `a/b-c` is `a__b-c.md`). A file also names its repository on
 its first line; one copied or renamed by hand so that the two disagree is never read for the repository its name says.
@@ -3623,20 +3626,28 @@ added: 2026-12-12T09:30:00Z
 
 Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
 `fact`, `from` and `added`. `from` is the owner action the note came from (`remember` today); a note without it is
-refused when written and ignored when read. The text is the owner's, stored as given after trimming: one line, up to 500
-characters, and no control characters, line breaks, zero-width or direction-changing characters. A repository holds up
-to 50 notes. The id comes from the injected random source and the time from the injected clock.
+refused when written and ignored when read. A note is only written with an origin this version knows (`remember`; the
+word `dismiss-finding` is reserved for a later step); a note found in a file with any other `from` text is kept and listed,
+marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
+characters, and none of these characters: control characters (a line break or tab included), zero-width and
+direction-changing characters, any space other than the plain one (a no-break or ideographic space, say), variation
+selectors, the combining grapheme joiner and the blank Hangul and braille fillers. Accents and other scripts are fine. A
+repository holds up to 50 notes; entries that are ignored do not count toward the 50. A file over 1,000,000 characters
+is unreadable; a leading byte-order mark before `repo:` is skipped. The id comes from the injected random source and the time from the injected clock.
 
 **Hand edits are safe.** The files can be edited, kept in git or copied between machines. A block that does not parse (an
 unknown line, a repeated field, a repeated id, a time that is not `YYYY-MM-DDTHH:MM:SSZ`, a note longer than the limit)
 or has no `from` line is *ignored*: `prowlet memory` lists it by line number and the reason, the rest of the file works,
-and the next write puts it back exactly as it was. A file that does not start with `repo: owner/name`, or has text before
+and the next write keeps its text (it is written after the notes, so it can move down the file). A file that does not start with `repo: owner/name`, or has text before
 its first note, is *unreadable*: it is reported with a fixed sentence, never rewritten, and never makes a command crash.
 
 **Usage.** "Last used" is `never` for every note, because nothing reads the notes yet. The counts will live in the state
 database when they are first needed; this step changes no table.
 
-**`log.md`** is append-only text, a line per change, written before the file it describes is changed on a removal:
+**`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
+rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
+command with nothing stored and a retry never makes a second copy. A write that fails after the line was added leaves a
+line for a change that did not happen:
 
 ```text
 - 2026-12-11T18:02:11Z added m-3f9a1c20 to acme/api (from remember): SQL migrations are applied by hand ...
@@ -3656,11 +3667,14 @@ copying a line.
 | an empty note | `prowlet: a note cannot be empty` | 1 |
 | a note over 500 characters | `prowlet: a note holds up to 500 characters` | 1 |
 | control, line-break or hidden characters in a note | `prowlet: a note cannot hold control or hidden characters (a line break included)` | 1 |
-| a note with no origin (the commands always give one) | `prowlet: a note needs to say where it came from` | 1 |
+| a note with no origin, or one this version does not write (the commands always give a good one) | `prowlet: a note needs to say where it came from` | 1 |
 | a repository that already has 50 notes | `prowlet: <repo> already has 50 notes; remove one first with prowlet memory remove <id>` | 1 |
 | a file that does not parse | `prowlet: profile/repos/<file> could not be read as notes (its first line must be "repo: owner/name"); fix or remove it by hand` | 1 |
 | a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
-| `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>` | 1 |
+| `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read, held no usable `repo:` line, or names another repository than its own name does (the id may be in one of those; nothing is changed) | 1 |
+| `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
+| a `profile/` or `profile/repos/` that is a link or not a folder, or a note file that is a link or a folder | `prowlet: the notes could not be read or written (ENOTDIR)` or `(ENOTFILE)` | 1 |
 | no free id after twenty draws | `prowlet: a free note id could not be made; try again` | 1 |
 | a folder or file that cannot be read or written | `prowlet: the notes could not be read or written (<error code or unknown>)`; never the error's message, which can carry a path | 1 |
 | a bad `config.toml` (`remember` only) | the lines every stateful command prints | 1 |
@@ -3668,7 +3682,8 @@ copying a line.
 `memory <repo>` does not read `config.toml` and works for a repository that is not watched, so a note written before a
 repository left the allow-list can still be listed and removed. These commands do not open the state database, do not
 take the lock and call neither GitHub nor `claude`. Two commands run at the same moment can each read the file before the
-other writes it, and the later write wins; the notes are typed by one person, so there is no lock.
+other writes it, and the later write wins, and two `remember` calls at the same moment can in theory draw the same id (`memory remove` then
+says the id is ambiguous). The notes are typed by one person, so there is no lock.
 
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 

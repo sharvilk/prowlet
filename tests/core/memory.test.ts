@@ -7,6 +7,8 @@ import { describe, it } from 'node:test'
 import {
   NOTE_MAX_CHARS,
   checkFact,
+  checkNewProvenance,
+  isKnownOrigin,
   checkProvenance,
   isoSeconds,
   mintId,
@@ -107,6 +109,26 @@ describe('the notes file', () => {
     })
   })
 
+  it('keeps a note whose from line is empty as an ignored entry', () => {
+    const parsed = parseRepoNotes(
+      'repo: acme/api\n\n## m-3f9a1c20\nfact: x\nfrom:\nadded: 2026-12-11T18:02:11Z\n',
+      'acme/api',
+    )
+    assert.ok(parsed.kind === 'ok')
+    if (parsed.kind === 'ok') {
+      assert.deepEqual(
+        parsed.file.ignored.map((e) => e.why),
+        ['no provenance'],
+      )
+      assert.deepEqual(parsed.file.notes, [])
+    }
+  })
+
+  it('reads past a leading byte-order mark', () => {
+    const parsed = parseRepoNotes('\uFEFFrepo: acme/api\n', 'acme/api')
+    assert.equal(parsed.kind, 'ok')
+  })
+
   it('reads a file with Windows line endings and an upper-case header', () => {
     const parsed = parseRepoNotes(
       'repo: Acme/API\r\n\r\n## m-3f9a1c20\r\nfact: x\r\nfrom: remember\r\nadded: 2026-12-11T18:02:11Z\r\n',
@@ -155,10 +177,29 @@ describe('the checks on a note', () => {
   it('refuses an empty note, a long one and one with control or hidden characters', () => {
     assert.equal(checkFact('x'.repeat(NOTE_MAX_CHARS + 1)).ok, false)
     assert.equal(checkFact('   ').ok, false)
-    for (const bad of ['a\nb', 'a\rb', 'a\tb', 'a\u0000b', 'a‮b', 'a​b', 'a b', 'a\u001bb']) {
+    for (const bad of [
+      'a\nb',
+      'a\rb',
+      'a\tb',
+      'a\u0000b',
+      'a\u202Eb',
+      'a\u200Bb',
+      'a\u2028b',
+      'a\u001bb',
+    ]) {
       const result = checkFact(bad)
       assert.equal(result.ok, false, JSON.stringify(bad))
     }
+  })
+
+  it('writes only the origins the program knows', () => {
+    assert.equal(checkNewProvenance('remember').ok, true)
+    assert.equal(checkNewProvenance('dismiss-finding acme/api#4 F2').ok, true)
+    for (const bad of ['edited by hand', 'remembered', '', 'x']) {
+      assert.equal(checkNewProvenance(bad).ok, false, bad)
+    }
+    assert.equal(isKnownOrigin('remember'), true)
+    assert.equal(isKnownOrigin('window: Memory screen'), false)
   })
 
   it('requires where a note came from', () => {
@@ -167,6 +208,38 @@ describe('the checks on a note', () => {
     assert.equal(checkProvenance('x'.repeat(201)).ok, false)
     assert.equal(checkProvenance('a\nb').ok, false)
     assert.deepEqual(checkProvenance(' remember '), { ok: true, from: 'remember' })
+  })
+})
+
+describe('hidden look-alikes', () => {
+  // each one is invisible or looks like a plain space, so a note cannot hide text behind it
+  const hidden: [string, string][] = [
+    ['no-break space', '\u00A0'],
+    ['em space', '\u2003'],
+    ['ideographic space', '\u3000'],
+    ['variation selector', '\uFE0F'],
+    ['variation selector supplement', '\u{E0100}'],
+    ['Mongolian variation selector', '\u180B'],
+    ['combining grapheme joiner', '\u034F'],
+    ['Hangul choseong filler', '\u115F'],
+    ['Hangul jungseong filler', '\u1160'],
+    ['Hangul filler', '\u3164'],
+    ['halfwidth Hangul filler', '\uFFA0'],
+    ['braille blank', '\u2800'],
+    ['tag character', '\u{E0041}'],
+  ]
+  for (const [name, character] of hidden) {
+    it(`refuses a ${name} in a note and in a from line`, () => {
+      assert.equal(checkFact(`a${character}b`).ok, false)
+      assert.equal(checkProvenance(`remember${character}x`).ok, false)
+    })
+  }
+
+  it('keeps a plain space, an accent and a letter in another script', () => {
+    assert.equal(
+      checkFact('two words, caf\u00E9 and \u0928\u092E\u0938\u094D\u0924\u0947').ok,
+      true,
+    )
   })
 })
 

@@ -279,11 +279,13 @@ export type AppPorts = {
  * `log.md`; the real one is ports/profile.ts.
  */
 export type ProfilePort = {
-  /** The text of a file, or `undefined` when there is none. Rejects (code `ENOTFILE`) when the name is not a plain file, such as a link. */
+  /** The text of a file, or `undefined` when there is none. Rejects (code `ENOTFILE`) when the name is not a plain file, such as a link, and with code `ENOTDIR` when a folder on the way is a link or not a folder. */
   read(name: string): Promise<string | undefined>
-  /** Writes the whole file or none of it, readable by the owner only; the folders are made private. */
+  /** Writes the whole file or none of it, readable by the owner only; the folders are made private. Rejects like `read` when the file is a link or a folder, and with code `ENOTDIR` when a folder on the way is. */
   write(name: string, text: string): Promise<void>
-  /** The file names in a folder of it, empty when there is none. */
+  /** Adds a line's worth of text to the end of a file, making it when it is not there; same refusals as `write`. */
+  append(name: string, text: string): Promise<void>
+  /** The names of the plain files in a folder of it, empty when there is none; folders, links and other things are left out. */
   list(folder: string): Promise<string[]>
 }
 
@@ -297,6 +299,11 @@ export type FilePort = {
    * `privateFolder` is set).
    */
   writeAtomic(path: string, text: string, mode: number, privateFolder?: boolean): Promise<void>
+  /**
+   * Adds `text` to the end of a file, making it (with `mode`) when it is not there; missing parent folders are made as
+   * `writeAtomic` makes them. Nothing already in the file is rewritten.
+   */
+  append(path: string, text: string, mode: number, privateFolder?: boolean): Promise<void>
   /** Removes one file; a file that is not there is not an error. */
   remove(path: string): Promise<void>
   exists(path: string): Promise<boolean>

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
-import { NOTE_MAX_CHARS, SENTENCES } from '../../src/core/memory.js'
+import { NOTE_MAX_CHARS, REPO_NOTES_MAX, SENTENCES } from '../../src/core/memory.js'
 import { PROFILE, commandPorts, notesRig } from '../memoryRig.js'
 
 const CONFIG = '[github]\naccount = "octocat"\n\n[repos."acme/api"]\n'
@@ -176,5 +176,85 @@ describe('prowlet memory', () => {
       const result = await run(ports, 'memory', ...args)
       assert.deepEqual([result.code, result.err], [2, usageLine], args.join(' '))
     }
+  })
+})
+
+describe('refusals through the commands', () => {
+  const file = (name: string) => `${PROFILE}/repos/${name}`
+
+  it('refuses an empty note and the fifty-first, exit 1, and writes nothing more', async () => {
+    const { ports, rig } = commandPorts(CONFIG)
+    const empty = await run(ports, 'remember', 'acme/api', '   ')
+    assert.deepEqual([empty.code, empty.err], [1, `prowlet: ${SENTENCES.empty}\n`])
+    for (let i = 0; i < REPO_NOTES_MAX; i += 1) {
+      assert.equal((await run(ports, 'remember', 'acme/api', `note ${i}`)).code, 0, `note ${i}`)
+    }
+    const before = rig.files.writes.length
+    const over = await run(ports, 'remember', 'acme/api', 'one more')
+    assert.deepEqual([over.code, over.err], [1, `prowlet: ${SENTENCES.tooMany('acme/api')}\n`])
+    assert.equal(rig.files.writes.length, before)
+  })
+
+  it('says a file that does not parse or names another repository cannot be used, on remember', async () => {
+    const bad = commandPorts(CONFIG, notesRig({ [file('acme__api.md')]: 'scribbles\n' }))
+    const first = await run(bad.ports, 'remember', 'acme/api', 'a fact')
+    assert.deepEqual(
+      [first.code, first.err],
+      [1, `prowlet: ${SENTENCES.unreadable('acme__api.md')}\n`],
+    )
+    const other = commandPorts(CONFIG, notesRig({ [file('acme__api.md')]: 'repo: acme/web\n' }))
+    const second = await run(other.ports, 'remember', 'acme/api', 'a fact')
+    assert.deepEqual(
+      [second.code, second.err],
+      [1, `prowlet: ${SENTENCES.otherRepo('acme__api.md')}\n`],
+    )
+  })
+
+  it('names the files it could not read when memory remove finds no such note', async () => {
+    const { ports } = commandPorts(
+      CONFIG,
+      notesRig({
+        [file('acme__api.md')]: 'scribbles\n',
+        [file('acme__web.md')]: 'repo: acme/api\n',
+      }),
+    )
+    const result = await run(ports, 'memory', 'remove', 'm-3f9a1c20')
+    assert.equal(result.code, 1)
+    assert.equal(
+      result.err,
+      `prowlet: ${SENTENCES.noSuchNote('m-3f9a1c20', ['acme__api.md', 'acme__web.md'])}\n`,
+    )
+  })
+
+  it('prints the settings problem and exit 1 for remember with a bad config.toml', async () => {
+    const { ports, rig } = commandPorts('[github\n')
+    const result = await run(ports, 'remember', 'acme/api', 'a fact')
+    assert.equal(result.code, 1)
+    assert.match(result.err, /^prowlet: \/home\/test\/\.prowlet\/config\.toml: line 1: /)
+    assert.equal(rig.files.writes.length, 0)
+  })
+
+  it('lists only the ignored entries when a file has no usable note', async () => {
+    const text =
+      'repo: acme/api\n\n## m-11111111\nfact: no origin\nfrom:\nadded: 2026-12-11T18:02:11Z\n'
+    const { ports } = commandPorts(CONFIG, notesRig({ [file('acme__api.md')]: text }))
+    const result = await run(ports, 'memory', 'acme/api')
+    assert.equal(result.code, 0)
+    assert.equal(
+      result.out,
+      'acme/api: no notes; add one with prowlet remember acme/api "<fact>"\nignored: line 3 (no provenance); it stays in the file as it is\n',
+    )
+  })
+
+  it('marks a note whose origin this version does not write, and keeps it', async () => {
+    const text =
+      'repo: acme/api\n\n## m-11111111\nfact: typed in\nfrom: edited by hand\nadded: 2026-12-11T18:02:11Z\n'
+    const { ports } = commandPorts(CONFIG, notesRig({ [file('acme__api.md')]: text }))
+    const result = await run(ports, 'memory', 'acme/api')
+    assert.ok(
+      result.out.includes(
+        'from edited by hand (not an origin this version writes) · last used never',
+      ),
+    )
   })
 })

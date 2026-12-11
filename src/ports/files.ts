@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto'
 import {
+  appendFile,
   chmod,
   lstat,
   mkdir,
@@ -61,6 +62,11 @@ export const nodeFiles: FilePort = {
     } catch {
       // best effort
     }
+  },
+
+  async append(path, text, mode, privateFolder = false) {
+    await mkdir(dirname(path), { recursive: true, ...(privateFolder ? { mode: 0o700 } : {}) })
+    await appendFile(path, text, { encoding: 'utf8', mode })
   },
 
   async remove(path) {

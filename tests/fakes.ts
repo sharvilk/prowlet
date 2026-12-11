@@ -82,6 +82,14 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
       writes.push({ path, mode })
       return Promise.resolve()
     },
+    append: (path, text, mode) => {
+      files.set(path, {
+        text: (files.get(path)?.text ?? '') + text,
+        mode: files.get(path)?.mode ?? mode,
+      })
+      writes.push({ path, mode })
+      return Promise.resolve()
+    },
     remove: (path) => {
       files.delete(path)
       return Promise.resolve()
@@ -436,6 +444,7 @@ export const noHistory: HistoryPort = {
 export const noProfile: ProfilePort = {
   read: () => Promise.reject(new Error('no notes may be read in this test')),
   write: () => Promise.reject(new Error('no notes may be written in this test')),
+  append: () => Promise.reject(new Error('no notes may be written in this test')),
   list: () => Promise.reject(new Error('no notes may be read in this test')),
 }
 

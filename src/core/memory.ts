@@ -10,7 +10,7 @@
 //                                               added: 2026-12-11T18:02:11Z
 //
 // A file the owner edits by hand never crashes a command: a note that does not parse, or has no `from` line, is
-// set aside as "ignored" and written back untouched; a file without its `repo:` first line is "unreadable" and
+// set aside as "ignored" and its text kept (it moves after the notes); a file without its `repo:` first line is "unreadable" and
 // never rewritten.
 
 import { REPO_NAME } from './config.js'
@@ -56,9 +56,13 @@ export type ParsedNotes =
 const NOTE_ID = /^m-[0-9a-f]{8}$/
 const FIELD = /^(fact|from|added):[ \t]*(.*)$/
 const ADDED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
-// Control characters (line breaks included), format characters (zero-width and bidirectional marks) and the
-// line and paragraph separators.
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+// What a note and a `from` line cannot hold, because it is invisible or looks like something else: control characters
+// (line breaks included), format characters (zero-width and bidirectional marks), line and paragraph separators, any
+// space but the plain one, variation selectors, the combining grapheme joiner and the blank Hangul and braille fillers.
+const HIDDEN =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u034F\u115F\u1160\u3164\uFFA0\u2800]|(?!\u0020)\p{Zs}/u
+/** Where a note may come from: the first word of its `from` line. */
+export const KNOWN_ORIGINS: readonly string[] = ['remember', 'dismiss-finding']
 
 export const NOTE_ID_PATTERN = NOTE_ID
 
@@ -98,6 +102,11 @@ export const SENTENCES = {
     `${repo} already has ${REPO_NOTES_MAX} notes; remove one first with prowlet memory remove <id>`,
   unreadable: (name: string): string =>
     `profile/repos/${name} could not be read as notes (its first line must be "repo: owner/name"); fix or remove it by hand`,
+  ambiguousId: (id: string, names: readonly string[]): string =>
+    `${id} is in more than one file (${names.join(', ')}); remove one of them by hand`,
+  noSuchNote: (id: string, unusable: readonly string[]): string =>
+    `no note ${id}; see prowlet memory <owner/repo>` +
+    (unusable.length === 0 ? '' : ` (could not be read: ${unusable.join(', ')})`),
   otherRepo: (name: string): string =>
     `profile/repos/${name} belongs to another repository, so it is not used`,
 } as const
@@ -113,7 +122,12 @@ export function checkFact(
   return { ok: true, fact }
 }
 
-/** Where a note came from, or the sentence that says it has no usable origin. */
+/** Whether a `from` line starts with an origin the program writes. */
+export function isKnownOrigin(from: string): boolean {
+  return KNOWN_ORIGINS.includes(from.split(' ')[0] ?? '')
+}
+
+/** What a `from` line must look like to be read: one clean line. Whether the program writes it is `isKnownOrigin`. */
 export function checkProvenance(
   text: string,
 ): { ok: true; from: string } | { ok: false; sentence: string } {
@@ -122,6 +136,16 @@ export function checkProvenance(
     return { ok: false, sentence: SENTENCES.noProvenance }
   }
   return { ok: true, from }
+}
+
+/** The origin a new note is written with, or the sentence that says why not: a clean line that starts with an origin the program writes. */
+export function checkNewProvenance(
+  text: string,
+): { ok: true; from: string } | { ok: false; sentence: string } {
+  const read = checkProvenance(text)
+  return read.ok && isKnownOrigin(read.from)
+    ? read
+    : { ok: false, sentence: SENTENCES.noProvenance }
 }
 
 /** `2026-12-11T18:02:11Z` for a time in milliseconds. */
@@ -172,7 +196,7 @@ function readEntry(
  */
 export function parseRepoNotes(text: string, expected: string | null): ParsedNotes {
   if (text.length > NOTES_FILE_MAX_CHARS) return { kind: 'unreadable' }
-  const lines = text.split(/\r?\n/)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   let at = 0
   while (at < lines.length && (lines[at] as string).trim() === '') at += 1
   const header = /^repo:[ \t]*(\S+)[ \t]*$/.exec(lines[at] ?? '')

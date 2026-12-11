@@ -1,5 +1,10 @@
 // The owner's notes folder, `<state folder>/profile/`: whole-file writes, mode 0600 in folders of mode 0700, and a
-// refusal to follow a link. What the files hold is core/memory.ts.
+// refusal to go through a link. What the files hold is core/memory.ts.
+//
+// A link is refused wherever it sits: as the file itself, or as `profile/` or a folder inside it (the checks are on
+// each folder from `profile/` down to the file's parent, each looked at without following a link). The state folder
+// above `profile/` is not checked: it is the owner's own, and the other state files live in it too. A folder that
+// already exists with looser permissions is left as it is; only a folder this port makes is 0700.
 
 import { join } from 'node:path'
 
@@ -8,37 +13,67 @@ import type { FilePort, ProfilePort } from '../core/ports.js'
 export const PROFILE_FOLDER = 'profile'
 const FILE_MODE = 0o600
 
+const refuse = (message: string, code: string): Error => Object.assign(new Error(message), { code })
+
 /** A name that stays inside the folder: plain segments only, no `.` or `..`. */
-function inside(root: string, name: string): string {
+function segmentsOf(name: string): string[] {
   const parts = name.split('/')
   if (parts.some((part) => part === '' || part === '.' || part === '..')) {
-    throw Object.assign(new Error('a notes file name must stay inside the profile folder'), {
-      code: 'EINVAL',
-    })
+    throw refuse('a notes file name must stay inside the profile folder', 'EINVAL')
   }
-  return join(root, ...parts)
+  return parts
 }
 
 export function nodeProfile(stateFolder: string, files: FilePort): ProfilePort {
   const root = join(stateFolder, PROFILE_FOLDER)
+
+  /** The path of `name`, after each folder above it (and `profile/` itself) was found to be a folder or missing. */
+  async function checked(name: string): Promise<string> {
+    const parts = segmentsOf(name)
+    let folder = root
+    for (const part of [null, ...parts.slice(0, -1)]) {
+      if (part !== null) folder = join(folder, part)
+      const facts = await files.stat(folder)
+      if (facts !== undefined && facts.kind !== 'dir') {
+        throw refuse('a notes folder is a link or not a folder', 'ENOTDIR')
+      }
+    }
+    return join(root, ...parts)
+  }
+
+  /** Refuses a path that exists and is not a plain file. */
+  async function plainOrMissing(path: string): Promise<boolean> {
+    const facts = await files.stat(path)
+    if (facts === undefined) return false
+    if (facts.kind !== 'file') throw refuse('a notes file is not a plain file', 'ENOTFILE')
+    return true
+  }
+
   return {
     async read(name) {
-      const path = inside(root, name)
-      const facts = await files.stat(path)
-      if (facts === undefined) return undefined
-      if (facts.kind !== 'file') {
-        throw Object.assign(new Error('a notes file is not a plain file'), { code: 'ENOTFILE' })
-      }
-      return files.read(path)
+      const path = await checked(name)
+      return (await plainOrMissing(path)) ? files.read(path) : undefined
     },
 
     async write(name, text) {
-      await files.writeAtomic(inside(root, name), text, FILE_MODE, true)
+      const path = await checked(name)
+      await plainOrMissing(path)
+      await files.writeAtomic(path, text, FILE_MODE, true)
+    },
+
+    async append(name, text) {
+      const path = await checked(name)
+      await plainOrMissing(path)
+      await files.append(path, text, FILE_MODE, true)
     },
 
     async list(folder) {
-      const names = await files.list(inside(root, folder))
-      return names.map((entry) => entry.name).sort()
+      const path = await checked(`${folder}/x`).then((p) => join(p, '..'))
+      const names: string[] = []
+      for (const entry of await files.list(path)) {
+        if ((await files.stat(join(path, entry.name)))?.kind === 'file') names.push(entry.name)
+      }
+      return names.sort()
     },
   }
 }

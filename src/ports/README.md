@@ -1143,12 +1143,18 @@ port as `init` and so inherits its whole-file writes.
 ```
 
 - `write` goes to a temporary file beside the target, is flushed and renamed over it, so a crash leaves the old file or
-  none, never half of a new one; the folders it makes are readable by the owner only.
-- `read` answers `undefined` for a file that is not there. A path that exists but is not a plain file (a symbolic link,
-  a folder) rejects with code `ENOTFILE`: a link to somewhere else is never followed.
+  none, never half of a new one; the folders it makes are readable by the owner only. A folder that already exists keeps
+  its permissions. `append` adds text to the end of a file (making it, mode 0600) without rewriting what is there; the
+  log uses it.
+- `read` answers `undefined` for a file that is not there. Before every call the port looks, without following links, at
+  `profile/` and at each folder between it and the file: one that exists and is not a folder (a link, say) rejects with
+  code `ENOTDIR`. A file that exists and is not a plain file (a link, a folder) rejects with code `ENOTFILE`, for `write`
+  and `append` as much as for `read`, so nothing is written through a link. The state folder above `profile/` is not
+  checked.
 - Every name is checked first: any empty, `.` or `..` segment rejects with code `EINVAL` before the disk is touched, so a
   name cannot leave the folder.
-- `list` gives the names in a folder, sorted, and an empty list when there is no such folder.
+- `list` gives the names of the plain files in a folder, sorted, and an empty list when there is no such folder; a
+  folder or a link in it is left out.
 
 `prowlet reset` moves the history files only and never touches `profile/`. What the files hold, and every refusal the
 commands print, is in [../core/README.md](../core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).

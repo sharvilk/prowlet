@@ -771,12 +771,14 @@ $ prowlet memory acme/api
 acme/api: 1 note
 m-3f9a1c20  SQL migrations are applied by hand before the code deploys
     written 2026-12-11T18:02:11Z · from remember · last used never
+ignored: line 8 (no provenance); it stays in the file as it is
 ```
 
-Notes are plain text files in `~/.prowlet/profile/`, one per repository (`repos/acme__api.md`), readable by you only. They
+The last line appears only when the file holds an entry PRowlet cannot use (here one with no `from:` line); it goes to
+standard output and the command still exits 0. Notes are plain text files in `~/.prowlet/profile/`, one per repository (`repos/acme__api.md`), readable by you only. They
 stay on this Mac and nothing is uploaded. You can edit them by hand: an entry PRowlet cannot read (or one with no `from:`
-line) is listed as ignored and left as it is, and a file it cannot read at all is reported and never overwritten. A note
-is one line of up to 500 characters with no control characters, and a repository holds up to 50. Removing a note takes it
+line) is listed as ignored and its text is kept, and a file it cannot read at all is reported and never overwritten. A note
+is one line of up to 500 characters with no control or invisible characters, and a repository holds up to 50 (ignored entries do not count). Removing a note takes it
 out of the file; `profile/log.md` keeps a line with its text and the time. `prowlet reset` leaves your notes alone.
 
 ## The terminal UI

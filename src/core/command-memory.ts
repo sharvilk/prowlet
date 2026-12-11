@@ -12,10 +12,10 @@
 
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
-import { SENTENCES, NOTE_ID_PATTERN, repoKey } from './memory.js'
+import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, repoKey } from './memory.js'
 import { notesStore } from './memoryStore.js'
 import { resolveRepo } from './watch-scope.js'
-import { EXIT_FAILED, EXIT_OK, loadConfig, usage } from './command-common.js'
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
 
 const REMEMBER_SYNOPSIS = 'remember <owner/repo> "<fact>"'
 const MEMORY_SYNOPSIS = 'memory <owner/repo> | memory remove <id>'
@@ -55,7 +55,7 @@ export async function rememberCommand(context: CommandContext): Promise<number> 
   if (!loaded.ok) return loaded.code
   if (!resolveRepo(loaded.config.watch, repo).allowed) {
     context.io.err(`prowlet: ${SENTENCES.notWatched(repo)}\n`)
-    return 2
+    return EXIT_USAGE
   }
 
   return guarded(context, async () => {
@@ -97,7 +97,7 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
       context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
       for (const note of notes) {
         context.io.out(
-          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from} · last used never\n`,
+          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used never\n`,
         )
       }
     }
