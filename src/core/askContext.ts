@@ -22,7 +22,7 @@ import type { ChecksState, Conflicts } from './prState.js'
 import type { Limits } from './limits.js'
 import type { Reserve } from './reserve.js'
 import type { RepoReader } from './repoPort.js'
-import { splitRepoKey } from './github-parse.js'
+import { USER_LOGIN, splitRepoKey } from './github-parse.js'
 import type {
   GithubHttp,
   StoredApprovalHold,
@@ -110,8 +110,12 @@ export type AskContext = {
   repoDir: string | null
   /** null when it could not be read or is past the read bound. */
   diff: string | null
-  /** The changed paths as git lists them; null when they could not be read. Their count is never cut. */
-  changedPaths: string[] | null
+  /**
+   * What the model may read. `changed_files` carries the paths as git lists them (never cut): the checkout is
+   * made with exactly these. `none` means no checkout at all, because the clone or the list could not be read;
+   * a caller must not turn it into a checkout of the whole tree.
+   */
+  checkout: { kind: 'changed_files'; only: string[] } | { kind: 'none' }
   /** null when no conversation read worked. */
   conversation: ConversationEntry[] | null
   /** One sentence for everything cut, left out or unreadable, in the order they happen. */
@@ -121,9 +125,10 @@ export type AskContext = {
 }
 
 export type AskContextResult =
-  { ok: true; context: AskContext } | { ok: false; kind: 'no_review_record' }
+  { ok: true; context: AskContext } | { ok: false; kind: 'no_review_record' | 'aborted' }
 
 const MAX_NOTICES = 5
+const KNOWN_REVIEW_STATES = ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED']
 const number = (n: number): string => n.toLocaleString('en-US')
 
 /** `text` cut to at most `max` characters, never between the two halves of one character. */
@@ -146,7 +151,8 @@ const byTime = (a: Raw, b: Raw): number => (a.at ?? 0) - (b.at ?? 0)
 
 /**
  * Builds the context for one pull request. The reads run one after another, so the reserve's guard
- * sees each of them. `signal` ends the clone's git calls; a stop request returns what was gathered.
+ * sees each of them. `signal` ends the clone's git calls, and a stop request at any point, including one
+ * that landed during a git call, returns `{ ok: false, kind: 'aborted' }` before the next read is made.
  */
 export async function buildAskContext(
   deps: AskContextDeps,
@@ -182,29 +188,33 @@ export async function buildAskContext(
     repoDir = prepared.value
     const diff = await deps.repos.diff(repoDir, record.baseSha, record.headSha, null, signal)
     if (diff.ok) diffFull = diff.value
+    else if (diff.failure.kind === 'aborted') return { ok: false, kind: 'aborted' }
     else if (diff.failure.kind === 'diff-past-limit') {
       notes.push(
         `The diff is larger than PRowlet reads (${diff.failure.size}), so it is not included.`,
       )
-    }
+    } else notes.push('The diff could not be read, so it is not included.')
     const paths = await deps.repos.changedFiles(repoDir, record.baseSha, record.headSha, signal)
     if (paths.ok) changedPaths = paths.value
+    else if (paths.failure.kind === 'aborted') return { ok: false, kind: 'aborted' }
     else if (paths.failure.kind === 'too-many-files') {
       notes.push(
         'The pull request changes more files than PRowlet lists, so no file list is included.',
       )
-    }
-  }
-  if (repoDir === null || (diffFull === null && changedPaths === null)) {
+    } else notes.push('The list of changed files could not be read, so it is not included.')
+  } else if (prepared.failure.kind === 'aborted') {
+    return { ok: false, kind: 'aborted' }
+  } else {
     notes.push('The files at the reviewed commit are not available.')
   }
+  if (signal?.aborted) return { ok: false, kind: 'aborted' }
 
   // The pull request now, through the guard.
   let live: LivePull | null = null
-  let unreadable = false
+  const unreadable: string[] = []
   try {
     const got = await getPullWithText(http, repo, prNumber)
-    if (got === null) unreadable = true
+    if (got === null) unreadable.push('the pull request')
     else {
       live = {
         title: got.rawTitle,
@@ -219,15 +229,16 @@ export async function buildAskContext(
       }
     }
   } catch {
-    unreadable = true
+    unreadable.push('the pull request')
   }
   let liveChecks: LiveChecks | null = null
   try {
     const state = await readPrState(http, repo, prNumber)
     liveChecks = { checks: state.checks, conflicts: state.conflicts }
   } catch {
-    unreadable = true
+    unreadable.push('the checks')
   }
+  if (signal?.aborted) return { ok: false, kind: 'aborted' }
 
   // The conversation: comments, line comments and the other reviews.
   const raws: Raw[] = []
@@ -250,7 +261,7 @@ export async function buildAskContext(
       })
     }
   } catch {
-    unreadable = true
+    unreadable.push('the comments')
   }
   try {
     const lines = await readLineComments(http, repo, prNumber)
@@ -269,7 +280,7 @@ export async function buildAskContext(
       })
     }
   } catch {
-    unreadable = true
+    unreadable.push('the line comments')
   }
   try {
     const reviews = await readReviewList(http, repo, prNumber)
@@ -281,20 +292,25 @@ export async function buildAskContext(
       if (r.state === 'PENDING' || r.id === null) continue
       raws.push({
         kind: 'review',
-        login: r.login,
+        login: r.login !== null && USER_LOGIN.test(r.login) ? r.login : null,
         at: r.submittedAt,
         url: `https://github.com/${repo}/pull/${prNumber}#pullrequestreview-${r.id}`,
         path: null,
         line: null,
-        state: r.state,
+        state: KNOWN_REVIEW_STATES.includes(r.state) ? r.state : 'UNKNOWN',
         text: r.body ?? '',
       })
     }
   } catch {
-    unreadable = true
+    unreadable.push('the reviews')
   }
-  if (unreadable) {
-    notes.push('GitHub could not be read, so this does not use the live comments.')
+  if (signal?.aborted) return { ok: false, kind: 'aborted' }
+  if (unreadable.length > 0) {
+    const last = unreadable.pop()
+    const list = unreadable.length === 0 ? last : `${unreadable.join(', ')} and ${last}`
+    notes.push(
+      `GitHub could not be read for ${list}, so ${unreadable.length === 0 ? 'that is' : 'those are'} not in this context.`,
+    )
   }
   if (partial) {
     notes.push(
@@ -390,7 +406,8 @@ export async function buildAskContext(
       notices,
       repoDir,
       diff,
-      changedPaths,
+      checkout:
+        changedPaths === null ? { kind: 'none' } : { kind: 'changed_files', only: changedPaths },
       conversation,
       notes,
       scan,

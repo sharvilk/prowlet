@@ -955,9 +955,30 @@ commits uses the same rules. The review runner is its first caller and behaves a
  git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
 ```
 
-Every step answers `{ ok: true, value }` or `{ ok: false, failure }`; a failure is `aborted` (a stop request landed during a git
-call, never a refusal), `refused` with the sentence to show (the same sentences the review shows), `moved`, `diff-past-limit` or
-`too-many-files`. Git ignores the owner's global and system configuration and the owner's attribute lookup; the sign-in is a credential
+Every step answers `{ ok: true, value }` or `{ ok: false, failure }`. A failure is `aborted` (a stop request landed during a git
+call, never a refusal), `moved` (the pull ref now names another commit than the one asked for), `diff-past-limit`,
+`too-many-files`, or `refused` with the sentence to show. The review shows each as its failure kind with that sentence; a question's
+context turns each into one of its own notes (see the core README, "Chat context"). The `refused` sentences:
+
+| Sentence | When |
+| --- | --- |
+| the repository name cannot be used for a local clone | the owner or name does not make a safe folder |
+| the clone store could not be measured: not making a new clone / not fetching; check that every folder under the clones folder is readable | measuring the clones folder failed |
+| the clone store is at its size limit (<size>): not making a new clone / not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need | the store is at or over `maxClonesBytes` before a clone or a fetch |
+| GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub | no `gh` for the sign-in |
+| the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again | no pinned login yet, or it fails the login rule |
+| the clone store could not be prepared / the repository could not be cloned | the folder or `git clone` failed |
+| git could not check the local clone / the clone of <owner>/<name> is damaged; remove <folder> and PRowlet makes a new one | the bare-repository check failed or said no |
+| the pull request could not be fetched into the local clone / the commit is not in the local clone after fetching | the head fetch failed or left the commit missing |
+| the base commit is not in the local clone | the fetch by hash left the base missing |
+| git printed more error text than the cap allows / git could not make the diff | the diff read failed |
+| git could not list the changed files | the name list failed |
+
+The review shows these as `checkout-failed` (`too-big` for the two size failures, `pull-request-moved` for `moved`, `aborted` for a stop), which the
+queue, `prowlet status` and the log word as for any failed review. `diff-past-limit` and `too-many-files` are the review's `too-big` sentences;
+the question's context says the diff is larger than PRowlet reads, or that the file list is not included.
+
+Git ignores the owner's global and system configuration and the owner's attribute lookup; the sign-in is a credential
 helper named for that one command, so the token is never in an argument, a file, the remote address or git's environment. The read-only
 gate lists this file as the one that may find `gh`.
 

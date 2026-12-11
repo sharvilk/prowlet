@@ -213,11 +213,11 @@ export function renderAskContext(context: AskContext): string {
     draftBlock(context),
     noticesBlock(context),
   )
-  if (context.changedPaths !== null) {
+  if (context.checkout.kind === 'changed_files') {
     blocks.push(
       block(
         `The changed files, as git lists them (file names come from the author; ${THIRD_PARTY})`,
-        context.changedPaths.join('\n'),
+        context.checkout.only.join('\n'),
       ),
     )
   }

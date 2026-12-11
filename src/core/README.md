@@ -2718,7 +2718,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                ├ watch     ► watchOnce, claimReviewJob   (watch-scope.ts)
                                                                                ├ schedule  ► createScheduling             (scheduler.ts)
                                                                                ├ notify    ► the notifier's two switches  (`start` builds the notifier from them; NOTIFIER.md)
-                                                                               └ clones    ► the clone store's size limit (ports/reviewRunner.ts, ports/cloneStore.ts)
+                                                                               └ clones    ► the clone store's size limit (ports/repoAccess.ts, ports/cloneStore.ts)
 
  command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-reset.ts   command-log.ts   command-run.ts   command-start.ts
@@ -3033,7 +3033,8 @@ engine uses it, so nothing a review or the window does has changed.
  clone (RepoReader) ────► diff and changed paths at the reviewed commits           (prepare, diff, changedFiles)
  GitHub, through reserve.guard only
    GET pulls/N ─────────► the pull request now: title, description, state, head, who is asked
-   readPrState ─────────► checks and conflicts as fixed words
+   readPrState ─────────► checks and conflicts as fixed words (about eight GETs per question: the pull request again,
+                          the branch rules, protection, the compare, check runs, statuses and the reviews)
    GET issues/N/comments, pulls/N/comments, pulls/N/reviews ──► the conversation (5 pages of 100 each)
         │
         ▼  pre-trust scan on the uncut texts (counts hits, never refuses)
@@ -3043,8 +3044,10 @@ engine uses it, so nothing a review or the window does has changed.
 
 `buildAskContext(deps, repo, number)` returns `{ ok: false, kind: 'no_review_record' }` for a pull request PRowlet never
 reviewed, and otherwise a context. The reads run one after another through `reserve.guard`; a read the reserve refuses
-or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` with
-`only: context.changedPaths`, so nothing outside the diff is on disk; "why does this need me" is answered from the
+or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
+`context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
+is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
+never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
 facts below as text, not from more files.
 
 What the prompt holds, and where each part comes from:
@@ -3066,10 +3069,12 @@ The sentences in `notes`, each only when it applies (a number is written with th
 
 | Sentence | When |
 | --- | --- |
-| `The files at the reviewed commit are not available.` | the clone could not be made or fetched, or neither the diff nor the file list could be read |
+| `The files at the reviewed commit are not available.` | the clone could not be made or fetched; no diff, no file list and no checkout then |
+| `The diff could not be read, so it is not included.` | the clone is there but the diff read failed; the file list and the checkout are unaffected |
+| `The list of changed files could not be read, so it is not included.` | the diff was read but the file list was not; the checkout is `none` |
 | `The diff is larger than PRowlet reads (<size>), so it is not included.` | the diff is past the fixed 4,000,000-character ceiling (the owner's review limit `max_diff_chars` is separate and does not apply) |
 | `The pull request changes more files than PRowlet lists, so no file list is included.` | the changed-file list was cut at the output cap |
-| `GitHub could not be read, so this does not use the live comments.` | the pull request, the checks or any conversation list could not be read (a failed read, or the reserve holding) |
+| `GitHub could not be read for <parts>, so <that is / those are> not in this context.` | the parts that failed, named from the pull request, the checks, the comments, the line comments and the reviews, in that order ("a, b and c"); a failed read or the reserve holding. The others are still used |
 | `The conversation was read only in part: ...` | a comment list or the review list is longer than five pages of 100 |
 | `The diff is N characters long; only the first M are included, so K characters at the end are left out (your ask_diff_chars is X).` | `ask_diff_chars` is set and the diff is longer; the cut backs up to the end of a whole line |
 | `The conversation has N entries; only the newest X are included, so K older ones are left out (your ask_conversation_entries is X).` | `ask_conversation_entries` is set and the conversation is longer |
@@ -3086,7 +3091,13 @@ on its own, whole and before any cut. It returns `{ hit, sources, signals }`; a 
 counted, and the facts say how many texts were flagged so the model is careful with them. The scan is synchronous work
 on the event loop and takes about as long as it does for a review of the same size.
 
-Errors: the only one is `no_review_record`. Every other failure leaves a part out and writes its sentence above.
+`c-N` and `r-N` are given after the entries cut, in time order, so the same comment can have another id when
+`ask_conversation_entries` changes; the ids are only meaningful with the prompt they were given in. A review's login is kept
+only when it passes the login rule and its state only when it is `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or
+`DISMISSED` (anything else is shown as `UNKNOWN`).
+
+A stop request during the clone steps, or at any point before the next read, ends the build with `aborted`: no GitHub read is
+made after it. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
 
 ### `open_links_with` (`openLinks.ts`)
 

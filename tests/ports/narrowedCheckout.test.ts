@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { checkoutPathsCommand, pathsInIndex } from '../../src/core/checkout.js'
 import { withCheckout } from '../../src/core/runner.js'
 import type { ReviewDeps } from '../../src/core/runner.js'
@@ -23,9 +24,9 @@ after(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const depsFor = (temp: string): ReviewDeps => ({
-  processes: nodeProcesses,
-  workspace: nodeWorkspace(nodeProcesses, env, temp),
+const depsFor = (temp: string, processes: ProcessPort = nodeProcesses): ReviewDeps => ({
+  processes,
+  workspace: nodeWorkspace(processes, env, temp),
   env,
   programs: nodeProgramFinder,
 })
@@ -109,6 +110,75 @@ describe('the narrowed checkout', () => {
     assert.ok(result)
     if (result === null) return
     assert.deepEqual(result.entries.map((e) => e.path).sort(), ['-dash.txt', 'star*.txt'])
+  })
+})
+
+describe('the narrowed checkout with hostile or failing input', () => {
+  const repoWith = async (name: string, files: Record<string, string>) => {
+    const repo = join(dir, name)
+    await mkdir(repo, { recursive: true })
+    await git(repo, 'init', '-q', '.')
+    for (const [file, text] of Object.entries(files)) await writeFile(join(repo, file), text)
+    await git(repo, 'add', '.')
+    await git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one')
+    return { gitDir: join(repo, '.git'), head: await git(repo, 'rev-parse', 'HEAD') }
+  }
+
+  it('writes only paths the commit has, literally: a parent path, an absolute path and a newline in a name', async () => {
+    const { gitDir, head } = await repoWith('hostile-names', {
+      'ok.txt': 'ok\n',
+      'new\nline.txt': 'nl\n',
+      'other.txt': 'other\n',
+    })
+    const result = await checkedOut(join(dir, 'hostile-names-temp'), gitDir, head, [
+      '../ok.txt',
+      '../../etc/passwd',
+      '/etc/passwd',
+      './ok.txt',
+      'new\nline.txt',
+      'ok.txt',
+    ])
+    assert.ok(result)
+    assert.deepEqual(result.entries.map((e) => e.path).sort(), ['new\nline.txt', 'ok.txt'])
+  })
+
+  const ranWith = (over: Partial<Ran>): Ran => ({
+    exit: { code: 0, signal: null },
+    stdout: '',
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    killed: false,
+    truncated: false,
+    ...over,
+  })
+  const breakListing = (over: Partial<Ran>): ProcessPort => ({
+    run: (file, args, options) =>
+      args.includes('ls-files')
+        ? Promise.resolve(ranWith(over))
+        : nodeProcesses.run(file, args, options),
+  })
+
+  it('fails the checkout, and leaves no folder, when the index listing fails, is cut or is stopped', async () => {
+    const { gitDir, head } = await repoWith('listing', { 'ok.txt': 'ok\n' })
+    for (const [name, over] of [
+      ['fails', { exit: { code: 1, signal: null } }],
+      ['is cut', { truncated: true }],
+      ['is stopped', { aborted: true }],
+    ] as const) {
+      const temp = join(dir, `listing-${name.replace(' ', '-')}`)
+      const deps = depsFor(temp, breakListing(over))
+      const result = await withCheckout(
+        deps,
+        { repoDir: gitDir, commit: head, only: ['ok.txt'] },
+        async () => ({}),
+      )
+      assert.ok('ok' in result && result.ok === false, name)
+      if ('failure' in result)
+        assert.equal(result.failure.kind, name === 'is stopped' ? 'aborted' : 'checkout-failed')
+      const left = await readdir(join(temp, 'prowlet-workspaces')).catch(() => [])
+      assert.deepEqual(left, [], `${name}: no run folder is left`)
+    }
   })
 })
 
