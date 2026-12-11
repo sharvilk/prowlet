@@ -4037,9 +4037,10 @@ interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session
 
-The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`, `render.js`,
-`home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures `mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under
-`fonts/`): plain HTML, CSS and
+The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`,
+`render.js`, `home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures
+`mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under `fonts/`): plain
+HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
 (`scripts/copy-window.mjs`, run by `pnpm build`), which is where the published package keeps it, and `scripts/smoke.mjs`
 loads those files from `dist` to prove they shipped. `ports/window.ts` reads those files once, by their fixed names,

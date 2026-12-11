@@ -604,6 +604,15 @@ describe('Needs you, grouped by reason', () => {
       flat(empty).filter((n) => String(n.attrs['class'] ?? '').includes('mascot-watching')).length,
       1,
     )
+    const mascot = flat(empty).find((n) =>
+      String(n.attrs['class'] ?? '').includes('mascot-watching'),
+    )
+    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    const busy = render.homeView(inbox({}, { groups: [group('other', 1, [row(1)])] }), NOW)
+    assert.equal(
+      flat(busy).filter((n) => String(n.attrs['class'] ?? '').includes('mascot-watching')).length,
+      0,
+    )
   })
 
   it('says older items are not shown, and how many were replaced, only when so', () => {

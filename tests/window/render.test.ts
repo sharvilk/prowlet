@@ -2475,7 +2475,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         'Failing in a row',
       )
       assert.equal(render.owlWords(inbox()), '')
-      assert.equal(render.owlWords(null), '')
+      assert.equal(render.owlWords(null), 'Checking')
     })
 
     it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
@@ -3181,10 +3181,12 @@ describe('the frame as built', () => {
         assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
       }
       const mascots = [...css.matchAll(/url\('\/mascot-(?:watching|problem)\.svg'\)/g)].length
+      // a reference to a shape in the page itself (the owl's mask) loads nothing
+      const inPage = [...css.matchAll(/url\(#/g)].length
       assert.equal(
         [...css.matchAll(/url\(/g)].length,
-        used.length + mascots,
-        'no other url() than the fonts and the mascot pictures',
+        used.length + mascots + inPage,
+        'no other url() than the fonts, the mascot pictures and the owl mask',
       )
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })

@@ -863,9 +863,10 @@ export function owlState(inbox) {
   return inbox.needsYou.length > 0 ? 'needs' : 'idle'
 }
 
-/** The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause; empty otherwise. */
+/** The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause, "Checking" before the first answer; empty otherwise. */
 export function owlWords(inbox) {
   const state = owlState(inbox)
+  if (state === 'unknown') return 'Checking'
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 

@@ -326,6 +326,8 @@ describe('Needs you', () => {
     )
     assert.match(words(view), /Nothing needs you right now\./)
     assert.equal(byClass(view, 'mascot-watching').length, 1)
+    assert.equal(byClass(view, 'mascot-watching')[0]?.attrs['aria-hidden'], 'true')
+    assert.equal(byClass(lists.needsYouView(needsDoc(), NOW), 'mascot-watching').length, 0)
     assert.equal(byClass(view, 'chip').length, 0)
   })
 

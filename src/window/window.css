@@ -280,10 +280,13 @@ dialog:focus-visible,
   fill: var(--brand-green);
   fill-rule: evenodd;
 }
+.owl {
+  overflow: visible;
+}
 .owl .owl-dot {
   fill: var(--brand-green);
   stroke: var(--chrome);
-  stroke-width: 0.8;
+  stroke-width: 1.1;
 }
 .owl .owl-beak,
 .owl .owl-socket,
@@ -323,6 +326,9 @@ dialog:focus-visible,
 }
 .owl[data-state='needs'] .owl-dot {
   display: inline;
+}
+.owl[data-state='needs'] .owl-head {
+  mask: url(#owl-bite);
 }
 .owl[data-state='reviewing'] .owl-open {
   display: none;
