@@ -1358,6 +1358,47 @@ describe('an approval whose write was not confirmed', () => {
 })
 
 describe('the owner’s own review and the pull request’s other changes stop a held approval', () => {
+  it('a hold reopened by a new ask can tell the owner again: its notice is keyed by the hold, not by the job', async () => {
+    const n = 60
+    const id = hold(n)
+    const byHand = [
+      {
+        id: 9,
+        state: 'COMMENTED',
+        user: { login: OWNER },
+        body: 'by hand',
+        submitted_at: submittedAt(T0 - 10_000),
+      },
+    ]
+    const first = rig()
+    first.reviews.set(n, byHand)
+    await headMovePass(first.deps)
+    assert.equal(notices().length, 1)
+    // the owner asks again; that re-review holds its approval too, at a later time
+    assert.equal(store.requestReview(REPO, n, T0 - 30_000, { head: OLD, answer: 'gone' }), 'again')
+    assert.equal(store.claimNext(T0 - 25_000)?.id, id)
+    store.finish(id, 'done', T0 - 20_000, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 3132,
+      postedHead: OLD,
+      repositoryId: '5001',
+      holdsApproval: true,
+    })
+    const second = rig()
+    second.reviews.set(n, byHand)
+    await headMovePass(second.deps)
+    assert.equal(
+      notices().length,
+      2,
+      'the new hold’s notice is not dropped as a repeat of the old one',
+    )
+    // a repeat of the same hold's notice is still one
+    const again = rig()
+    again.reviews.set(n, byHand)
+    await headMovePass(again.deps)
+    assert.equal(notices().length, 2)
+  })
+
   it('a review by hand after the hold (Request changes, Approve or Comment) settles it with no approval', async () => {
     for (const [i, state] of ['CHANGES_REQUESTED', 'APPROVED', 'COMMENTED'].entries()) {
       const r = rig()

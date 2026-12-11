@@ -19,7 +19,7 @@ import { approvalBlock, approvalFactsNow } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { NOTHING_TO_READ } from './panelResult.js'
-import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
+import { firstNotOrdinary, firstSensitiveKind, unlistedExtension } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
 import type { ApprovalMode } from './watch-scope.js'
 
@@ -117,6 +117,18 @@ const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
 
 const NOTHING_TO_READ_SUMMARY =
   'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.'
+
+const UNLISTED_OPENING = 'The change touches a `.'
+const UNLISTED_CLOSING =
+  '` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.'
+
+/** The sentence for a change with a file whose extension PRowlet lists as neither source nor documentation. */
+export const unlistedExtensionSentence = (ext: string): string =>
+  `${UNLISTED_OPENING}${ext}${UNLISTED_CLOSING}`
+
+/** Whether a recorded sentence is one `unlistedExtensionSentence` made, so a list keyed by sentence can treat it as `files_not_ordinary`. */
+export const isUnlistedExtensionSentence = (sentence: string): boolean =>
+  sentence.startsWith(UNLISTED_OPENING) && sentence.endsWith(UNLISTED_CLOSING)
 
 const needsYou = (reason: NeedsYouReason, hasFindings = false, summary?: string): Decision => ({
   kind: 'needs-you',
@@ -409,7 +421,12 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     firstNotOrdinary(input.files) !== null &&
     !(unusualSetting === undefined || unusualSetting === 'post')
   ) {
-    return needsYou('files_not_ordinary', hasFindings(verdict))
+    const ext = unlistedExtension(input.files)
+    return needsYou(
+      'files_not_ordinary',
+      hasFindings(verdict),
+      ext === null ? undefined : unlistedExtensionSentence(ext),
+    )
   }
 
   // A paused queue still drafts: it does not post.

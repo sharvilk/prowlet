@@ -1368,7 +1368,7 @@ No text from the model or from the pull request is ever in a decision.
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
 | `gate_stop` | The review stopped with a serious concern, so it needs your own review. |
 | `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets, infrastructure or access policies). |
-| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. |
+| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. When a changed file's extension (either side of a rename) is on neither list and is plain (letters, digits, `_`, `+`, `-`, at most 16), the sentence names it instead: ``The change touches a `.xyz` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`` (`unlistedExtensionSentence`; `isUnlistedExtensionSentence` lets the home view and the menu bar treat the whole family as this reason). Setting `unusual_files = "post"` (the default) posts such a change like any other and lets it be approved when nothing else holds. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
@@ -1440,8 +1440,13 @@ path normalisation as above:
 
 - its extension (the text after the last dot of the base name, so `a.d.ts` is `ts`) is in the source set or the
   docs set, or the whole base name is one of four documentation text files:
-  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss`
-  - docs (`DOCS_EXTENSIONS`): `md rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
+  - source (`SOURCE_EXTENSIONS`): `ts tsx mts cts js jsx mjs cjs py pyi go rs java kt swift rb php c h cc cpp hpp cs scala dart ex exs vue svelte css scss sass m mm fs fsx vb lua r jl hs lhs clj cljs cljc erl hrl ml mli zig nim pl pm groovy kts`. Left out on purpose:
+    - shell scripts (`sh`, `bash`, `zsh`, `ps1`): they are the build and install glue of most repositories. The listed script-like languages (`fsx`, `lua`, `jl`, `pl`, `groovy`, `kts`, `m`, `r`) are mostly application code, and the files among them that a build or test run starts by itself are named as hooks below, so they are not ordinary; a script that only a person or an unchanged pipeline step calls is the same case as a Python or JavaScript file;
+    - the data formats (`json`, `yaml`, `yml`, `toml`, `xml`), which are manifests, workflows and settings as often as data;
+    - `html` and `htm`, for the reason `mdx` is out: build tools evaluate code inside them (html-webpack-plugin runs `<% %>` JavaScript in `src/index.html`; Jinja, Django, Liquid and ERB templates are often kept in `.html`);
+    - `less`, because `@plugin "name"` loads and runs a JavaScript module when the stylesheet is compiled (the Less documentation's `@plugin` at-rule; only inline JavaScript is off by default). `sass` and `scss` stay: a Sass stylesheet can only load other Sass or CSS (`@use`, `@import`, `@forward`); custom functions and importers come from the options of the program that compiles it, not from the stylesheet.
+    Known limits of the added families, stated plainly: compile-time execution inside an ordinary file is not caught, the same as Rust procedural macros and Elixir macros are not. Nim's `staticExec` and `gorge` run shell commands while compiling; Haskell Template Haskell (`runIO`) and an `OPTIONS_GHC -pgmF` pragma run code while compiling; OCaml ppx rewriters, Erlang parse transforms, Groovy AST transforms, F# type providers, Clojure macros and Perl `BEGIN` blocks run code while the code loads or builds; R package code under `R/` is evaluated when the package is installed. (Zig `comptime` is the least of these: it cannot run programs, though `@embedFile` reads files. Julia top-level module code and precompile workloads run when a package is added or precompiled.) Not named as hooks, so ordinary: R testthat helpers (`tests/testthat/helper*.R`, `setup*.R`, sourced before every test run), and MATLAB `pathdef.m`, whose use at startup could not be confirmed from MATLAB's documentation. Secret shapes the redactor does not read: R `password <- "..."`, Clojure `{:db-password "..."}` and Erlang `{password, "..."}`. Setting `unusual_files = "hold"` does not help for these, because every one of these extensions is ordinary. The levers that do work for a repository that cannot accept that are: leave `approve` off for it (`approve = false`, or no `approve = true`), or put the `no-ai-approve` label on a pull request, or list its author or a label in `[skip]` so it is not reviewed at all. A change in any of the 24 newly listed extensions can now be approved after a full review in a repository set to `unusual_files = "hold"`; before, `hold` handed every one of them to the owner.
+  - docs (`DOCS_EXTENSIONS`): `md markdown rst adoc`. `mdx` is left out because MDX imports and runs JavaScript when the docs
     are built.
   - docs text (`DOCS_TEXT_NAMES`): `readme.txt`, `changelog.txt`, `changes.txt`, `history.txt`. Any other `.txt` is
     not ordinary: `dev-requirements.txt` and `constraints-dev.txt` pin dependencies and `CMakeLists.txt` is a build
@@ -1471,7 +1476,28 @@ path normalisation as above:
     `Workspace.swift` (a bare `Project.swift` that is an app model goes to the owner too: it fails toward the owner),
     `toxfile.py`, `dodo.py`, `pavement.py`, `testem.js`, `robofile.php`, `knexfile.js`, `knexfile.ts`, `ormconfig.ts`,
     `ormconfig.js`, `jakefile.js`, `envoy.blade.php`, `pelicanconf.py`, `publishconf.py`, `castor.php`, `phinx.php`,
-    `scoper.inc.php` (`BUILD_TOOL_NAMES`), at any depth;
+    `scoper.inc.php`, and for other ecosystems `tools.go` (Go tool pins), `manage.py` and `settings.py` (Django: every
+    `manage.py` command, `test` and `collectstatic` included, imports `settings.py`, so both run at test and image-build
+    time, not only at deploy), `build.zig`, `build.jl`, `Setup.hs`, `Setup.lhs`, `project.clj`, `profiles.clj`,
+    `build.clj`, `build.fsx`, `Makefile.PL`, `Build.PL`, `build.groovy`, `settings.groovy`, `build.kts`,
+    `settings.kts`, `user.clj` (Clojure loads it on every start, `lein test` included), `xmake.lua`, `premake4.lua`,
+    `premake5.lua`, `Shakefile.hs`, `Build.hs` (Shake build programs; any depth, so a Haskell module that happens
+    to be named `Build` is held too, which fails toward the owner), `startup.m`, `finish.m` (MATLAB calls it when it exits) and `buildfile.m` (MATLAB), `_targets.R` (`targets::tar_make()` runs it), `Directory.Build.props` and `Directory.Build.targets` (MSBuild imports them on every build), `.Rprofile`, `install.libs.R` (run by `R CMD INSTALL`), `SpockConfig.groovy` and `GebConfig.groovy` (loaded from the test classpath on every test run), `myocamlbuild.ml` and `setup.ml` (OCaml build plugins)
+    (`BUILD_TOOL_NAMES`), at any depth. These names are matched wherever they sit on purpose: a `settings.py`
+    that is not Django's (an application's own settings module), a `tools.go` that pins nothing and a Prolog
+    `build.pl` are held too, which fails toward the owner; a change to one is posted but never approved;
+  - by where the path sits or how it ends (`runsAtBuildByPath`): an Elixir `config/` folder's `.exs` files
+    (`config.exs`, `runtime.exs`, `dev.exs`, `test.exs`, `prod.exs`) and anything under `lib/mix/tasks/`; a folder
+    named like a C# analyzer or source-generator project (`Analyzer`, `Analyzers`, `SourceGenerator`,
+    `SourceGenerators`, `Generator`, `Generators` or `CodeAnalysis`, alone or after a dot, compared in lower case: both
+    run inside the compiler of every project that references them). The folder rule applies to `.cs`, `.vb` and `.fs` files only: an analyzer or generator is a .NET assembly, so a Go `internal/analyzer/` or an Nx or Yeoman `generators/` folder stays ordinary. A folder named for a project that is analyzers plus a suffix (`Acme.Analyzers.CSharp`), `NetAnalyzers` or `SourceGeneration` counts too. A `gen/` folder is left out: from the path alone it cannot be told from any other generated-code folder. Names with a suffix on a generator (`Acme.SourceGenerators.CSharp`) or with no dot (`RequestDelegateGenerator`, `SourceGen`) are not caught either; a Python `.pth` file (a line starting `import` runs when the interpreter starts; a binary `model.pth` checkpoint is held too, which fails toward the owner); a
+    Gradle or Space Kotlin script (`*.gradle.kts`, `*.space.kts`); a Groovy file named like a Jenkinsfile or under a
+    `vars` folder, or under `grails-app/conf/`; Julia's `docs/make.jl`; R's `packrat/init.R` and any `data/*.R` (sourced when a package's data is loaded or installed); an OCaml `config/discover.ml`; R's
+    `renv/activate.R`; and any Perl `.PL` file written with capital letters (`Makefile.PL`, `Foo.pm.PL`: MakeMaker runs
+    them at `make`), while a lower-case `.pl` stays ordinary. A hook under an infrastructure or access-policy path
+    keeps that label. These also count as `auto-run` sensitive files, so they are never approved, whatever
+    `unusual_files` says. The lists are best-effort: they cover the ecosystems named here, and a build hook with a
+    name nobody listed is ordinary;
   - one of `build.js`, `build.mjs`, `build.cjs`, `build.mts`, `build.cts`, `build.ts`, `esbuild.js`, `esbuild.mjs`,
     `esbuild.cjs`, `esbuild.ts`, `esbuild.mts`, `esbuild.cts`, `build.py`, `tasks.py`, `fabfile.py`, `postinstall.js`,
     `postinstall.mjs`, `postinstall.cjs`, `preinstall.js`, `preinstall.mjs`, `preinstall.cjs`, `install.js`,
@@ -4924,10 +4950,10 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
-the approval is posted, so a job found `reviewing` whose head has a record and no outcome may have its approval on
-GitHub, and a job put back in the queue would be dropped at the claim (GitHub removed the owner from the requested
-reviewers when their review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by
-`start` and `run --once`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
+the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job
+put back in the queue would be dropped at the claim (GitHub removed the owner from the requested reviewers when their
+review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by `start`, `run --once`
+and `prowlet reset`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
 `unconfirmedApproval` outcome, the same state the publish step produces when `logApproval` answers `already`; `finish`
 writes the `unconfirmed` hold, and the owner gets a needs-you notice saying PRowlet stopped while approving and is
 looking for the approval (`APPROVAL_RESTART_SUMMARY`, at most 140 characters, the desktop notice limit). The head-move
@@ -4936,7 +4962,54 @@ history line "PRowlet found the approval it wrote before it stopped and recorded
 marked touched so no reminder follows) and withdrawn in the same pass if the head moved or the pull request closed; not
 found, the hold settles at once when the pull request moved or closed, and after a day when it is still open at the
 same head. `run --once` finishes the job the same way but runs no head-move pass: the next `start` settles it. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
-day. A job whose head has no record, or already has an outcome, is put back in the queue as before. The record's commit
+day.
+
+What is watched, and what is not. An approval for a head is **watched** when the head-move pass will withdraw it: an
+approved outcome that is not settled and not forgotten, or an open hold whose approval may be live (an unconfirmed one,
+or a held one whose head has its record). That one definition lives in `approvalHolds.ts` (`outcomeStands`,
+`holdMayBeLive`, `approvalWatchedAtHead`); the reset's standing-approval SQL (`STANDING_SQL` in `ports/history.ts`) is a
+second copy, and `tests/ports/history-standing-parity.test.ts` runs both over the same rows. Any other outcome at the
+same head, such as an earlier needs-you or Comment, is not watched, so it does not stop the job being finished as above.
+
+```text
+ job `reviewing`
+    │ no approval record for its head (the store's own validation error counts: no record can exist) ► back in the queue
+    │ an approval for this head is already watched ───────────────────────────────────────────────► back in the queue
+    │ any other failure reading the record, or after it: the approval may exist
+    │ record known: pin, else the one id all outcomes of the pull request agree on
+    ▼                                  │ none, or the outcomes disagree, or finishing failed twice
+ done + needs-you notice               ▼
+ + unconfirmed hold               failed (reason `approval:unrecorded`) + a needs-you notice naming the commit and
+ (watched: withdrawn when         saying what to do; one `review_failed` event saying what happened
+ the head moves)                  │ the notice cannot be written ► closed without it; the next start writes it (the job's failure reason
+                                  │ says it is untold, and changes to told in the same transaction as the notice, so it is written once, however
+                                  │ long ago notices were pruned)
+                                  │ it cannot be closed ► stays `reviewing`, kept out of the release, found again at the next start
+```
+
+Every path, exactly. A job whose approval may be on GitHub ends in one of these: **watched** (the unconfirmed hold; the
+head-move pass withdraws the approval when the head moves); **already watched** (an approval for that head was already
+watched, and the job goes back in the queue); **the owner is told** (the job closed with a needs-you notice; nothing
+withdraws that approval, the owner does); **the owner is told at the next start** (closed without the notice, because
+the notice could not be written; the next start writes it once, and until then only the `prowlet queue` sentence and,
+if it could be written, the event show it); or **stuck** (every write failed: the job stays `reviewing`, and the next
+start tries again; until then the owner is told nothing). The only jobs with a record that go back in the queue
+unwatched are those whose record the store proved cannot exist (a validation error).
+
+The notice (`unrecordedSummary`, under 140 characters, which is all a desktop notice shows; its subtitle names the pull
+request) names the commit and says that PRowlet may have approved it and cannot watch it, and that if the code changed
+since, the owner should dismiss PRowlet's approval on GitHub. An approval cannot be written without a pin, so a record
+with no pin means the pin was dropped since; the repository id is then taken from the pull request's outcomes only when
+they all agree, because a wrong id would keep the head-move pass from ever withdrawing the approval. Finishing is retried
+once first. A job that is reviewed again keeps one hold row: `finish` reopens it with the new hold, so an old settled
+hold (from an earlier held Comment that a new ask settled) never stands in for the new one, and a live unconfirmed hold
+at the same head is neither downgraded nor given a new give-up day. While a job stays `reviewing` the scheduler counts a
+review as running, so no other review starts; that only happens while the database cannot be written, when no review
+could be recorded anyway, and `start` fails at its next write and is restarted. `prowlet reset` runs the same step on
+the old database: it prints an `UNWATCHED` line for each such pull request, naming the commit, and carries the closed
+job with its notice into the fresh history (and, as for every approval, the approval records); a job that could not be
+closed is named: it has no notice, and it is copied only when it is a re-asked job on a standing pull request (it arrives
+`reviewing` and the next start finishes it as watched); otherwise nothing of it carries over, only the approval records. A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
 is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
 approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
 

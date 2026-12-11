@@ -1485,7 +1485,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(`UPDATE jobs SET asked = 0, rereview = 0 WHERE id = ?`, id)
     },
 
-    finish(id, state, now, findings, dry, notification, outcome) {
+    finish(id, state, now, findings, dry, notification, outcome, failure) {
       if (outcome !== undefined) {
         checkOutcome(outcome)
         if (state !== 'done')
@@ -1499,11 +1499,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       transaction(() => {
         const changed = run(
-          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ?, failure = COALESCE(?, failure) WHERE id = ? AND state = 'reviewing'`,
           state,
           findings ?? null,
           dry === true ? 1 : 0,
           now,
+          failure ?? null,
           id,
         )
         if (changed > 0 && outcome !== undefined) {
@@ -1525,9 +1526,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
               : null
         if (changed > 0 && outcome !== undefined && holdKind !== null) {
           run(
-            `INSERT OR IGNORE INTO approval_holds
+            // A job that is reviewed again keeps its one hold row: the new hold reopens it with every column of the new
+            // hold, so an old settled hold never stands in for it. The exception is a live unconfirmed hold at the
+            // same head: its approval may still be on GitHub, so it stays unconfirmed and keeps its `held_at`, the
+            // start of its give-up day, which a repeat must not push back.
+            `INSERT INTO approval_holds
                (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, unread)
-             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?`,
+             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?
+             ON CONFLICT (job_id) DO UPDATE SET
+               kind = CASE WHEN approval_holds.settled_at IS NULL AND approval_holds.kind = 'unconfirmed'
+                                AND approval_holds.head_sha = excluded.head_sha
+                           THEN 'unconfirmed' ELSE excluded.kind END,
+               repo = excluded.repo,
+               number = excluded.number,
+               head_sha = excluded.head_sha,
+               base_ref = excluded.base_ref,
+               repository_id = excluded.repository_id,
+               held_at = CASE WHEN approval_holds.settled_at IS NULL AND approval_holds.kind = 'unconfirmed'
+                                   AND approval_holds.head_sha = excluded.head_sha
+                              THEN approval_holds.held_at ELSE excluded.held_at END,
+               next_check_at = excluded.next_check_at,
+               unread = excluded.unread,
+               settled_at = NULL`,
             holdKind,
             outcome.postedHead,
             outcome.repositoryId,
@@ -2277,6 +2297,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return transaction(() => insertNotification(notification, null))
     },
 
+    raiseUntoldApprovalNotice(jobId, notification) {
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET failure = 'approval:unrecorded' WHERE id = ? AND state = 'failed' AND failure = 'approval:unrecorded-untold'`,
+          jobId,
+        )
+        if (changed === 0) return false
+        insertNotification(notification, null)
+        return true
+      })
+    },
+
     listUnsent(now, limit) {
       return all(
         `SELECT * FROM notifications WHERE notified_at IS NULL AND dry = 0 AND (retry_at IS NULL OR retry_at <= ?)
@@ -2560,11 +2592,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
-    releaseInterrupted(now, dayOf) {
+    releaseInterrupted(now, dayOf, keep = []) {
+      for (const id of keep) {
+        if (!Number.isSafeInteger(id)) throw new StoreError('a kept job id must be an integer')
+      }
+      // the ids are checked integers, so listing them in the statement is safe
+      const except = keep.length === 0 ? '' : ` AND id NOT IN (${keep.join(', ')})`
       return transaction(() => {
         if (dayOf !== undefined) {
           // The job's `updated_at` is when it was claimed, which is when its review was counted.
-          for (const row of all(`SELECT updated_at FROM jobs WHERE state = 'reviewing'`)) {
+          for (const row of all(`SELECT updated_at FROM jobs WHERE state = 'reviewing'${except}`)) {
             run(
               `INSERT INTO review_days (day, started) VALUES (?, 0)
                ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
@@ -2573,7 +2610,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           }
         }
         return run(
-          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'`,
+          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'${except}`,
           now,
         )
       })

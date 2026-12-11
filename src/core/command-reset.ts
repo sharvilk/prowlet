@@ -35,7 +35,7 @@ import {
 import { releaseInterruptedReviews } from './command-turn.js'
 import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
-import type { CarriedSwitches, OldHistory, StartOptions } from './ports.js'
+import type { CarriedSwitches, OldHistory, StartOptions, UnrecordedApproval } from './ports.js'
 import {
   describeLiveness,
   recoverService,
@@ -87,6 +87,8 @@ type Renewed =
       kept: number
       pins: number
       flagged: string[]
+      /** Pull requests whose interrupted approval could not be watched: the closed ones came across with their notice. */
+      unwatched: UnrecordedApproval[]
       unreadable: 'empty' | 'corrupt' | 'newer' | null
     }
   | { ok: false; sentence: string; stuck: boolean; cancelled?: true }
@@ -341,6 +343,16 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     if (result.approvalsOff) {
       say('  approving  off, as before; `prowlet approvals on` turns it on')
     }
+    for (const { pull, head, closed, notified } of result.unwatched) {
+      const carried = !closed
+        ? 'the review could not be closed, so no notice was written; it carries over only if it is a re-asked review on a standing pull request, and then the next start finishes it as watched'
+        : notified
+          ? 'its needs-you notice carries over'
+          : 'its job carries over, but no notice could be written'
+      say(
+        `  UNWATCHED  ${pull}: a review that may have approved commit ${head} was interrupted and PRowlet cannot watch that approval; ${carried}. Open the pull request: if PRowlet's approval is there and the code has changed since that commit, dismiss it on GitHub`,
+      )
+    }
     for (const pull of result.flagged) {
       say(
         `  checking   ${pull}: a review that may have approved it was interrupted; PRowlet is looking for that approval on GitHub`,
@@ -386,10 +398,11 @@ async function moveAndRenew(
     const known = new Set(
       store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).map((h) => h.jobId),
     )
-    releaseInterruptedReviews({ config, store, context })
+    const unrecorded = releaseInterruptedReviews({ config, store, context })
     for (const hold of store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER)) {
       if (!known.has(hold.jobId)) flagged.push(`${hold.repo}#${hold.number}`)
     }
+    return unrecorded
   })
   if (old.kind === 'failed') {
     const why: Record<typeof old.step, string> = {
@@ -491,6 +504,7 @@ async function moveAndRenew(
     kept,
     pins,
     flagged,
+    unwatched: old.kind === 'read' ? (old.unrecorded ?? []) : [],
     unreadable: old.kind === 'unreadable' ? old.why : null,
   }
 }

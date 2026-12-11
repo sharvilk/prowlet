@@ -27,8 +27,15 @@ import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
-import { engineReason, failureSentence, shortSha, watchFailureDetail } from './history.js'
-import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
+import {
+  APPROVAL_UNRECORDED_REASON,
+  APPROVAL_UNTOLD_REASON,
+  engineReason,
+  failureSentence,
+  shortSha,
+  watchFailureDetail,
+} from './history.js'
+import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalHolds.js'
 import {
   accountMismatchNotification,
   accountUnavailableNotification,
@@ -56,7 +63,7 @@ import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
-import type { StopSignal } from './ports.js'
+import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
@@ -124,71 +131,248 @@ export function endReserveHold(state: State, detail: string): void {
   logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
 }
 
-/** Finishes each `reviewing` job whose approval record exists with no outcome for that head; returns how many. */
-function finishLoggedApprovals(state: Pick<State, 'store' | 'context'>, now: number): number {
+/**
+ * What the owner is told when an interrupted approval cannot be watched: the commit, and what to do. It stays under
+ * 140 characters, which is all a desktop notice shows; the notice's own subtitle names the pull request.
+ */
+export function unrecordedSummary(headSha: string): string {
+  return `PRowlet may have approved commit ${shortSha(headSha)} and cannot watch it. If the code changed since, dismiss PRowlet's approval on GitHub.`
+}
+
+const UNRECORDED_EVENT = {
+  told: 'an interrupted review may have approved this pull request and the approval cannot be watched: the job was closed and the owner was told',
+  closed:
+    'an interrupted review may have approved this pull request and the approval cannot be watched: the job was closed, but the notice to the owner could not be written',
+  stuck:
+    'an interrupted review may have approved this pull request and the approval cannot be watched: the job could not be closed, so it stays claimed and is tried again at the next start',
+}
+
+/**
+ * The repository id a pull request's outcomes agree on, for a job whose repository has no pin; null when it has no
+ * outcome, or when its outcomes carry different ids (one of them is stale, and a wrong id would keep the head-move pass
+ * from ever withdrawing the approval).
+ */
+function repositoryIdOfOutcomes(
+  store: State['store'],
+  repo: string,
+  number: number,
+): string | null {
+  const ids = new Set(store.listOutcomes(repo, number).map((o) => o.repositoryId))
+  return ids.size === 1 ? ([...ids][0] ?? null) : null
+}
+
+/**
+ * An approval that may be on GitHub and cannot be recorded as a watched one. The job is closed as `failed` rather than
+ * put back (a queued job is dropped at the claim and nothing would look for the approval), with one needs-you notice
+ * that names the pull request and the commit and says what to do, and one event that says what actually happened. If
+ * the notice cannot be written the job is closed without it; if it cannot be closed either, it stays `reviewing` and
+ * the caller keeps it out of the release. A job left `reviewing` shows as a review running, so no other review starts
+ * until the next start finds it again; nothing here can stop the service from starting.
+ */
+function leaveApprovalUnrecorded(
+  state: Pick<State, 'store' | 'context'>,
+  job: NotifiedJob,
+  now: number,
+): UnrecordedApproval {
   const { store } = state
-  let finished = 0
-  for (const job of store.listJobs(['reviewing'])) {
-    const repo = job.repo.toLowerCase()
+  let how: keyof typeof UNRECORDED_EVENT
+  try {
+    store.finish(
+      job.jobId,
+      'failed',
+      now,
+      undefined,
+      false,
+      needsYouNotification(job, unrecordedSummary(job.headSha), now, false),
+      undefined,
+      APPROVAL_UNRECORDED_REASON,
+    )
+    how = 'told'
+  } catch {
     try {
-      const repositoryId = store.getPin(repo)
-      if (
-        repositoryId === null ||
-        !store.approvalLogged(repo, job.number, job.headSha) ||
-        store.listOutcomes(repo, job.number).some((o) => o.postedHead === job.headSha)
-      ) {
-        continue
-      }
-      const notified: NotifiedJob = {
-        jobId: job.id,
-        repo,
-        number: job.number,
-        headSha: job.headSha,
-        title: job.title,
-      }
       store.finish(
-        job.id,
-        'done',
+        job.jobId,
+        'failed',
         now,
         undefined,
         false,
-        needsYouNotification(notified, APPROVAL_RESTART_SUMMARY, now, false),
-        {
-          kind: 'needs_you',
-          reviewId: null,
-          postedHead: job.headSha,
-          repositoryId,
-          unconfirmedApproval: true,
-        },
+        undefined,
+        undefined,
+        APPROVAL_UNTOLD_REASON,
       )
-      finished++
+      how = 'closed'
     } catch {
-      // left for the release below: the job goes back to the queue as before
+      how = 'stuck'
     }
   }
-  return finished
+  try {
+    logEvent(state, {
+      kind: 'review_failed',
+      repo: job.repo,
+      number: job.number,
+      headSha: job.headSha,
+      detail: UNRECORDED_EVENT[how],
+    })
+  } catch {
+    // the log is the last thing to fail
+  }
+  return {
+    jobId: job.jobId,
+    pull: `${job.repo}#${job.number}`,
+    head: shortSha(job.headSha),
+    closed: how !== 'stuck',
+    notified: how === 'told',
+  }
+}
+
+type StartupApprovals = { finished: number; unrecorded: UnrecordedApproval[] }
+
+/**
+ * A job closed earlier for an approval that could not be watched, when its notice could not be written (its failure
+ * reason says so), gets the notice now, and the reason changes to the told one in the same transaction, so it is
+ * written once however long ago the notice is pruned. Returns the jobs it wrote one for.
+ */
+function noticeForClosedJobs(
+  state: Pick<State, 'store' | 'context'>,
+  now: number,
+): UnrecordedApproval[] {
+  const { store } = state
+  const told: UnrecordedApproval[] = []
+  try {
+    for (const job of store.listJobs(['failed'])) {
+      if (job.failure !== APPROVAL_UNTOLD_REASON) continue
+      try {
+        const notified: NotifiedJob = {
+          jobId: job.id,
+          repo: job.repo,
+          number: job.number,
+          headSha: job.headSha,
+          title: job.title,
+        }
+        const raised = store.raiseUntoldApprovalNotice(
+          job.id,
+          needsYouNotification(notified, unrecordedSummary(job.headSha), now, false),
+        )
+        if (!raised) continue
+        told.push({
+          jobId: job.id,
+          pull: `${job.repo}#${job.number}`,
+          head: shortSha(job.headSha),
+          closed: true,
+          notified: true,
+        })
+      } catch {
+        // tried again at the next start
+      }
+    }
+  } catch {
+    // the list could not be read; the next start tries again
+  }
+  return told
+}
+
+/**
+ * Finishes each `reviewing` job whose head has an approval record as an unconfirmed approval the head-move pass watches
+ * (`finished` counts them). Skipped, and put back in the queue as any interrupted review is: a job with no record, and one whose head already has a watched approval
+ * (`approvalWatchedAtHead`; another kind of outcome at that head does not count). A read of the record that fails for any
+ * reason but the store's own validation error is treated as a record that may exist. Once the record is known, a job that
+ * cannot be finished is retried once, then closed with a notice instead (`leaveApprovalUnrecorded`), and so is one
+ * whose repository id is nowhere to be found.
+ */
+function finishLoggedApprovals(
+  state: Pick<State, 'store' | 'context'>,
+  now: number,
+): StartupApprovals {
+  const { store } = state
+  const result: StartupApprovals = { finished: 0, unrecorded: [] }
+  for (const job of store.listJobs(['reviewing'])) {
+    // the repository as the job row spells it (the records of this job are keyed the same way)
+    const notified: NotifiedJob = {
+      jobId: job.id,
+      repo: job.repo,
+      number: job.number,
+      headSha: job.headSha,
+      title: job.title,
+    }
+    try {
+      if (!store.approvalLogged(job.repo, job.number, job.headSha)) continue
+    } catch (error) {
+      // The store's own validation error proves there is no record. Any other failure proves nothing: the approval may
+      // be on GitHub, so the job takes the could-not-record path.
+      if (!(error instanceof Error && error.name === 'StoreError')) {
+        result.unrecorded.push(leaveApprovalUnrecorded(state, notified, now))
+      }
+      continue
+    }
+    // From here the record is known: the approval may be on GitHub.
+    try {
+      if (approvalWatchedAtHead(store, job.repo, job.number, job.headSha)) continue
+      // An approval cannot be written without a pin, so a missing one means it was dropped since; the outcomes of the
+      // pull request still carry the id, when they agree on it.
+      const repositoryId =
+        store.getPin(job.repo.toLowerCase()) ?? repositoryIdOfOutcomes(store, job.repo, job.number)
+      if (repositoryId === null) {
+        result.unrecorded.push(leaveApprovalUnrecorded(state, notified, now))
+        continue
+      }
+      const finish = (): void =>
+        store.finish(
+          job.id,
+          'done',
+          now,
+          undefined,
+          false,
+          needsYouNotification(notified, APPROVAL_RESTART_SUMMARY, now, false),
+          {
+            kind: 'needs_you',
+            reviewId: null,
+            postedHead: job.headSha,
+            repositoryId,
+            unconfirmedApproval: true,
+          },
+        )
+      try {
+        finish()
+      } catch {
+        finish()
+      }
+      result.finished++
+    } catch {
+      result.unrecorded.push(leaveApprovalUnrecorded(state, notified, now))
+    }
+  }
+  return result
 }
 
 /**
  * Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked.
  *
- * One kind is not put back: a review whose head already has an approval record and no outcome. The record is written
- * before the approval, so the approval may be on GitHub, and a queued job would be dropped at the claim (GitHub takes the
- * owner off the requested reviewers once their review is submitted) without anyone looking for it. Such a job finishes as
- * `done` with the unconfirmed-approval notice and hold, which the head-move pass settles: it finds the approval by its
- * marker and records it (and withdraws it when the head moved or the pull request closed), or gives up after a day. The
- * review ran, so its count stays on the day.
+ * One kind is not put back: a review whose head has an approval record and no watched approval for that head. The record
+ * is written before the approval, so the approval may be on GitHub, and a queued job would be dropped at the claim
+ * (GitHub takes the owner off the requested reviewers once their review is submitted) without anyone looking for it. Such
+ * a job finishes as `done` with the unconfirmed-approval notice and hold, which the head-move pass settles: it finds the
+ * approval by its marker and records it (and withdraws it when the head moved or the pull request closed), or gives up
+ * after a day. The review ran, so its count stays on the day. When that cannot be done the job is closed with a notice
+ * to the owner, or, when even that cannot be written, left claimed; either way it is not put back. The ones that could
+ * not be watched are returned.
  */
 export function releaseInterruptedReviews(
   state: Pick<State, 'store' | 'context'> & {
     /** Only the time zone is read: it names the local day a count comes off. */
     config: { schedule: Pick<State['config']['schedule'], 'timeZone'> }
   },
-): void {
+): UnrecordedApproval[] {
   const { config, store, context } = state
   const now = context.ports.clock.now()
-  const unconfirmed = finishLoggedApprovals(state, now)
-  const interrupted = store.releaseInterrupted(now, (at) => localDay(at, config.schedule.timeZone))
+  const late = noticeForClosedJobs(state, now)
+  const { finished: unconfirmed, unrecorded: fresh } = finishLoggedApprovals(state, now)
+  const unrecorded = [...late, ...fresh]
+  const stuck = unrecorded.filter((u) => !u.closed).map((u) => u.jobId)
+  const interrupted = store.releaseInterrupted(
+    now,
+    (at) => localDay(at, config.schedule.timeZone),
+    stuck,
+  )
   if (unconfirmed > 0) {
     logEvent(state, {
       kind: 'review_requeued',
@@ -207,6 +391,7 @@ export function releaseInterruptedReviews(
       detail: `${interrupted} interrupted ${interrupted === 1 ? 'review' : 'reviews'} put back in the queue`,
     })
   }
+  return unrecorded
 }
 
 /**
@@ -527,7 +712,7 @@ function finishReviewed(
         settle(() =>
           store.raiseNotification({
             ...needsYouNotification(notified, APPROVAL_UNRECORDED_SENTENCE, now, dry),
-            episode: `approval:${jobId}`,
+            episode: `approval:${jobId}:${now}`,
           }),
         )
       }

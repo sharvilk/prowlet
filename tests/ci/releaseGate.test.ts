@@ -11,7 +11,11 @@ import { pathToFileURL } from 'node:url'
 import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
-const OWNER = 'sharvilk'
+// The recorded responses are this repository's own; the owner and repository are the identity file's.
+const REPO = (
+  JSON.parse(readFileSync(join(ROOT, 'release-identity.json'), 'utf8')) as { repository: string }
+).repository
+const OWNER = REPO.split('/')[0] as string
 
 type Json = Record<string, unknown>
 type Gate = {
@@ -93,7 +97,7 @@ describe('checkReleaseGate', () => {
   })
 
   it('accepts the owner login in any letter case', () => {
-    assert.deepEqual(check(environment, policies, 'SharvilK'), [])
+    assert.deepEqual(check(environment, policies, OWNER.toUpperCase()), [])
   })
 
   it('fails when administrators can bypass, or the field is missing', () => {
@@ -159,7 +163,7 @@ describe('checkReleaseGate', () => {
 })
 
 describe('check-release-gate command', () => {
-  const env = { RELEASE_GATE_REPO: 'sharvilk/prowlet', RELEASE_GATE_OWNER: OWNER }
+  const env = { RELEASE_GATE_REPO: REPO, RELEASE_GATE_OWNER: OWNER }
   const answer = (status: number, text: string) => ({ status, text: async () => text })
   const serve =
     (environment: string, policies: string, seen: string[] = [], environmentStatus = 200) =>
@@ -194,8 +198,8 @@ describe('check-release-gate command', () => {
     )
     assert.equal(code, 0)
     assert.deepEqual(seen, [
-      'https://api.github.com/repos/sharvilk/prowlet/environments/release Bearer tok',
-      'https://api.github.com/repos/sharvilk/prowlet/environments/release/deployment-branch-policies Bearer tok',
+      `https://api.github.com/repos/${REPO}/environments/release Bearer tok`,
+      `https://api.github.com/repos/${REPO}/environments/release/deployment-branch-policies Bearer tok`,
     ])
   })
 

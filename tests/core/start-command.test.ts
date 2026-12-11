@@ -3970,7 +3970,9 @@ describe('the review panel in the run loop', () => {
     const { code, out } = await r.run('run', '--once')
     assert.equal(code, 0)
     assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
-    assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.files_not_ordinary])
+    assert.deepEqual(summaries(), [
+      'The change touches a `.bin` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.',
+    ])
     assert.deepEqual(r.writerDouble.calls, [])
   })
 

@@ -41,39 +41,39 @@ describe('the hidden marker', () => {
   })
 
   it('is read back from the viewer own body', () => {
-    assert.equal(readMarker(`Findings below.\n\n${OWN}\n`, 'sharvilk', 'sharvilk'), HEAD)
+    assert.equal(readMarker(`Findings below.\n\n${OWN}\n`, 'octocat', 'octocat'), HEAD)
   })
 
   it('compares logins without regard to case', () => {
-    assert.equal(readMarker(OWN, 'SharvilK', 'sharvilk'), HEAD)
+    assert.equal(readMarker(OWN, 'OctoCat', 'octocat'), HEAD)
   })
 
   it('does not count a copy written by someone else', () => {
-    assert.equal(readMarker(OWN, 'mallory', 'sharvilk'), null)
+    assert.equal(readMarker(OWN, 'mallory', 'octocat'), null)
   })
 
   it('does not count when the author or the viewer is unknown or empty', () => {
-    assert.equal(readMarker(OWN, null, 'sharvilk'), null)
-    assert.equal(readMarker(OWN, 'sharvilk', null), null)
+    assert.equal(readMarker(OWN, null, 'octocat'), null)
+    assert.equal(readMarker(OWN, 'octocat', null), null)
     assert.equal(readMarker(OWN, null, null), null)
     assert.equal(readMarker(OWN, '', ''), null)
   })
 
   it('does not count a second opener spelled another way', () => {
-    assert.equal(readMarker(`<!--PROWLET note -->\n${OWN}`, 'sharvilk', 'sharvilk'), null)
-    assert.equal(readMarker(`<!--\tprowlet note -->\n${OWN}`, 'sharvilk', 'sharvilk'), null)
+    assert.equal(readMarker(`<!--PROWLET note -->\n${OWN}`, 'octocat', 'octocat'), null)
+    assert.equal(readMarker(`<!--\tprowlet note -->\n${OWN}`, 'octocat', 'octocat'), null)
   })
 
   it('does not count two markers, even for the same commit', () => {
-    assert.equal(readMarker(`${OWN}\n${OWN}`, 'sharvilk', 'sharvilk'), null)
+    assert.equal(readMarker(`${OWN}\n${OWN}`, 'octocat', 'octocat'), null)
     const other = markerFor('f'.repeat(40)) ?? ''
-    assert.equal(readMarker(`${OWN}\n${other}`, 'sharvilk', 'sharvilk'), null)
+    assert.equal(readMarker(`${OWN}\n${other}`, 'octocat', 'octocat'), null)
   })
 
   it('does not count a malformed commit id', () => {
     for (const sha of ['abc', HEAD.toUpperCase(), `${HEAD}0`, 'g'.repeat(40), HEAD.slice(1), '']) {
       const body = `<!-- prowlet:reviewed-head=${sha} -->`
-      assert.equal(readMarker(body, 'sharvilk', 'sharvilk'), null, sha)
+      assert.equal(readMarker(body, 'octocat', 'octocat'), null, sha)
     }
   })
 
@@ -87,29 +87,29 @@ describe('the hidden marker', () => {
       `<!-- prowlet:reviewed-head=${HEAD}`,
       `<!-- prowlet:reviewed-head=${HEAD} -- >`,
     ]) {
-      assert.equal(readMarker(body, 'sharvilk', 'sharvilk'), null, body)
+      assert.equal(readMarker(body, 'octocat', 'octocat'), null, body)
     }
   })
 
   it('reads the marker with trailing spaces or a tab on its line', () => {
-    assert.equal(readMarker(`Review text.\n${OWN}  \t\n`, 'sharvilk', 'sharvilk'), HEAD)
+    assert.equal(readMarker(`Review text.\n${OWN}  \t\n`, 'octocat', 'octocat'), HEAD)
   })
 
   it('counts the marker only as the body last non-blank line', () => {
-    assert.equal(readMarker(`Review text.\n\n${OWN}\n\n`, 'sharvilk', 'sharvilk'), HEAD)
-    assert.equal(readMarker(`Review text.\r\n${OWN}\r\n`, 'sharvilk', 'sharvilk'), HEAD)
-    assert.equal(readMarker(`${OWN}\nquoted text after it`, 'sharvilk', 'sharvilk'), null)
-    assert.equal(readMarker(`\`${OWN}\``, 'sharvilk', 'sharvilk'), null)
-    assert.equal(readMarker(`\`\`\`\n${OWN}\n\`\`\``, 'sharvilk', 'sharvilk'), null)
+    assert.equal(readMarker(`Review text.\n\n${OWN}\n\n`, 'octocat', 'octocat'), HEAD)
+    assert.equal(readMarker(`Review text.\r\n${OWN}\r\n`, 'octocat', 'octocat'), HEAD)
+    assert.equal(readMarker(`${OWN}\nquoted text after it`, 'octocat', 'octocat'), null)
+    assert.equal(readMarker(`\`${OWN}\``, 'octocat', 'octocat'), null)
+    assert.equal(readMarker(`\`\`\`\n${OWN}\n\`\`\``, 'octocat', 'octocat'), null)
   })
 
   it('folds ASCII letters only when comparing logins', () => {
-    assert.equal(readMarker(OWN, 'SharvilK', 'sharvilk'), HEAD)
+    assert.equal(readMarker(OWN, 'OctoCat', 'octocat'), HEAD)
     assert.equal(readMarker(OWN, '\u212Aelvin', 'kelvin'), null)
   })
 
   it('does not count a body without a marker', () => {
-    assert.equal(readMarker('Looks fine.', 'sharvilk', 'sharvilk'), null)
-    assert.equal(readMarker('', 'sharvilk', 'sharvilk'), null)
+    assert.equal(readMarker('Looks fine.', 'octocat', 'octocat'), null)
+    assert.equal(readMarker('', 'octocat', 'octocat'), null)
   })
 })

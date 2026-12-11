@@ -22,7 +22,10 @@ import {
   unreachableModel,
 } from '../../src/core/menubar-model.js'
 import type { IconState, MenuInput, MenuModel, MenuRow } from '../../src/core/menubar-model.js'
-import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  unlistedExtensionSentence,
+} from '../../src/core/publication-policy.js'
 import { health, inbox, item, waiting } from '../menubarFixtures.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
@@ -540,6 +543,12 @@ describe('the words', () => {
       assert.ok(short !== undefined && short.length <= 36, reason)
       assert.equal(shortReason(sentence), short)
       assert.ok(!/needs your own review/.test(short), reason)
+    }
+  })
+
+  it('gives the sentence that names an unlisted extension the short phrase of its reason', () => {
+    for (const ext of ['yml', 'a-long-extension']) {
+      assert.equal(shortReason(unlistedExtensionSentence(ext)), SHORT_REASONS.files_not_ordinary)
     }
   })
 
