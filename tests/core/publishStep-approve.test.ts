@@ -9,10 +9,7 @@ import {
   NOT_APPROVED_SENTENCES,
   publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
-import {
-  NEEDS_YOU_SUMMARIES,
-  unlistedExtensionSentence,
-} from '../../src/core/publication-policy.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { markerFor } from '../../src/core/marker.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
@@ -580,7 +577,10 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       const step = await t.step()
       assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
       assert.equal(step.notification?.kind, 'needs_you')
-      assert.equal(step.notification?.summary, unlistedExtensionSentence('yml'))
+      assert.equal(
+        step.notification?.summary,
+        'The change touches a `.yml` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.',
+      )
     })
   })
 

@@ -118,9 +118,17 @@ const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
 const NOTHING_TO_READ_SUMMARY =
   'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.'
 
+const UNLISTED_OPENING = 'The change touches a `.'
+const UNLISTED_CLOSING =
+  '` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.'
+
 /** The sentence for a change with a file whose extension PRowlet lists as neither source nor documentation. */
 export const unlistedExtensionSentence = (ext: string): string =>
-  `The change touches a \`.${ext}\` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`
+  `${UNLISTED_OPENING}${ext}${UNLISTED_CLOSING}`
+
+/** Whether a recorded sentence is one `unlistedExtensionSentence` made, so a list keyed by sentence can treat it as `files_not_ordinary`. */
+export const isUnlistedExtensionSentence = (sentence: string): boolean =>
+  sentence.startsWith(UNLISTED_OPENING) && sentence.endsWith(UNLISTED_CLOSING)
 
 const needsYou = (reason: NeedsYouReason, hasFindings = false, summary?: string): Decision => ({
   kind: 'needs-you',

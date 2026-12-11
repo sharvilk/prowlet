@@ -886,9 +886,29 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       'Makefile.PL',
       'buildlogic/conv.gradle.kts',
       'vars/deploy.groovy',
+      'dev/user.clj',
+      'xmake.lua',
+      'Shakefile.hs',
+      'docs/make.jl',
+      'lib/Foo.pm.PL',
+      'Foo.PL',
+      'grails-app/conf/BootStrap.groovy',
+      'config/discover.ml',
+      'renv/activate.R',
+      '.Rprofile',
+      'tools/startup.m',
+      'src/Acme.Analyzer/Rule.cs',
+      'src/Generators/Gen.cs',
+      'src/myapp/settings.py',
     ]) {
       assert.equal(kind(p), 'auto-run', p)
     }
+    for (const p of ['lib/Foo.pl', 'lib/Foo.pm', 'src/make.jl', 'R/activate.R', 'src/user.cljs']) {
+      assert.equal(kind(p), null, p)
+    }
+    // an infrastructure or access-policy path keeps its own label
+    assert.equal(kind('infra/vars/deploy.groovy'), 'infrastructure')
+    assert.equal(kind('terraform/Acme.Generators/x.cs'), 'infrastructure')
     for (const p of [
       '.prettierrc',
       '.editorconfig',
@@ -2475,7 +2495,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...SOURCE_EXTENSIONS].sort(),
       words(
-        'c cc cpp cjs clj cljc cljs cs css cts dart erl ex exs fs fsx go h hpp hrl hs html htm java jl js jsx kt kts lhs less lua m mjs ml mli mm mts nim php pl pm py pyi r rb rs sass scala scss svelte swift ts tsx vb vue zig groovy',
+        'c cc cpp cjs clj cljc cljs cs css cts dart erl ex exs fs fsx go h hpp hrl hs java jl js jsx kt kts lhs lua m mjs ml mli mm mts nim php pl pm py pyi r rb rs sass scala scss svelte swift ts tsx vb vue zig groovy',
       ),
     )
     assert.deepEqual([...DOCS_EXTENSIONS].sort(), ['adoc', 'markdown', 'md', 'rst'])
@@ -2486,7 +2506,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.deepEqual(
       [...BUILD_TOOL_NAMES].sort(),
       words(
-        'build.clj build.dart build.fsx build.groovy build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift',
+        'build.clj build.dart build.fsx build.groovy build.hs build.jl build.kts build.pl build.rs build.zig castor.php codegen.cjs codegen.js codegen.mjs codegen.ts conf.py conftest.py cucumber.cjs cucumber.js cucumber.mjs deploy.php dodo.py ecs.php ember-cli-build.js envoy.blade.php hatch_build.py jakefile.js knexfile.js knexfile.ts knip.cjs knip.js knip.mjs knip.ts magefile.go makefile.pl manage.py noxfile.py ormconfig.js ormconfig.ts pavement.py pdm_build.py pelicanconf.py phinx.php profiles.clj project.clj project.swift publishconf.py rector.php robofile.php scoper.inc.php settings.groovy settings.kts settings.py setup.hs setup.lhs setup.py sitecustomize.py testem.js tools.go toxfile.py tuist.swift usercustomize.py workspace.swift .rprofile premake4.lua premake5.lua shakefile.hs startup.m user.clj xmake.lua',
       ),
     )
     assert.deepEqual(
@@ -2571,10 +2591,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'lib/Tool.pm',
       'src/Thing.groovy',
       'src/app.kts',
-      'styles/site.less',
       'styles/site.sass',
-      'public/index.html',
-      'public/page.htm',
       'docs/guide.markdown',
     ]) {
       assert.equal(ordinary(p), true, p)
@@ -2620,6 +2637,28 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'Jenkinsfile.groovy',
       'vars/deploy.groovy',
       'build.groovy',
+      'dev/user.clj',
+      'xmake.lua',
+      'premake5.lua',
+      'premake4.lua',
+      'Shakefile.hs',
+      'src/Build.hs',
+      'docs/make.jl',
+      'lib/Foo.pm.PL',
+      'Foo.PL',
+      'ci/Jenkinsfile.groovy',
+      'grails-app/conf/BootStrap.groovy',
+      'grails-app/conf/spring/resources.groovy',
+      'config/discover.ml',
+      'renv/activate.R',
+      'tools/startup.m',
+      'Acme.Analyzer/Rule.cs',
+      'src/Acme.SourceGenerator/Gen.cs',
+      'src/Acme.Generator/Gen.cs',
+      'src/Acme.CodeAnalysis/Rule.cs',
+      'src/Analyzers/Rule.cs',
+      'src/Generators/Gen.cs',
+      'src/myapp/settings.py',
     ]) {
       assert.equal(ordinary(p), false, p)
     }
@@ -2632,9 +2671,21 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'lib/tasks/gen.ex',
       'src/mix/tasks.ex',
       'src/tools.ts',
-      'src/Acme.Analyzer/Rule.cs',
       'src/Acme.AnalyzersTests/Rule.cs',
-      'src/analyzers/rule.cs',
+      'src/Acme.Analyze/Rule.cs',
+      'src/MyAnalyzerFactory.cs',
+      'src/user.cljs',
+      'src/xmake.luau.md',
+      'src/lib/Build.ml',
+      'docs/make.jl.md',
+      'src/make.jl',
+      'lib/Foo.pl',
+      'lib/Foo.pm',
+      'src/conf/BootStrap.groovy',
+      'src/config/discover.mli',
+      'src/startup.ml',
+      'R/activate.R',
+      'R/renv.r',
       'src/Generators.cs',
       'src/managed.py',
       'src/app/settings_view.py',
@@ -2662,6 +2713,9 @@ describe('the allow-list: only ordinary source, test and documentation files are
       'a.toml',
       'a.xml',
       'a.pth',
+      'public/index.html',
+      'a.htm',
+      'src/site.less',
     ]) {
       assert.equal(ordinary(p), false, p)
     }

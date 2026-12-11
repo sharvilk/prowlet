@@ -13,12 +13,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Added
 
 - Pull requests in many more languages are treated as ordinary source: Objective-C, F#, Visual Basic, Lua, R, Julia,
-  Haskell, Clojure, Erlang, OCaml, Zig, Nim, Perl, Groovy, Kotlin scripts, Less, Sass and HTML, and `.markdown` as
-  documentation. Build files of those and other ecosystems never count as ordinary and are never approved: Elixir
+  Haskell, Clojure, Erlang, OCaml, Zig, Nim, Perl, Groovy, Kotlin scripts and Sass, and `.markdown` as documentation.
+  HTML and Less stay unusual, because build tools run code inside them. Build files of those and other ecosystems never count as ordinary and are never approved: Elixir
   `config/*.exs` and Mix tasks, Go `tools.go`, C# analyzer and source-generator projects, Django `manage.py` and
   `settings.py`, Python `.pth` files, Gradle Kotlin scripts, `build.zig`, `Setup.hs`, Leiningen `project.clj`,
-  `Makefile.PL` and similar. With `unusual_files = "hold"`, the notice now names the extension PRowlet does not list.
-- A value named `passcode` or `passphrase` is now redacted like a password before anything is posted.
+  `Makefile.PL`, Clojure `user.clj`, Lua `xmake.lua`, Julia `docs/make.jl` and similar. With `unusual_files = "hold"`, the notice now names the extension PRowlet does not list.
+- A value named `passcode` or `passphrase` is now redacted before anything is posted, whatever its length or whether it is quoted.
 - `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
   `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
   keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause

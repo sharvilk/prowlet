@@ -126,6 +126,11 @@ const AWS_PAIR = new RegExp(
 // names a quoted value needs six characters, an unquoted one eight and a digit.
 const ASSIGNMENT =
   /\b([A-Za-z0-9_.-]*(?:password|passwd|passcode|passphrase|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+// A passcode or passphrase is short by nature (a PIN, a few words), so any value counts: quoted of any length,
+// whatever it holds, and unquoted of any length when it holds a digit (`passcode=4829`, `"passcode": 4829`).
+// An unquoted word stays (`passcode: string`, `passcode === undefined`).
+const PASSCODE_ASSIGNMENT =
+  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]+))/gi
 const SHORT_QUOTED_NAME = /(?:password|passwd|passcode|passphrase|secret)$/i
 
 // A quoted value is left alone only when it is plainly not a secret. It must hold no marker, no `= ; : @ & , { } /`,
@@ -216,6 +221,17 @@ function redactSecretsOnce(input: string): Redacted {
     return key + mark('aws-secret-key')
   })
   for (const rule of RULES) add(replaceAll(text, rule.pattern, rule.kind))
+  text = text.replace(
+    PASSCODE_ASSIGNMENT,
+    (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
+      const value = quoted ?? bare ?? ''
+      if (MARKERS.has(value)) return all
+      if (quote === undefined && !/\d/.test(value)) return all
+      count++
+      kinds = addKinds(kinds, { secret: 1 })
+      return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`
+    },
+  )
   text = text.replace(
     ASSIGNMENT,
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {

@@ -377,8 +377,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     name === '.envrc' ||
     AUTO_RUN_NAMES.has(name) ||
     name.endsWith('.mk') ||
-    BUILD_TOOL_NAMES.has(name) ||
-    runsAtBuildByPath(p)
+    BUILD_TOOL_NAMES.has(name)
   ) {
     return 'auto-run'
   }
@@ -396,6 +395,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
   ) {
     return 'infrastructure'
   }
+  if (runsAtBuildByPath(p, raw)) return 'auto-run'
   return null
 }
 
@@ -499,10 +499,7 @@ export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   'svelte',
   'css',
   'scss',
-  'less',
   'sass',
-  'html',
-  'htm',
   'm',
   'mm',
   'fs',
@@ -603,6 +600,14 @@ export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
   'settings.groovy',
   'build.kts',
   'settings.kts',
+  'user.clj',
+  'xmake.lua',
+  'premake4.lua',
+  'premake5.lua',
+  'shakefile.hs',
+  'build.hs',
+  'startup.m',
+  '.rprofile',
 ])
 
 /** Build and install scripts that count only at the repository root; deeper they are usually application code. */
@@ -644,21 +649,31 @@ const BUILD_TOOL_PATTERN =
 /**
  * Files that run code at build, test or install time because of where they sit or how their name ends, in
  * languages whose build file names are too varied for a name list: Elixir's `config/**.exs` and Mix tasks
- * (`lib/mix/tasks/`), C# analyzer and source-generator projects (a folder ending `.analyzers`,
- * `.sourcegenerators` or `.generators`), Python `.pth` files (a line starting `import` runs at interpreter
- * start), Gradle and Space Kotlin scripts (`*.gradle.kts`, `*.space.kts`), and Groovy pipelines (a
- * Jenkinsfile with an extension, or anything under a `vars` folder). Takes a normalised path.
+ * (`lib/mix/tasks/`), C# analyzer and source-generator projects (a folder named or ending `analyzer(s)`,
+ * `sourcegenerator(s)`, `generator(s)` or `codeanalysis`), Python `.pth` files (a line starting `import` runs
+ * at interpreter start), Gradle and Space Kotlin scripts (`*.gradle.kts`, `*.space.kts`), Groovy pipelines
+ * (a Jenkinsfile with an extension, anything under a `vars` folder) and Grails configuration, Julia's
+ * `docs/make.jl`, an OCaml `config/discover.ml`, R's `renv/activate.R`, and Perl `.PL` files (MakeMaker runs
+ * them at `make`; the capital letters are read from `raw`, the path as the pull request wrote it, because
+ * `p` is case-folded). Takes a normalised path.
  */
-export function runsAtBuildByPath(p: string): boolean {
+export function runsAtBuildByPath(p: string, raw: string = p): boolean {
   const name = baseName(p)
   const folders = p.split('/').slice(0, -1)
   return (
     /(^|\/)config\/(?:[^/]+\/)*[^/]+\.exs$/.test(p) ||
     /(^|\/)lib\/mix\/tasks\//.test(p) ||
-    folders.some((s) => /\.(?:analyzers|sourcegenerators|generators)$/.test(s)) ||
+    folders.some((s) =>
+      /(?:^|\.)(?:analyzers?|sourcegenerators?|generators?|codeanalysis)$/.test(s),
+    ) ||
     name.endsWith('.pth') ||
     /\.(?:gradle|space)\.kts$/.test(name) ||
-    (name.endsWith('.groovy') && (name.startsWith('jenkinsfile') || folders.includes('vars')))
+    (name.endsWith('.groovy') && (name.startsWith('jenkinsfile') || folders.includes('vars'))) ||
+    /(^|\/)grails-app\/conf\/.*\.groovy$/.test(p) ||
+    /(^|\/)docs\/make\.jl$/.test(p) ||
+    /(^|\/)config\/discover\.ml$/.test(p) ||
+    /(^|\/)renv\/activate\.r$/.test(p) ||
+    /\.PL$/.test(raw.replaceAll('\\', '/'))
   )
 }
 
@@ -714,7 +729,7 @@ function ordinaryPath(raw: string): boolean {
   if (inGradleIncludedBuild(segments)) return false
   if (/(^|\/)hook\/link\.dart$/.test(p)) return false
   if (/(^|\/)config\/deploy(\.rb$|\/)/.test(p)) return false
-  if (runsAtBuildByPath(p)) return false
+  if (runsAtBuildByPath(p, raw)) return false
   const name = baseName(p)
   const ext = extensionOf(name)
   if (ext === null) return false

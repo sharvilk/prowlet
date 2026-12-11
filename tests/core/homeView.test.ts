@@ -17,7 +17,10 @@ import {
 } from '../../src/core/homeView.js'
 import type { HomeGroupKey, HomeInput } from '../../src/core/homeView.js'
 import type { NewNotification } from '../../src/core/notifications.js'
-import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  unlistedExtensionSentence,
+} from '../../src/core/publication-policy.js'
 import type { NeedsYouReason } from '../../src/core/publication-types.js'
 import {
   INBOX_CANDIDATE_LIMIT,
@@ -102,6 +105,19 @@ describe('the group of a waiting item', () => {
       assert.equal(groupOf({ kind: 'needs_you', why: sentence, counts: null }), group)
     })
   }
+
+  it('puts the sentence that names an unlisted extension in the same group as the fixed one', () => {
+    for (const ext of ['yml', 'png', 'x']) {
+      assert.equal(
+        groupOf({ kind: 'needs_you', why: unlistedExtensionSentence(ext), counts: null }),
+        'sensitive',
+      )
+    }
+    assert.equal(
+      groupOf({ kind: 'needs_you', why: 'The change touches a `.yml` file.', counts: null }),
+      'other',
+    )
+  })
 
   it('puts the engine reasons a review never ran for in their groups, and any other sentence in Other', () => {
     const why = (kind: Parameters<typeof engineReason>[0]): string | null =>

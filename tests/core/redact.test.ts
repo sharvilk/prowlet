@@ -103,6 +103,24 @@ describe('redactSecrets', () => {
     for (const [text, expected] of cases) assert.equal(redactSecrets(text).text, expected)
   })
 
+  it('removes a short, unquoted or numeric passcode or passphrase, in any file shape', () => {
+    const cases: [string, string][] = [
+      ['passcode=482913', 'passcode=REDACTED-secret'],
+      ['passcode: 4829', 'passcode: REDACTED-secret'],
+      ['{"passcode": 482913, "user": "a"}', '{"passcode": REDACTED-secret, "user": "a"}'],
+      ['PASSCODE=1234', 'PASSCODE=REDACTED-secret'],
+      ['passphrase: "ab"', 'passphrase: "REDACTED-secret"'],
+      ["passphrase = 'x'", "passphrase = 'REDACTED-secret'"],
+      ['passcode: "<your passcode>"', 'passcode: "REDACTED-secret"'],
+      ['passphrase=abc123', 'passphrase=REDACTED-secret'],
+    ]
+    for (const [text, expected] of cases) {
+      const r = redactSecrets(text)
+      assert.equal(r.text, expected)
+      assert.equal(redactSecrets(r.text).count, 0)
+    }
+  })
+
   it('leaves a sentence or a declaration that only uses the word passcode or passphrase alone', () => {
     for (const text of [
       'the passcode is required to open the door',

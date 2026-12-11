@@ -9,10 +9,7 @@ import { main } from '../../src/core/cli.js'
 import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
-import {
-  NEEDS_YOU_SUMMARIES,
-  unlistedExtensionSentence,
-} from '../../src/core/publication-policy.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
 import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { PanelOptions } from '../../src/core/panel.js'
@@ -3973,7 +3970,9 @@ describe('the review panel in the run loop', () => {
     const { code, out } = await r.run('run', '--once')
     assert.equal(code, 0)
     assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
-    assert.deepEqual(summaries(), [unlistedExtensionSentence('bin')])
+    assert.deepEqual(summaries(), [
+      'The change touches a `.bin` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.',
+    ])
     assert.deepEqual(r.writerDouble.calls, [])
   })
 
