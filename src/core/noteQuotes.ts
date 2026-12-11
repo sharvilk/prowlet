@@ -9,6 +9,9 @@ export const NOTE_REMOVED = '[removed]'
 
 const escape = (word: string): string => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** A note shorter than this many words is not stripped: its words are too common to take out of a finding. */
+export const MIN_STRIPPED_WORDS = 5
+
 /** One expression per note, matching its words with any white space between them, in any case. */
 function patterns(facts: readonly string[]): RegExp[] {
   return facts
@@ -18,7 +21,7 @@ function patterns(facts: readonly string[]): RegExp[] {
         .split(/\s+/)
         .filter((w) => w !== ''),
     )
-    .filter((words) => words.length > 0)
+    .filter((words) => words.length >= MIN_STRIPPED_WORDS)
     .map((words) => new RegExp(words.map(escape).join('\\s+'), 'giu'))
 }
 

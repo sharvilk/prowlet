@@ -24,6 +24,16 @@ describe('withoutQuotedNotes', () => {
     assert.equal(findings[0]?.suggestion, null)
   })
 
+  it('leaves a note of fewer than five words alone, and strips one of five', () => {
+    const f = finding('f1', { title: 'Please use pnpm here', body: 'run pnpm install now ok' })
+    assert.equal(withoutQuotedNotes([f], ['use pnpm']).changed, 0)
+    assert.equal(withoutQuotedNotes([f], ['use pnpm']).findings[0], f)
+    const g = withoutQuotedNotes([f], ['run pnpm install now ok'])
+    assert.equal(g.changed, 1)
+    assert.equal(g.findings[0]?.body, NOTE_REMOVED)
+    assert.equal(withoutQuotedNotes([f], ['run pnpm install now']).changed, 0, 'four words')
+  })
+
   it('leaves findings that do not hold a note the same objects, and treats regular expression characters as text', () => {
     const f = finding('f1', { title: 'plain', body: 'a b' })
     const out = withoutQuotedNotes([f], ['a.b (x)', '  '])

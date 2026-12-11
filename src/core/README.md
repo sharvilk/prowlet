@@ -3700,7 +3700,7 @@ review, so they cannot be shown or counted.
 in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
 word (compared without regard to case or spacing) out of its title, body, evidence, suggestion and diagram, replacing it
 with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
-adds a fixed sentence. A note put in other words is not caught; that rests on the sentence above. A note's `from` line and
+adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
 time are never in a prompt.
 
 Failure modes: a notes folder that cannot be read, a file that does not parse, or one that names another repository makes the
