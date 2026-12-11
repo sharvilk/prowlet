@@ -223,7 +223,7 @@ describe('dismiss-finding --remember', () => {
     assert.equal(result.code, 2)
     assert.match(
       result.err,
-      /^prowlet: the reason cannot be kept as a note: a note cannot hold control or hidden characters/,
+      /^prowlet: the reason cannot be kept as a note: a note cannot hold the control or hidden character U\+2003 at character 2/,
     )
     assert.deepEqual(store.listDismissals('acme/api', 412), [])
     assert.equal(rig.files.writes.length, 0)
