@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { startChrome } from './chrome.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
-import { NUMBERS, OWN_PULLS, headOf } from './seed.js'
+import { MIN, NUMBERS, OWN_PULLS, headOf } from './seed.js'
 import { startServer } from './server.js'
 import type { Server } from './server.js'
 
@@ -1111,6 +1111,107 @@ flow('head moved during a review', async ({ page }, step) => {
     assert.equal(await page.count('[data-key="review-pull"]'), 1)
   })
 })
+
+flow('live', async ({ page, server }, step) => {
+  await go(page, '#/', title('Home'))
+  const approvedTab = (): Promise<string> =>
+    page.eval<string>(`document.querySelector('[data-list="approved"] .ltab-n')?.innerText ?? ''`)
+  const bar = (): Promise<string> => page.text('#statusbar')
+  await step(
+    'the status bar says when GitHub was last checked and when the window last heard',
+    async () => {
+      await page.waitFor(
+        "/Last GitHub check .+ · updated /.test(document.getElementById('statusbar').innerText)",
+        'the freshness words',
+      )
+      assert.doesNotMatch(await bar(), /Stale/)
+    },
+  )
+  let before = 0
+  await step(
+    'a review that finishes shows in the window within a few seconds, with no Refresh',
+    async () => {
+      before = Number(await approvedTab())
+      const number = 190
+      const now = Date.now()
+      server.store.saveCheck(
+        {
+          repo: 'acme/api',
+          number,
+          seenUpdatedAt: null,
+          verdict: 'accepted',
+          reason: null,
+          baseline: false,
+          checkedAt: now - 5 * MIN,
+          fingerprint: null,
+          detail: null,
+        },
+        {
+          repo: 'acme/api',
+          number,
+          headSha: headOf(number),
+          baseSha: headOf(1),
+          baseRef: 'main',
+          title: 'Live approved pull request',
+          author: 'ash-w',
+          via: 'user',
+          state: 'queued',
+          source: 'notification',
+        },
+      )
+      const claimed = server.store.claimNext(now - 4 * MIN)
+      assert.ok(claimed, 'a job to claim')
+      server.store.finish(claimed.id, 'done', now, 0, false, {
+        kind: 'approved',
+        jobId: claimed.id,
+        repo: 'acme/api',
+        number,
+        headSha: headOf(number),
+        title: 'Live approved pull request',
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now,
+      })
+      await page.waitFor(
+        `document.querySelector('[data-list="approved"] .ltab-n')?.innerText === ${JSON.stringify(String(before + 1))}`,
+        'Approved to count the new review',
+      )
+    },
+  )
+  await step('the new row is on the Approved list in the same window', async () => {
+    await page.click('[data-list="approved"]')
+    await page.waitFor(
+      "document.getElementById('screen').innerText.includes('Live approved pull request')",
+      'the new row',
+    )
+  })
+})
+
+flow(
+  'the service is unreachable',
+  async ({ page, server }, step) => {
+    await go(page, '#/', title('Home'))
+    const stale = "/Stale: last read/.test(document.getElementById('statusbar').innerText)"
+    await step(
+      'the status bar says stale, with how long ago the last read was, within a few seconds',
+      async () => {
+        await server.stopListening()
+        await page.waitFor(stale, 'the stale words')
+        assert.match(await page.text('#statusbar'), /Stale: last read (just now|\d+ s ago)/)
+      },
+    )
+    await step('the words go once the service answers again', async () => {
+      await server.startListening()
+      await page.waitFor(`!(${stale})`, 'the stale words to clear')
+      assert.match(await page.text('#statusbar'), /updated /)
+    })
+  },
+  true,
+)
 
 flow(
   'connection and session',

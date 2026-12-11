@@ -11,7 +11,7 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
   parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js, pull.js, screens.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
-        └─ every 10 s while visible, on Refresh, and after each action
+        └─ read again when GET /api/pulse says the store changed (asked every 2 s while visible; 10 s at the latest), on Refresh, and after each action
 ```
 
 - `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and the other screens (the pull request
@@ -24,7 +24,7 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
   `NeedsOpen`; any other status, unreadable JSON, or a reply the view cannot draw means the service answered, so the banner
   says "answered with an error") and the refresh and action functions. A few source-reading tests remain for wiring that
   no function can show (the notice timer, the dialog, `answeredBadly` being what `app.js` calls). Not covered by a test:
-  the 10-second timer itself, the dialog's `close` event and the real 403 flow in a browser.
+  the timer itself (its decisions are `pulseSucceeded`, `pulseFailed` and `readFailed`, which are tested), the dialog's `close` event and the real 403 flow in a browser.
 - Anything visual (layout, colour) is outside this file; the screens below are described by what they say.
 
 ## The frame
@@ -88,8 +88,14 @@ every repository count shows a plus; the outcome counts are true counts and neve
 The row of the list on screen is the current page (`aria-current`). A repository row opens Home. No count is ever
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
-**Status bar.** From `health`, in this order: the state word (regular weight), then reviewing, queued, backlog and failed counts
-(the failed count is the jobs now in the failed state, not a count for today); then, aligned to the right, GitHub
+**Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (regular weight), then
+reviewing (with "since HH:MM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
+backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
+differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
+stopped while a review was running and "GitHub check failed: <sentence>" when the last pass could not reach GitHub (a
+rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago · updated 3 s ago"
+(the first from `health.lastCheckAt`, the second from the page's last successful read; "Stale: last read 24 s ago" in
+amber once a poll failed), GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
 out otherwise), the usage-limit state ("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
@@ -154,6 +160,41 @@ latin1 string and sent as its bytes (`binary` in the response); the package gate
 still reads their licences.
 
 **Not here yet.** The author split, the command palette, and a list of one repository (a repository row opens Home).
+
+## Staying live
+
+```
+ every 2 s while the window is visible
+   GET /api/pulse ──► { mark, health }                    cheap: the store's change mark and the health block
+        │                    │
+        │                    └─► status bar (figures and "updated N s ago") drawn at once
+        └─ mark differs from the last one, or the last poll failed, or 10 s since the last read
+              └─► the screen's own document and /api/inbox are read again (as before) and the screen is redrawn
+ a poll that fails or takes over 4 s ──► "Stale: last read N s ago" in the status bar; after 10 s the read that follows
+                                         raises the banner as it always did
+```
+
+- The timer chain ends only when the window is hidden or signed out; a poll that throws still schedules the next one,
+  and no request can hang it: `fetchJson` gives up after 8 s (the poll after 4 s) and counts that as unreachable.
+- A read that failed is not tried again for 10 s (`readFailed`), so a service that is down is asked once per tick, not
+  three times.
+- The change mark moves on any write to the state database, by the service or by a command in a terminal, so a review
+  that finishes, an item handled in the terminal and a new request all show within about 2 seconds. What does not show
+  that fast is upstream of PRowlet: GitHub is checked every 60 seconds, a moved head every 5 minutes, and a handled or
+  merged pull request leaves Needs you at the next touch sweep (hourly for a day, then every 6 hours).
+- Measured against the service with the flow harness's seeded store, one window left open for 60 seconds with nothing
+  changing (requests the page made, and store method calls the service made to answer them; before = the window as it
+  was, after = this):
+
+| Screen | Requests per minute, before | after | Store calls per minute, before | after |
+| --- | --- | --- | --- | --- |
+| Home | 6 (all `/api/inbox`) | 36 (30 `/api/pulse`, 6 `/api/inbox`) | 156 | 226 |
+| A pull request | 12 (6 pull, 6 inbox) | 42 (30 pulse, 6 pull, 6 inbox) | 228 | 304 |
+
+  So an idle window asks five times as often but each poll is one `changeMark` read (a pulse answer is kept 5 seconds
+  while the mark is unchanged, so 14 of 30 cost nothing more); the heavy documents are read as often as before
+  (every 10 seconds), and the price of seeing a change in 2 seconds instead of 10 is about 45% more store calls while
+  nothing changes. When something does change, the heavy read happens at once instead of up to 10 seconds later.
 
 ## Home
 

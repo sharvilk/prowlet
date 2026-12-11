@@ -16,7 +16,7 @@
 import { breakerHold, readBreaker } from './breaker.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
-import { failureSentence } from './history.js'
+import { failureSentence, watchFailureDetail } from './history.js'
 import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
 import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
@@ -136,6 +136,10 @@ export type HealthView = {
   service: { running: boolean; pid: number | null }
   /** When the last watch pass ran (ms); null before any. */
   lastCheckAt: number | null
+  /** What went wrong in the last watch pass (a rate limit, a sign-in that GitHub refused, no network), in PRowlet's own sentence, and when; null when the last pass worked. */
+  lastFailure: { sentence: string; at: number } | null
+  /** When the oldest review now running was claimed (ms); null when none is running. */
+  reviewingSince: number | null
   /** Reviewing is paused: by the owner, or by PRowlet because the usage limit kept coming back. */
   paused: { by: 'you' | 'prowlet'; since: number | null } | null
   /** An administrator switched Claude off for the account. */
@@ -183,6 +187,16 @@ export function healthView(input: HealthInput): HealthView {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
     zone: input.zone,
     lastCheckAt: state.lastPassAt,
+    lastFailure:
+      state.lastFailure === null
+        ? null
+        : { sentence: watchFailureDetail(state.lastFailure), at: state.lastFailure.at },
+    reviewingSince: jobs
+      .filter((j) => j.state === 'reviewing')
+      .reduce<number | null>(
+        (oldest, j) => (oldest === null ? j.updatedAt : Math.min(oldest, j.updatedAt)),
+        null,
+      ),
     paused: state.paused
       ? { by: state.pausedFor === 'usage-limit' ? 'prowlet' : 'you', since: state.pausedAt }
       : null,
@@ -595,9 +609,18 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : is
 /** `HealthView` with every absolute time as ISO 8601 text. */
 export type HealthDocument = Omit<
   HealthView,
-  'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
+  | 'lastCheckAt'
+  | 'lastFailure'
+  | 'reviewingSince'
+  | 'paused'
+  | 'breaker'
+  | 'usageLimit'
+  | 'throttle'
+  | 'reserve'
 > & {
   lastCheckAt: string | null
+  lastFailure: { sentence: string; at: string } | null
+  reviewingSince: string | null
   paused: { by: 'you' | 'prowlet'; since: string | null } | null
   breaker: { until: string | null } | null
   usageLimit: { until: string } | null
@@ -609,6 +632,11 @@ export function healthDocument(health: HealthView): HealthDocument {
   return {
     ...health,
     lastCheckAt: isoOrNull(health.lastCheckAt),
+    lastFailure:
+      health.lastFailure === null
+        ? null
+        : { sentence: health.lastFailure.sentence, at: iso(health.lastFailure.at) },
+    reviewingSince: isoOrNull(health.reviewingSince),
     paused:
       health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
     breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },

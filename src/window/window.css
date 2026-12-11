@@ -924,6 +924,9 @@ tbody tr:last-child td {
 .sb-state.problem {
   color: var(--amber);
 }
+.sb-warn {
+  color: var(--amber);
+}
 .sb-cost {
   font: 12px var(--font-mono);
   color: var(--status-text);

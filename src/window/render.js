@@ -1098,15 +1098,35 @@ function barState(health) {
 }
 
 /**
- * The status bar, from the health reply: the state in words, the queue and failures on the left; on the right the GitHub
- * requests left (only while PRowlet holds background checks back for them: it records the figure only then), the
- * usage-limit state and today's cost. Narrow windows drop the queue and the requests, never the usage-limit state or the cost.
+ * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
+ * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
+ * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
+ * and today's cost. `fresh` is `{ now, readAt, stale }`: when the page last heard from the service and whether the
+ * latest poll failed. Narrow windows drop the queue and the requests, never the freshness, the usage-limit state or the cost.
  */
-export function statusBarView(health) {
+export function statusBarView(health, fresh = null) {
   const state = barState(health)
   const q = health.queue
   const cost = health.today.costUsd
-  const seg = (text, cls = 'sb-seg') => h('span', { class: cls }, text)
+  const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
+  const since =
+    health.reviewingSince === null || health.reviewingSince === undefined
+      ? ''
+      : ` since ${clockWords(Date.parse(health.reviewingSince))}`
+  const checked =
+    fresh === null
+      ? null
+      : health.lastCheckAt === null
+        ? health.service.running
+          ? 'No GitHub check yet'
+          : null
+        : `Last GitHub check ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
+  const updated =
+    fresh === null
+      ? null
+      : fresh.stale
+        ? `Stale: last read ${fresh.readAt === null ? 'never' : ageWords(fresh.now - fresh.readAt)}`
+        : `updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1114,11 +1134,36 @@ export function statusBarView(health) {
       h('span', { class: 'dot' }),
       h('span', {}, state.word),
     ),
-    seg(`${q.reviewing} reviewing`, 'sb-seg q'),
+    seg(`${q.reviewing} reviewing${q.reviewing > 0 ? since : ''}`, 'sb-seg q'),
     seg(`${q.queued} queued`, 'sb-seg q'),
     seg(`${q.backlog} backlog`, 'sb-seg q'),
-    seg(`${q.failed} failed`, 'sb-seg q'),
+    seg(
+      `${q.failed} failed ${q.failed === 1 ? 'job' : 'jobs'}`,
+      'sb-seg q',
+      'Jobs that failed and are not being retried. The Failed list counts reviews that ended in failure in the last 24 hours, so the two can differ.',
+    ),
+    health.interrupted
+      ? seg(
+          'Interrupted: the service stopped while a review was running',
+          'sb-seg sb-warn',
+          'Start the service again; the review runs again.',
+        )
+      : null,
+    health.lastFailure === null || health.lastFailure === undefined
+      ? null
+      : seg(
+          `GitHub check failed: ${health.lastFailure.sentence}`,
+          'sb-seg sb-warn',
+          `The last check of GitHub did not work (${agoWords(health.lastFailure.at, fresh === null ? Date.now() : fresh.now)}). It tries again on its own.`,
+        ),
     h('span', { class: 'sp' }),
+    [checked, updated].filter((t) => t !== null).length === 0
+      ? null
+      : seg(
+          [checked, updated].filter((t) => t !== null).join(' · '),
+          fresh !== null && fresh.stale ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
+          'When PRowlet last checked GitHub, and when this window last heard from the service. It asks every 2 seconds.',
+        ),
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
@@ -1427,23 +1472,103 @@ export class Unreachable extends Error {}
 /** The service answered 403: the window's session is no longer accepted. */
 export class NeedsOpen extends Error {}
 
+/** How long a read may take before the page counts it as unanswered. */
+export const FETCH_TIMEOUT_MS = 8000
+
 /**
- * One GET of JSON from the service. Only a `fetch` that rejects is `Unreachable`; a refusal (`NeedsOpen`), any other
- * status, and a body that is not JSON all mean the service answered.
+ * One GET of JSON from the service. A `fetch` that rejects, or that has not answered within `timeoutMs`, is
+ * `Unreachable`; a refusal (`NeedsOpen`), any other status, and a body that is not JSON all mean the service answered.
+ * A read that never ends cannot stall the page's timer chain.
  */
-export async function fetchJson(fetchFn, path) {
-  let reply
-  try {
-    reply = await fetchFn(path, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    })
-  } catch {
-    throw new Unreachable('no answer')
+export async function fetchJson(fetchFn, path, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  const controller =
+    typeof globalThis.AbortController === 'function' ? new globalThis.AbortController() : null
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort()
+      reject(new Unreachable('no answer in time'))
+    }, timeoutMs)
+  })
+  const read = async () => {
+    let reply
+    try {
+      reply = await fetchFn(path, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        ...(controller === null ? {} : { signal: controller.signal }),
+      })
+    } catch {
+      throw new Unreachable('no answer')
+    }
+    if (reply.status === 403) throw new NeedsOpen()
+    if (!reply.ok) throw new Error(`status ${reply.status}`)
+    return reply.json()
   }
-  if (reply.status === 403) throw new NeedsOpen()
-  if (!reply.ok) throw new Error(`status ${reply.status}`)
-  return reply.json()
+  try {
+    return await Promise.race([read(), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// keeping the window live: a cheap poll says whether the store changed; the heavy documents are read again only then
+
+/** How often the page asks the service whether anything changed while the window is visible. */
+export const PULSE_MS = 2000
+/** The most the page goes without reading its documents again, changed or not (the minute's words and anything the poll cannot see). */
+export const FULL_READ_MS = 10000
+/** How long the cheap poll may take. */
+export const PULSE_TIMEOUT_MS = 4000
+
+/** What the page remembers of its polling: the store's last change mark, when the documents were last read, when anything was last read, and since when the poll has failed. */
+export function newPoll() {
+  return { mark: null, fullAt: null, readAt: null, pulseFailedSince: null }
+}
+
+/**
+ * A poll that worked. Says whether the documents must be read again: the mark moved, the poll had failed (what is
+ * shown may be old), nothing was read yet, or `FULL_READ_MS` passed. The new mark is kept whether or not a read follows.
+ */
+export function pulseSucceeded(poll, mark, now) {
+  const moved = poll.mark !== null && mark !== poll.mark
+  const old = poll.fullAt === null || now - poll.fullAt >= FULL_READ_MS || now < poll.fullAt
+  const reread = moved || old || poll.pulseFailedSince !== null
+  return { poll: { ...poll, mark, readAt: now, pulseFailedSince: null }, reread }
+}
+
+/** A poll that failed (no answer, an error, or a body that is not a pulse). */
+export function pulseFailed(poll, now) {
+  return { ...poll, pulseFailedSince: poll.pulseFailedSince ?? now }
+}
+
+/** The documents were read: that is a read of everything. */
+export function readSucceeded(poll, now) {
+  return { ...poll, fullAt: now, readAt: now }
+}
+
+/** The documents were tried and could not be read: the next try waits `FULL_READ_MS`, so a service that is down is not asked three times every 2 seconds. */
+export function readFailed(poll, now) {
+  return { ...poll, fullAt: now }
+}
+
+/** A pulse reply as the page may use it: a change mark and the health block; null for anything else. */
+export function readPulse(body) {
+  if (typeof body !== 'object' || body === null) return null
+  if (typeof body.mark !== 'string' || typeof body.health !== 'object' || body.health === null)
+    return null
+  return { mark: body.mark, health: body.health }
+}
+
+/** How long ago, in the words the status bar uses: "just now", "12 s ago", "3 min ago", "2 h ago". */
+export function ageWords(ms) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000)
+  if (seconds < 5) return 'just now'
+  if (seconds < 60) return `${seconds} s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+  return `${Math.floor(minutes / 60)} h ago`
 }
 
 /** Whether a failed refresh was the service answering badly: anything but a connection that never answered. */

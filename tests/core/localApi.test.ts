@@ -15,6 +15,7 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import {
   ACTIVITY_ROWS,
   INBOX_CACHE_MS,
+  PULSE_CACHE_MS,
   PULL_JOBS,
   MAX_RESPONSE_CHARS,
   MAX_FINDING_BODY_BYTES,
@@ -886,7 +887,7 @@ describe('the guards', () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
-      for (const target of ['/api/inbox', '/api/health', '/api/pull/acme/api/1']) {
+      for (const target of ['/api/inbox', '/api/health', '/api/pulse', '/api/pull/acme/api/1']) {
         const answer = await r.handle(request({ method, target, origin }))
         assert.equal(answer.status, 405, `${method} ${target}`)
       }
@@ -907,7 +908,7 @@ describe('the Sec-Fetch-Site guard', () => {
       'same-site, cross-site',
       '',
     ]) {
-      for (const target of ['/', '/api/health', '/app.js', '/api/code']) {
+      for (const target of ['/', '/api/health', '/api/pulse', '/app.js', '/api/code']) {
         const answer = await r.handle(
           request({
             target,
@@ -1051,6 +1052,7 @@ describe('the page', () => {
     for (const target of [
       '/api/inbox',
       '/api/health',
+      '/api/pulse',
       '/api/usage',
       '/api/activity',
       '/api/settings',
@@ -1841,6 +1843,119 @@ describe('the list cache', () => {
     await get(r, FAILED)
     assert.ok(times(r, 'getLatestRecordFindings') > records, 'Needs you is read again')
     assert.ok(times(r, 'listNotificationsOfKindSince') > finished, 'a finished list is read again')
+  })
+})
+
+describe('the pulse and the pull request cache', () => {
+  const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  const times = (r: Rig, name: string): number => r.reads.filter((n) => n === name).length
+  type Pulse = {
+    mark: string
+    generatedAt: string
+    health: { queue: { queued: number }; lastFailure: unknown }
+  }
+
+  it('answers with the store change mark and the health block, and nothing heavy', async () => {
+    const r = rig()
+    const body = parse(await get(r, '/api/pulse')) as Pulse
+    assert.equal(body.mark, store.changeMark())
+    assert.equal(body.health.queue.queued, 0)
+    assert.equal(body.generatedAt, new Date(T0).toISOString())
+    assert.equal(times(r, 'listInboxCandidates'), 0, 'no inbox read')
+    assert.equal(times(r, 'listRecent'), 0)
+  })
+
+  it('has a mark that changes with any write to the store', async () => {
+    const r = rig()
+    const before = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    sent({ title: 'Arrived after the first poll' })
+    const after = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    assert.notEqual(after, before)
+    const same = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    assert.equal(same, after, 'a read changes nothing')
+  })
+
+  it('carries the last failed GitHub check and the time the oldest review began', async () => {
+    store.patchState({ lastFailure: { kind: 'rate_limited', message: 'x', at: T0 - 1000 } })
+    enqueue(7)
+    const claimed = store.claimNext(T0 - 5000)
+    assert.ok(claimed)
+    const health = (
+      parse(await get(rig(), '/api/pulse')) as {
+        health: {
+          lastFailure: { sentence: string; at: string } | null
+          reviewingSince: string | null
+        }
+      }
+    ).health
+    assert.equal(health.lastFailure?.at, new Date(T0 - 1000).toISOString())
+    assert.match(health.lastFailure?.sentence ?? '', /rate-limiting/i)
+    assert.equal(health.reviewingSince, new Date(T0 - 5000).toISOString())
+  })
+
+  it('is served from the cache inside the window, and read again after a change or when the window ends', async () => {
+    const r = rig()
+    const first = await get(r, '/api/pulse')
+    const reads = times(r, 'listJobs')
+    r.clock.set(T0 + PULSE_CACHE_MS - 1)
+    assert.equal((await get(r, '/api/pulse')).body, first.body)
+    assert.equal(times(r, 'listJobs'), reads, 'inside the window: from the cache')
+    sent({ title: 'Changed' })
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > reads, 'a change: read again')
+    const after = times(r, 'listJobs')
+    r.clock.set(T0 + 2 * PULSE_CACHE_MS)
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > after, 'the window ended: read again')
+  })
+
+  it('keeps no pulse for a failed read', async () => {
+    const r = rig()
+    store.getState = () => {
+      throw new Error('the disk said no')
+    }
+    assert.equal((await get(r, '/api/pulse')).status, 500)
+  })
+
+  it('reads a pull request once for calls inside the window, and again after a change, an action or the end of the window', async () => {
+    const r = rig()
+    enqueue(412)
+    const target = '/api/pull/acme/api/412'
+    const first = await get(r, target)
+    assert.equal(first.status, 200)
+    const reads = times(r, 'listPullNotifications')
+    assert.equal(reads, 1)
+    r.clock.set(T0 + INBOX_CACHE_MS - 1)
+    assert.equal((await get(r, target)).body, first.body)
+    assert.equal(times(r, 'listPullNotifications'), reads, 'inside the window: from the cache')
+
+    sent({ number: 412, title: 'A change to this pull request' })
+    await get(r, target)
+    assert.equal(times(r, 'listPullNotifications'), reads + 1, 'a change in the store: read again')
+
+    r.clock.set(T0 + 2 * INBOX_CACHE_MS)
+    await get(r, target)
+    assert.equal(times(r, 'listPullNotifications'), reads + 2, 'the window ended: read again')
+  })
+
+  it('keeps each pull request apart, reads again for another zone and caches no 404', async () => {
+    const r = rig()
+    enqueue(412)
+    enqueue(413)
+    await get(r, '/api/pull/acme/api/412')
+    await get(r, '/api/pull/acme/api/413')
+    assert.equal(times(r, 'listPullNotifications'), 2)
+    await get(r, '/api/pull/acme/api/412')
+    await get(r, '/api/pull/ACME/API/413')
+    assert.equal(
+      times(r, 'listPullNotifications'),
+      2,
+      'each address and its spellings share one answer',
+    )
+    r.setZone('Asia/Tokyo')
+    await get(r, '/api/pull/acme/api/412')
+    assert.equal(times(r, 'listPullNotifications'), 3, 'another zone is another answer')
+    assert.equal((await get(r, '/api/pull/acme/api/0')).status, 404)
   })
 })
 

@@ -16,6 +16,8 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
   service: { running: true, pid: 4123 },
   zone: 'UTC',
   lastCheckAt: NOW - 40_000,
+  lastFailure: null,
+  reviewingSince: null,
   paused: null,
   adminSwitchedOff: false,
   breaker: null,

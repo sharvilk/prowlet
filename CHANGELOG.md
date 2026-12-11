@@ -19,6 +19,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window is live. It asks the service every 2 seconds whether anything changed and reads again at once when it did,
+  so a finished review, a new request or something you did in the terminal shows within a couple of seconds instead of
+  up to ten. If the service stops answering, the status bar says "Stale: last read N s ago" instead of going quiet.
+- The status bar shows when GitHub was last checked and when the window last heard from the service, how long a running
+  review has been running, an interrupted review, and a failed GitHub check (a rate limit, a refused sign-in) with its
+  sentence. "N failed" is now "N failed jobs", with a tooltip saying it counts jobs PRowlet is not retrying, which the
+  Failed list's reviews of the last 24 hours do not.
+- A pull request's page is kept for a moment between reads, like the lists, so several windows cost one read.
 - The pull request page is easier to read. It opens with one summary line (findings by severity, files read, the gate
   in words, what was posted, passes and time). Findings are grouped by severity with blockers and majors open and
   minors, nits and questions folded with their count; each card shows its place, title and first sentence, with the full

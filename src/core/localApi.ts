@@ -131,7 +131,7 @@ export const TOKEN_RECHECK_MS = 1000
 export const SESSION_LABEL = 'prowlet-session:v1:'
 /** A session cookie's value: the version, the issue time in milliseconds (no leading zero, so one time has one spelling) and a 32-byte MAC as base64url. */
 const SESSION_VALUE = /^v1\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
-/** `/api/inbox` and each list document are read again at most this often unless the store changed. */
+/** `/api/inbox`, `/api/pulse`, each list document and each pull request document are read again at most this often unless the store changed. */
 export const INBOX_CACHE_MS = 1500
 /** The most connections open at once; one more is dropped without an answer. */
 export const MAX_CONNECTIONS = 32
@@ -145,6 +145,10 @@ export const USAGE_ATTEMPTS_SHOWN = 100
 export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
+/** `/api/pulse` is read again at most this often unless the store changed: its health block only moves with the clock at a limit's end or a day's turn. */
+export const PULSE_CACHE_MS = 5000
+/** The most pull request documents kept at once; a window shows a few at a time. */
+export const PULL_CACHE_ENTRIES = 32
 /** The longest author name a list row carries. */
 const LIST_AUTHOR_MAX = 100
 
@@ -523,6 +527,19 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     { store: ApiStore; zone: string; mark: string; at: number; body: LocalApiResponse }
   >()
 
+  /** The pull request documents by address, valid under the same rule; the oldest is dropped past `PULL_CACHE_ENTRIES`. */
+  const pullCache = new Map<
+    string,
+    { store: ApiStore; zone: string; mark: string; at: number; body: LocalApiResponse }
+  >()
+  let pulseCache: {
+    store: ApiStore
+    zone: string
+    mark: string
+    at: number
+    body: LocalApiResponse
+  } | null = null
+
   const noticed = new Map<string, number>()
   const notice = (kind: string, line: string): void => {
     const now = deps.clock.now()
@@ -731,6 +748,29 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return { body, view }
   }
 
+  /**
+   * The window's cheap poll: the store's change mark and the health block. The window reads the heavy documents again
+   * only when the mark differs from the one it last saw. Kept for `PULSE_CACHE_MS` while the mark is unchanged.
+   */
+  const pulse = async (store: ApiStore, zone: string, now: number): Promise<LocalApiResponse> => {
+    const mark = store.changeMark()
+    const cached = pulseCache
+    if (
+      cached !== null &&
+      cached.store === store &&
+      cached.zone === zone &&
+      cached.mark === mark &&
+      now - cached.at < PULSE_CACHE_MS &&
+      now >= cached.at
+    ) {
+      return cached.body
+    }
+    const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now))
+    const body = json({ mark, generatedAt: new Date(now).toISOString(), health })
+    pulseCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
+    return body
+  }
+
   /** The list screens' answers: Needs you, one group of it, or one list of what ended in the last day. */
   const listAnswer = async (
     match: RegExpExecArray,
@@ -807,6 +847,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         return (await inbox(store, zone, now, config.schedule.dailyCap)).body
       case '/api/health':
         return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
+      case '/api/pulse':
+        return pulse(store, zone, now)
       case '/api/usage': {
         const since = usageChartStart(now, zone)
         const rows = attemptsStartingFrom(store.listUsage(since - DAY_MS), since)
@@ -847,8 +889,51 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const [, owner, name, digits] = pull as unknown as [string, string, string, string]
     const repo = `${owner}/${name}`
     if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
-    const number = Number(digits)
-    const key = repo.toLowerCase()
+    return pulls(repo.toLowerCase(), Number(digits), store, config, zone, now)
+  }
+
+  /** One pull request's document, reused for `INBOX_CACHE_MS` while the store's `changeMark()` is unchanged, like the lists. */
+  const pulls = async (
+    key: string,
+    number: number,
+    store: ApiStore,
+    config: ProwletConfig,
+    zone: string,
+    now: number,
+  ): Promise<LocalApiResponse> => {
+    const address = `${key}#${number}`
+    const mark = store.changeMark()
+    const cached = pullCache.get(address)
+    if (
+      cached !== undefined &&
+      cached.store === store &&
+      cached.zone === zone &&
+      cached.mark === mark &&
+      now - cached.at < INBOX_CACHE_MS &&
+      now >= cached.at
+    ) {
+      return cached.body
+    }
+    const body = pullAnswer(key, number, store, config, now)
+    pullCache.delete(address)
+    if (body.status === 200) {
+      pullCache.set(address, { store, zone, mark, at: now, body })
+      while (pullCache.size > PULL_CACHE_ENTRIES) {
+        const oldest = pullCache.keys().next().value
+        if (oldest === undefined) break
+        pullCache.delete(oldest)
+      }
+    }
+    return body
+  }
+
+  const pullAnswer = (
+    key: string,
+    number: number,
+    store: ApiStore,
+    config: ProwletConfig,
+    now: number,
+  ): LocalApiResponse => {
     // This pull request's own rows, one past each cap to tell whether older ones were left out; oldest first.
     const notifications = newestWithCut(
       store.listPullNotifications(key, number, PULL_NOTIFICATION_ROWS + 1),
@@ -969,7 +1054,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const carryOut = async (run: () => Promise<ActionResult>): Promise<LocalApiResponse> => {
     const result = await inTurn(run)
     inboxCache = null
+    pulseCache = null
     listCache.clear()
+    pullCache.clear()
     const ok = result.exit === 0
     const reply = json({ ok, result: ok ? 'done' : 'failed', message: result.message })
     return ok ? reply : { ...reply, status: reply.status === 200 ? 422 : reply.status }

@@ -915,7 +915,8 @@ describe('the page file', () => {
     assert.match(app, /form\.action = '\/open'/)
     assert.equal(/api\/session/.test(app), false)
     assert.match(app, /visibilityState/)
-    assert.match(app, /REFRESH_MS = 10000/)
+    assert.match(app, /PULSE_MS/)
+    assert.doesNotMatch(app, /REFRESH_MS/)
   })
 
   it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
@@ -2386,7 +2387,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const text = words({})
       assert.equal(
         text,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit: clear|$1.50 today',
       )
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
@@ -2435,7 +2436,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
       assert.equal(
         held,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
       )
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
@@ -3224,7 +3225,7 @@ describe('the frame as built', () => {
           ['1 reviewing', 'sb-seg q'],
           ['2 queued', 'sb-seg q'],
           ['0 backlog', 'sb-seg q'],
-          ['0 failed', 'sb-seg q'],
+          ['0 failed jobs', 'sb-seg q'],
           ['Usage limit: clear', 'sb-seg'],
         ],
       )
