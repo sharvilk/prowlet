@@ -18,7 +18,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   and approvals switches, the repository pins and the records of every approval PRowlet posted that still stands, so a new
   commit still takes each back. It stops the background service while it works and starts it again, refuses while a PRowlet
   runs in a terminal or when a history file is a symbolic link, goes ahead on a database it cannot read (starting paused with
-  approving off), and asks first at a terminal (`--yes` asks nothing; without a terminal it refuses). Pull requests
+  approving off), settles a review that died mid-approval the way the service does at its next start, prints a line before each slow step and finishes the step it is in when interrupted, and asks first at a terminal (`--yes` asks nothing; without a terminal it refuses). Pull requests
   already waiting become the backlog.
 
 ## [0.1.0-beta.11] - 2026-12-10

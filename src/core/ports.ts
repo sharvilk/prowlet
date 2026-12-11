@@ -155,7 +155,7 @@ export type OldHistory =
   /** It cannot be read: empty, corrupt, or from a newer PRowlet. */
   | { kind: 'unreadable'; why: 'empty' | 'corrupt' | 'newer'; code: string }
   /** It can be read but not checkpointed, or its standing approvals not listed: a reset must not go on. */
-  | { kind: 'failed'; step: 'checkpoint' | 'approvals'; code: string }
+  | { kind: 'failed'; step: 'open' | 'recovery' | 'checkpoint' | 'approvals'; code: string }
   | { kind: 'read'; switches: CarriedSwitches; standing: StandingPull[]; carry: CarryData }
 
 /**
@@ -165,8 +165,11 @@ export type OldHistory =
 export type HistoryPort = {
   /** The names of the history files that exist now. Rejects with `MoveRefusedError` when one of them, or `backups`, is a symbolic link. */
   present(): Promise<string[]>
-  /** Opens the old database (its migrations run), reads the switches and the standing approvals and checkpoints its write-ahead log, then closes it. Never rejects. */
-  readOld(): Promise<OldHistory>
+  /**
+   * Opens the old database (its migrations run), runs `recover` on it (the service's start-up recovery), checkpoints its
+   * write-ahead log, reads the switches and the standing approvals, then closes it: no handle on it stays open. Never rejects.
+   */
+  readOld(recover: (store: WatchStore) => void): Promise<OldHistory>
   /**
    * Writes a manifest, then moves the history files into a new folder `backups/reset-<stamp>` (or `-2`, `-3` ... when that
    * exists) in the state folder, mode 0700. Rejects with `MoveRefusedError` (a link), or with `MoveAsideError` (`code`,
@@ -179,7 +182,7 @@ export type HistoryPort = {
    * transaction, and checks every standing approval came across. Rejects with `CarryError` when anything cannot be
    * copied whole.
    */
-  carryOver(carry: CarryData): Promise<{ approvals: number }>
+  carryOver(carry: CarryData): Promise<{ approvals: number; pins: number }>
 }
 
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */

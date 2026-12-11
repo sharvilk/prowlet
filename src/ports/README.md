@@ -800,26 +800,39 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 `state.db-wal`, `state.db-shm` and `prowlet.log`, in the state folder.
 
 ```text
- readOld    state.db ─► opened read-write (migrations run) ─► switches, standing approvals, their rows ─► WAL checkpoint (TRUNCATE) ─► closed
+ readOld    state.db ─► opened read-write (migrations run) ─► the caller's start-up recovery ─► WAL checkpoint (TRUNCATE)
+              ─► switches read, standing approvals' rows read ─► every handle closed
  moveAside  manifest.txt, then one rename each of the files present
               └──► <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh (mkdir, never reused)
  carryOver  the rows readOld read ─► the fresh database, one transaction, every approval counted back
 ```
 
 `present()` and `moveAside` refuse (`MoveRefusedError`) when `backups` or a history file is a symbolic link: a link is never
-moved as if it were the file. `backups/` is forced to 0700 whatever the umask or its earlier mode. `readOld` never rejects:
-an empty, damaged or newer file is `unreadable`; a checkpoint or listing that fails is `failed`. It reads the rows before
-anything moves, so the backup is never opened again and its `-wal` and `-shm` files are gone once `readOld` closes the
-database.
+moved as if it were the file. `backups/` is forced to 0700 whatever the umask or its earlier mode.
+
+`readOld(recover)` never rejects. It returns `none` (no file), `unreadable` (empty, from a newer PRowlet, or damaged: SQLite
+reports the file as corrupt or not a database, whether at the open, the checkpoint or the listing), `failed` (anything else:
+busy, permission, I/O, or a recovery or listing that failed; a reset refuses and moves nothing) or `read`. `recover` is the
+service's start-up recovery (a review that died between its approval record and its outcome becomes an unconfirmed
+approval), run on the old database before anything is read. The switches are read after the checkpoint, and the rows are
+read before anything moves, so the backup is never opened again. Every handle on the old database is closed before it
+returns, on every path (a handle left open would later close over the fresh database's `-wal` and `-shm` at the same
+path); `openWatchStore` closes its own handle when a migration refuses. The old database is migrated first, so the backup
+is in this PRowlet's schema and an older PRowlet cannot open it.
+
+The rows that keep an approval watched are those of every pull request with an approved outcome that is not settled, or an
+open hold that may be live: an `unconfirmed` hold, or a `held` hold whose head has an `approval_log` row.
 
 `moveAside(stamp)` writes `manifest.txt` first ("reset in progress", the names), renames the files in, and rewrites it
 ("reset complete"). A rename that fails puts back what was moved and rejects with `MoveAsideError` (`code`, `left`,
-`folder`, `movedCount`); `left` names the files that could not be put back; a file it never moved is not touched. `undo()`
-on a finished move first removes the fresh database (and side files) made since, then moves the old files back, and returns
-the names that could not be put back. Nothing is ever deleted except that fresh database and the manifest of a move that was
-put back whole. `carryOver` copies each part by the columns both databases have, so an older old schema works, and rejects
-with `CarryError` (`code`, `pull`) after rolling its transaction back. Everything else in the state folder is not named
-here, so it cannot move.
+`folder`, `movedCount`); `left` names the files that could not be put back; a file it never moved is not touched. When
+something could not be put back (here or in `undo()`), the manifest is rewritten to say the rollback was only partial and
+which files are still in the backup folder. `undo()` on a finished move first removes the fresh database (and side files)
+made since, then moves the old files back, and returns the names that could not be put back. Nothing is ever deleted except
+that fresh database and the manifest of a move that was put back whole. `carryOver(carry)` writes the rows `readOld` read by
+the columns both databases have, in one transaction, counts each pull request's open approved rows back against the old
+count, and rejects with `CarryError` (`code`, `pull`) after rolling back; it returns how many approvals and pins it wrote.
+Everything else in the state folder is not named here, so it cannot move.
 
 ## signals.ts: stop requests
 

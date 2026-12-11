@@ -661,7 +661,10 @@ export type StopOutcome =
  * file PRowlet did not write beside a loaded service of that name is refused, naming the file. Nothing is stopped
  * while a foreground PRowlet holds the lock.
  */
-export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
+export async function stopService(
+  ports: ServicePorts,
+  hooks: { onStop?: () => void } = {},
+): Promise<StopOutcome> {
   const { setup } = ports
   const manager = await detectManager(setup)
   if (manager.kind === 'none') return { ok: true, state: 'none' }
@@ -693,6 +696,7 @@ export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
     return { ok: 'foreground', pid: held.pid }
   }
   const issued = { kind: manager.kind, file }
+  hooks.onStop?.()
   const ran =
     manager.kind === 'launchd'
       ? await runTool(
@@ -757,14 +761,9 @@ export async function recoverService(
 ): Promise<Recovery> {
   let live = (await unitState(ports, stopped.kind)).live
   if (live && stopped.kind === 'launchd') {
-    // a job that is still listed may be on its way out; one more wait tells which
-    if (await waitUntilUnloaded(ports)) live = false
-    else {
-      // listed for a minute: if the stop was never effective it is running, otherwise it is stopping; the manager says only that it is listed
-      return (await servicePid(ports, 'launchd')) === null
-        ? { state: 'stopping' }
-        : { state: 'running' }
-    }
+    // the stop was given: a job still listed after one more wait is on its way out, and nothing will start it again
+    if (!(await waitUntilUnloaded(ports))) return { state: 'stopping' }
+    live = false
   }
   if (live) return { state: 'running' }
   const started = await startService(ports, stopped)

@@ -27,6 +27,7 @@ import type {
   MovedAside,
   OldHistory,
 } from '../core/ports.js'
+import type { WatchStore } from '../core/watch-ports.js'
 import { loadSqlite } from './sqlite.js'
 import { openWatchStore } from './watch-store.js'
 
@@ -79,6 +80,31 @@ export class CarryError extends Error {
 
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown'
 
+/** SQLite's primary result code of a failure, from `errcode` or from the store's `sqlite-<n>` code. */
+function sqliteCode(error: unknown): number | undefined {
+  const e = error as { errcode?: unknown; code?: unknown }
+  if (typeof e.errcode === 'number') return e.errcode & 0xff
+  const m = typeof e.code === 'string' ? /^sqlite-(\d+)$/.exec(e.code) : null
+  return m === null ? undefined : Number(m[1]) & 0xff
+}
+
+/** SQLITE_CORRUPT and SQLITE_NOTADB: the file is damaged, which is what a reset is for. Busy, permission and I/O errors are not. */
+const isDamage = (error: unknown): boolean => [11, 26].includes(sqliteCode(error) ?? -1)
+
+const describe = (error: unknown): string => {
+  const code = sqliteCode(error)
+  return code === undefined ? codeOf(error) : `sqlite-${code}`
+}
+
+type Step = Extract<OldHistory, { kind: 'failed' }>['step']
+
+/** A failure while reading the old database: damage goes the unreadable way, anything else refuses. */
+function failure(step: Step, error: unknown): OldHistory {
+  return isDamage(error)
+    ? { kind: 'unreadable', why: 'corrupt', code: describe(error) }
+    : { kind: 'failed', step, code: describe(error) }
+}
+
 async function kindOf(path: string): Promise<'missing' | 'link' | 'other'> {
   try {
     return (await lstat(path)).isSymbolicLink() ? 'link' : 'other'
@@ -105,11 +131,19 @@ async function freshFolder(parent: string, name: string): Promise<string> {
   throw Object.assign(new Error('no free backup folder name'), { code: 'EEXIST' })
 }
 
-/** The pull requests with a standing approval: an approved outcome not yet settled, or an approval write PRowlet could not confirm. */
+/**
+ * An approval hold the service treats as an approval that may already be on GitHub: an approval write it could not
+ * confirm, or a held Comment whose head already has an approval record (an attempt that died after the record and before
+ * the outcome).
+ */
+const LIVE_HOLD = `(kind = 'unconfirmed' OR (kind = 'held' AND EXISTS (
+  SELECT 1 FROM approval_log l WHERE l.repo = approval_holds.repo AND l.number = approval_holds.number AND l.head_sha = approval_holds.head_sha)))`
+
+/** The pull requests with a standing approval: an approved outcome not yet settled, or an approval hold that may be live. */
 const STANDING_SQL = `SELECT DISTINCT repo, number FROM (
   SELECT repo, number FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL AND outcome_forgotten_at IS NULL
   UNION ALL
-  SELECT repo, number FROM approval_holds WHERE kind = 'unconfirmed' AND settled_at IS NULL
+  SELECT repo, number FROM approval_holds WHERE settled_at IS NULL AND ${LIVE_HOLD}
 ) ORDER BY repo, number`
 
 const OPEN_APPROVED_SQL = `SELECT count(*) AS n FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL
@@ -195,6 +229,16 @@ export function nodeHistory(
       } catch {
         // an empty leftover folder is harmless
       }
+    } else {
+      try {
+        await writeFile(
+          join(from, MANIFEST_NAME),
+          `prowlet reset was rolled back only in part; these files are still here and belong in ${paths.folder}:\n${left.join('\n')}\n`,
+          { mode: 0o600 },
+        )
+      } catch {
+        // the sentence on screen names them too
+      }
     }
     return left
   }
@@ -211,80 +255,91 @@ export function nodeHistory(
       return found
     },
 
-    async readOld(): Promise<OldHistory> {
+    async readOld(recover): Promise<OldHistory> {
       let info
       try {
         info = await lstat(paths.state)
       } catch (error) {
         if (codeOf(error) === 'ENOENT') return { kind: 'none' }
-        return { kind: 'unreadable', why: 'corrupt', code: codeOf(error) }
+        return { kind: 'failed', step: 'open', code: describe(error) }
       }
       if (info.size === 0) return { kind: 'unreadable', why: 'empty', code: 'EMPTY' }
-      let switches: CarriedSwitches
+      let store: WatchStore
       try {
-        const store = await openWatchStore(paths.state)
-        try {
-          const state = store.getState()
-          switches = Object.fromEntries(SWITCH_KEYS.map((k) => [k, state[k]])) as CarriedSwitches
-        } finally {
-          store.close()
-        }
+        store = await openWatchStore(paths.state)
       } catch (error) {
-        const newer = error instanceof Error && /newer PRowlet/.test(error.message)
-        return { kind: 'unreadable', why: newer ? 'newer' : 'corrupt', code: codeOf(error) }
+        if (error instanceof Error && /newer PRowlet/.test(error.message)) {
+          return { kind: 'unreadable', why: 'newer', code: 'newer-schema' }
+        }
+        return failure('open', error)
       }
-      const sqlite = await loadSqlite()
       let db: Db | undefined
       try {
-        db = new sqlite.DatabaseSync(paths.state) as unknown as Db
-        db.exec('PRAGMA busy_timeout = 5000')
-        const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as Row
-        if (checkpoint['busy'] !== 0) {
-          db.close()
-          return { kind: 'failed', step: 'checkpoint', code: 'BUSY' }
+        // the same start-up recovery the service runs, so an approval in flight becomes the form the head-move pass watches
+        try {
+          recover(store)
+        } catch (error) {
+          return failure('recovery', error)
         }
-      } catch (error) {
-        db?.close()
-        return { kind: 'failed', step: 'checkpoint', code: codeOf(error) }
-      }
-      try {
-        const standing = (db.prepare(STANDING_SQL).all() as Row[]).map((r) => ({
-          repo: r['repo'] as string,
-          number: r['number'] as number,
-        }))
-        const parts: CarryPart[] = []
-        const pulls: CarryData['pulls'] = []
-        for (const p of standing) {
-          const one = [p.repo, p.number]
-          const pull = `${p.repo}#${p.number}`
-          const holds = `kind = 'unconfirmed' AND settled_at IS NULL`
-          parts.push(
-            collectRows(
-              db,
-              'jobs',
-              `lower(repo) = lower(?) AND number = ? AND ((outcome IS NOT NULL AND outcome_forgotten_at IS NULL) OR id IN (SELECT job_id FROM approval_holds WHERE ${holds}))`,
-              one,
-              pull,
-            ),
-            collectRows(
-              db,
-              'approval_holds',
-              `lower(repo) = lower(?) AND number = ? AND ${holds}`,
-              one,
-              pull,
-            ),
-            collectRows(db, 'approval_log', 'lower(repo) = lower(?) AND number = ?', one, pull),
-            collectRows(db, 'head_seen', 'lower(repo) = lower(?) AND number = ?', one, pull),
-          )
-          const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
-          pulls.push({ ...p, approved })
+        const sqlite = await loadSqlite()
+        try {
+          db = new sqlite.DatabaseSync(paths.state) as unknown as Db
+          db.exec('PRAGMA busy_timeout = 5000')
+          const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as Row
+          if (checkpoint['busy'] !== 0) return { kind: 'failed', step: 'checkpoint', code: 'BUSY' }
+        } catch (error) {
+          return failure('checkpoint', error)
         }
-        parts.push(collectRows(db, 'repo_pins', '1 = 1', [], null))
-        return { kind: 'read', switches, standing, carry: { parts, pulls } }
-      } catch (error) {
-        return { kind: 'failed', step: 'approvals', code: codeOf(error) }
+        try {
+          // read last: after the lock, the recovery and the checkpoint, immediately before the move
+          const state = store.getState()
+          const switches = Object.fromEntries(
+            SWITCH_KEYS.map((k) => [k, state[k]]),
+          ) as CarriedSwitches
+          const standing = (db.prepare(STANDING_SQL).all() as Row[]).map((r) => ({
+            repo: r['repo'] as string,
+            number: r['number'] as number,
+          }))
+          const parts: CarryPart[] = []
+          const pulls: CarryData['pulls'] = []
+          for (const p of standing) {
+            const one = [p.repo, p.number]
+            const pull = `${p.repo}#${p.number}`
+            const holds = `settled_at IS NULL AND ${LIVE_HOLD}`
+            parts.push(
+              collectRows(
+                db,
+                'jobs',
+                `lower(repo) = lower(?) AND number = ? AND ((outcome IS NOT NULL AND outcome_forgotten_at IS NULL) OR id IN (SELECT job_id FROM approval_holds WHERE ${holds}))`,
+                one,
+                pull,
+              ),
+              collectRows(
+                db,
+                'approval_holds',
+                `lower(repo) = lower(?) AND number = ? AND ${holds}`,
+                one,
+                pull,
+              ),
+              collectRows(db, 'approval_log', 'lower(repo) = lower(?) AND number = ?', one, pull),
+              collectRows(db, 'head_seen', 'lower(repo) = lower(?) AND number = ?', one, pull),
+            )
+            const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
+            pulls.push({ ...p, approved })
+          }
+          parts.push(collectRows(db, 'repo_pins', '1 = 1', [], null))
+          return { kind: 'read', switches, standing, carry: { parts, pulls } }
+        } catch (error) {
+          return failure('approvals', error)
+        }
       } finally {
-        db.close()
+        // no handle on the old database may stay open: a late close would touch the fresh database's -wal and -shm
+        try {
+          db?.close()
+        } catch {
+          // already closed
+        }
+        store.close()
       }
     },
 
@@ -349,7 +404,8 @@ export function nodeHistory(
             throw Object.assign(new Error('copy mismatch'), { code: 'MISMATCH' })
         }
         to.exec('COMMIT')
-        return { approvals: carry.pulls.length }
+        const pins = carry.parts.find((part) => part.table === 'repo_pins')?.rows.length ?? 0
+        return { approvals: carry.pulls.length, pins }
       } catch (error) {
         try {
           to?.exec('ROLLBACK')

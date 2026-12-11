@@ -1159,11 +1159,18 @@ Some of the old state is not history, so it is copied into the new database:
 - the pause switch (`prowlet pause`) and the approvals switch (`prowlet approvals off`), as you left them; a pause PRowlet
   made itself for a usage limit stays that kind of pause;
 - the repository pins, which tell a repository that was deleted and made again from the one PRowlet watched;
-- the records of every approval PRowlet posted that still stands on an open pull request, so a new commit still takes the
-  approval back, as it would have without the reset. An approval already taken back or settled is history and is not
-  copied.
+- the records of every approval PRowlet posted that may still be on GitHub, so a new commit still takes the approval
+  back, as it would have without the reset: an approval that stands, one whose write PRowlet could not confirm, a held
+  review whose approval was recorded before the process died, and a review that was in the middle of approving (reset
+  first settles it the way the service does on its next start). An approval already taken back or settled is history and
+  is not copied.
 
 Everything else (reviews, findings, dismissals, inbox, activity, usage, the queue) starts empty.
+
+The old database is brought up to this PRowlet's schema before it moves (as every command does when it opens it), so the
+backup is in the current schema: an older PRowlet cannot open it. Reset stops the background service first, which can take
+a few minutes while it finishes a GitHub write; it prints a line before each slow step and, if you press Ctrl-C, finishes the
+step it is in (so the files and the service are consistent) and then reports the signal.
 
 ```text
 $ prowlet reset
@@ -1177,9 +1184,9 @@ A running background service is stopped for a moment and started again.
 Every pull request waiting for you becomes the backlog; none is reviewed until you ask.
 Reset? [y/N] y
 Reset done. PRowlet starts from a clean history.
-  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (manifest.txt, state.db, prowlet.log)
+  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, prowlet.log)
   deleted    nothing; delete that folder by hand when you no longer want the old history
-  kept       config.toml and its .bak files, clones/, the window token, the repository pins
+  kept       config.toml and its .bak files, clones/, the window token, 2 repository pins
   approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back
   reviews    paused, as before; `prowlet resume` starts them
   approving  off, as before; `prowlet approvals on` turns it on

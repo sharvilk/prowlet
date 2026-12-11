@@ -18,7 +18,17 @@
 // own. Exit codes: 0 done (or declined); 1 refused or failed, with one stderr line saying why; 2 a usage error.
 
 import type { CommandContext } from './commands.js'
-import { EXIT_FAILED, EXIT_OK, lockFailureSentence, usage } from './command-common.js'
+import {
+  EXIT_FAILED,
+  EXIT_OK,
+  EXIT_SIGHUP,
+  EXIT_SIGINT,
+  EXIT_SIGTERM,
+  lockFailureSentence,
+  usage,
+} from './command-common.js'
+import { releaseInterruptedReviews } from './command-turn.js'
+import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
 import type { CarriedSwitches, OldHistory } from './ports.js'
 import {
@@ -70,6 +80,7 @@ type Renewed =
       pausedFor: CarriedSwitches['pausedFor']
       approvalsOff: boolean
       kept: number
+      pins: number
       unreadable: 'empty' | 'corrupt' | 'newer' | null
     }
   | { ok: false; sentence: string; stuck: boolean }
@@ -125,7 +136,46 @@ export async function resetCommand(context: CommandContext): Promise<number> {
     }
   }
 
-  const stopped = await stopService(ports)
+  const received: string[] = []
+  const unsubscribe = ports.signals.subscribe((signal) => {
+    received.push(signal)
+  })
+  let code: number
+  try {
+    code = await carryOut(context)
+  } finally {
+    unsubscribe()
+  }
+  const signal = received[0]
+  if (signal === undefined) return code
+  io.err(
+    `prowlet: ${signal} was received while the reset ran; it was finished first, so the files and the service are consistent\n`,
+  )
+  return code === EXIT_OK ? (SIGNAL_CODES[signal] ?? EXIT_FAILED) : code
+}
+
+const SIGNAL_CODES: Record<string, number> = {
+  SIGINT: EXIT_SIGINT,
+  SIGTERM: EXIT_SIGTERM,
+  SIGHUP: EXIT_SIGHUP,
+}
+
+/** Everything from the stop to the start: no stop signal ends it part-way (the caller holds them). */
+async function carryOut(context: CommandContext): Promise<number> {
+  const { io, ports } = context
+  const { app } = ports
+  const say = (line: string): void => io.out(`${line}\n`)
+  const stop = (reason: string): number => {
+    io.err(`prowlet: ${reason}\n`)
+    return EXIT_FAILED
+  }
+
+  const stopped = await stopService(ports, {
+    onStop: () =>
+      say(
+        'Stopping the background service; it first finishes any GitHub write it is in the middle of, which can take a few minutes...',
+      ),
+  })
   if (stopped.ok === false) {
     if (stopped.issued === undefined) return stop(`${stopped.reason}; nothing was moved`)
     const back = await recoverService(ports, stopped.issued)
@@ -149,6 +199,7 @@ export async function resetCommand(context: CommandContext): Promise<number> {
             : 'No background service is set up here, so none was stopped or started.',
       }
     }
+    say('Starting the background service again...')
     const since = ports.clock.now()
     const started = await startService(ports, serviceWas)
     if (!started.ok) {
@@ -158,6 +209,9 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       }
     }
     if (!wait) return { ok: true, line: 'The background service is running again.' }
+    say(
+      `Waiting up to ${Math.round(ports.setup.heartbeat.waitMs / 1000)} seconds for its first check...`,
+    )
     const heartbeat = await waitForHeartbeat(ports, since)
     if (heartbeat.kind === 'none') {
       return {
@@ -188,7 +242,8 @@ export async function resetCommand(context: CommandContext): Promise<number> {
 
   let result: Renewed
   try {
-    result = await moveAndRenew(context)
+    say('Moving the history aside...')
+    result = await moveAndRenew(context, serviceWas !== null)
   } catch (error) {
     result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})`, stuck: false }
   }
@@ -213,7 +268,9 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   say('Reset done. PRowlet starts from a clean history.')
   say(`  moved to   ${result.folder}/  (${result.moved.join(', ')})`)
   say('  deleted    nothing; delete that folder by hand when you no longer want the old history')
-  say('  kept       config.toml and its .bak files, clones/, the window token, the repository pins')
+  say(
+    `  kept       config.toml and its .bak files, clones/, the window token${result.pins > 0 ? `, ${result.pins} repository pin${result.pins === 1 ? '' : 's'}` : ''}`,
+  )
   if (result.unreadable !== null) {
     say(
       `  old state  could not be read (${result.unreadable}), so nothing was carried over and no approval of PRowlet's is being watched; the old files are in the backup folder`,
@@ -265,18 +322,20 @@ const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
 })
 
 /** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
-async function moveAndRenew(context: CommandContext): Promise<Renewed> {
+async function moveAndRenew(context: CommandContext, hadService: boolean): Promise<Renewed> {
   const { app, clock } = context.ports
-  const old: OldHistory = await app.history.readOld()
+  const config = { schedule: { timeZone: await recoveryZone(context) } }
+  const old: OldHistory = await app.history.readOld((store) =>
+    releaseInterruptedReviews({ config, store, context }),
+  )
   if (old.kind === 'failed') {
-    return {
-      ok: false,
-      stuck: false,
-      sentence:
-        old.step === 'checkpoint'
-          ? `the old state database could not be checkpointed (${old.code}), so nothing was moved; close whatever has it open and run \`prowlet reset\` again`
-          : `the old state database's approvals could not be listed (${old.code}), so nothing was moved`,
+    const why: Record<typeof old.step, string> = {
+      open: `the old state database could not be opened (${old.code}), so nothing was moved; if another program has it open or it is not yours, deal with that and run \`prowlet reset\` again`,
+      recovery: `the old state database's interrupted reviews could not be settled (${old.code}), so nothing was moved`,
+      checkpoint: `the old state database could not be checkpointed (${old.code}), so nothing was moved; close whatever has it open and run \`prowlet reset\` again`,
+      approvals: `the old state database's approvals could not be listed (${old.code}), so nothing was moved`,
     }
+    return { ok: false, stuck: false, sentence: why[old.step] }
   }
 
   let moved
@@ -290,7 +349,11 @@ async function moveAndRenew(context: CommandContext): Promise<Renewed> {
     const movedCount = (error as { movedCount?: unknown }).movedCount
     const code = errorCodeOf(error)
     if (Array.isArray(left) && left.length > 0 && typeof folder === 'string') {
-      return { ok: false, stuck: true, sentence: stuckSentence(app.paths.folder, folder, left) }
+      return {
+        ok: false,
+        stuck: true,
+        sentence: stuckSentence(app.paths.folder, folder, left, hadService),
+      }
     }
     if (Array.isArray(left) && movedCount !== 0) {
       return {
@@ -317,7 +380,7 @@ async function moveAndRenew(context: CommandContext): Promise<Renewed> {
       : {
           ok: false,
           stuck: true,
-          sentence: `${reason}; ${stuckSentence(app.paths.folder, moved.folder, left)}`,
+          sentence: `${reason}; ${stuckSentence(app.paths.folder, moved.folder, left, hadService)}`,
         }
   }
 
@@ -338,9 +401,12 @@ async function moveAndRenew(context: CommandContext): Promise<Renewed> {
     return undo(`a fresh state database could not be made (${errorCodeOf(error)})`)
   }
   let kept = 0
+  let pins = 0
   if (old.kind === 'read') {
     try {
-      kept = (await app.history.carryOver(old.carry)).approvals
+      const carried = await app.history.carryOver(old.carry)
+      kept = carried.approvals
+      pins = carried.pins
     } catch (error) {
       const pull = (error as { pull?: unknown }).pull
       return undo(
@@ -356,9 +422,29 @@ async function moveAndRenew(context: CommandContext): Promise<Renewed> {
     pausedFor: switches.pausedFor ?? null,
     approvalsOff: switches.approvalsOff === true,
     kept,
+    pins,
     unreadable: old.kind === 'unreadable' ? old.why : null,
   }
 }
 
-const stuckSentence = (folder: string, backup: string, left: readonly string[]): string =>
-  `the history could not be put back whole: ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} in ${backup}, and the rest is in ${folder}. Move ${left.length === 1 ? 'it' : 'each'} back into ${folder} by hand (for example \`mv ${backup}/${left[0]} ${folder}/\`; remove any new ${left.includes('state.db') ? 'state.db, state.db-wal and state.db-shm' : 'file of that name'} there first), then run \`prowlet service install\` to start the service`
+const stuckSentence = (
+  folder: string,
+  backup: string,
+  left: readonly string[],
+  hadService: boolean,
+): string =>
+  `the history could not be put back whole: ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} in ${backup}, and the rest is in ${folder}. Move ${left.length === 1 ? 'it' : 'each'} back into ${folder} by hand (for example \`mv ${backup}/${left[0]} ${folder}/\`; remove any new ${left.includes('state.db') ? 'state.db, state.db-wal and state.db-shm' : 'file of that name'} there first)${hadService ? ', then run `prowlet service install` to start the service' : ''}`
+
+/** The time zone the start-up recovery counts days in: the settings', or the machine's when the settings cannot be read (a damaged config.toml must not block a reset). */
+async function recoveryZone(context: CommandContext): Promise<string> {
+  const { app } = context.ports
+  const zone = app.systemTimeZone()
+  try {
+    const file = await app.readConfig()
+    if (file.kind !== 'text') return zone
+    const resolved = resolveConfig(file.text, zone, file)
+    return resolved.ok ? resolved.config.schedule.timeZone : zone
+  } catch {
+    return zone
+  }
+}

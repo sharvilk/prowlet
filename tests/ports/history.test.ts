@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { MoveAsideError, nodeHistory } from '../../src/ports/history.js'
+import { CarryError, MoveAsideError, nodeHistory } from '../../src/ports/history.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
+import { MIGRATIONS, openWatchStore } from '../../src/ports/watch-store.js'
 
 let dir: string
 const paths = () => ({
@@ -164,6 +166,10 @@ describe('moving the history aside', () => {
       assert.equal(error.folder, join(dir, 'backups', 'reset-s'))
       return true
     })
+    assert.match(
+      await readFile(join(dir, 'backups', 'reset-s', 'manifest.txt'), 'utf8'),
+      /rolled back only in part[^]*state\.db/,
+    )
     assert.equal(
       await readFile(join(dir, 'backups', 'reset-s', 'state.db'), 'utf8'),
       'old state.db',
@@ -185,5 +191,86 @@ describe('moving the history aside', () => {
       'state.db',
       'state.db-wal',
     ])
+  })
+})
+
+describe('the old database is never left open', () => {
+  const real = async (path: string): Promise<void> => {
+    const store = await openWatchStore(path)
+    store.close()
+  }
+
+  it('a database from a newer PRowlet is refused and leaves no handle: its -wal and -shm are gone', async () => {
+    await real(join(dir, 'state.db'))
+    const sqlite = await loadSqlite()
+    const db = new sqlite.DatabaseSync(join(dir, 'state.db'))
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    db.close()
+    const old = await nodeHistory(paths()).readOld(() => undefined)
+    assert.equal(old.kind, 'unreadable')
+    assert.ok(old.kind === 'unreadable' && old.why === 'newer')
+    assert.ok(
+      !(await readdir(dir)).some((n) => n.endsWith('-wal') || n.endsWith('-shm')),
+      String(await readdir(dir)),
+    )
+  })
+
+  it('openWatchStore itself closes its handle when the migration refuses', async () => {
+    await real(join(dir, 'state.db'))
+    const sqlite = await loadSqlite()
+    const db = new sqlite.DatabaseSync(join(dir, 'state.db'))
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    db.close()
+    await assert.rejects(openWatchStore(join(dir, 'state.db')), /newer PRowlet/)
+    assert.ok(
+      !(await readdir(dir)).some((n) => n.endsWith('-wal') || n.endsWith('-shm')),
+      String(await readdir(dir)),
+    )
+  })
+
+  it('the checkpoint empties the log even while another connection keeps the database open', async () => {
+    const path = join(dir, 'state.db')
+    const sqlite = await loadSqlite()
+    const first = await openWatchStore(path)
+    const other = new sqlite.DatabaseSync(path) // keeps the database open, so closing the store is not the last close
+    other.exec('PRAGMA busy_timeout = 1000')
+    other.prepare('SELECT count(*) AS n FROM jobs').get() // attaches it to the log
+    first.pinRepository('a/b', '1', 1)
+    first.close()
+    try {
+      assert.ok((await stat(join(dir, 'state.db-wal'))).size > 0, 'the log holds the write')
+      const old = await nodeHistory(paths()).readOld(() => undefined)
+      assert.equal(old.kind, 'read')
+      assert.equal((await stat(join(dir, 'state.db-wal'))).size, 0)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('a copy that does not come to the approvals counted is refused, and nothing it wrote stays', async () => {
+    const path = join(dir, 'state.db')
+    await real(path)
+    await assert.rejects(
+      nodeHistory(paths()).carryOver({
+        parts: [
+          {
+            table: 'repo_pins',
+            columns: ['repo', 'repository_id', 'pinned_at'],
+            rows: [['a/b', '1', 1]],
+            pull: null,
+          },
+        ],
+        pulls: [{ repo: 'acme/api', number: 1, approved: 1 }],
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof CarryError)
+        assert.equal(error.code, 'MISMATCH')
+        assert.equal(error.pull, 'acme/api#1')
+        return true
+      },
+    )
+    const store = await openWatchStore(path)
+    assert.deepEqual(store.listPins(), [])
+    store.close()
   })
 })
