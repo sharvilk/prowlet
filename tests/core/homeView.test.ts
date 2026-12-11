@@ -67,6 +67,9 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   arrivedAt: [],
   reviewed: [],
   outcomes24h: NO_NOTIFICATIONS,
+  finished: { commented: [], approved: [], noFindings: [], failed: [] },
+  finishedByRepo: [],
+  watched: [],
   today: NO_NOTIFICATIONS,
   cost: { reviews: 0, costUsd: null, partial: false },
   dailyCap: null,
@@ -483,9 +486,7 @@ describe('the counts', () => {
     assert.deepEqual(home.doneToday, {
       commented: 11,
       approved: 12,
-      draftsLeft: 3,
       noFindings: 1,
-      yourCall: 2,
       failed: 10,
     })
   })
@@ -715,9 +716,9 @@ describe('readInbox: Home over a real store', () => {
   })
 
   it('keeps the inbox document at version 1 with the home block in it', () => {
-    assert.equal(INBOX_VERSION, 1)
+    assert.equal(INBOX_VERSION, 2)
     const doc = inboxDocument(read())
-    assert.equal(doc.version, 1)
+    assert.equal(doc.version, 2)
     assert.ok(doc.home.kpis.needsYou !== undefined && doc.home.kpis.queue !== undefined)
   })
 

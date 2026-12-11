@@ -115,7 +115,15 @@ const baseHome = () => ({
   } as Kpis,
   growing: null as null | { arrived: number; reviewed: number; hours: number },
   outcomes24h: { commented: 11, approved: 7, noFindings: 3, failed: 1 },
-  doneToday: { commented: 4, approved: 3, draftsLeft: 2, noFindings: 1, yourCall: 1, failed: 0 },
+  finished: {
+    commented: [] as unknown[],
+    approved: [] as unknown[],
+    noFindings: [] as unknown[],
+    failed: [] as unknown[],
+  },
+  doneToday: { commented: 4, approved: 3, noFindings: 1, failed: 0 },
+  repos: [] as unknown[],
+  reposMore: 0,
   groups: [group('blockers', 3, [row(1), row(2)])],
   reviewing: [] as unknown[],
   next: [] as unknown[],
@@ -221,7 +229,10 @@ describe('the five numbers', () => {
   })
 
   it("gives today's cost with the reviews against the cap, and leaves it out when no cost was reported", () => {
-    assert.match(cells(inbox())[4]?.text ?? '', /Today.*\$12\.35.*9 reviews started/)
+    assert.match(
+      cells(inbox())[4]?.text ?? '',
+      /Started today.*9.*no daily cap.*\$12\.35 at API prices/,
+    )
     const capped = inbox(
       {},
       {
@@ -232,10 +243,10 @@ describe('the five numbers', () => {
       },
     )
     const text = cells(capped)[4]?.text ?? ''
-    assert.match(text, /9 of 40 reviews started/)
+    assert.match(text, /Started today.*9.*of 40 allowed/)
     assert.match(text, /some figures missing/)
     const none = inbox(
-      {},
+      { health: { ...health, today: { ...health.today, attempts: 0, costUsd: null } } },
       {
         kpis: {
           ...baseHome().kpis,
@@ -243,10 +254,24 @@ describe('the five numbers', () => {
         },
       },
     )
-    // Without a cost the reviews started still show against the cap, with no dollar figure.
+    // Without a cost the reviews started still show against the cap, with no dollar figure, and nothing has run.
     const text2 = cells(none)[4]?.text ?? ''
-    assert.match(text2, /Today.*0.*reviews started.*cost not reported/)
+    assert.match(text2, /Started today.*0.*no review has run yet today/)
     assert.doesNotMatch(text2, /\$/)
+    // passes ran but Claude Code gave no cost: that is what is said
+    const silent = inbox(
+      {},
+      {
+        kpis: {
+          ...baseHome().kpis,
+          today: { reviews: 2, costUsd: null, partial: false, dailyCap: null },
+        },
+      },
+    )
+    assert.match(
+      cells(silent)[4]?.text ?? '',
+      /cost not reported: Claude Code did not say what today’s passes cost/,
+    )
     const withCap = inbox(
       {},
       {
@@ -256,7 +281,7 @@ describe('the five numbers', () => {
         },
       },
     )
-    assert.match(cells(withCap)[4]?.text ?? '', /Today.*12.*of 40 allowed/)
+    assert.match(cells(withCap)[4]?.text ?? '', /Started today.*12.*of 40 allowed/)
     assert.equal(cells(withCap).length, 5)
   })
 
@@ -404,35 +429,77 @@ describe('the lists panel', () => {
     assert.match(textOf(view ?? null), /^View all 5/)
   })
 
-  it('lists the finished reviews of the chosen kind from the newest finished, and says so when there is none of the kind', () => {
-    const data = inbox({
-      recent: [finished(1, 'approved'), finished(2, 'failed'), finished(3, 'approved')],
-    })
+  it('lists the finished reviews of the chosen kind from the rows of that kind, and says so when there is none', () => {
+    const data = inbox(
+      {},
+      {
+        outcomes24h: { commented: 0, approved: 2, noFindings: 0, failed: 1 },
+        finished: {
+          commented: [],
+          approved: [finished(1, 'approved'), finished(3, 'approved')],
+          noFindings: [],
+          failed: [finished(2, 'failed')],
+        },
+      },
+    )
     const approved = words(render.homeView(data, NOW, { list: 'approved', open: null }))
     assert.match(approved, /Done 1/)
     assert.match(approved, /Done 3/)
     assert.doesNotMatch(approved, /Done 2/)
     assert.match(
       words(render.homeView(data, NOW, { list: 'none', open: null })),
-      /Nothing here in the last 24 hours\./,
+      /Nothing finished here in the last 24 hours\./,
+    )
+    assert.doesNotMatch(approved, /Showing the newest/)
+  })
+
+  it('says how many of a tab are listed when its count is larger than the rows Home keeps', () => {
+    const data = inbox(
+      {},
+      {
+        outcomes24h: { commented: 0, approved: 37, noFindings: 0, failed: 0 },
+        finished: {
+          commented: [],
+          approved: [finished(1, 'approved')],
+          noFindings: [],
+          failed: [],
+        },
+      },
     )
     assert.match(
-      words(render.homeView(inbox(), NOW, { list: 'failed', open: null })),
-      /Nothing finished in the last 24 hours\./,
-    )
-    assert.match(
-      words(
-        render.homeView(inbox({ recentTruncated: true, recent: [finished(1, 'approved')] }), NOW, {
-          list: 'approved',
-          open: null,
-        }),
-      ),
-      /Older entries are not shown\./,
+      words(render.homeView(data, NOW, { list: 'approved', open: null })),
+      /Showing the newest 1 of 37\./,
     )
   })
 
+  it('tags a finished row whose pull request is queued or being reviewed again', () => {
+    const queued = { ...finished(1, 'approved'), review: { state: 'queued', place: 3 } }
+    const running = { ...finished(2, 'approved'), review: { state: 'reviewing' } }
+    const data = inbox(
+      {},
+      {
+        outcomes24h: { commented: 0, approved: 2, noFindings: 0, failed: 0 },
+        finished: { commented: [], approved: [queued, running], noFindings: [], failed: [] },
+      },
+    )
+    const text = words(render.homeView(data, NOW, { list: 'approved', open: null }))
+    assert.match(text, /Queued again · place 3/)
+    assert.match(text, /Reviewing again/)
+  })
+
   it('keeps Open in GitHub and Review again, without Dismiss, in a finished row menu', () => {
-    const data = inbox({ recent: [finished(1, 'approved')] })
+    const data = inbox(
+      {},
+      {
+        outcomes24h: { commented: 0, approved: 1, noFindings: 0, failed: 0 },
+        finished: {
+          commented: [],
+          approved: [finished(1, 'approved')],
+          noFindings: [],
+          failed: [],
+        },
+      },
+    )
     const actions = flat(render.homeView(data, NOW, { list: 'approved', open: null }))
       .filter((n) => typeof n.attrs['data-action'] === 'string' || n.attrs['target'] === '_blank')
       .map((n) => n.attrs['data-action'] ?? 'github')
@@ -792,7 +859,7 @@ describe('arrived against reviewed', () => {
 })
 
 describe('done today', () => {
-  it('lists the six outcomes with their true counts and the total in the heading', () => {
+  it('lists the four finished outcomes with their true counts and the total in the heading, and the waiting items apart', () => {
     const view = render.homeView(inbox(), NOW)
     const rows = byClass(view, 'done-row').map((r) =>
       (r.children as Node[]).map(textOf).filter((t) => t !== ''),
@@ -800,38 +867,23 @@ describe('done today', () => {
     assert.deepEqual(rows, [
       ['Commented', '4'],
       ['Approved', '3'],
-      ['Drafts left', '2'],
       ['No findings', '1'],
-      ['Your call', '1'],
       ['Failed', '0'],
     ])
-    assert.match(words(view), /Done today · 11/)
+    assert.match(words(view), /Finished today · 8/)
+    assert.match(words(view), /Waiting on you now: 3 drafts, 2 your call\./)
     const fills = flat(view)
       .filter((n) => /^fill /.test(String(n.attrs['class'])))
       .map((n) => n.attrs['class'])
-    assert.deepEqual(fills, [
-      'fill blue w20',
-      'fill green w15',
-      'fill green w10',
-      'fill grey w5',
-      'fill amber w5',
-      'fill coral w0',
-    ])
+    assert.deepEqual(fills, ['fill blue w20', 'fill green w15', 'fill grey w5', 'fill coral w0'])
   })
 
   it('says nothing finished today when every count is zero', () => {
-    const zero = {
-      commented: 0,
-      approved: 0,
-      draftsLeft: 0,
-      noFindings: 0,
-      yourCall: 0,
-      failed: 0,
-    }
+    const zero = { commented: 0, approved: 0, noFindings: 0, failed: 0 }
     const view = render.homeView(inbox({}, { doneToday: zero }), NOW)
     assert.equal(byClass(view, 'done-row').length, 0)
-    assert.match(words(view), /Done today · 0/)
-    assert.match(words(view), /Nothing finished today\./)
+    assert.match(words(view), /Finished today · 0/)
+    assert.match(words(view), /No review has finished today\./)
   })
 })
 

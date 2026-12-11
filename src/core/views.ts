@@ -17,8 +17,8 @@ import { breakerHold, readBreaker } from './breaker.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
-import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
-import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
+import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS } from './homeView.js'
+import type { FinishedLists, HomeDocument, HomeFinished, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
@@ -43,7 +43,7 @@ import type {
 import { localDay, startOfLocalDay } from './zonedTime.js'
 
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
-export const INBOX_VERSION = 1
+export const INBOX_VERSION = 2
 
 /** One day in milliseconds. */
 export const DAY_MS = 24 * 60 * 60 * 1000
@@ -351,6 +351,12 @@ export type HomeSource = {
   /** The reviews finished in the last day, dry runs left out. */
   reviewed: readonly { at: number; waitMs: number | null }[]
   outcomes24h: NotificationCounts
+  /** The newest finished reviews of each kind in the last day, from the same rows `outcomes24h` counts (`HOME_FINISHED_ROWS` of each). */
+  finished: Record<'posted' | 'approved' | 'no_findings' | 'failed', readonly StoredNotification[]>
+  /** Finished reviews in the last day by repository. */
+  finishedByRepo: readonly { repo: string; n: number }[]
+  /** The repositories the settings name, listed even when nothing is waiting or finished there. */
+  watched: readonly string[]
   today: NotificationCounts
   dailyCap: number | null
   /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
@@ -483,6 +489,37 @@ function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNoti
   })
 }
 
+/** The finished reviews Home lists, each as the pull request's review stands now. */
+function finishedOf(
+  source: HomeSource | undefined,
+  now: number,
+  jobs: readonly QueuedJob[],
+  hold: 'paused' | 'usage_limit' | null,
+): FinishedLists {
+  const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
+    (source?.finished[kind] ?? []).slice(0, HOME_FINISHED_ROWS).map((n) => {
+      const item = itemOf(n, now, jobs, hold)
+      return {
+        id: item.id,
+        kind: item.kind,
+        repo: item.repo,
+        number: item.number,
+        title: item.title,
+        why: item.why,
+        counts: item.counts,
+        at: item.at,
+        url: item.url,
+        review: item.review,
+      }
+    })
+  return {
+    commented: rows('posted'),
+    approved: rows('approved'),
+    noFindings: rows('no_findings'),
+    failed: rows('failed'),
+  }
+}
+
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
   const hold = reviewHold(state, now)
@@ -520,6 +557,12 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
+    finished: finishedOf(source, now, jobs, hold),
+    finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
+      repo: cleanRepo(r.repo) ?? r.repo,
+      n: r.n,
+    })),
+    watched: source?.watched ?? [],
     today: source?.today ?? NO_NOTIFICATIONS,
     cost: {
       reviews: health.today.reviews,
@@ -559,6 +602,8 @@ export type InboxStore = HealthStore &
     | 'listArrivals'
     | 'listFinishedReviews'
     | 'countNotificationsSince'
+    | 'countFinishedByRepoSince'
+    | 'listNotificationsOfKindSince'
     | 'listPullJobs'
   >
 
@@ -575,6 +620,8 @@ export function readInbox(
   dailyCap: number | null = null,
   /** The newest `INBOX_ROWS` notification rows when the caller has read them already. */
   rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
+  /** The repositories the settings name (`owner/name`), so the sidebar lists them even when they are quiet. */
+  watched: readonly string[] = [],
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -593,6 +640,30 @@ export function readInbox(
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
         reviewed: store.listFinishedReviews(now - HOME_WINDOW_MS),
         outcomes24h: store.countNotificationsSince(now - HOME_WINDOW_MS),
+        finished: {
+          posted: store.listNotificationsOfKindSince(
+            'posted',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          approved: store.listNotificationsOfKindSince(
+            'approved',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          no_findings: store.listNotificationsOfKindSince(
+            'no_findings',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          failed: store.listNotificationsOfKindSince(
+            'failed',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+        },
+        finishedByRepo: store.countFinishedByRepoSince(now - HOME_WINDOW_MS),
+        watched,
         today: store.countNotificationsSince(dayStart),
         dailyCap,
         authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,

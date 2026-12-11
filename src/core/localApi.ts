@@ -74,6 +74,8 @@ import {
   pullView,
   readHealth,
   readInbox,
+  reviewHold,
+  reviewNow,
   settingsDocument,
   INBOX_CANDIDATE_LIMIT,
   PULL_EVENT_ROWS,
@@ -85,7 +87,7 @@ import {
   attemptsStartingFrom,
   usageView,
 } from './views.js'
-import type { InboxView } from './views.js'
+import type { InboxView, ReviewNow } from './views.js'
 import { pullDetail, waitingDraft } from './pullDetail.js'
 import { pullStory, seenOf } from './pullStory.js'
 
@@ -317,6 +319,7 @@ export type ApiStore = Pick<
   | 'listArrivals'
   | 'listFinishedReviews'
   | 'countNotificationsSince'
+  | 'countFinishedByRepoSince'
   | 'listNotificationsOfKindSince'
   | 'getLatestRecordFindings'
   | 'getLatestReviewRecord'
@@ -507,6 +510,10 @@ export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
   if (request.method === 'POST' && request.origin !== `http://${host}`) return 'origin'
   return null
 }
+
+/** The repositories the settings name one by one (`owner/name`); a pattern for a whole owner names none. */
+const watchedRepos = (config: ProwletConfig): string[] =>
+  config.watch.repos.map((r) => r.pattern).filter((pattern) => !pattern.endsWith('/*'))
 
 export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   let token = deps.token
@@ -728,7 +735,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     store: ApiStore,
     zone: string,
     now: number,
-    dailyCap: number | null,
+    config: ProwletConfig,
   ): Promise<{ body: LocalApiResponse; view: InboxView }> => {
     const mark = store.changeMark()
     const cached = inboxCache
@@ -742,7 +749,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     ) {
       return cached
     }
-    const view = readInbox(store, await deps.lock.inspect(), zone, now, dailyCap)
+    const view = readInbox(
+      store,
+      await deps.lock.inspect(),
+      zone,
+      now,
+      config.schedule.dailyCap,
+      undefined,
+      watchedRepos(config),
+    )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
     return { body, view }
@@ -777,7 +792,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     store: ApiStore,
     zone: string,
     now: number,
-    dailyCap: number | null,
+    config: ProwletConfig,
   ): Promise<LocalApiResponse> => {
     const [, name, group] = match as unknown as [string, string, string | undefined]
     const listDeps: ListDeps = {
@@ -789,7 +804,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     if (name === 'needs-you') {
       if (group !== undefined && !isGroupKey(group)) return answer(404, NOT_FOUND)
-      const { view } = await inbox(store, zone, now, dailyCap)
+      const { view } = await inbox(store, zone, now, config)
       return json(
         group === undefined
           ? needsYouDocument(view.needsYou, view.truncated, listDeps, now)
@@ -808,7 +823,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     const sinceOf = (row: SinceRow & { repo: string; number: number }): Since | null =>
       sinceNow(row, store.pullSince(row.repo, row.number, row.jobId))
-    return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held, sinceOf))
+    const jobs = store.listJobs(['queued', 'reviewing'])
+    const hold = reviewHold(store.getState(), now)
+    const reviewOf = (repo: string, number: number): ReviewNow | null =>
+      reviewNow(jobs, repo, number, hold)
+    return json(
+      finishedDocument(name, rows, counts, listDeps.authorOf, now, held, sinceOf, reviewOf),
+    )
   }
 
   /** A list document, reused for `INBOX_CACHE_MS` while the store's `changeMark()` is unchanged: a window polls every 10 seconds and each document reads a record and an author per row. */
@@ -817,7 +838,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     store: ApiStore,
     zone: string,
     now: number,
-    dailyCap: number | null,
+    config: ProwletConfig,
   ): Promise<LocalApiResponse> => {
     const key = match[0]
     const mark = store.changeMark()
@@ -832,7 +853,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     ) {
       return cached.body
     }
-    const body = await listAnswer(match, store, zone, now, dailyCap)
+    const body = await listAnswer(match, store, zone, now, config)
     if (body.status === 200) listCache.set(key, { store, zone, mark, at: now, body })
     else listCache.delete(key)
     return body
@@ -844,7 +865,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const zone = config.schedule.timeZone
     switch (path) {
       case '/api/inbox':
-        return (await inbox(store, zone, now, config.schedule.dailyCap)).body
+        return (await inbox(store, zone, now, config)).body
       case '/api/health':
         return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
       case '/api/pulse':
@@ -883,7 +904,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       }
     }
     const list = LISTS_PATH.exec(path)
-    if (list !== null) return lists(list, store, zone, now, config.schedule.dailyCap)
+    if (list !== null) return lists(list, store, zone, now, config)
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
     const [, owner, name, digits] = pull as unknown as [string, string, string, string]

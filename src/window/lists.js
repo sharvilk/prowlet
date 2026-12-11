@@ -3,6 +3,7 @@
 // (`/api/lists/...`), which read PRowlet's own records; a column the records cannot fill is left out. The shared helpers
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
+  againTag,
   mascot,
   absoluteTime,
   FINISHED_ROUTES,
@@ -64,9 +65,18 @@ const severityWord = (severity) =>
  * open, and the groups of Needs you folded to their heading (`folded`). Needs you starts on the part its address names.
  */
 export function newListsUi(route) {
-  const preset =
-    route !== undefined && route !== null && route.name === 'needs' ? route.preset : null
-  return { group: preset ?? 'all', repo: null, selected: null, menu: null, folded: [] }
+  const onNeeds = route !== undefined && route !== null && route.name === 'needs'
+  const preset = onNeeds ? route.preset : null
+  // a repository the address names (a sidebar row) stays chosen even when nothing waits in it
+  const repo = onNeeds && typeof route.repo === 'string' ? route.repo : null
+  return {
+    group: preset ?? 'all',
+    repo,
+    pinned: repo !== null,
+    selected: null,
+    menu: null,
+    folded: [],
+  }
 }
 
 const isGroupChip = (value) =>
@@ -94,7 +104,10 @@ export function chooseChip(ui, value, doc) {
  */
 export function settleUi(ui, doc) {
   if (!Array.isArray(doc.repos)) return ui
-  const repo = ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo) ? null : ui.repo
+  const repo =
+    ui.repo !== null && ui.pinned !== true && !doc.repos.some((r) => r.repo === ui.repo)
+      ? null
+      : ui.repo
   const group = Array.isArray(doc.groups) && !groupListed(ui.group, doc) ? 'all' : ui.group
   return repo === ui.repo && group === ui.group ? ui : { ...ui, repo, group }
 }
@@ -228,9 +241,13 @@ function chip(label, count, value, on) {
 
 /** The repository chips, owner left out when every repository shares one. */
 function repoChips(doc, ui) {
-  const owners = new Set(doc.repos.map((r) => r.repo.split('/')[0]))
+  const listed =
+    ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo)
+      ? [...doc.repos, { repo: ui.repo, count: 0 }]
+      : doc.repos
+  const owners = new Set(listed.map((r) => r.repo.split('/')[0]))
   const owner = owners.size === 1 ? [...owners][0] : null
-  return doc.repos.map((r) =>
+  return listed.map((r) =>
     chip(
       owner === null ? r.repo : r.repo.slice(owner.length + 1),
       r.count,
@@ -281,6 +298,7 @@ function waitingRow(row, now, ui) {
       { class: 'lmain' },
       h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
       subLine(row),
+      againTag(row.review),
     ),
     h('span', { class: 'who cut' }, row.author ?? ''),
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
@@ -389,7 +407,13 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       empty
         ? [
             mascot('watching'),
-            h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.'),
+            h(
+              'p',
+              { class: 'panel-text quiet' },
+              ui.repo === null
+                ? 'Nothing needs you right now.'
+                : `Nothing needs you in ${ui.repo} right now.`,
+            ),
           ]
         : [
             h(
@@ -408,7 +432,13 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
               repoChips(doc, ui),
             ),
             parts.length === 0
-              ? h('p', { class: 'panel-text quiet' }, 'Nothing matches these filters.')
+              ? h(
+                  'p',
+                  { class: 'panel-text quiet' },
+                  ui.repo !== null && ui.group === 'all'
+                    ? `Nothing needs you in ${ui.repo} right now.`
+                    : 'Nothing matches these filters.',
+                )
               : parts,
             cutLine(doc.rows.length, doc.total),
             doc.truncated
@@ -515,6 +545,7 @@ function groupRow(row, now, selected, ui) {
       { class: 'lmain' },
       h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
       subLine(row),
+      againTag(row.review),
     ),
     h('span', { class: 'sevs' }, severityParts(row.counts)),
     h('span', { class: 'who cut' }, row.author ?? ''),
@@ -619,6 +650,7 @@ function postedCell(row) {
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
     row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, row.why),
+    againTag(row.review),
   )
 }
 

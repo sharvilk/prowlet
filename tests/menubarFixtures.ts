@@ -49,7 +49,7 @@ export function inbox(
 ): InboxDocument {
   const needsYou = parts.needsYou ?? []
   return {
-    version: 1,
+    version: 2,
     generatedAt: '2026-12-09T10:00:00.000Z',
     counts: { needsYou: parts.total ?? needsYou.length, superseded: 0, replaced: 0 },
     truncated: false,

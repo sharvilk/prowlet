@@ -126,7 +126,13 @@ export function activityView(doc, now, ui = newActivityUi()) {
   const inKind = (name) => all.filter((a) => name === 'all' || chipOf(a.kind) === name).length
   return compact([
     title('Activity'),
-    h('p', { class: 'quiet' }, 'Everything PRowlet did, newest first.'),
+    h(
+      'p',
+      { class: 'quiet' },
+      doc.truncated
+        ? `Everything PRowlet did, newest first. Only the newest ${number(all.length)} rows are read, and the chips count those.`
+        : 'Everything PRowlet did, newest first.',
+    ),
     all.length === 0
       ? null
       : h(
@@ -214,23 +220,32 @@ const NOT_REPORTED = 'not reported'
 const partialTotals = (t) =>
   t.attempts > 0 && (t.costUsd === null || t.partialPasses > 0 || t.unreportedPasses > 0)
 
-function periodCell(label, t, reviews) {
-  const cost = t.costUsd === null ? NOT_REPORTED : dollars(t.costUsd)
-  const tokens = t.outputTokens === null ? NOT_REPORTED : `${number(t.outputTokens)} output tokens`
+/** The words for a period's figure that is null: nothing ran in it, or Claude Code gave no figure for what did. */
+const missingFigure = (t) => (t.attempts === 0 ? 'none yet' : NOT_REPORTED)
+
+function periodCell(label, t, reviews, window) {
+  const cost = t.costUsd === null ? missingFigure(t) : dollars(t.costUsd)
+  const tokens =
+    t.outputTokens === null ? missingFigure(t) : `${number(t.outputTokens)} output tokens`
+  const silent = t.attempts > 0 && (t.costUsd === null || t.outputTokens === null)
   return h(
     'li',
-    { class: 'kpi' },
+    { class: 'kpi', title: window },
     h('p', { class: 'kpi-l' }, label),
     h(
       'p',
       { class: 'kpi-row' },
       h('span', { class: 'kpi-v' }, cost),
-      partialTotals(t) ? h('span', { class: 'kpi-n' }, '(some figures missing)') : null,
+      silent
+        ? h('span', { class: 'kpi-n' }, 'Claude Code did not report it')
+        : partialTotals(t)
+          ? h('span', { class: 'kpi-n' }, '(some figures missing)')
+          : null,
     ),
     h(
       'p',
       { class: 'kpi-s' },
-      `${plural(reviews, 'review', 'reviews')} · ${plural(t.attempts, 'attempt', 'attempts')} · ${tokens}`,
+      `${plural(reviews, 'review', 'reviews')} finished · ${plural(t.attempts, 'attempt', 'attempts')} started · ${tokens}`,
     ),
   )
 }
@@ -411,9 +426,19 @@ export function usageView(doc, now, inbox = null) {
     h(
       'ul',
       { class: 'kpis', 'aria-label': 'Usage in three periods' },
-      periodCell('Today', doc.totals.today, reviews.today),
-      periodCell('Last 7 days', doc.totals.last7Days, reviews.last7Days),
-      periodCell(`Last ${doc.windowDays} days`, doc.totals.last30Days, reviews.last30Days),
+      periodCell('Today', doc.totals.today, reviews.today, 'Since the start of your day.'),
+      periodCell(
+        'Last 7 days',
+        doc.totals.last7Days,
+        reviews.last7Days,
+        'The 7 × 24 hours up to now.',
+      ),
+      periodCell(
+        `Last ${doc.windowDays} days`,
+        doc.totals.last30Days,
+        reviews.last30Days,
+        `Today and the ${doc.windowDays - 1} days before it, each from the start of your day.`,
+      ),
     ),
     h(
       'div',

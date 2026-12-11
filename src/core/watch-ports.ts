@@ -653,6 +653,8 @@ export type WatchStore = NotificationStore & {
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */
   countNotificationsSince(since: number): NotificationCounts
+  /** How many finished-review notifications (approved, commented, no findings, failed) about each repository were written at or after `since`, dry runs left out: the rows `countNotificationsSince` counts, by repository. */
+  countFinishedByRepoSince(since: number): { repo: string; n: number }[]
   /**
    * The newest `limit` notifications of one kind about a pull request written at or after `since`, newest first, dry
    * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the

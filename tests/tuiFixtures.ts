@@ -151,7 +151,7 @@ export function snapshot(
   }
   return {
     inbox: {
-      version: 1,
+      version: 2,
       generatedAt: NOW,
       counts: { needsYou: needsYou.length, superseded: 0, replaced: 0 },
       truncated: false,
@@ -171,6 +171,9 @@ export function snapshot(
         arrivedAt: [],
         reviewed: [],
         outcomes24h: NO_NOTIFICATIONS,
+        finished: { commented: [], approved: [], noFindings: [], failed: [] },
+        finishedByRepo: [],
+        watched: [],
         today: NO_NOTIFICATIONS,
         cost: { reviews: 0, costUsd: null, partial: false },
         dailyCap: null,

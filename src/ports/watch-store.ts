@@ -648,6 +648,10 @@ export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revi
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
 export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
+/** The statement behind `countFinishedByRepoSince`; exported so a test can read its query plan. */
+export const COUNT_FINISHED_BY_REPO_SQL = `SELECT repo, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind IN ('approved', 'posted', 'no_findings', 'failed')
+  GROUP BY repo`
 /** The statement behind `listNotificationsOfKindSince`; exported so a test can read its query plan. */
 export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ?
@@ -2573,6 +2577,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
       }
       return counts
+    },
+
+    countFinishedByRepoSince(since) {
+      return all(COUNT_FINISHED_BY_REPO_SQL, since).map((row) => ({
+        repo: String(row['repo']),
+        n: Number(row['n']),
+      }))
     },
 
     listNotificationsOfKindSince(kind, since, limit) {

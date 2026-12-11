@@ -15,7 +15,7 @@ import type { StoredNotification } from './notifications.js'
 import { tilesOf } from './sinceNow.js'
 import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
-import type { InboxItem } from './views.js'
+import type { InboxItem, ReviewNow } from './views.js'
 import type { NotificationCounts, RecordFindings } from './watch-ports.js'
 
 /** The version of every list document; it changes only when a field is removed or its meaning changes. */
@@ -147,6 +147,8 @@ export type ListRow = {
   author: string | null
   /** The worst kept finding of a draft, from the pull request's newest review record; null for anything else or when it kept none. */
   top: TopFinding | null
+  /** Where the pull request's review stands now: queued again (with its place) or being reviewed again; null when neither. */
+  review: ReviewNow | null
   at: string
   url: string | null
 }
@@ -217,6 +219,7 @@ function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | 
     counts: item.counts,
     author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
     top: topFor(item, record),
+    review: item.review,
     at: iso(item.at),
     url: item.url,
   }
@@ -293,6 +296,8 @@ export type FinishedRow = {
   author: string | null
   /** Changes asked and Approved only: what happened to the pull request since PRowlet spoke, from what the head-move pass stored; null when it never read the pull request. */
   since?: Since | null
+  /** Where the pull request's review stands now: queued again (with its place) or being reviewed again; null when neither. */
+  review: ReviewNow | null
   at: string
   url: string | null
 }
@@ -369,6 +374,7 @@ export function finishedDocument(
   now: number,
   held?: FinishedDocument['held'],
   sinceOf?: (row: SinceRow & { repo: string; number: number }) => Since | null,
+  reviewOf?: (repo: string, number: number) => ReviewNow | null,
 ): FinishedDocument {
   const total = counts[FINISHED_LISTS[name].count]
   const withSince = sinceOf !== undefined && (name === 'changes' || name === 'approved')
@@ -416,6 +422,10 @@ export function finishedDocument(
         author:
           item.repo !== null && item.number !== null ? authorOf(item.repo, item.number) : null,
         ...(withSince ? { since } : {}),
+        review:
+          reviewOf === undefined || item.repo === null || item.number === null
+            ? null
+            : reviewOf(item.repo, item.number),
         at: iso(item.at),
         url: item.url,
       }

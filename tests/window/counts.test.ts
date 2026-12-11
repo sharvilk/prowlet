@@ -1,0 +1,159 @@
+// What the window's labels and counts say: the repository rows in the sidebar open what waits in them, a list row says
+// when its pull request is queued or being reviewed again, Activity says its chips count only the newest rows, and a
+// missing figure says why it is missing.
+
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
+
+type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
+type Ui = { group: string; repo: string | null; pinned?: boolean }
+type Render = {
+  parseRoute(hash: string): Record<string, unknown>
+  againWords(review: unknown): string | null
+  againTag(review: unknown): Node | null
+}
+type Lists = {
+  newListsUi(route: unknown): Ui
+  settleUi(ui: Ui, doc: unknown): Ui
+  chooseChip(ui: Ui, value: unknown, doc: unknown): Ui
+}
+type Screens = {
+  activityView(doc: unknown, now: number): Node[]
+  usageView(doc: unknown, now: number): Node[]
+}
+let render: Render
+let lists: Lists
+let screens: Screens
+
+before(async () => {
+  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as Render
+  lists = (await import(pathToFileURL(join(FOLDER, 'lists.js')).href)) as Lists
+  screens = (await import(pathToFileURL(join(FOLDER, 'screens.js')).href)) as Screens
+})
+
+const NOW = Date.parse('2026-12-07T12:00:00.000Z')
+const textOf = (node: Node | string | null): string =>
+  node === null ? '' : typeof node === 'string' ? node : node.children.map(textOf).join('')
+const said = (nodes: Node[]): string => nodes.map(textOf).join('|')
+
+describe('a repository row in the sidebar', () => {
+  it('opens Needs you filtered to that repository, and the address is a screen of its own', () => {
+    const route = render.parseRoute('#/needs-you/repo/acme/api')
+    assert.equal(route['name'], 'needs')
+    assert.equal(route['repo'], 'acme/api')
+    assert.equal(route['api'], '/api/lists/needs-you')
+    for (const bad of [
+      '#/needs-you/repo/acme',
+      '#/needs-you/repo/../api',
+      '#/needs-you/repo/acme/..',
+      '#/needs-you/repo/acme/api/extra',
+    ]) {
+      assert.notEqual(render.parseRoute(bad)['repo'], 'acme/api', bad)
+      assert.equal(
+        render.parseRoute(bad)['name'] === 'needs' && 'repo' in render.parseRoute(bad),
+        false,
+        bad,
+      )
+    }
+  })
+
+  it('keeps its repository chosen when nothing waits there, so the page can say so', () => {
+    const ui = lists.newListsUi(render.parseRoute('#/needs-you/repo/acme/quiet'))
+    assert.equal(ui.repo, 'acme/quiet')
+    const doc = { repos: [{ repo: 'acme/api', count: 2 }], groups: [], drafts: 0, yourCall: 0 }
+    assert.equal(lists.settleUi(ui, doc).repo, 'acme/quiet')
+    // a repository chosen with a chip is still dropped when its last item leaves
+    const chosen: Ui = { group: 'all', repo: 'acme/gone' }
+    assert.equal(lists.settleUi(chosen, doc).repo, null)
+  })
+})
+
+describe('a pull request that is queued or reviewed again', () => {
+  it('says so in words, with its place and what holds it', () => {
+    assert.equal(render.againWords({ state: 'reviewing' }), 'Reviewing again')
+    assert.equal(render.againWords({ state: 'queued', place: 3 }), 'Queued again · place 3')
+    assert.equal(
+      render.againWords({ state: 'queued', place: 1, held: 'paused' }),
+      'Queued again · place 1 (reviews are paused)',
+    )
+    assert.equal(
+      render.againWords({ state: 'queued', place: 2, held: 'usage_limit' }),
+      'Queued again · place 2 (waiting for the usage limit)',
+    )
+    assert.equal(render.againWords(null), null)
+    assert.equal(render.againTag(null), null)
+    assert.equal(textOf(render.againTag({ state: 'reviewing' })), 'Reviewing again')
+  })
+})
+
+describe('Activity', () => {
+  const act = (id: number) => ({
+    id,
+    at: '2026-12-07T11:00:00.000Z',
+    kind: 'pass',
+    repo: null,
+    number: null,
+    detail: 'x',
+  })
+
+  it('says its chips count only the newest rows when older ones were left out, and only then', () => {
+    const cut = said(
+      screens.activityView({ zone: 'UTC', activity: [act(1), act(2)], truncated: true }, NOW),
+    )
+    assert.match(cut, /Only the newest 2 rows are read, and the chips count those\./)
+    const whole = said(
+      screens.activityView({ zone: 'UTC', activity: [act(1)], truncated: false }, NOW),
+    )
+    assert.doesNotMatch(whole, /chips count/)
+  })
+})
+
+describe('a figure that is missing', () => {
+  const totals = (over: Record<string, unknown> = {}) => ({
+    attempts: 0,
+    outputTokens: null,
+    costUsd: null,
+    partialPasses: 0,
+    unreportedPasses: 0,
+    ...over,
+  })
+  const doc = (today: unknown) => ({
+    windowDays: 30,
+    zone: 'UTC',
+    truncated: false,
+    attempts: [],
+    totals: { today, last7Days: totals(), last30Days: totals() },
+    reviews: { today: 0, last7Days: 0, last30Days: 0 },
+    daily: [],
+    passes: [],
+    reviewBudgetUsd: null,
+  })
+
+  it('says nothing ran when no attempt did, and that Claude Code did not report it when attempts ran without a figure', () => {
+    const none = said(screens.usageView(doc(totals()), NOW))
+    assert.match(none, /Todaynone yet/)
+    assert.doesNotMatch(none, /Claude Code did not report it/)
+    const silent = said(screens.usageView(doc(totals({ attempts: 2 })), NOW))
+    assert.match(silent, /Todaynot reportedClaude Code did not report it/)
+  })
+
+  it('gives each period its window in a tooltip', () => {
+    const view = screens.usageView(doc(totals()), NOW)
+    const titles: string[] = []
+    const visit = (n: Node | string): void => {
+      if (typeof n === 'string') return
+      if (n.attrs['class'] === 'kpi') titles.push(String(n.attrs['title']))
+      n.children.forEach(visit)
+    }
+    view.forEach(visit)
+    assert.deepEqual(titles, [
+      'Since the start of your day.',
+      'The 7 × 24 hours up to now.',
+      'Today and the 29 days before it, each from the start of your day.',
+    ])
+  })
+})

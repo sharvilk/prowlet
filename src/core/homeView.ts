@@ -10,6 +10,7 @@ import { engineReason, failureSentence } from './history.js'
 import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { NeedsYouReason } from './publication-types.js'
+import type { ReviewNow } from './views.js'
 import type { NotificationCounts } from './watch-ports.js'
 import { hourStart, localParts } from './zonedTime.js'
 
@@ -43,6 +44,23 @@ export const GROUP_ROWS = 4
 export const GROUP_REPOS = 3
 /** The most queued jobs "next" lists. */
 export const NEXT_JOBS = 3
+
+/** The most finished reviews of each kind Home lists; the list screen holds the rest. */
+export const HOME_FINISHED_ROWS = 10
+/** The most repositories the sidebar names; the rest are counted. */
+export const HOME_REPOS = 50
+
+/** One finished review as Home lists it, with where the pull request's review stands now. */
+export type HomeFinished = HomeItem & { review: ReviewNow | null }
+
+/** The four lists of what ended, each the newest rows of its kind in the last 24 hours. */
+export type FinishedLists = Record<
+  'commented' | 'approved' | 'noFindings' | 'failed',
+  HomeFinished[]
+>
+
+/** One repository's counts for the sidebar: items waiting on the owner now, and reviews finished in the last 24 hours. */
+export type HomeRepo = { repo: string; waiting: number; finished: number }
 
 export type HomeGroupKey =
   | 'blockers'
@@ -239,6 +257,11 @@ export type HomeInput = {
   /** The reviews finished in the last day (dry runs left out). */
   reviewed: readonly { at: number; waitMs: number | null }[]
   outcomes24h: NotificationCounts
+  /** The newest finished reviews of each kind (at most `HOME_FINISHED_ROWS`), so a tab's rows come from the same rows its count does. */
+  finished: FinishedLists
+  /** Finished reviews of the last 24 hours by repository, and the repositories the settings name (they are listed even with nothing). */
+  finishedByRepo: readonly { repo: string; n: number }[]
+  watched: readonly string[]
   today: NotificationCounts
   cost: { reviews: number; costUsd: number | null; partial: boolean }
   dailyCap: number | null
@@ -273,15 +296,19 @@ export type HomeView = {
     noFindings: number
     failed: number
   }
-  /** What ended in each way since the owner's day began. */
+  /** The newest finished reviews of each kind in the last 24 hours (its count is in `outcomes24h`). */
+  finished: FinishedLists
+  /** Reviews that finished in each way since the owner's day began. Waiting items are not in it: they are `kpis.needsYou`. */
   doneToday: {
     commented: number
     approved: number
-    draftsLeft: number
     noFindings: number
-    yourCall: number
     failed: number
   }
+  /** Every repository with something waiting or finished in the last day, and every repository the settings name: busiest first, at most `HOME_REPOS`. */
+  repos: HomeRepo[]
+  /** Repositories left out of `repos` by the cap. */
+  reposMore: number
   groups: HomeGroup[]
   reviewing: HomeJob[]
   next: HomeJob[]
@@ -310,6 +337,32 @@ function chartOf(
       partial: end > now,
     }
   })
+}
+
+function reposOf(
+  waiting: readonly HomeItem[],
+  finished: readonly { repo: string; n: number }[],
+  watched: readonly string[],
+): { repos: HomeRepo[]; reposMore: number } {
+  const by = new Map<string, HomeRepo>()
+  const entry = (repo: string): HomeRepo => {
+    let found = by.get(repo)
+    if (found === undefined) {
+      found = { repo, waiting: 0, finished: 0 }
+      by.set(repo, found)
+    }
+    return found
+  }
+  for (const repo of watched) entry(repo)
+  for (const item of waiting) if (item.repo !== null) entry(item.repo).waiting += 1
+  for (const row of finished) entry(row.repo).finished += row.n
+  const all = [...by.values()].sort(
+    (a, b) =>
+      b.waiting - a.waiting ||
+      b.finished - a.finished ||
+      (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0),
+  )
+  return { repos: all.slice(0, HOME_REPOS), reposMore: Math.max(0, all.length - HOME_REPOS) }
 }
 
 export function homeView(input: HomeInput): HomeView {
@@ -356,14 +409,14 @@ export function homeView(input: HomeInput): HomeView {
       noFindings: c.no_findings,
       failed: c.failed,
     },
+    finished: input.finished,
     doneToday: {
       commented: d.posted,
       approved: d.approved,
-      draftsLeft: d.draft_ready,
       noFindings: d.no_findings,
-      yourCall: d.needs_you,
       failed: d.failed,
     },
+    ...reposOf(items, input.finishedByRepo, input.watched),
     groups: groupNeedsYou(items, input.authorOf),
     reviewing: [...input.reviewing],
     next: [...input.next],
@@ -373,7 +426,11 @@ export function homeView(input: HomeInput): HomeView {
 }
 
 /** `HomeView` with every absolute time as ISO 8601 text. */
-export type HomeDocument = Omit<HomeView, 'kpis' | 'groups' | 'reviewing' | 'next' | 'chart'> & {
+export type HomeDocument = Omit<
+  HomeView,
+  'kpis' | 'groups' | 'reviewing' | 'next' | 'chart' | 'finished'
+> & {
+  finished: Record<keyof FinishedLists, (Omit<HomeFinished, 'at'> & { at: string })[]>
   kpis: Omit<HomeView['kpis'], 'queue'> & {
     queue: Omit<HomeView['kpis']['queue'], 'oldestQueuedAt'> & { oldestQueuedAt: string | null }
   }
@@ -405,6 +462,12 @@ export function homeDocument(home: HomeView): HomeDocument {
       oldestAt: iso(g.oldestAt),
       rows: g.rows.map((r) => ({ ...r, at: iso(r.at) })),
     })),
+    finished: Object.fromEntries(
+      Object.entries(home.finished).map(([key, rows]) => [
+        key,
+        rows.map((r) => ({ ...r, at: iso(r.at) })),
+      ]),
+    ) as HomeDocument['finished'],
     reviewing: home.reviewing.map(job),
     next: home.next.map(job),
     chart: home.chart.map((b) => ({ ...b, start: iso(b.start) })),

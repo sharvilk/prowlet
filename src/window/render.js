@@ -254,6 +254,36 @@ export function reviewWords(review) {
   return null
 }
 
+/** The same, for a pull request that already has a result: its next review is "again". */
+export function againWords(review) {
+  if (review === null || review === undefined || typeof review !== 'object') return null
+  if (review.state === 'reviewing') return 'Reviewing again'
+  if (review.state !== 'queued') return null
+  const held =
+    review.held === 'paused'
+      ? ' (reviews are paused)'
+      : review.held === 'usage_limit'
+        ? ' (waiting for the usage limit)'
+        : ''
+  return `${
+    Number.isInteger(review.place) && review.place > 0
+      ? `Queued again · place ${review.place}`
+      : 'Queued again'
+  }${held}`
+}
+
+/** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */
+export function againTag(review) {
+  const words = againWords(review)
+  return words === null
+    ? null
+    : h(
+        'span',
+        { class: 'tag t-neu', title: 'PRowlet will review this pull request again.' },
+        words,
+      )
+}
+
 export const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
 /**
@@ -925,19 +955,10 @@ export function owlWords(inbox, unreachable = false) {
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 
-/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the true counts of the last day's outcomes. */
+/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, the true counts of the last day's outcomes, and each repository's two counts. */
 export function sideCounts(inbox) {
   const waiting = inbox.needsYou
   const day = inbox.home.outcomes24h
-  const repos = new Map()
-  for (const item of [...waiting, ...inbox.recent]) {
-    if (item.repo === null || item.repo === undefined) continue
-    if (!repos.has(item.repo)) repos.set(item.repo, 0)
-  }
-  for (const item of waiting) {
-    if (item.repo !== null && item.repo !== undefined)
-      repos.set(item.repo, repos.get(item.repo) + 1)
-  }
   return {
     needsYou: waiting.length,
     drafts: waiting.filter((i) => i.kind === 'draft_ready').length,
@@ -948,9 +969,8 @@ export function sideCounts(inbox) {
     commented: day.commented,
     noFindings: day.noFindings,
     failed: day.failed,
-    repos: [...repos.entries()]
-      .map(([repo, count]) => ({ repo, count }))
-      .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1)),
+    repos: inbox.home.repos,
+    reposMore: inbox.home.reposMore,
   }
 }
 
@@ -958,7 +978,14 @@ export function sideCounts(inbox) {
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
  * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
  */
-function sideRow(key, href, words, count, level, { marker = null, mono = false, hash = '' } = {}) {
+function sideRow(
+  key,
+  href,
+  words,
+  count,
+  level,
+  { marker = null, mono = false, hash = '', title = null } = {},
+) {
   return h(
     'li',
     {},
@@ -969,6 +996,7 @@ function sideRow(key, href, words, count, level, { marker = null, mono = false, 
         href,
         'data-key': key,
         'aria-current': href !== '#/' && href === hash ? 'page' : null,
+        title,
       },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
       h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
@@ -994,7 +1022,8 @@ export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
- * built yet), and the repositories. Each list opens its own screen; a repository opens Home.
+ * built yet), and the repositories, each with what waits there now and what finished there in the last day. Each list
+ * opens its own screen; a repository opens what waits on you in it.
  * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
  * inbox returns, so a waiting count whose list was cut shows a plus.
  */
@@ -1008,7 +1037,7 @@ export function sidebarView(inbox, hash = '') {
     h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
   ]
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
-  const more = c.repos.length - shown.length
+  const more = c.repos.length - shown.length + c.reposMore
   return [
     ...group(
       'side-wait-h',
@@ -1051,9 +1080,27 @@ export function sidebarView(inbox, hash = '') {
           'ul',
           { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
           shown.map((r) =>
-            row(`side-repo-${r.repo}`, '#/', r.repo, `${r.count}${waitCut}`, 0, { mono: true }),
+            row(
+              `side-repo-${r.repo}`,
+              `#/needs-you/repo/${r.repo}`,
+              r.repo,
+              h(
+                'span',
+                {},
+                h('span', { class: 'sr' }, `${r.waiting} waiting, ${r.finished} finished`),
+                h('span', { 'aria-hidden': 'true' }, `${r.waiting}${waitCut} · ${r.finished}`),
+              ),
+              0,
+              {
+                mono: true,
+                title: `${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
+              },
+            ),
           ),
         ),
+    shown.length > 0
+      ? h('p', { class: 'side-none' }, 'Waiting now · finished in the last 24 hours')
+      : null,
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
   ].filter((n) => n !== null)
 }
@@ -1340,9 +1387,19 @@ export const FINISHED_ROUTES = {
 
 const NEEDS_PRESETS = { drafts: 'draft', 'your-call': 'call' }
 const LIST_HASH = /^#\/(needs-you|posted)(?:\/([a-z_-]{1,20}))?$/
+const REPO_LIST_HASH = /^#\/needs-you\/repo\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})$/
 
-/** The screen of a list address (`#/needs-you`, `#/needs-you/<group>`, `#/posted/<list>`); null for any other address. */
+/** The screen of a list address (`#/needs-you`, `#/needs-you/<group>`, `#/needs-you/repo/<owner>/<name>`, `#/posted/<list>`); null for any other address. */
 function listRoute(hash) {
+  const ofRepo = REPO_LIST_HASH.exec(hash)
+  if (ofRepo !== null && !dotted(ofRepo[1]) && !dotted(ofRepo[2]))
+    return {
+      name: 'needs',
+      title: 'Needs you',
+      api: '/api/lists/needs-you',
+      preset: null,
+      repo: `${ofRepo[1]}/${ofRepo[2]}`,
+    }
   const match = LIST_HASH.exec(hash)
   if (match === null) return null
   const [, area, part] = match

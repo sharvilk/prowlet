@@ -5,6 +5,7 @@ import {
   mascot,
   absoluteTime,
   actionButton,
+  againTag,
   compact,
   dollars,
   githubLink,
@@ -16,7 +17,6 @@ import {
   LIST_HREF,
   marker,
   number,
-  OLDER_NOT_SHOWN,
   plural,
   pullActions,
   pullHref,
@@ -44,8 +44,13 @@ const LIST_MARKER = {
   none: 'grey',
   failed: 'coral',
 }
-/** The kind of finished review each list shows from the newest finished reviews. */
-const LIST_KIND = { changes: 'posted', approved: 'approved', none: 'no_findings', failed: 'failed' }
+/** Where each finished list's rows are in `home.finished`. */
+const LIST_ROWS = {
+  changes: 'commented',
+  approved: 'approved',
+  none: 'noFindings',
+  failed: 'failed',
+}
 /** A group's name on Home: its page's title, the same words the sidebar and the list use. */
 const GROUP_WORDS = GROUP_TITLES
 export const GROUP_MARKER = {
@@ -128,6 +133,15 @@ function kpi(label, value, ...rest) {
   )
 }
 
+/** What today's reviews cost, or why that is not known: no review has run yet, or Claude Code did not report a cost for the passes that did. */
+function costLine(inbox, today) {
+  if (today.costUsd !== null)
+    return `${dollars(today.costUsd)} at API prices${today.partial ? ' (some figures missing)' : ''}`
+  return inbox.health.today.attempts === 0
+    ? 'no review has run yet today'
+    : 'cost not reported: Claude Code did not say what today’s passes cost'
+}
+
 /** The five numbers; one that cannot be computed honestly (a median with no review, a cost nobody reported) is left out. */
 export function kpiStrip(inbox, now) {
   const k = inbox.home.kpis
@@ -168,23 +182,13 @@ export function kpiStrip(inbox, now) {
           'last 24 hours',
           `request to review, ${plural(k.wait.reviews, 'review', 'reviews')}`,
         ),
-    today.costUsd === null
-      ? kpi(
-          'Today',
-          number(today.reviews),
-          null,
-          today.dailyCap === null ? 'reviews started' : `of ${number(today.dailyCap)} allowed`,
-          'cost not reported',
-        )
-      : kpi(
-          'Today',
-          dollars(today.costUsd),
-          null,
-          today.partial ? '(some figures missing)' : null,
-          today.dailyCap === null
-            ? `${plural(today.reviews, 'review', 'reviews')} started`
-            : `${today.reviews} of ${today.dailyCap} reviews started`,
-        ),
+    kpi(
+      'Started today',
+      number(today.reviews),
+      null,
+      today.dailyCap === null ? 'no daily cap' : `of ${number(today.dailyCap)} allowed`,
+      costLine(inbox, today),
+    ),
   ]
   return h('ul', { class: 'kpis', 'aria-label': 'Key numbers' }, compact(cells))
 }
@@ -391,28 +395,31 @@ function finishedRow(item, now, menu) {
     pullTag(item.repo, item.number),
     h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
     kindTag(item.kind, item.counts),
+    againTag(item.review),
     h('span', { class: 'when' }, when),
     rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
   )
 }
 
+/** A finished tab's rows come from the same notifications its count does, so a tab that says 37 never lists nothing. */
 function finishedBody(inbox, now, list, menu) {
-  const rows = inbox.recent.filter((i) => i.kind === LIST_KIND[list])
+  const rows = inbox.home.finished[LIST_ROWS[list]]
+  const total = Number(listCount(inbox, list))
   return [
     rows.length === 0
-      ? h(
-          'p',
-          { class: 'panel-text quiet' },
-          inbox.recent.length === 0
-            ? 'Nothing finished in the last 24 hours.'
-            : 'Nothing here in the last 24 hours.',
-        )
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing finished here in the last 24 hours.')
       : h(
           'ul',
           { class: 'list recent' },
           rows.map((i) => finishedRow(i, now, menu)),
         ),
-    inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
+    total > rows.length
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `Showing the newest ${number(rows.length)} of ${number(total)}. View all lists the rest.`,
+        )
+      : null,
   ]
 }
 
@@ -442,7 +449,8 @@ function listsPanel(inbox, now, ui) {
         {
           class: 'list-tabs-in',
           role: 'group',
-          'aria-label': 'Lists, counts are for the last 24 hours',
+          'aria-label':
+            'Lists. Needs you counts what waits on you now; the others count reviews that finished in the last 24 hours',
         },
         HOME_LISTS.map((name) =>
           h(
@@ -453,6 +461,10 @@ function listsPanel(inbox, now, ui) {
               'data-list': name,
               'data-key': `list-${name}`,
               'aria-pressed': name === list ? 'true' : 'false',
+              title:
+                name === 'needs'
+                  ? `${listCount(inbox, name)} pull requests or notices waiting on you now`
+                  : `${listCount(inbox, name)} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`,
             },
             marker(LIST_MARKER[name]),
             h('span', { class: 'ltab-name' }, LIST_WORDS[name]),
@@ -599,22 +611,22 @@ function chartPanel(inbox) {
 const DONE_ROWS = [
   ['commented', 'Commented', 'blue'],
   ['approved', 'Approved', 'green'],
-  ['draftsLeft', 'Drafts left', 'green'],
   ['noFindings', 'No findings', 'grey'],
-  ['yourCall', 'Your call', 'amber'],
   ['failed', 'Failed', 'coral'],
 ]
 
+/** What finished since the owner's day began (finished reviews only), and, apart from it, what waits on the owner now. */
 function donePanel(inbox) {
   const done = inbox.home.doneToday
+  const waiting = inbox.home.kpis.needsYou
   const total = DONE_ROWS.reduce((sum, [key]) => sum + done[key], 0)
   const max = Math.max(...DONE_ROWS.map(([key]) => done[key]))
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'done-h' },
-    h('h2', { id: 'done-h', class: 'ph' }, `Done today · ${number(total)}`),
+    h('h2', { id: 'done-h', class: 'ph' }, `Finished today · ${number(total)}`),
     total === 0
-      ? h('p', { class: 'panel-text quiet' }, 'Nothing finished today.')
+      ? h('p', { class: 'panel-text quiet' }, 'No review has finished today.')
       : h(
           'ul',
           { class: 'done-rows' },
@@ -632,6 +644,11 @@ function donePanel(inbox) {
             ),
           ),
         ),
+    h(
+      'p',
+      { class: 'panel-text quiet' },
+      `Waiting on you now: ${plural(waiting.drafts, 'draft', 'drafts')}, ${number(waiting.yourCall)} your call.`,
+    ),
   )
 }
 

@@ -287,11 +287,14 @@ describe('Usage', () => {
   it('has a strip of today, 7 days and 30 days with reviews, attempts, output tokens and cost', () => {
     const cells = byClass(screens.usageView(usageDoc(), NOW), 'kpi').map(textOf)
     assert.equal(cells.length, 3)
-    assert.match(cells[0] ?? '', /Today\$1\.502 reviews · 3 attempts · 1,200 output tokens/)
-    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews · 10 attempts/)
+    assert.match(
+      cells[0] ?? '',
+      /Today\$1\.502 reviews finished · 3 attempts started · 1,200 output tokens/,
+    )
+    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews finished · 10 attempts started/)
     assert.match(
       cells[2] ?? '',
-      /Last 30 days\$99\.50\(some figures missing\)9 reviews · 40 attempts/,
+      /Last 30 days\$99\.50\(some figures missing\)9 reviews finished · 40 attempts started/,
     )
   })
 

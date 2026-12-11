@@ -549,7 +549,7 @@ describe('inboxDocument', () => {
     assert.equal(doc.needsYou[0]?.ageMs, 3 * HOUR)
     assert.equal(doc.health.lastCheckAt, '2026-11-25T20:59:00.000Z')
     assert.deepEqual(doc.health.usageLimit, { until: '2026-11-25T22:00:00.000Z' })
-    assert.equal(doc.version, 1)
+    assert.equal(doc.version, 2)
   })
 
   it('leaves the null cases null', () => {
