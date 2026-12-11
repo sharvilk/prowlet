@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 
 import { markerFor } from '../../src/core/marker.js'
 import { approvalWatchedAtHead } from '../../src/core/approvalHolds.js'
-import { releaseInterruptedReviews } from '../../src/core/command-turn.js'
+import { releaseInterruptedReviews, unrecordedSummary } from '../../src/core/command-turn.js'
 import { APPROVAL_UNRECORDED_REASON, failureSentence, shortSha } from '../../src/core/history.js'
 import type { State } from '../../src/core/command-common.js'
 import type { UnrecordedApproval } from '../../src/core/ports.js'
@@ -88,8 +88,9 @@ function crashedApproving(store: WatchStore, head = OLD): number {
 }
 
 /**
- * The pull request has an outcome of `kind` at OLD, the owner asks again, and that re-review is killed after its
- * approval record: the same job row is `reviewing` and still carries the earlier outcome.
+ * The pull request has an outcome of `kind` at OLD (a Comment is one whose approval was held back, so it has a `held`
+ * hold), the owner asks again (which settles that hold and reuses the same job row), and the re-review is killed after
+ * its approval record: the job is `reviewing`, still carrying the earlier outcome and the settled hold.
  */
 function askedAgainAndCrashed(store: WatchStore, kind: 'needs_you' | 'posted'): number {
   const id = queue(store, OLD)
@@ -99,11 +100,17 @@ function askedAgainAndCrashed(store: WatchStore, kind: 'needs_you' | 'posted'): 
     reviewId: kind === 'needs_you' ? null : 3001,
     postedHead: OLD,
     repositoryId: '5001',
+    ...(kind === 'posted' ? { holdsApproval: true as const } : {}),
   })
+  assert.deepEqual(
+    store.listOpenApprovalHolds(REPO, NUMBER).map((h) => h.kind),
+    kind === 'posted' ? ['held'] : [],
+  )
   assert.equal(
     store.requestReview(REPO, NUMBER, T0 - 60_000, { head: OLD, answer: 'gone' }),
     'again',
   )
+  assert.deepEqual(store.listOpenApprovalHolds(REPO, NUMBER), [], 'the ask settled the old hold')
   assert.equal(store.claimNext(T0 - 50_000)?.id, id)
   store.logApproval(REPO, NUMBER, OLD, T0 - 40_000)
   return id
@@ -209,9 +216,11 @@ function assertTold(store: WatchStore, id: number): void {
   const notices = store.listRecent(50)
   assert.equal(notices.length, 1)
   const summary = notices[0]?.summary ?? ''
-  assert.ok(summary.includes(`${REPO}#${NUMBER}`), summary)
+  assert.equal(summary, unrecordedSummary(OLD))
   assert.ok(summary.includes(shortSha(OLD)), summary)
-  assert.ok(summary.includes('dismiss the approval on GitHub'), summary)
+  assert.ok(summary.includes('dismiss PRowlet'), summary)
+  assert.equal(notices[0]?.repo, REPO)
+  assert.equal(notices[0]?.number, NUMBER)
   assert.equal(notices[0]?.kind, 'needs_you')
   assert.deepEqual(store.listOpenApprovalHolds(REPO, NUMBER), [])
   assert.deepEqual(store.listJobs(['queued', 'reviewing']), [])
@@ -241,10 +250,12 @@ describe('a review a crash left with an approval record at start-up', () => {
     outcomeAt(store, sha(0xa2), '5001', T0 - 80_000)
     const id = crashedApproving(store)
     const unrecorded = start(store)
-    assert.deepEqual(unrecorded, [{ jobId: id, pull: `${REPO}#${NUMBER}`, closed: true }])
+    assert.deepEqual(unrecorded, [
+      { jobId: id, pull: `${REPO}#${NUMBER}`, head: shortSha(OLD), closed: true, notified: true },
+    ])
     assert.equal(store.listJobs().find((j) => j.id === id)?.state, 'failed')
     assert.deepEqual(store.listOpenApprovalHolds(REPO, NUMBER), [])
-    assert.ok(summaries(store).some((t) => t.includes('dismiss the approval on GitHub')))
+    assert.ok(summaries(store).includes(unrecordedSummary(OLD)))
     store.close()
   })
 
@@ -280,7 +291,7 @@ describe('a review a crash left with an approval record at start-up', () => {
     store.close()
   })
 
-  it('a Comment (posted) outcome at the same head does not count either', async () => {
+  it('a held Comment at the same head (its hold settled by the ask) does not count either: the job gets a live unconfirmed hold and is withdrawn when the head moves', async () => {
     const store = await newStore()
     store.pinRepository(REPO, '5001', T0 - 100_000)
     const id = askedAgainAndCrashed(store, 'posted')
@@ -288,7 +299,10 @@ describe('a review a crash left with an approval record at start-up', () => {
     assert.deepEqual(
       store.listOpenApprovalHolds(REPO, NUMBER).map((h) => [h.jobId, h.kind]),
       [[id, 'unconfirmed']],
+      'the settled hold of the earlier Comment does not stand in for the new one',
     )
+    assert.equal(approvalWatchedAtHead(store, REPO, NUMBER, OLD), true)
+    await assertWithdrawn(store)
     store.close()
   })
 
@@ -344,7 +358,9 @@ describe('a review a crash left with an approval record at start-up', () => {
       },
     })
     const unrecorded = start(failing)
-    assert.deepEqual(unrecorded, [{ jobId: id, pull: `${REPO}#${NUMBER}`, closed: true }])
+    assert.deepEqual(unrecorded, [
+      { jobId: id, pull: `${REPO}#${NUMBER}`, head: shortSha(OLD), closed: true, notified: false },
+    ])
     assert.equal(real.listJobs().find((j) => j.id === id)?.state, 'failed')
     assert.deepEqual(real.listRecent(50), [], 'no notice could be written')
     assert.deepEqual(
@@ -362,7 +378,9 @@ describe('a review a crash left with an approval record at start-up', () => {
     const id = crashedApproving(real)
     const broken = wrapped(real, { finish: boom })
     const unrecorded = start(broken)
-    assert.deepEqual(unrecorded, [{ jobId: id, pull: `${REPO}#${NUMBER}`, closed: false }])
+    assert.deepEqual(unrecorded, [
+      { jobId: id, pull: `${REPO}#${NUMBER}`, head: shortSha(OLD), closed: false, notified: false },
+    ])
     assert.equal(
       real.listJobs().find((j) => j.id === id)?.state,
       'reviewing',
@@ -385,18 +403,6 @@ describe('a review a crash left with an approval record at start-up', () => {
     crashedApproving(real)
     const broken = wrapped(real, { finish: boom, addEvent: boom })
     assert.doesNotThrow(() => start(broken))
-    real.close()
-  })
-
-  it('a read that fails before the record is known is not an alarm: the job goes back as before', async () => {
-    const real = await newStore()
-    real.pinRepository(REPO, '5001', T0 - 100_000)
-    const id = crashedApproving(real)
-    const unreadable = wrapped(real, { approvalLogged: boom })
-    assert.deepEqual(start(unreadable), [])
-    assert.equal(real.listJobs().find((j) => j.id === id)?.state, 'queued')
-    assert.deepEqual(real.listRecent(50), [])
-    assert.deepEqual(eventDetails(real), ['1 interrupted review put back in the queue'])
     real.close()
   })
 
@@ -474,5 +480,82 @@ describe('a review a crash left with an approval record at start-up', () => {
     store.settleApprovalHold(id, T0)
     assert.equal(approvalWatchedAtHead(store, REPO, NUMBER, OLD), false, 'a settled hold is not')
     store.close()
+  })
+
+  it('a read error that is not the store’s own validation error takes the told path, not the queue', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const id = crashedApproving(real)
+    const locked = wrapped(real, {
+      approvalLogged: () => {
+        throw new Error('database is locked')
+      },
+    })
+    start(locked)
+    assertTold(real, id)
+    real.close()
+  })
+
+  it('the store’s own validation error proves there is no record: the job goes back', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const id = crashedApproving(real)
+    const invalid = wrapped(real, {
+      approvalLogged: () => {
+        throw Object.assign(new Error('the head must be 40 lower-case hex characters'), {
+          name: 'StoreError',
+        })
+      },
+    })
+    start(invalid)
+    assert.equal(real.listJobs().find((j) => j.id === id)?.state, 'queued')
+    assert.deepEqual(real.listRecent(50), [])
+    assert.deepEqual(eventDetails(real), ['1 interrupted review put back in the queue'])
+    real.close()
+  })
+
+  it('a job closed without its notice gets the notice at the next start, once', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const id = crashedApproving(real)
+    const noNotice = wrapped(real, {
+      finish(original, jobId, state, now, findings, dry, notification, ...rest) {
+        if (notification !== undefined) boom()
+        return original(jobId, state, now, findings, dry, notification, ...rest)
+      },
+    })
+    start(noNotice)
+    assert.deepEqual(real.listRecent(50), [])
+    const second = start(real)
+    assert.deepEqual(second, [
+      { jobId: id, pull: `${REPO}#${NUMBER}`, head: shortSha(OLD), closed: true, notified: true },
+    ])
+    assert.deepEqual(summaries(real), [unrecordedSummary(OLD)])
+    assert.deepEqual(start(real), [], 'not written again')
+    assert.equal(real.listRecent(50).length, 1)
+    real.close()
+  })
+
+  it('a job left claimed keeps its count on the day, and is not put back', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const stuck = crashedApproving(real)
+    const day = new Date(T0 - 50_000).toISOString().slice(0, 10)
+    real.addReviews(day, 1)
+    start(wrapped(real, { finish: boom }))
+    assert.equal(real.listJobs().find((j) => j.id === stuck)?.state, 'reviewing')
+    assert.equal(real.reviewsOn(day), 1, 'the review ran, so it stays counted')
+    real.close()
+  })
+
+  it('a job put back gives its count back', async () => {
+    const real = await newStore()
+    const id = queue(real, OLD)
+    assert.equal(real.claimNext(T0 - 50_000)?.id, id)
+    const day = new Date(T0 - 50_000).toISOString().slice(0, 10)
+    real.addReviews(day, 1)
+    start(real)
+    assert.equal(real.reviewsOn(day), 0)
+    real.close()
   })
 })

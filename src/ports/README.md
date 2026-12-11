@@ -477,6 +477,8 @@ approval_holds    one row per job (job_id primary key): kind held|unconfirmed, r
                   held_at, next_check_at, settled_at, unread (version 15: 1 when the held review left required changed files unread;
                   read back as unread unless the stored value is exactly 0).  `held`: a posted Comment whose approval the pull request's state alone, or another reviewer's request for changes, held back.
                   `unconfirmed`: an approval whose write was not confirmed. Open while settled_at is NULL; due when next_check_at <= now.
+                  `finish` writes it as an upsert on job_id: a job reviewed again reopens its row with the new hold's columns and settled_at NULL;
+                  a live `unconfirmed` row at the same head stays unconfirmed and keeps its held_at (the start of its give-up day).
 jobs.approval_settled_at   set when an approved outcome was withdrawn or found already dismissed: the head-move pass reads its reviews no more
 ```
 

@@ -45,8 +45,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Comment result for that same commit (for example after you asked for another review), or when recording failed. Now
   such a review is finished as an approval PRowlet looks for and withdraws on a new commit. When that cannot be done
   (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get one needs-you notice
-  naming the pull request and the commit and saying to open it and, if PRowlet's approval is there and the code has
-  changed since, dismiss the approval on GitHub, and the review is not queued again. `prowlet reset` names such a pull
+  naming the commit and saying that if the code changed since, you should dismiss PRowlet's approval on GitHub, and the
+  review is not queued again. The same fix applies to a review asked for again after a Comment whose approval was held
+  back: the old settled hold no longer hides the new one, so an approval PRowlet could not confirm is watched. `prowlet reset` names such a pull
   request with an `UNWATCHED` line and carries the notice into the fresh history.
 
 ## [0.1.0-beta.11] - 2026-12-10

@@ -150,7 +150,15 @@ export type CarryData = {
 }
 
 /** A job the start-up recovery could not turn into a watched approval: `closed` when it was ended as failed, false when it stayed claimed. */
-export type UnrecordedApproval = { jobId: number; pull: string; closed: boolean }
+export type UnrecordedApproval = {
+  jobId: number
+  pull: string
+  /** The short head the approval may be for. */
+  head: string
+  closed: boolean
+  /** A needs-you notice was written for it. */
+  notified: boolean
+}
 
 /** What the old state database says, read under the lock after a checkpoint. */
 export type OldHistory =

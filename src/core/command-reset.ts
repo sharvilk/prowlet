@@ -35,7 +35,7 @@ import {
 import { releaseInterruptedReviews } from './command-turn.js'
 import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
-import type { CarriedSwitches, OldHistory, StartOptions } from './ports.js'
+import type { CarriedSwitches, OldHistory, StartOptions, UnrecordedApproval } from './ports.js'
 import {
   describeLiveness,
   recoverService,
@@ -88,7 +88,7 @@ type Renewed =
       pins: number
       flagged: string[]
       /** Pull requests whose interrupted approval could not be watched: the closed ones came across with their notice. */
-      unwatched: { pull: string; closed: boolean }[]
+      unwatched: UnrecordedApproval[]
       unreadable: 'empty' | 'corrupt' | 'newer' | null
     }
   | { ok: false; sentence: string; stuck: boolean; cancelled?: true }
@@ -343,9 +343,14 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     if (result.approvalsOff) {
       say('  approving  off, as before; `prowlet approvals on` turns it on')
     }
-    for (const { pull, closed } of result.unwatched) {
+    for (const { pull, head, closed, notified } of result.unwatched) {
+      const carried = !closed
+        ? 'the review could not be closed, so nothing carries over'
+        : notified
+          ? 'its needs-you notice carries over'
+          : 'its job carries over, but no notice could be written'
       say(
-        `  UNWATCHED  ${pull}: a review that may have approved it was interrupted and PRowlet cannot watch that approval; ${closed ? 'a needs-you notice carries over' : 'the review could not be closed, so nothing carries over'}. Open the pull request: if PRowlet's approval is there and the code has changed since, dismiss it on GitHub`,
+        `  UNWATCHED  ${pull}: a review that may have approved commit ${head} was interrupted and PRowlet cannot watch that approval; ${carried}. Open the pull request: if PRowlet's approval is there and the code has changed since that commit, dismiss it on GitHub`,
       )
     }
     for (const pull of result.flagged) {

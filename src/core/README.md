@@ -4947,29 +4947,40 @@ same head, such as an earlier needs-you or Comment, is not watched, so it does n
 
 ```text
  job `reviewing`
-    │ no approval record for its head, or the record cannot be read ─────────► back in the queue, as any interrupted review
-    │ an approval for this head is already watched ──────────────────────────► back in the queue (the claim finds the approval)
+    │ no approval record for its head (the store's own validation error counts: no record can exist) ► back in the queue
+    │ an approval for this head is already watched ───────────────────────────────────────────────► back in the queue
+    │ any other failure reading the record, or after it: the approval may exist
     │ record known: pin, else the one id all outcomes of the pull request agree on
     ▼                                  │ none, or the outcomes disagree, or finishing failed twice
  done + needs-you notice               ▼
- + unconfirmed hold               failed (reason `approval:unrecorded`) + a needs-you notice naming the pull request and
- (watched: withdrawn when         commit and saying what to do; one `review_failed` event saying what happened
- the head moves)                  │ the notice cannot be written ► closed without it   │ it cannot be closed ► stays `reviewing`
+ + unconfirmed hold               failed (reason `approval:unrecorded`) + a needs-you notice naming the commit and
+ (watched: withdrawn when         saying what to do; one `review_failed` event saying what happened
+ the head moves)                  │ the notice cannot be written ► closed without it; the next start writes it, once
+                                  │ it cannot be closed ► stays `reviewing`, kept out of the release, found again at the next start
 ```
 
-So an interrupted approval is either watched, or the owner is told: the notice names the pull request and the commit and
-says that PRowlet may have approved it and cannot watch that approval, and to open the pull request and, if PRowlet's
-approval is there and the code has changed since that commit, dismiss the approval on GitHub. Nothing withdraws that
-approval for the owner. Failing to finish is retried once first. A failure to read before the record is known proves
-nothing and changes nothing (the job goes back as before); the repository id is never guessed from outcomes that
-disagree, because a wrong id would keep the head-move pass from ever withdrawing the approval. If the notice cannot be
-written the job is still closed (the event says the notice failed); if it cannot be closed either, it stays `reviewing`,
-is kept out of the release, and is found again at the next start. While it stays `reviewing` the scheduler counts a
+Every path, exactly. A job whose approval may be on GitHub ends in one of these: **watched** (the unconfirmed hold; the
+head-move pass withdraws the approval when the head moves); **already watched** (an approval for that head was already
+watched, and the job goes back in the queue); **the owner is told** (the job closed with a needs-you notice; nothing
+withdraws that approval, the owner does); **the owner is told at the next start** (closed without the notice, because
+the notice could not be written; the next start writes it once, and until then only the `prowlet queue` sentence and,
+if it could be written, the event show it); or **stuck** (every write failed: the job stays `reviewing`, and the next
+start tries again; until then the owner is told nothing). The only jobs with a record that go back in the queue
+unwatched are those whose record the store proved cannot exist (a validation error).
+
+The notice (`unrecordedSummary`, under 140 characters, which is all a desktop notice shows; its subtitle names the pull
+request) names the commit and says that PRowlet may have approved it and cannot watch it, and that if the code changed
+since, the owner should dismiss PRowlet's approval on GitHub. An approval cannot be written without a pin, so a record
+with no pin means the pin was dropped since; the repository id is then taken from the pull request's outcomes only when
+they all agree, because a wrong id would keep the head-move pass from ever withdrawing the approval. Finishing is retried
+once first. A job that is reviewed again keeps one hold row: `finish` reopens it with the new hold, so an old settled
+hold (from an earlier held Comment that a new ask settled) never stands in for the new one, and a live unconfirmed hold
+at the same head is neither downgraded nor given a new give-up day. While a job stays `reviewing` the scheduler counts a
 review as running, so no other review starts; that only happens while the database cannot be written, when no review
-could be recorded anyway. `prowlet reset` runs the same step on the old database: it prints an `UNWATCHED` line for each
-such pull request and carries the closed job with its notice into the fresh history (and, as for every approval, the
-approval records), so the owner still hears of it; a job that could not be closed is named, and nothing of it carries over.
-A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
+could be recorded anyway, and `start` fails at its next write and is restarted. `prowlet reset` runs the same step on
+the old database: it prints an `UNWATCHED` line for each such pull request, naming the commit, and carries the closed
+job with its notice into the fresh history (and, as for every approval, the approval records); a job that could not be
+closed is named, and nothing of it carries over. A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
 is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
 approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
 

@@ -1484,9 +1484,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
               : null
         if (changed > 0 && outcome !== undefined && holdKind !== null) {
           run(
-            `INSERT OR IGNORE INTO approval_holds
+            // A job that is reviewed again keeps its one hold row: the new hold reopens it with every column of the new
+            // hold, so an old settled hold never stands in for it. The exception is a live unconfirmed hold at the
+            // same head: its approval may still be on GitHub, so it stays unconfirmed and keeps its `held_at`, the
+            // start of its give-up day, which a repeat must not push back.
+            `INSERT INTO approval_holds
                (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, unread)
-             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?`,
+             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?
+             ON CONFLICT (job_id) DO UPDATE SET
+               kind = CASE WHEN approval_holds.settled_at IS NULL AND approval_holds.kind = 'unconfirmed'
+                                AND approval_holds.head_sha = excluded.head_sha
+                           THEN 'unconfirmed' ELSE excluded.kind END,
+               repo = excluded.repo,
+               number = excluded.number,
+               head_sha = excluded.head_sha,
+               base_ref = excluded.base_ref,
+               repository_id = excluded.repository_id,
+               held_at = CASE WHEN approval_holds.settled_at IS NULL AND approval_holds.kind = 'unconfirmed'
+                                   AND approval_holds.head_sha = excluded.head_sha
+                              THEN approval_holds.held_at ELSE excluded.held_at END,
+               next_check_at = excluded.next_check_at,
+               unread = excluded.unread,
+               settled_at = NULL`,
             holdKind,
             outcome.postedHead,
             outcome.repositoryId,

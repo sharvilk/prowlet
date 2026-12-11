@@ -340,10 +340,16 @@ export function nodeHistory(
             const ids = closed.map((u) => u.jobId).filter((id) => Number.isSafeInteger(id))
             const list = ids.join(', ')
             const pull = closed.map((u) => u.pull).join(', ')
-            parts.push(
-              collectRows(db, 'jobs', `id IN (${list})`, [], pull),
-              collectRows(db, 'notifications', `job_id IN (${list})`, [], pull),
+            const jobs = collectRows(db, 'jobs', `id IN (${list})`, [], pull)
+            // a closed job that still carries an earlier outcome on a standing pull request was collected above
+            const idAt = jobs.columns.indexOf('id')
+            const taken = new Set(
+              parts
+                .filter((part) => part.table === 'jobs')
+                .flatMap((part) => part.rows.map((r) => r[part.columns.indexOf('id')])),
             )
+            jobs.rows = jobs.rows.filter((row) => !taken.has(row[idAt]))
+            parts.push(jobs, collectRows(db, 'notifications', `job_id IN (${list})`, [], pull))
           }
           // every approval record, not only the standing ones: a later re-review must find that a head was already approved
           parts.push(
