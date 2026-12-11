@@ -24,7 +24,14 @@ import { readLivePull, findViewerReviews } from './publishFacts.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
-import { EXIT_FAILED, EXIT_OK, parsePullRef, usage, withState } from './command-common.js'
+import {
+  EXIT_FAILED,
+  EXIT_OK,
+  EXIT_USAGE,
+  readPullRef,
+  usage,
+  withState,
+} from './command-common.js'
 
 const SYNOPSIS = 'post-draft <owner/repo#N>'
 
@@ -82,8 +89,9 @@ function recordPost(
 
 export async function postDraftCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
-  const ref = text === undefined || rest.length > 0 ? null : parsePullRef(text)
-  if (ref === null) return usage(context, SYNOPSIS)
+  if (rest.length > 0) return usage(context, SYNOPSIS)
+  const ref = readPullRef(context, text, SYNOPSIS)
+  if (ref === null) return EXIT_USAGE
   const { repo, number } = ref
   const refuse = (sentence: string): number => {
     context.io.err(`prowlet: ${sentence}\n`)

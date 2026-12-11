@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { windowActions } from '../../src/core/command-window.js'
 import { markerFor } from '../../src/core/marker.js'
-import { POST_REFUSALS, POSTED_SENTENCE, RECORD_LAG } from '../../src/core/postDraft.js'
+import {
+  POST_REFUSALS,
+  POSTED_SENTENCE,
+  RECORD_LAG,
+  postDraftCommand,
+} from '../../src/core/postDraft.js'
 import type { Ports } from '../../src/core/ports.js'
 import type { WriteFailure } from '../../src/core/review-writer-types.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
@@ -302,6 +307,27 @@ describe('Post the draft: the local refusals come first and ask GitHub nothing',
       assert.deepEqual(gh.calls, [], 'GitHub was not asked')
     })
   }
+})
+
+describe('Post the draft: the argument', () => {
+  it('reads a pull request link as the same pull request, and refuses an issue link', async () => {
+    const say = async (arg: string): Promise<{ code: number; err: string }> => {
+      const err: string[] = []
+      const code = await postDraftCommand({
+        args: [arg],
+        io: { out: () => undefined, err: (t: string) => err.push(t) },
+        ports: ports(),
+      })
+      return { code, err: err.join('') }
+    }
+    const named = await say('acme/api#412')
+    const linked = await say('https://github.com/acme/api/pull/412/files')
+    assert.deepEqual(linked, named)
+    assert.deepEqual(await say('https://github.com/acme/api/issues/412'), {
+      code: 2,
+      err: 'prowlet: that is a link to an issue, not a pull request\n',
+    })
+  })
 })
 
 describe('Post the draft: the success path', () => {

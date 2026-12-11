@@ -328,10 +328,12 @@ describe('every stateful command', () => {
       [['log', '5'], 'log [--last <n> | --failure]'],
       [['log', '--last', '0'], 'log [--last <n> | --failure]'],
       [['log', '--last', '1.5'], 'log [--last <n> | --failure]'],
-      [['review'], 'review <owner/repo#N>'],
-      [['review', 'acme/api'], 'review <owner/repo#N>'],
-      [['review', 'acme/api#0'], 'review <owner/repo#N>'],
-      [['review', 'acme/api#1', '--post'], 'review <owner/repo#N>'],
+      [['review'], 'review <owner/repo#N | link>'],
+      [['review', 'acme/api'], 'review <owner/repo#N | link>'],
+      [['review', 'acme/api#0'], 'review <owner/repo#N | link>'],
+      [['review', 'acme/api#1', '--post'], 'review <owner/repo#N | link>'],
+      [['review', '7'], 'review <owner/repo#N | link>'],
+      [['review', '#7'], 'review <owner/repo#N | link>'],
       [['run'], 'run --once [--dry]'],
       [['run', '--forever'], 'run --once [--dry]'],
     ] as const) {
@@ -1169,6 +1171,24 @@ describe('prowlet review', () => {
       [['requested', 'acme/api', 7, 'you asked for a review: queued']],
     )
     assert.deepEqual(h.gh.calls, [])
+  })
+
+  it('takes the link a person pastes, and refuses an issue link and another host', async () => {
+    const h = harness()
+    enqueue(7, { state: 'backlog' }, { baseline: true })
+    const { code, out, err } = await h.run(
+      'review',
+      '<https://github.com/acme/api/pull/7/files#discussion_r1>',
+    )
+    assert.equal(code, 0)
+    assert.equal(err, '')
+    assert.match(out, /^queued acme\/api#7 /)
+    const issue = await h.run('review', 'https://github.com/acme/api/issues/7')
+    assert.equal(issue.code, EXIT.usage)
+    assert.equal(issue.err, 'prowlet: that is a link to an issue, not a pull request\n')
+    const host = await h.run('review', 'https://ghe.example.com/acme/api/pull/7')
+    assert.equal(host.code, EXIT.usage)
+    assert.equal(host.err, 'prowlet: PRowlet reviews pull requests on github.com only\n')
   })
 
   it('re-queues a failed job with its attempts reset', async () => {

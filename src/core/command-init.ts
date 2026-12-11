@@ -35,9 +35,16 @@ import { INIT_NO_ACCOUNT_SENTENCE } from './account.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
+import { PULL_LINK_FOR_REPO_REFUSED } from './github-ref.js'
 import { runChecks } from './init-checks.js'
 import { installMenubar, menubarPaths, menubarStatus } from './menubar-install.js'
-import { applyEdits, describeChanges, newConfigText, parseRepoList } from './init-config.js'
+import {
+  applyEdits,
+  describeChanges,
+  listHasPullLink,
+  newConfigText,
+  parseRepoList,
+} from './init-config.js'
 import { repinStep } from './init-pins.js'
 import { SUGGEST_UNREADABLE, suggestRepos } from './init-suggest.js'
 import {
@@ -61,6 +68,7 @@ export const WEBHOOK_ENV = 'PROWLET_WEBHOOK'
 
 const REPOS_NEEDED =
   'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"'
+const REPOS_PULL_LINK = `prowlet: ${PULL_LINK_FOR_REPO_REFUSED}`
 const REPOS_MALFORMED =
   'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries'
 const ROOT_REFUSED =
@@ -128,7 +136,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
   if (flags.repos !== undefined) {
     wantRepos = parseRepoList(flags.repos) ?? undefined
     if (wantRepos === undefined) {
-      fail(REPOS_MALFORMED)
+      fail(listHasPullLink(flags.repos) ? REPOS_PULL_LINK : REPOS_MALFORMED)
       return EXIT_USAGE
     }
   }
@@ -217,7 +225,13 @@ export async function initCommand(context: CommandContext): Promise<number> {
           : (answer ?? '')
       wantRepos = parseRepoList(everything) ?? undefined
       if (wantRepos === undefined) {
-        fail(answer === null || answer.trim() === '' ? REPOS_NEEDED : REPOS_MALFORMED)
+        fail(
+          answer === null || answer.trim() === ''
+            ? REPOS_NEEDED
+            : listHasPullLink(everything)
+              ? REPOS_PULL_LINK
+              : REPOS_MALFORMED,
+        )
         return EXIT_USAGE
       }
     }

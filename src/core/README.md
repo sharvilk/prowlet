@@ -2717,11 +2717,12 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                ├ notify    ► the notifier's two switches  (`start` builds the notifier from them; NOTIFIER.md)
                                                                                └ clones    ► the clone store's size limit (ports/reviewRunner.ts, ports/cloneStore.ts)
 
- command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
+ command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line; readPullRef: the one reading of a command's pull request argument
+ github-ref.ts      the pull request and repository references people paste (below)
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-reset.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
- command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
  command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's seven actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
@@ -2735,6 +2736,49 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  lockfile.ts         is a lock file still held? (from ps's program name and start time)
  ports.ts            also SignalSource (SIGINT, SIGTERM and SIGHUP; run --once and start turn one into an abort) and Sleeper (waiting a stop can end)
 ```
+
+### Naming a pull request or a repository (`github-ref.ts`, `readPullRef`)
+
+Every command that takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`, and
+the window's post-draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
+keeps a pattern of its own. Every place that takes a repository (`init --repos` and its question) reads each entry with
+`parseRepoReference`. Both are pure: no file, no network. Owner, repository and number follow one set of rules (owner 1
+to 39 letters, digits or hyphens, starting with a letter or digit; repository 1 to 100 of letters, digits, `.`, `_`, `-`,
+and not `.` or `..`; number 1 to 999,999,999), and the key comes back lower case.
+
+```text
+ text ─► trim ─► one pair of <...> ─► one pair of matching quotes ─► no space, control character, <, >, quote left
+      ─► owner/repo#N                                           (a pull request, or refused as one in a repository slot)
+      ─► [scheme://][www.]github.com/owner/repo/pull/N[/tab][?query][#fragment]     (scheme http or https, any case)
+      ─► owner/repo/pull/N
+      ─► https://api.github.com/repos/owner/repo/pulls/N
+      ─► anything with another host, or an issue link, or anything else ─► a refusal
+```
+
+A pull request is accepted as `owner/repo#N`; as a link on `github.com` or `www.github.com` with or without a scheme, in
+any letter case in the scheme and host, with a trailing slash, any tab after the number (`/files`, `/commits`,
+`/commits/<sha>`, `/checks`, `/changes`), a query and a fragment (`#discussion_r1`, `#issuecomment-2`,
+`#pullrequestreview-3`); as `owner/repo/pull/N`; and as the API address of a pull request. A query and a fragment are
+dropped only from something that has a host. A bare `123` or `#123` is not accepted: the repository is never guessed
+from the current folder.
+
+A repository is accepted as `owner/repo`; as `https://github.com/owner/repo` (the same scheme, `www.`, case and trailing
+slash rules, `.git`, `/tree/...`, `/blob/...`, `/pulls`, `/issues`, a query and a fragment); as `github.com/owner/repo`;
+as `git@github.com:owner/repo.git`; and as `ssh://git@github.com/owner/repo.git`. `init --repos` also takes `owner/*`.
+`.git` is dropped in every form.
+
+| Cause | What the user sees | Exit |
+| --- | --- | --- |
+| a link to an issue (`/issues/N`) where a pull request is needed | `prowlet: that is a link to an issue, not a pull request` | 2 |
+| an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` address that is not github.com) | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else: a bare number, `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
+| a pull request link (or `owner/repo#N`) in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
+| anything else in `init --repos` that is not a repository or `owner/*` | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries` | 2 |
+
+A refusal never repeats the text it was given. A pull request link given where a repository is expected is refused, not
+read for its repository: a pull request link names one change, and quietly putting its whole repository on the
+allow-list would watch far more than the person pasted. Tests: `tests/core/github-ref.test.ts` (every form and every
+refusal), and each command's own test file (a link end to end).
 
 ### `prowlet review`: asking again at the same head
 
@@ -3353,7 +3397,7 @@ reminder: `raiseReminder` marks an item reminded only while it is untouched sinc
 Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
 GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
 PRowlet itself and cannot be dismissed: it clears when the condition clears` (a condition row, by id). A missing,
-extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | id>` and exits 2; a bad
+extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | link | id>` and exits 2 (an issue link or an address on another host prints its own sentence, see "Naming a pull request or a repository"); a bad
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
@@ -3440,7 +3484,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N | link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |

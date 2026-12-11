@@ -6,6 +6,8 @@ import { describeIssue, resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
+import type { PullRef } from './github-parse.js'
+import { HOST_REFUSED, ISSUE_LINK_REFUSED, parsePullReference } from './github-ref.js'
 import type { WatchStore } from './watch-ports.js'
 
 /** Exit codes, as in `cli.ts` (kept here so commands do not import the router). */
@@ -95,10 +97,19 @@ export async function withState(
   }
 }
 
-/** `owner/name#123` as a lower-case repository key and a number; null when it is anything else. */
-export function parsePullRef(text: string): { repo: string; number: number } | null {
-  const m = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$/.exec(
-    text,
-  )
-  return m === null ? null : { repo: `${m[1]}/${m[2]}`.toLowerCase(), number: Number(m[3]) }
+/**
+ * The pull request a command's argument names, in any form `parsePullReference` accepts. When it is not one, the
+ * refusal is already printed (the fixed sentence for an issue link or another host, else the usage line) and null comes back.
+ */
+export function readPullRef(
+  context: CommandContext,
+  text: string | undefined,
+  synopsis: string,
+): PullRef | null {
+  const result = text === undefined ? null : parsePullReference(text)
+  if (result !== null && result.ok) return result.ref
+  if (result !== null && result.why === 'issue') context.io.err(`prowlet: ${ISSUE_LINK_REFUSED}\n`)
+  else if (result !== null && result.why === 'host') context.io.err(`prowlet: ${HOST_REFUSED}\n`)
+  else usage(context, synopsis)
+  return null
 }

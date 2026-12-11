@@ -264,9 +264,9 @@ so PRowlet cannot show it. Passes recorded before this existed are not there: re
 
 No alert watches it. The review log line and the `status` row are the same totals.
 
-### review `<owner/repo#N>`
+### review `<owner/repo#N | link>`
 
-Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
+Takes `owner/repo#N` or the link of the pull request as pasted from the browser (`https://github.com/acme/api/pull/7`, with a tab such as `/files` or a `#discussion_r1` fragment, in angle brackets or quotes, or without the scheme); the forms, and the sentence for an issue link or another host, are in "Naming a pull request or a repository" in [core/README.md](core/README.md). Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
 from there, and no GitHub request is made.
 
 | The pull request's newest job (not superseded) is | Result | Exit |
@@ -280,6 +280,9 @@ from there, and no GitHub request is made.
 | `done` in a dry run | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; a dry run published nothing, so it is queued again like a `failed` job | 0 |
 | none | `prowlet: acme/api#7 has not been seen asking for your review, so there is nothing to queue` | 1 |
 | the repository is not on the allow-list | `prowlet: acme/api is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| a link to an issue | `prowlet: that is a link to an issue, not a pull request` | 2 |
+| a link on another host | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else that is not one pull request (a bare number, no argument, an extra argument) | `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
 
 A job asked for stays asked for: if the pull request's head moves before the job is claimed, the new head's job is
 queued, not left in the backlog. A dropped job that the gate would still refuse (a draft, a skip label) is queued but the
@@ -738,7 +741,7 @@ or `PROWLET_WEBHOOK`), never the address; standard input that ends with no line 
 `Webhook address (blank = none): ` after saying what is sent; a bad answer is asked again, three times, then exit 2.
 The address must be an `https://` address (`http://` only for 127.0.0.1 and `localhost`), never GitHub.
 
-`--repos` takes comma-separated `owner/name` or `owner/*` entries (lower-cased, repeats dropped). A new config is
+`--repos` takes comma-separated entries, each `owner/name`, `owner/*`, or a repository as pasted: `https://github.com/owner/name` (also `.git`, `/tree/...`, `/pulls`), `github.com/owner/name`, `git@github.com:owner/name.git` or `ssh://git@github.com/owner/name.git` (lower-cased, repeats dropped). A pull request link in the list is refused with `prowlet: that is a pull request link; give the repository instead, as owner/repo`, exit 2. A new config is
 written with `[watch] allow = "list"`, `[schedule] wait_for_interactive = false`, `[notify] macos = true` on a Mac
 (false elsewhere) and `webhook`, `[github] account = "<login>"` (always written: the account `gh` has active, from `gh auth status`, the
 block marked `Active account: true`, else the only one listed; when `gh` is signed in only through `GH_TOKEN` or

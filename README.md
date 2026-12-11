@@ -511,7 +511,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet menubar install\|remove\|status` | the owl in the macOS menu bar (see [The menu bar](#the-menu-bar)); `init` offers it |
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet reset` | starts fresh: moves the history (reviews, findings, dismissals, inbox, activity, usage) aside and keeps the settings, the GitHub sign-in, the clones, the pause and approvals switches and the approvals still standing; asks first at a terminal (`--yes` asks nothing). See [Start fresh](#start-fresh) |
-| `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
+| `prowlet dismiss <owner/repo#N \| link \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
@@ -520,6 +520,13 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet start --dry` | in a terminal: review and record, post nothing |
 
 `prowlet --help` lists every command.
+
+Wherever a command takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`), write
+it as `owner/repo#N` or paste its link: `https://github.com/acme/api/pull/7`, with or without the scheme, with a tab
+(`/files`, `/commits`) or a fragment (`#discussion_r1`), inside `<...>` or quotes. A link to an issue gets `that is a
+link to an issue, not a pull request`, and an address on another host gets `PRowlet reviews pull requests on github.com
+only`; a bare number is a usage error, because PRowlet does not guess the repository. `prowlet init --repos` takes
+repositories as `owner/repo`, `https://github.com/owner/repo`, `git@github.com:owner/repo.git` or `owner/*`.
 
 ## The inbox and its JSON
 

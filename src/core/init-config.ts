@@ -10,17 +10,39 @@
 
 import { resolveUnpinnedConfig } from './config.js'
 import type { UnpinnedConfig } from './config.js'
+import { parseRepoReference } from './github-ref.js'
 import { PATTERN } from './watch-scope.js'
 
-/** `a/b, c/*` as lower-case patterns in order, without repeats; null when anything is malformed or nothing is listed. */
-export function parseRepoList(text: string): string[] | null {
-  const entries = text
+const listed = (text: string): string[] =>
+  text
     .split(',')
-    .map((entry) => entry.trim().toLowerCase())
+    .map((entry) => entry.trim())
     .filter((entry) => entry !== '')
-  if (entries.length === 0 || !entries.every((entry) => PATTERN.test(entry))) return null
-  if (entries.some((entry) => /\/\.\.?$/.test(entry))) return null
-  return [...new Set(entries)]
+
+/** One list entry: `owner/*`, or a repository in any form `parseRepoReference` reads, as a lower-case pattern. */
+function entryPattern(entry: string): string | null {
+  const lower = entry.toLowerCase()
+  if (PATTERN.test(lower) && lower.endsWith('/*')) return lower
+  const result = parseRepoReference(entry)
+  return result.ok ? result.repo : null
+}
+
+/**
+ * `a/b, c/*, https://github.com/d/e.git` as lower-case patterns in order, without repeats; null when anything is
+ * malformed or nothing is listed.
+ */
+export function parseRepoList(text: string): string[] | null {
+  const entries = listed(text).map(entryPattern)
+  if (entries.length === 0 || entries.some((entry) => entry === null)) return null
+  return [...new Set(entries as string[])]
+}
+
+/** True when an entry of the list is a pull request link, which names a pull request and not a repository to watch. */
+export function listHasPullLink(text: string): boolean {
+  return listed(text).some((entry) => {
+    const result = parseRepoReference(entry)
+    return !result.ok && result.why === 'pull'
+  })
 }
 
 const quote = (text: string): string => JSON.stringify(text)

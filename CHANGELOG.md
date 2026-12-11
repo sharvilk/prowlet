@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
+  https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
+  `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
+  address on another host are refused in a sentence that says so.
+
 ### Changed
 
 - A pull request that changes a file named `settings.py` can be approved again after a full review, like any other

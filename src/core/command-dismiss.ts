@@ -1,4 +1,4 @@
-// `prowlet dismiss <owner/repo#N | id>`: takes an item off "needs you" on this Mac only. Nothing is asked of
+// `prowlet dismiss <owner/repo#N | link | id>`: takes an item off "needs you" on this Mac only. Nothing is asked of
 // or changed on GitHub, and a draft PRowlet left there stays for you. It reads and writes the state database
 // only.
 //
@@ -18,9 +18,9 @@ import type { CommandContext } from './commands.js'
 import type { StoredNotification } from './notifications.js'
 import type { WatchStore } from './watch-ports.js'
 import { INBOX_CANDIDATE_LIMIT } from './views.js'
-import { EXIT_OK, parsePullRef, usage, withState } from './command-common.js'
+import { EXIT_OK, EXIT_USAGE, readPullRef, usage, withState } from './command-common.js'
 
-const SYNOPSIS = 'dismiss <owner/repo#N | id>'
+const SYNOPSIS = 'dismiss <owner/repo#N | link | id>'
 export const DISMISS_LOG_DETAIL = 'you dismissed it from your inbox on this Mac'
 
 const ITEM_ID = /^[1-9][0-9]{0,15}$/
@@ -28,9 +28,9 @@ const ITEM_ID = /^[1-9][0-9]{0,15}$/
 export async function dismissCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
   if (text === undefined || rest.length > 0) return usage(context, SYNOPSIS)
-  const ref = parsePullRef(text)
-  const id = ref === null && ITEM_ID.test(text) ? Number(text) : null
-  if (ref === null && id === null) return usage(context, SYNOPSIS)
+  const id = ITEM_ID.test(text) ? Number(text) : null
+  const ref = id === null ? readPullRef(context, text, SYNOPSIS) : null
+  if (ref === null && id === null) return EXIT_USAGE
 
   return withState(context, async ({ store }) => {
     const now = context.ports.clock.now()

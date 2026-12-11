@@ -101,6 +101,36 @@ describe('init: configured and running', () => {
   })
 })
 
+describe('init: repositories given as links', () => {
+  it('takes a repository page, an SSH remote and an owner pattern in one list', async () => {
+    const r = await rig({ passOnSleep: 2 })
+    const list =
+      'https://github.com/Octo/App.git, git@github.com:octo/Lib.git,ssh://git@github.com/octo/tool.git,octo/*'
+    const { code, err } = await r.prowlet('init', '--yes', '--repos', list)
+    assert.equal(code, 0, err)
+    const text = r.files.files.get(CONFIG)?.text ?? ''
+    for (const repo of ['octo/app', 'octo/lib', 'octo/tool', 'octo/*']) {
+      assert.ok(text.includes(`[repos."${repo}"]`), repo)
+    }
+  })
+
+  it('refuses a pull request link where repositories are listed, with its own sentence', async () => {
+    const r = await rig()
+    const { code, err } = await r.prowlet(
+      'init',
+      '--yes',
+      '--repos',
+      'https://github.com/octo/app/pull/5',
+    )
+    assert.equal(code, 2)
+    assert.equal(
+      err,
+      'prowlet: that is a pull request link; give the repository instead, as owner/repo\n',
+    )
+    assert.ok(!r.files.files.has(CONFIG))
+  })
+})
+
 describe('init: configured, background skipped (exit 0)', () => {
   it('--no-service: no program touches the service', async () => {
     const r = await rig()
