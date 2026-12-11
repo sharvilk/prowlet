@@ -278,7 +278,10 @@ function notice(env: HoldEnv, hold: StoredApprovalHold, title: string, sentence:
     env.clock.now(),
     false,
   )
-  if (env.store.raiseNotification({ ...base, episode: `approval:${hold.jobId}` }) !== null) {
+  if (
+    env.store.raiseNotification({ ...base, episode: `approval:${hold.jobId}:${hold.heldAt}` }) !==
+    null
+  ) {
     env.report.notified++
   }
 }

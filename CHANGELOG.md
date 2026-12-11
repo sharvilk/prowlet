@@ -44,7 +44,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   take it back. This happened when the repository's pin was missing, when the pull request already had a needs-you or
   Comment result for that same commit (for example after you asked for another review), or when recording failed. Now
   such a review is finished as an approval PRowlet looks for and withdraws on a new commit. When that cannot be done
-  (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get one needs-you notice
+  (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get a needs-you notice
   naming the commit and saying that if the code changed since, you should dismiss PRowlet's approval on GitHub, and the
   review is not queued again. The same fix applies to a review asked for again after a Comment whose approval was held
   back: the old settled hold no longer hides the new one, so an approval PRowlet could not confirm is watched. `prowlet reset` names such a pull

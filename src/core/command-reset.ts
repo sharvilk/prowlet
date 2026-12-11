@@ -345,7 +345,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     }
     for (const { pull, head, closed, notified } of result.unwatched) {
       const carried = !closed
-        ? 'the review could not be closed, so nothing carries over'
+        ? 'the review could not be closed, so no notice was written; it carries over only if it is a re-asked review on a standing pull request, and then the next start finishes it as watched'
         : notified
           ? 'its needs-you notice carries over'
           : 'its job carries over, but no notice could be written'

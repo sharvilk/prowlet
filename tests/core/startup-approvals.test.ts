@@ -11,9 +11,15 @@ import { describe, it } from 'node:test'
 import { markerFor } from '../../src/core/marker.js'
 import { approvalWatchedAtHead } from '../../src/core/approvalHolds.js'
 import { releaseInterruptedReviews, unrecordedSummary } from '../../src/core/command-turn.js'
-import { APPROVAL_UNRECORDED_REASON, failureSentence, shortSha } from '../../src/core/history.js'
+import {
+  APPROVAL_UNRECORDED_REASON,
+  APPROVAL_UNTOLD_REASON,
+  failureSentence,
+  shortSha,
+} from '../../src/core/history.js'
 import type { State } from '../../src/core/command-common.js'
 import type { UnrecordedApproval } from '../../src/core/ports.js'
+import { needsYouNotification } from '../../src/core/notifications.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
@@ -556,6 +562,75 @@ describe('a review a crash left with an approval record at start-up', () => {
     real.addReviews(day, 1)
     start(real)
     assert.equal(real.reviewsOn(day), 0)
+    real.close()
+  })
+
+  it('a notice that was written and later pruned is not written again: told is recorded on the job', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const id = crashedApproving(real)
+    start(wrapped(real, { getPin: () => null }))
+    assert.equal(real.listJobs().find((j) => j.id === id)?.failure, APPROVAL_UNRECORDED_REASON)
+    const [notice] = real.listRecent(50)
+    assert.ok(notice)
+    real.markSent(notice.id, T0)
+    real.setRetention({ historyRowsKept: null, notificationsKept: 1 })
+    for (const n of [1, 2]) {
+      const other = real.raiseNotification({
+        ...needsYouNotification(
+          { jobId: 900 + n, repo: 'acme/other', number: n, headSha: sha(0xc0 + n), title: 'other' },
+          'other notice',
+          T0 + n,
+          false,
+        ),
+      })
+      assert.ok(other !== null)
+      real.markSent(other, T0 + n)
+    }
+    assert.equal(
+      real.listRecent(50).some((n) => n.id === notice.id),
+      false,
+      'the first notice was pruned',
+    )
+    const before = real.listRecent(50).length
+    assert.deepEqual(start(real), [])
+    assert.equal(real.listRecent(50).length, before, 'nothing is raised again')
+    real.close()
+  })
+
+  it('an older needs-you notice of the same job does not count as the unwatched-approval notice', async () => {
+    const real = await newStore()
+    real.pinRepository(REPO, '5001', T0 - 100_000)
+    const id = crashedApproving(real)
+    const job = real.listJobs().find((j) => j.id === id)!
+    real.raiseNotification(
+      needsYouNotification(
+        { jobId: id, repo: job.repo, number: NUMBER, headSha: OLD, title: job.title },
+        'an older notice of this job',
+        T0 - 80_000,
+        false,
+      ),
+    )
+    const noNotice = wrapped(real, {
+      getPin: () => null,
+      finish(original, jobId, state, now, findings, dry, notification, ...rest) {
+        if (notification !== undefined) boom()
+        return original(jobId, state, now, findings, dry, notification, ...rest)
+      },
+    })
+    start(noNotice)
+    assert.equal(real.listJobs().find((j) => j.id === id)?.failure, APPROVAL_UNTOLD_REASON)
+    assert.equal(real.listRecent(50).length, 1)
+    assert.equal(start(real).length, 1)
+    assert.deepEqual(
+      real.listRecent(50).map((n) => n.summary),
+      ['an older notice of this job', unrecordedSummary(OLD)],
+    )
+    assert.equal(real.listJobs().find((j) => j.id === id)?.failure, APPROVAL_UNRECORDED_REASON)
+    assert.equal(
+      failureSentence(APPROVAL_UNTOLD_REASON),
+      failureSentence(APPROVAL_UNRECORDED_REASON),
+    )
     real.close()
   })
 })

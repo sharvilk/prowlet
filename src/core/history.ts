@@ -64,6 +64,12 @@ export const ENGINE_REASON = 'engine:'
 /** The reason stored on a job a restart closed because an approval it may have posted could not be watched. */
 export const APPROVAL_UNRECORDED_REASON = 'approval:unrecorded'
 
+/**
+ * The reason stored on a job closed for an approval that could not be watched, when the needs-you notice could not be
+ * written: the next start writes it and changes the reason to `APPROVAL_UNRECORDED_REASON`, so it is told once.
+ */
+export const APPROVAL_UNTOLD_REASON = 'approval:unrecorded-untold'
+
 /** The reason stored on a job that GitHub answered with a 5xx at claim, three attempts running. */
 export const SERVER_CLAIM_REASON = 'claim:server'
 
@@ -76,7 +82,7 @@ export function engineReason(kind: EngineFailureKind): string {
 export function failureSentence(stored: string | null): string {
   if (stored === null) return GENERIC
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
-  if (stored === APPROVAL_UNRECORDED_REASON) {
+  if (stored === APPROVAL_UNRECORDED_REASON || stored === APPROVAL_UNTOLD_REASON) {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'

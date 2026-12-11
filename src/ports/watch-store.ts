@@ -2230,6 +2230,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return transaction(() => insertNotification(notification, null))
     },
 
+    raiseUntoldApprovalNotice(jobId, notification) {
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET failure = 'approval:unrecorded' WHERE id = ? AND state = 'failed' AND failure = 'approval:unrecorded-untold'`,
+          jobId,
+        )
+        if (changed === 0) return false
+        insertNotification(notification, null)
+        return true
+      })
+    },
+
     listUnsent(now, limit) {
       return all(
         `SELECT * FROM notifications WHERE notified_at IS NULL AND dry = 0 AND (retry_at IS NULL OR retry_at <= ?)

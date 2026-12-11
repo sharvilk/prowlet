@@ -4955,7 +4955,9 @@ same head, such as an earlier needs-you or Comment, is not watched, so it does n
  done + needs-you notice               ▼
  + unconfirmed hold               failed (reason `approval:unrecorded`) + a needs-you notice naming the commit and
  (watched: withdrawn when         saying what to do; one `review_failed` event saying what happened
- the head moves)                  │ the notice cannot be written ► closed without it; the next start writes it, once
+ the head moves)                  │ the notice cannot be written ► closed without it; the next start writes it (the job's failure reason
+                                  │ says it is untold, and changes to told in the same transaction as the notice, so it is written once, however
+                                  │ long ago notices were pruned)
                                   │ it cannot be closed ► stays `reviewing`, kept out of the release, found again at the next start
 ```
 
@@ -4980,7 +4982,8 @@ review as running, so no other review starts; that only happens while the databa
 could be recorded anyway, and `start` fails at its next write and is restarted. `prowlet reset` runs the same step on
 the old database: it prints an `UNWATCHED` line for each such pull request, naming the commit, and carries the closed
 job with its notice into the fresh history (and, as for every approval, the approval records); a job that could not be
-closed is named, and nothing of it carries over. A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
+closed is named: it has no notice, and it is copied only when it is a re-asked job on a standing pull request (it arrives
+`reviewing` and the next start finishes it as watched); otherwise nothing of it carries over, only the approval records. A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
 is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
 approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
 

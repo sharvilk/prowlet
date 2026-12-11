@@ -222,7 +222,14 @@ export function notificationText(event: NotifyEvent): NotificationText {
   const detail = [describeCounts(event.counts), cleanLine(event.summary, LIMITS.summary)].filter(
     (p) => p !== '',
   )
-  const lead = quoteTitle(cleanLine(event.title, LIMITS.prTitle))
+  // The title gives way when the whole line would pass the body limit, so the detail (an instruction, often) survives.
+  const room = LIMITS.body - detail.join(' · ').length - ' · '.length - 2
+  const lead = quoteTitle(
+    cleanLine(
+      event.title,
+      detail.length === 0 ? LIMITS.prTitle : Math.min(LIMITS.prTitle, Math.max(room, 12)),
+    ),
+  )
   const title = cleanLine(`PRowlet: ${headline(event.kind)}`, LIMITS.title)
   const body = cleanLine([lead, ...detail].filter((p) => p !== '').join(' · '), LIMITS.body)
   return {

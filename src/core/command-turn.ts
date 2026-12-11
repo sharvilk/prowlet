@@ -29,6 +29,7 @@ import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import {
   APPROVAL_UNRECORDED_REASON,
+  APPROVAL_UNTOLD_REASON,
   engineReason,
   failureSentence,
   shortSha,
@@ -197,7 +198,7 @@ function leaveApprovalUnrecorded(
         false,
         undefined,
         undefined,
-        APPROVAL_UNRECORDED_REASON,
+        APPROVAL_UNTOLD_REASON,
       )
       how = 'closed'
     } catch {
@@ -227,8 +228,9 @@ function leaveApprovalUnrecorded(
 type StartupApprovals = { finished: number; unrecorded: UnrecordedApproval[] }
 
 /**
- * A job closed earlier for an approval that could not be watched, when its notice could not be written, gets it now: once.
- * Returns the jobs it wrote one for.
+ * A job closed earlier for an approval that could not be watched, when its notice could not be written (its failure
+ * reason says so), gets the notice now, and the reason changes to the told one in the same transaction, so it is
+ * written once however long ago the notice is pruned. Returns the jobs it wrote one for.
  */
 function noticeForClosedJobs(
   state: Pick<State, 'store' | 'context'>,
@@ -238,12 +240,8 @@ function noticeForClosedJobs(
   const told: UnrecordedApproval[] = []
   try {
     for (const job of store.listJobs(['failed'])) {
-      if (job.failure !== APPROVAL_UNRECORDED_REASON) continue
+      if (job.failure !== APPROVAL_UNTOLD_REASON) continue
       try {
-        const has = store
-          .listPullNotifications(job.repo, job.number, 200)
-          .some((n) => n.jobId === job.id && n.kind === 'needs_you')
-        if (has) continue
         const notified: NotifiedJob = {
           jobId: job.id,
           repo: job.repo,
@@ -251,9 +249,11 @@ function noticeForClosedJobs(
           headSha: job.headSha,
           title: job.title,
         }
-        store.raiseNotification(
+        const raised = store.raiseUntoldApprovalNotice(
+          job.id,
           needsYouNotification(notified, unrecordedSummary(job.headSha), now, false),
         )
+        if (!raised) continue
         told.push({
           jobId: job.id,
           pull: `${job.repo}#${job.number}`,
@@ -712,7 +712,7 @@ function finishReviewed(
         settle(() =>
           store.raiseNotification({
             ...needsYouNotification(notified, APPROVAL_UNRECORDED_SENTENCE, now, dry),
-            episode: `approval:${jobId}`,
+            episode: `approval:${jobId}:${now}`,
           }),
         )
       }

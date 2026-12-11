@@ -282,6 +282,11 @@ export type NotificationStore = {
   addEvent(event: HistoryEvent, now: number): void
   /** Writes one row; null when its `episode` was raised before (the first row is kept). */
   raiseNotification(notification: NewNotification): number | null
+  /**
+   * Writes the notice for a job closed with the reason `approval:unrecorded-untold` and, in the same transaction, sets
+   * its reason to `approval:unrecorded` (told). False, and nothing written, when the job is not in that state.
+   */
+  raiseUntoldApprovalNotice(jobId: number, notification: NewNotification): boolean
   /** Rows not yet sent, not a dry run and not waiting for a retry, oldest first. */
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
