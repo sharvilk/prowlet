@@ -33,6 +33,8 @@ export type GetOptions = {
   etag?: string
   /** Abandons the request when it aborts. */
   signal?: AbortSignal
+  /** Do not follow a redirect: the 301, 302, 307 or 308 comes back as the answer. */
+  noRedirect?: boolean
 }
 
 /**
@@ -85,6 +87,8 @@ export type SaveResult = {
 }
 
 /** The repository id pinned the first time a repository was read: `repositoryId` is digits as text; null when what is stored is not 1 to 20 digits. */
+export type RecordedRepositoryIds = { all: string[]; approvalBacked: string[] }
+
 export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
 
 export type OutcomeKind = 'approved' | 'needs_you' | 'draft' | 'posted'
@@ -433,10 +437,28 @@ export type WatchStore = NotificationStore & {
    * changes nothing, whatever id it brings. `repositoryId` must be 1 to 20 digits (else a `StoreError`).
    */
   pinRepository(repo: string, repositoryId: string, now: number): void
+  /**
+   * Records `repositoryId` for a repository whose stored id cannot be read (not 1 to 20 digits). `recorded` when it
+   * did; `readable` when the stored id reads fine, whatever it is (nothing changes: a readable id that differs is
+   * another repository, never a damaged record); `absent` when the repository has no pin (nothing changes).
+   * `repositoryId` must be 1 to 20 digits (else a `StoreError`).
+   */
+  rerecordUnreadablePin(
+    repo: string,
+    repositoryId: string,
+    now: number,
+  ): 'recorded' | 'readable' | 'absent'
   /** The pinned id of the repository; null when there is no pin or the stored value is not 1 to 20 digits. Never throws for what the file holds. */
   getPin(repo: string): string | null
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
+  /**
+   * The repository ids PRowlet's own records carry for `repo`: `all` from its finished reviews' outcomes and its
+   * approval holds, `approvalBacked` from the approval holds and the outcomes that are approvals only. Only those
+   * were written after the pin gate passed; every other outcome stores the id GitHub gave at the time, whatever the
+   * pin said. Distinct, as stored; each table that the file predates counts as having no records.
+   */
+  listRecordedRepositoryIds(repo: string): RecordedRepositoryIds
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
   /** How many times the owner asked for a review again (`prowlet review` on a finished review), by pull request, over the jobs that were asked. */

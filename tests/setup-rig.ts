@@ -3,7 +3,7 @@
 
 import { main } from '../src/core/cli.js'
 import type { Ports, Ran } from '../src/core/ports.js'
-import type { WatchStore } from '../src/core/watch-ports.js'
+import type { GithubHttp, WatchStore } from '../src/core/watch-ports.js'
 import { openWatchStore } from '../src/ports/watch-store.js'
 import {
   fakePorts,
@@ -85,22 +85,33 @@ export type Options = {
   find?: (name: string, search: string) => string | undefined
   heartbeat?: { waitMs: number; pollMs: number }
   /** What the state database says the running service was started with: this PRowlet, or one at another version. */
-  startedWith?: 'current' | 'other'
+  startedWith?: 'current' | 'other' | { version: string }
+  /** The state database to use instead of a fresh in-memory one (to start from recorded repository ids). */
+  store?: WatchStore
+  /** The version of this command (default `0`). */
+  version?: string
+  /** GitHub's answers; without it any GitHub read fails the test. */
+  github?: GithubHttp
   /** What `loginctl show-user --property=Linger --value` prints (default `yes`). */
   linger?: string
 }
 
 export async function rig(options: Options = {}) {
   const platform = options.platform ?? 'darwin'
-  const store = await openWatchStore(':memory:')
+  const store = options.store ?? (await openWatchStore(':memory:'))
   const clock = fixedClock(Date.parse('2026-11-25T21:00:00Z'))
   const files = memoryFiles(options.files)
   const appletFiles = memoryAppletFiles(files)
   if (options.startedWith !== undefined) {
-    const own = fakeSetup()
+    const own = fakeSetup(options.version === undefined ? {} : { version: options.version })
     store.patchState({
       startedWith: {
-        version: options.startedWith === 'current' ? own.version : '0-older',
+        version:
+          typeof options.startedWith === 'object'
+            ? options.startedWith.version
+            : options.startedWith === 'current'
+              ? own.version
+              : '0-older',
         nodePath: own.nodePath,
         cliPath: own.cliPath,
         at: clock.now() - 1000,
@@ -264,17 +275,20 @@ export async function rig(options: Options = {}) {
                 : { held: true as const, pid: options.lockHeldBy },
             )),
       },
+      ...(options.github === undefined ? {} : { github: () => options.github as GithubHttp }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined } as WatchStore),
       openStateReadOnly: () =>
         Promise.resolve({
           getState: () => store.getState(),
           listJobs: (states) => store.listJobs(states),
           listPins: () => store.listPins(),
+          listRecordedRepositoryIds: (repo) => store.listRecordedRepositoryIds(repo),
           close: () => undefined,
         }),
     },
     setup: fakeSetup({
       platform,
+      ...(options.version === undefined ? {} : { version: options.version }),
       uid: options.uid ?? 501,
       ...(options.user === undefined ? {} : { user: options.user }),
       home: HOME,

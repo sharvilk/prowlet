@@ -12,6 +12,9 @@
 //     │   with the GitHub login `gh` has active pinned under [github] account (always written), and a line saying which account PRowlet is pinned to
 //     │
 //     ▼
+//   recorded repository ids (init-pins.ts): an unreadable one is re-recorded only on the owner's own y at a terminal, never with --yes; a readable one is never changed
+//     │
+//     ▼
 //   background service? ─ --no-service, no service manager, an "n", no terminal ─► skipped, exit 0
 //     │ install ─► wait for the first watch pass in the state database
 //     ▼
@@ -35,6 +38,7 @@ import { errorCodeOf } from './engineTypes.js'
 import { runChecks } from './init-checks.js'
 import { installMenubar, menubarPaths, menubarStatus } from './menubar-install.js'
 import { applyEdits, describeChanges, newConfigText, parseRepoList } from './init-config.js'
+import { repinStep } from './init-pins.js'
 import { SUGGEST_UNREADABLE, suggestRepos } from './init-suggest.js'
 import {
   confirmRunning,
@@ -301,6 +305,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
     return EXIT_FAILED
   }
   say(`GitHub account: PRowlet acts as @${pinnedTo}, even if you switch accounts in gh.`)
+  await repinStep(context, { yes: flags.yes, account: pinnedTo })
 
   say('What leaves this machine, the same for every repository:')
   say("  - Code: each review sends the pull request's code to Anthropic through your own `claude`.")

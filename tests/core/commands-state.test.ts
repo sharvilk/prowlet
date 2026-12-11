@@ -381,6 +381,7 @@ describe('prowlet status', () => {
         '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
+        '  version      0 (no PRowlet is running)',
         '',
       ].join('\n'),
     )
@@ -680,6 +681,7 @@ describe('prowlet status', () => {
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
+        '  version      0 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)',
         '',
       ].join('\n'),
     )

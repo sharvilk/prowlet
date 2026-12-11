@@ -508,6 +508,27 @@ export async function servicePid(ports: ServicePorts, kind: ServiceKind): Promis
   return text !== undefined && /^[1-9]\d{0,9}$/.test(text) ? Number(text) : null
 }
 
+/**
+ * Who holds the single-instance lock: the background service itself (`service`), a PRowlet someone started in a
+ * terminal (`other`), or no way to tell (`unknown`: no service manager here, or it names no process).
+ */
+export async function lockHolderKind(
+  ports: ServicePorts,
+  heldPid: number,
+): Promise<'service' | 'other' | 'unknown'> {
+  const { platform } = ports.setup
+  const kind: ServiceKind | null =
+    platform === 'darwin' ? 'launchd' : platform === 'linux' ? 'systemd' : null
+  if (kind === null) return 'unknown'
+  try {
+    const pid = await servicePid(ports, kind)
+    if (pid === null) return 'unknown'
+    return pid === heldPid ? 'service' : 'other'
+  } catch {
+    return 'unknown'
+  }
+}
+
 const foreign = (file: string): Failure => ({
   ok: false,
   reason: `${file} exists and PRowlet did not write it; move it aside, then run again`,

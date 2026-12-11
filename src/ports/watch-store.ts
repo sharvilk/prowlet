@@ -26,6 +26,7 @@ import type {
   PostedKind,
   PullRetention,
   PullState,
+  RecordedRepositoryIds,
   RepoPin,
   SaveResult,
   StoredApprovalHold,
@@ -940,6 +941,8 @@ export type StateReader = {
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The pinned repository ids; none when the file predates the table. */
   listPins(): RepoPin[]
+  /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
+  listRecordedRepositoryIds(repo: string): RecordedRepositoryIds
   close(): void
 }
 
@@ -1007,7 +1010,46 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         throw new StoreError('the state database could not be read')
       }
     },
+    listRecordedRepositoryIds(repo) {
+      try {
+        return recordedIds((sql, ...params) => db.prepare(sql).all(...params) as Row[], repo)
+      } catch {
+        throw new StoreError('the state database could not be read')
+      }
+    },
     close: () => db.close(),
+  }
+}
+
+/**
+ * The repository ids a repository's outcome rows and approval holds carry. The two tables are read apart, each with its
+ * own fallback: a file from before approval holds still gives its outcome rows, and one from before the outcome columns
+ * gives what it has.
+ */
+function recordedIds(
+  all: (sql: string, ...params: string[]) => Row[],
+  repo: string,
+): RecordedRepositoryIds {
+  const rows = (sql: string): Row[] => {
+    try {
+      return all(sql, repo)
+    } catch (error) {
+      if (/no such (table|column)/i.test((error as Error).message)) return []
+      throw error
+    }
+  }
+  const jobs = rows(
+    'SELECT repository_id, outcome FROM jobs WHERE repo = ? AND repository_id IS NOT NULL',
+  )
+  const holds = rows('SELECT repository_id FROM approval_holds WHERE repo = ?')
+  const distinct = (ids: string[]): string[] => [...new Set(ids)].sort()
+  const backed = [
+    ...holds.map((r) => String(r['repository_id'])),
+    ...jobs.filter((r) => r['outcome'] === 'approved').map((r) => String(r['repository_id'])),
+  ]
+  return {
+    all: distinct([...backed, ...jobs.map((r) => String(r['repository_id']))]),
+    approvalBacked: distinct(backed),
   }
 }
 
@@ -1681,6 +1723,26 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    rerecordUnreadablePin(repo, repositoryId, now) {
+      checkRepo(repo)
+      checkNow(now)
+      if (typeof repositoryId !== 'string' || !PIN_PATTERN.test(repositoryId)) {
+        throw new StoreError('a repository id must be 1 to 20 digits')
+      }
+      return transaction(() => {
+        const row = get('SELECT repository_id FROM repo_pins WHERE repo = ?', repo)
+        if (row === undefined) return 'absent'
+        if (readPinValue(row['repository_id']) !== null) return 'readable'
+        run(
+          'UPDATE repo_pins SET repository_id = ?, pinned_at = ? WHERE repo = ?',
+          repositoryId,
+          now,
+          repo,
+        )
+        return 'recorded'
+      })
+    },
+
     getPin(repo) {
       checkRepo(repo)
       return readPinValue(
@@ -1690,6 +1752,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listPins() {
       return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
+    },
+
+    listRecordedRepositoryIds(repo) {
+      checkRepo(repo)
+      return recordedIds(all, repo)
     },
 
     listRereviews() {

@@ -42,6 +42,7 @@ export function githubHttp(options: {
       try {
         res = await fetchImpl(`${baseUrl}${path}`, {
           method: 'GET',
+          redirect: get.noRedirect === true ? 'manual' : 'follow',
           headers,
           signal:
             get.signal === undefined

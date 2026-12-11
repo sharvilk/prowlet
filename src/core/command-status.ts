@@ -21,6 +21,7 @@
 //   re-reviews   acme/api#412  3     (one line per pull request PRowlet queued a fresh review for after its head moved: how many, no cap)
 //   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running; the paused line says it)
 //   last error   2026-11-27 12:35  acme/api#12  first line of what Claude printed   (only after an unrecognised failure; `prowlet log --failure` shows it all)
+//   version      (always the last row) 0.3.1 (the background service is on the same version) | 0.3.1; the background service is still on 0.3.0: run `prowlet restart` | 0.3.1; the background service is on 0.3.2, newer than this command: this command is the older one | 0.3.1 (no PRowlet is running) | 0.3.1 (a PRowlet started in a terminal is running; its version is not compared)
 //   (more lines only when they apply: nothing watched, paused (by you, or by PRowlet because the
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
@@ -32,7 +33,8 @@ import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
 import { windowSentence } from './localApi.js'
-import { serviceFacts } from './service.js'
+import { lockHolderKind, serviceFacts } from './service.js'
+import { compareVersions, isVersion } from './versionOrder.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
@@ -43,6 +45,35 @@ import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
 
 const row = (label: string, text: string): string => `  ${label.padEnd(11)}  ${text}\n`
+
+/**
+ * This command's version against what the process holding the lock says it started with. Only the background service
+ * is compared: a PRowlet started in a terminal records its own version at its own start, which says nothing about
+ * the service the owner has just updated.
+ */
+function describeVersions(
+  own: string,
+  started: { version: string } | null,
+  holder: 'none' | 'service' | 'other' | 'unknown',
+): string {
+  if (holder === 'none') return `${own} (no PRowlet is running)`
+  if (holder === 'other') {
+    return `${own} (a PRowlet started in a terminal is running; its version is not compared)`
+  }
+  if (holder === 'unknown') {
+    return `${own} (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)`
+  }
+  if (started === null) return `${own} (the background service has not recorded its version)`
+  const theirs = started.version
+  if (!isVersion(theirs))
+    return `${own} (the background service recorded a version PRowlet cannot read)`
+  if (theirs === own) return `${own} (the background service is on the same version)`
+  const order = compareVersions(own, theirs)
+  if (order !== null && order < 0) {
+    return `${own}; the background service is on ${theirs}, newer than this command: this command is the older one`
+  }
+  return `${own}; the background service is still on ${theirs}: run \`prowlet restart\``
+}
 
 export async function statusCommand(context: CommandContext): Promise<number> {
   if (context.args.length > 0) return usage(context, 'status')
@@ -305,6 +336,10 @@ async function report({ config, store, context }: State): Promise<number> {
       ),
     )
   }
+  const holder = held.held ? await lockHolderKind(context.ports, held.pid) : 'none'
+  lines.push(
+    row('version', describeVersions(context.ports.setup.version, state.startedWith, holder)),
+  )
   context.io.out(`prowlet status\n${lines.join('')}`)
   return EXIT_OK
 }
