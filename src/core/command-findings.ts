@@ -2,9 +2,9 @@
 // request's approval, and the owner's decision that one of them is not a problem. All of it is recorded on this Mac;
 // nothing is written on GitHub until the next review posts.
 //
-//   findings <owner/repo#N>                          the newest review record's holding findings, F1, F2, ... and the dismissed ones
-//   dismiss-finding <owner/repo#N> F2 --reason "..." F2 stops holding the approval of that pull request; a review of it is queued
-//   undismiss-finding <owner/repo#N> F2              F2 holds again (an id D1 names a dismissal the newest record no longer shows);
+//   findings <owner/repo#N | link>                          the newest review record's holding findings, F1, F2, ... and the dismissed ones
+//   dismiss-finding <owner/repo#N | link> F2 --reason "..." F2 stops holding the approval of that pull request; a review of it is queued
+//   undismiss-finding <owner/repo#N | link> F2              F2 holds again (an id D1 names a dismissal the newest record no longer shows);
 //                                                    a review of it is queued and any approval held back for it is settled
 //
 // Ids are positions in the newest review record, so the terminal and the window also send `--head <sha>` (the head of
@@ -23,7 +23,7 @@ import {
   EXIT_FAILED,
   EXIT_OK,
   EXIT_USAGE,
-  parsePullRef,
+  readPullRef,
   usage,
   withState,
 } from './command-common.js'
@@ -40,10 +40,11 @@ import { cleanLine } from './notifyEvent.js'
 import type { WatchStore } from './watch-ports.js'
 import { formatLocal } from './zonedTime.js'
 
-const FINDINGS_SYNOPSIS = 'findings <owner/repo#N>'
+const FINDINGS_SYNOPSIS = 'findings <owner/repo#N | link>'
 const DISMISS_SYNOPSIS =
-  'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]'
-const UNDISMISS_SYNOPSIS = 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]'
+  'dismiss-finding <owner/repo#N | link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]'
+const UNDISMISS_SYNOPSIS =
+  'undismiss-finding <owner/repo#N | link> <id> [--head <sha> --ref <code>]'
 
 export const FINDING_DISMISSED_LOG = (id: string): string =>
   `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval`
@@ -82,8 +83,9 @@ function say(io: Io, lines: readonly string[]): void {
 
 export async function findingsCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
-  const ref = text === undefined || rest.length > 0 ? null : parsePullRef(text)
-  if (ref === null) return usage(context, FINDINGS_SYNOPSIS)
+  if (rest.length > 0) return usage(context, FINDINGS_SYNOPSIS)
+  const ref = readPullRef(context, text, FINDINGS_SYNOPSIS)
+  if (ref === null) return EXIT_USAGE
   return withState(context, async ({ config, store }) => {
     const found = read(store, config, ref)
     if (!found.ok) {
@@ -133,25 +135,35 @@ const INCLUDE_SAME_TITLE = '--include-same-title'
  * Null when the arguments are anything else.
  */
 function parseFindingArgs(
-  args: readonly string[],
+  context: CommandContext,
+  synopsis: string,
   flags: readonly string[],
   bare: readonly string[] = [],
 ): Parsed | null {
-  const [text, id, ...rest] = args
-  if (text === undefined || id === undefined) return null
-  const ref = parsePullRef(text)
+  const [text, id, ...rest] = context.args
+  if (text === undefined || id === undefined) {
+    usage(context, synopsis)
+    return null
+  }
+  const ref = readPullRef(context, text, synopsis)
   if (ref === null) return null
   const given = new Map<string, string>()
   for (let at = 0; at < rest.length;) {
     const flag = rest[at] as string
-    if (given.has(flag)) return null
+    if (given.has(flag)) {
+      usage(context, synopsis)
+      return null
+    }
     if (bare.includes(flag)) {
       given.set(flag, 'yes')
       at += 1
       continue
     }
     const value = rest[at + 1]
-    if (!flags.includes(flag) || value === undefined) return null
+    if (!flags.includes(flag) || value === undefined) {
+      usage(context, synopsis)
+      return null
+    }
     given.set(flag, value)
     at += 2
   }
@@ -241,12 +253,14 @@ async function queueReview(
 
 export async function dismissFindingCommand(context: CommandContext): Promise<number> {
   const given = parseFindingArgs(
-    context.args,
+    context,
+    DISMISS_SYNOPSIS,
     ['--reason', '--head', '--ref'],
     [INCLUDE_SAME_TITLE],
   )
-  const text = given?.flags.get('--reason')
-  if (given === null || text === undefined) return usage(context, DISMISS_SYNOPSIS)
+  if (given === null) return EXIT_USAGE
+  const text = given.flags.get('--reason')
+  if (text === undefined) return usage(context, DISMISS_SYNOPSIS)
   const { ref, id } = given
   const reason = cleanReason(text)
   if (reason === '') {
@@ -333,8 +347,8 @@ function settleHeldApprovals(
 }
 
 export async function undismissFindingCommand(context: CommandContext): Promise<number> {
-  const given = parseFindingArgs(context.args, ['--head', '--ref'])
-  if (given === null) return usage(context, UNDISMISS_SYNOPSIS)
+  const given = parseFindingArgs(context, UNDISMISS_SYNOPSIS, ['--head', '--ref'])
+  if (given === null) return EXIT_USAGE
   const { ref, id } = given
   return withEntry(
     context,

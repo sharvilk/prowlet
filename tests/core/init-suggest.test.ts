@@ -13,9 +13,9 @@ import { CONFIG, rig } from '../setup-rig.js'
 import type { Options } from '../setup-rig.js'
 
 const ASKING = 'Recent review requests came from:'
-const PLAIN = 'Repositories to review (comma-separated owner/name or owner/*): '
+const PLAIN = 'Repositories to review (comma-separated owner/name, owner/* or links): '
 const WITH_ENTER =
-  'Repositories to review (comma-separated owner/name or owner/*; Enter = all of these): '
+  'Repositories to review (comma-separated owner/name, owner/* or links; Enter = all of these): '
 const UNREADABLE = 'Could not read recent review requests; type the list.'
 
 const hits = (repo: string, count: number, first = 1): HitOptions[] =>

@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
+  https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
+  `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
+  address on another host are refused in a sentence that says so.
 - `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
   answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
   `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
