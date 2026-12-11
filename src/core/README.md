@@ -4924,10 +4924,10 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
-the approval is posted, so a job found `reviewing` whose head has a record and no outcome may have its approval on
-GitHub, and a job put back in the queue would be dropped at the claim (GitHub removed the owner from the requested
-reviewers when their review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by
-`start` and `run --once`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
+the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job
+put back in the queue would be dropped at the claim (GitHub removed the owner from the requested reviewers when their
+review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by `start`, `run --once`
+and `prowlet reset`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
 `unconfirmedApproval` outcome, the same state the publish step produces when `logApproval` answers `already`; `finish`
 writes the `unconfirmed` hold, and the owner gets a needs-you notice saying PRowlet stopped while approving and is
 looking for the approval (`APPROVAL_RESTART_SUMMARY`, at most 140 characters, the desktop notice limit). The head-move
@@ -4936,29 +4936,40 @@ history line "PRowlet found the approval it wrote before it stopped and recorded
 marked touched so no reminder follows) and withdrawn in the same pass if the head moved or the pull request closed; not
 found, the hold settles at once when the pull request moved or closed, and after a day when it is still open at the
 same head. `run --once` finishes the job the same way but runs no head-move pass: the next `start` settles it. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
-day. A job whose head has no record is put back in the queue as before. So is one whose head already has an approval that is
-watched: an approved outcome that is not settled and not forgotten, or an open hold whose approval may be live (an
-unconfirmed one, or a held one whose head has its record). That is the one definition the head-move pass uses
-(`approvalWatchedAtHead`, `holdMayBeLive` and `outcomeStands` in `approvalHolds.ts`); any other outcome at the same head, such
-as an earlier needs-you or Comment, does not count, because it is not watched.
+day.
+
+What is watched, and what is not. An approval for a head is **watched** when the head-move pass will withdraw it: an
+approved outcome that is not settled and not forgotten, or an open hold whose approval may be live (an unconfirmed one,
+or a held one whose head has its record). That one definition lives in `approvalHolds.ts` (`outcomeStands`,
+`holdMayBeLive`, `approvalWatchedAtHead`); the reset's standing-approval SQL (`STANDING_SQL` in `ports/history.ts`) is a
+second copy, and `tests/ports/history-standing-parity.test.ts` runs both over the same rows. Any other outcome at the
+same head, such as an earlier needs-you or Comment, is not watched, so it does not stop the job being finished as above.
 
 ```text
- job `reviewing`, record for its head
-    │ lookup or finish throws ──────────────────────────────┐
-    │ an approval for this head is already watched ► left for releaseInterrupted (back in the queue)
-    │ pin, else the id any outcome of the pull request carries ─► none found ─┤
-    ▼                                                                         ▼
- done + needs-you notice + unconfirmed hold          failed (not queued) + one needs-you notice
- (the head-move pass looks for it and withdraws)     ("an approval may be on GitHub and could not be recorded")
-                                                      + one `review_failed` event
+ job `reviewing`
+    │ no approval record for its head, or the record cannot be read ─────────► back in the queue, as any interrupted review
+    │ an approval for this head is already watched ──────────────────────────► back in the queue (the claim finds the approval)
+    │ record known: pin, else the one id all outcomes of the pull request agree on
+    ▼                                  │ none, or the outcomes disagree, or finishing failed twice
+ done + needs-you notice               ▼
+ + unconfirmed hold               failed (reason `approval:unrecorded`) + a needs-you notice naming the pull request and
+ (watched: withdrawn when         commit and saying what to do; one `review_failed` event saying what happened
+ the head moves)                  │ the notice cannot be written ► closed without it   │ it cannot be closed ► stays `reviewing`
 ```
 
-An approval cannot be written without a pin, so a record with no pin means the pin was dropped since; the id then comes
-from an outcome the pull request still has. With neither, or when finishing the job throws, the job is closed as `failed`
-instead of going back in the queue (a queued job is dropped at the claim and nothing would look for the approval), the
-owner gets that one notice (`APPROVAL_UNRECORDED_AT_START_SUMMARY`) and the log one event. If even the notice cannot be
-written the job is closed without it, and if that fails too the start goes on regardless. A later ask for the same head
-finds the record and makes the unconfirmed hold the normal way. The record's commit
+So an interrupted approval is either watched, or the owner is told: the notice names the pull request and the commit and
+says that PRowlet may have approved it and cannot watch that approval, and to open the pull request and, if PRowlet's
+approval is there and the code has changed since that commit, dismiss the approval on GitHub. Nothing withdraws that
+approval for the owner. Failing to finish is retried once first. A failure to read before the record is known proves
+nothing and changes nothing (the job goes back as before); the repository id is never guessed from outcomes that
+disagree, because a wrong id would keep the head-move pass from ever withdrawing the approval. If the notice cannot be
+written the job is still closed (the event says the notice failed); if it cannot be closed either, it stays `reviewing`,
+is kept out of the release, and is found again at the next start. While it stays `reviewing` the scheduler counts a
+review as running, so no other review starts; that only happens while the database cannot be written, when no review
+could be recorded anyway. `prowlet reset` runs the same step on the old database: it prints an `UNWATCHED` line for each
+such pull request and carries the closed job with its notice into the fresh history (and, as for every approval, the
+approval records), so the owner still hears of it; a job that could not be closed is named, and nothing of it carries over.
+A later ask for the same head finds the record and makes the unconfirmed hold the normal way. The record's commit
 is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
 approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
 

@@ -61,6 +61,9 @@ const GENERIC = 'it could not be prepared for review (see `prowlet log`)'
 /** The prefix a stored review failure carries: `engine:<kind>`. */
 export const ENGINE_REASON = 'engine:'
 
+/** The reason stored on a job a restart closed because an approval it may have posted could not be watched. */
+export const APPROVAL_UNRECORDED_REASON = 'approval:unrecorded'
+
 /** The reason stored on a job that GitHub answered with a 5xx at claim, three attempts running. */
 export const SERVER_CLAIM_REASON = 'claim:server'
 
@@ -73,6 +76,9 @@ export function engineReason(kind: EngineFailureKind): string {
 export function failureSentence(stored: string | null): string {
   if (stored === null) return GENERIC
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
+  if (stored === APPROVAL_UNRECORDED_REASON) {
+    return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
+  }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
   if (stored.startsWith(ENGINE_REASON)) {
     const kind = stored.slice(ENGINE_REASON.length)

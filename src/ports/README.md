@@ -539,11 +539,11 @@ a wrongly typed argument is a `StoreError`, never a raw `TypeError` and never a 
 `listOutcomePulls` refuses a bad limit where `listEvents` clamps it (to 0, an empty list), because a silent clamp to 0
 would read as "nothing to do" and hide a caller's bug.
 
-`releaseInterrupted(now, dayOf)` puts every job found `reviewing` back to `queued` in one transaction; given `dayOf`
+`releaseInterrupted(now, dayOf, keep)` puts every job found `reviewing` back to `queued` in one transaction, except the ids in `keep` (jobs the start-up could not close after a possibly-posted approval; they stay `reviewing`, counted); given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
 (its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
-`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no outcome
-(see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
+`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no watched
+approval (see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
 `reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
 pass calls it once it has recorded an approval it found for an unconfirmed hold), so no reminder follows.
 

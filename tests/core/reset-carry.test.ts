@@ -770,6 +770,39 @@ describe('an approval that may already be on GitHub is watched too', () => {
     assert.deepEqual(await withdrawnAfter(), [[1, 4001]])
   })
 
+  it('a review that may have approved but cannot be watched is named, and its job and notice come across', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        review(s, 1)
+        s.logApproval(REPO, 1, OLD, T0 - 45_000)
+      },
+    })
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('UNWATCHED  acme/api#1: a review that may have approved it'), out)
+    assert.ok(out.includes('a needs-you notice carries over'), out)
+    assert.ok(out.includes('dismiss it on GitHub'), out)
+    const store = await freshState()
+    try {
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.number, j.state]),
+        [[1, 'failed']],
+      )
+      const notices = store.listRecent(50)
+      assert.deepEqual(
+        notices.map((n) => n.kind),
+        ['needs_you'],
+      )
+      assert.ok((notices[0]?.summary ?? '').includes('acme/api#1'))
+      assert.equal(store.approvalLogged(REPO, 1, OLD), true, 'a later review finds the record')
+    } finally {
+      store.close()
+    }
+  })
+
   it('a held Comment with no approval record is not an approval: it is left behind', async () => {
     const { out } = await afterReset((s) => {
       review(s, 1, { kind: 'posted', hold: 'held' })

@@ -1443,7 +1443,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(`UPDATE jobs SET asked = 0, rereview = 0 WHERE id = ?`, id)
     },
 
-    finish(id, state, now, findings, dry, notification, outcome) {
+    finish(id, state, now, findings, dry, notification, outcome, failure) {
       if (outcome !== undefined) {
         checkOutcome(outcome)
         if (state !== 'done')
@@ -1457,11 +1457,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       transaction(() => {
         const changed = run(
-          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ?, failure = COALESCE(?, failure) WHERE id = ? AND state = 'reviewing'`,
           state,
           findings ?? null,
           dry === true ? 1 : 0,
           now,
+          failure ?? null,
           id,
         )
         if (changed > 0 && outcome !== undefined) {
@@ -2493,11 +2494,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
-    releaseInterrupted(now, dayOf) {
+    releaseInterrupted(now, dayOf, keep = []) {
+      for (const id of keep) {
+        if (!Number.isSafeInteger(id)) throw new StoreError('a kept job id must be an integer')
+      }
+      // the ids are checked integers, so listing them in the statement is safe
+      const except = keep.length === 0 ? '' : ` AND id NOT IN (${keep.join(', ')})`
       return transaction(() => {
         if (dayOf !== undefined) {
           // The job's `updated_at` is when it was claimed, which is when its review was counted.
-          for (const row of all(`SELECT updated_at FROM jobs WHERE state = 'reviewing'`)) {
+          for (const row of all(`SELECT updated_at FROM jobs WHERE state = 'reviewing'${except}`)) {
             run(
               `INSERT INTO review_days (day, started) VALUES (?, 0)
                ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
@@ -2506,7 +2512,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           }
         }
         return run(
-          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'`,
+          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'${except}`,
           now,
         )
       })

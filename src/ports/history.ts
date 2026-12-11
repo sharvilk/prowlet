@@ -26,6 +26,7 @@ import type {
   HistoryPort,
   MovedAside,
   OldHistory,
+  UnrecordedApproval,
 } from '../core/ports.js'
 import type { WatchStore } from '../core/watch-ports.js'
 import { loadSqlite } from './sqlite.js'
@@ -139,8 +140,12 @@ async function freshFolder(parent: string, name: string): Promise<string> {
 const LIVE_HOLD = `(kind = 'unconfirmed' OR (kind = 'held' AND EXISTS (
   SELECT 1 FROM approval_log l WHERE l.repo = approval_holds.repo AND l.number = approval_holds.number AND l.head_sha = approval_holds.head_sha)))`
 
-/** The pull requests with a standing approval: an approved outcome not yet settled, or an approval hold that may be live. */
-const STANDING_SQL = `SELECT DISTINCT repo, number FROM (
+/**
+ * The pull requests with a standing approval: an approved outcome not yet settled, or an approval hold that may be live.
+ * This is a second copy, in SQL, of what the head-move pass watches (`outcomeStands` and `holdMayBeLive` in
+ * `core/approvalHolds.ts`); a test runs both over the same rows so they cannot drift apart. Change one, change the other.
+ */
+export const STANDING_SQL = `SELECT DISTINCT repo, number FROM (
   SELECT repo, number FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL AND outcome_forgotten_at IS NULL
   UNION ALL
   SELECT repo, number FROM approval_holds WHERE settled_at IS NULL AND ${LIVE_HOLD}
@@ -276,8 +281,10 @@ export function nodeHistory(
       let db: Db | undefined
       try {
         // the same start-up recovery the service runs, so an approval in flight becomes the form the head-move pass watches
+        let unrecorded: UnrecordedApproval[] = []
         try {
-          recover(store)
+          const found = recover(store)
+          if (Array.isArray(found)) unrecorded = [...found]
         } catch (error) {
           return failure('recovery', error)
         }
@@ -326,12 +333,24 @@ export function nodeHistory(
             const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
             pulls.push({ ...p, approved })
           }
+          // a job the recovery closed because its approval could not be watched: the job and its notice come across, so
+          // the owner still hears of it and a later review of that head finds the record
+          const closed = unrecorded.filter((u) => u.closed)
+          if (closed.length > 0) {
+            const ids = closed.map((u) => u.jobId).filter((id) => Number.isSafeInteger(id))
+            const list = ids.join(', ')
+            const pull = closed.map((u) => u.pull).join(', ')
+            parts.push(
+              collectRows(db, 'jobs', `id IN (${list})`, [], pull),
+              collectRows(db, 'notifications', `job_id IN (${list})`, [], pull),
+            )
+          }
           // every approval record, not only the standing ones: a later re-review must find that a head was already approved
           parts.push(
             collectRows(db, 'approval_log', '1 = 1', [], null),
             collectRows(db, 'repo_pins', '1 = 1', [], null),
           )
-          return { kind: 'read', switches, standing, carry: { parts, pulls } }
+          return { kind: 'read', switches, standing, carry: { parts, pulls }, unrecorded }
         } catch (error) {
           return failure('approvals', error)
         }

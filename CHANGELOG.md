@@ -40,11 +40,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   before it was read. The two findings paths of the local API now take a body of up to 8 KiB; every other POST stays at
   1 KiB.
 - If PRowlet was killed just after it wrote its approval record and before it recorded the approval, the next start could
-  put the review back in the queue without anything watching for an approval that might be on GitHub, so a new commit would
-  not take it back. This happened when the repository's pin was missing, when the pull request already had a needs-you or
-  Comment result for that same commit (for example after you asked for another review), or when recording failed. Now such
-  a review is always finished as an approval PRowlet looks for and withdraws on a new commit. When it cannot be recorded at
-  all, you get one needs-you notice saying an approval may be on GitHub, and the review is not queued again.
+  put the review back in the queue with nothing watching an approval that might be on GitHub, so a new commit would not
+  take it back. This happened when the repository's pin was missing, when the pull request already had a needs-you or
+  Comment result for that same commit (for example after you asked for another review), or when recording failed. Now
+  such a review is finished as an approval PRowlet looks for and withdraws on a new commit. When that cannot be done
+  (no repository id can be found, or recording keeps failing) PRowlet does not watch it: you get one needs-you notice
+  naming the pull request and the commit and saying to open it and, if PRowlet's approval is there and the code has
+  changed since, dismiss the approval on GitHub, and the review is not queued again. `prowlet reset` names such a pull
+  request with an `UNWATCHED` line and carries the notice into the fresh history.
 
 ## [0.1.0-beta.11] - 2026-12-10
 

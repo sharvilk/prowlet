@@ -216,7 +216,10 @@ export function holdHasRecord(
   return hold.kind === 'held' && store.approvalLogged(hold.repo, hold.number, hold.headSha)
 }
 
-/** Whether a hold's approval may be live on GitHub: an unconfirmed one, or a held one whose head has its record. */
+/**
+ * Whether a hold's approval may be live on GitHub: an unconfirmed one, or a held one whose head has its record. The
+ * reset's SQL (`STANDING_SQL` in `ports/history.ts`) is a second copy of this rule and of `outcomeStands`; a test keeps them equal.
+ */
 export function holdMayBeLive(
   store: Pick<WatchStore, 'approvalLogged'>,
   hold: StoredApprovalHold,
