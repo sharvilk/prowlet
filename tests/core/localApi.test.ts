@@ -16,6 +16,7 @@ import {
   INBOX_CACHE_MS,
   PULL_JOBS,
   MAX_RESPONSE_CHARS,
+  MAX_FINDING_BODY_BYTES,
   MAX_SESSION_BODY_BYTES,
   CODE_TTL_MS,
   MAX_CODES,
@@ -2524,6 +2525,51 @@ describe('the finding actions', () => {
   beforeEach(() => {
     enqueue(412)
     store.saveReviewRecord(record())
+  })
+
+  /** A body source that, like the real one, answers null when the text is longer than the limit the handler asks for. */
+  const sized =
+    (text: string): LocalApiRequest['body'] =>
+    (limit = MAX_SESSION_BODY_BYTES) =>
+      Promise.resolve(Buffer.byteLength(text) > limit ? null : text)
+
+  it('takes the longest reason in multibyte text, and refuses a body one byte over the findings limit with 413', async () => {
+    const r = rig()
+    const longest = JSON.stringify({ ...GOOD, reason: '日'.repeat(2000) })
+    assert.ok(
+      Buffer.byteLength(longest) > MAX_SESSION_BODY_BYTES,
+      'it would not have fitted the old limit',
+    )
+    assert.ok(Buffer.byteLength(longest) <= MAX_FINDING_BODY_BYTES)
+    const taken = await r.handle(act(DISMISS, longest, { body: sized(longest) }))
+    assert.equal(taken.status, 200)
+    assert.equal(r.actionCalls.length, 1)
+    // at the limit the body is read (and refused as a body that is not a finding request); a byte over is 413
+    const pad = (n: number): string => JSON.stringify({ ...GOOD, pad: 'x'.repeat(n) })
+    const base = Buffer.byteLength(pad(0))
+    const atLimit = pad(MAX_FINDING_BODY_BYTES - base)
+    assert.equal(Buffer.byteLength(atLimit), MAX_FINDING_BODY_BYTES)
+    assert.equal((await r.handle(act(DISMISS, atLimit, { body: sized(atLimit) }))).status, 400)
+    const over = pad(MAX_FINDING_BODY_BYTES - base + 1)
+    for (const path of [DISMISS, UNDISMISS]) {
+      assert.equal((await r.handle(act(path, over, { body: sized(over) }))).status, 413, path)
+    }
+    assert.equal(r.actionCalls.length, 1, 'nothing ran for the refused ones')
+  })
+
+  it('keeps 1 KiB for the action paths whose body is {}', async () => {
+    const r = rig()
+    const big = JSON.stringify({ pad: 'x'.repeat(MAX_SESSION_BODY_BYTES) })
+    for (const path of [
+      '/api/dismiss/acme/api/412',
+      '/api/review-again/acme/api/412',
+      '/api/pause',
+    ]) {
+      assert.equal((await r.handle(act(path, big, { body: sized(big) }))).status, 413, path)
+    }
+    const empty = '{}'
+    assert.equal((await r.handle(act('/api/pause', empty, { body: sized(empty) }))).status, 200)
+    assert.deepEqual(r.actionCalls, ['pause'])
   })
 
   it('runs the commands with the pull request, the id and the reason from the body, once each', async () => {

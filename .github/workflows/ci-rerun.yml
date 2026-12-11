@@ -1,8 +1,9 @@
 # Re-runs a CI run whose only failures are jobs GitHub never started. GitHub's free macOS pool is often out of capacity,
 # and a job it cannot place is cancelled before any step runs ("not acquired by Runner of type hosted"). A real failure,
 # a job that ran any step or had a runner, is never re-run. A pull request run that a newer push superseded is not
-# re-run either: its queued jobs end cancelled the same way, and re-running it would cancel the newer run. At most 3
-# re-runs: it acts only on attempts 1 to 3.
+# re-run either: its queued jobs end cancelled the same way, and re-running it would cancel the newer run. A run is
+# superseded only when GitHub lists a CI run for the same branch created after it; the list can leave the run itself
+# out, so the first run listed is not proof of a newer one. At most 3 re-runs: it acts only on attempts 1 to 3.
 #
 # Only `gh` and the run's own token (`actions: write`, to re-run); no checkout and no third-party action. Every value
 # from the event goes in through `env`, never into the script: this workflow also fires for a pull request from a fork.
@@ -32,6 +33,7 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           EVENT: ${{ github.event.workflow_run.event }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           failed="$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")] | length' "$RUNNER_TEMP/jobs.json")"
@@ -41,12 +43,16 @@ jobs:
           elif [ "$started" -gt 0 ]; then
             echo "run $RUN_ID attempt $ATTEMPT: $started of $failed failed jobs ran on a runner, so not re-running"
           else
-            latest="$RUN_ID"
+            newer=0
             if [ "$EVENT" = pull_request ]; then
-              latest="$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" -f branch="$HEAD_BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')"
+              if ! printf '%s' "$CREATED" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then
+                echo "run $RUN_ID attempt $ATTEMPT: unexpected created_at '$CREATED', not re-running"
+                exit 1
+              fi
+              newer="$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" -f branch="$HEAD_BRANCH" -f event="$EVENT" -f per_page=20 --jq "[.workflow_runs[] | select(.created_at > \"$CREATED\")] | length")"
             fi
-            if [ "$latest" != "$RUN_ID" ]; then
-              echo "run $RUN_ID attempt $ATTEMPT: a newer run exists, not re-running"
+            if [ "$newer" -gt 0 ]; then
+              echo "run $RUN_ID attempt $ATTEMPT: $newer newer run(s) for this branch, not re-running"
             else
               echo "run $RUN_ID attempt $ATTEMPT: all $failed failed jobs never started, re-running them"
               gh run rerun "$RUN_ID" --failed --repo "$REPO"

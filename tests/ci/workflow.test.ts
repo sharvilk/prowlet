@@ -232,22 +232,37 @@ describe('ci-rerun.yml', () => {
     )
   })
 
-  it('never re-runs a pull request run that a newer run superseded; a push to main always re-runs', () => {
+  it('never re-runs a pull request run that a later-created run superseded; a push to main always re-runs', () => {
     const rerun = code(job(CI_RERUN, 'rerun'))
     assert.match(rerun, /^ {10}HEAD_BRANCH: \$\{\{ github\.event\.workflow_run\.head_branch \}\}$/m)
     assert.match(rerun, /^ {10}EVENT: \$\{\{ github\.event\.workflow_run\.event \}\}$/m)
-    assert.match(rerun, /^ {12}latest="\$RUN_ID"$/m, 'a push run is its own latest')
+    assert.match(rerun, /^ {10}CREATED: \$\{\{ github\.event\.workflow_run\.created_at \}\}$/m)
+    assert.match(rerun, /^ {12}newer=0$/m, 'a push run never counts newer runs')
     assert.match(rerun, /if \[ "\$EVENT" = pull_request \]; then/)
     assert.match(
       rerun,
-      /actions\/workflows\/ci\.yml\/runs" -f branch="\$HEAD_BRANCH" -f event="\$EVENT" -f per_page=1/,
+      /grep -qE '\^\[0-9\]\{4\}-\[0-9\]\{2\}-\[0-9\]\{2\}T\[0-9\]\{2\}:\[0-9\]\{2\}:\[0-9\]\{2\}Z\$'; then\n[^\n]*not re-running"\n\s+exit 1/,
+      'a created_at that is not a plain UTC time stops before it reaches the jq program',
     )
-    assert.match(rerun, /--jq '\.workflow_runs\[0\]\.id'/)
     assert.match(
       rerun,
-      /if \[ "\$latest" != "\$RUN_ID" \]; then\n\s+echo "[^\n]*a newer run exists, not re-running"/,
+      /actions\/workflows\/ci\.yml\/runs" -f branch="\$HEAD_BRANCH" -f event="\$EVENT" -f per_page=20/,
     )
-    assert.ok(rerun.indexOf('a newer run exists') < rerun.indexOf('gh run rerun'))
+    assert.match(
+      rerun,
+      /--jq "\[\.workflow_runs\[\] \| select\(\.created_at > \\"\$CREATED\\"\)\] \| length"/,
+      'only a run created after this one counts, never the first listed run as such',
+    )
+    assert.doesNotMatch(
+      rerun,
+      /workflow_runs\[0\]/,
+      'the first listed run is not taken as the newest',
+    )
+    assert.match(
+      rerun,
+      /if \[ "\$newer" -gt 0 \]; then\n\s+echo "[^\n]*newer run\(s\) for this branch, not re-running"/,
+    )
+    assert.ok(rerun.indexOf('newer run(s) for this branch') < rerun.indexOf('gh run rerun'))
   })
 
   it('re-runs only when every failed or cancelled job never started: no steps, or no runner', () => {

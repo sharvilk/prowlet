@@ -2,7 +2,7 @@
 // functions in render.js (which screen an address names, what to announce, the banner, the stale-reply counter). It
 // shows one screen at a time and reads again every 10 seconds while the window is visible. Around the screen it keeps
 // the frame drawn from the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes
-// nothing by itself: the only writes are the five buttons (pause, resume, review again, dismiss, post the draft), each
+// nothing by itself: the only writes are the seven buttons (pause, resume, review again, dismiss, post the draft, dismiss a finding, undo a dismissal), each
 // behind a confirmation dialog that names what will happen, each one request to the service's own endpoint, built from
 // the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
 // clipboard and redraw the screen.
@@ -22,6 +22,7 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
+  checkAnswers,
   closeTab,
   comesNextView,
   fetchJson,
@@ -399,6 +400,28 @@ function showFacts(facts) {
 
 /** Opens the confirmation for the button that was pressed; the action runs only if its confirm button is pressed. */
 let asked = null
+const reasonBox = document.getElementById('confirm-reason-box')
+const reasonField = document.getElementById('confirm-reason')
+const includeBox = document.getElementById('confirm-include-box')
+const includeField = document.getElementById('confirm-include')
+const confirmError = document.getElementById('confirm-error')
+
+/** Shows the fields a finding action asks for (a reason, the box for findings with the same title) and clears them. */
+function showFields(view) {
+  reasonBox.hidden = view.reason === undefined
+  reasonField.value = ''
+  if (view.reason !== undefined) reasonField.maxLength = view.reason.max
+  const siblings = view.siblings ?? []
+  includeBox.hidden = siblings.length === 0
+  includeField.checked = false
+  document.getElementById('confirm-include-text').textContent =
+    siblings.length === 0
+      ? ''
+      : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file.`
+  confirmError.hidden = true
+  confirmError.textContent = ''
+}
+
 function ask(action, key) {
   const view = confirmView(
     action,
@@ -406,25 +429,54 @@ function ask(action, key) {
     Date.now(),
     lastInbox?.home?.kpis?.today ?? null,
   )
-  asked = { action, key }
+  asked = { action, key, view, answers: null }
   document.getElementById('confirm-title').textContent = view.title
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
+  showFields(view)
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
   dialog.showModal()
+  if (view.reason !== undefined) reasonField.focus()
 }
-document.getElementById('confirm-yes').addEventListener('click', () => dialog.close('confirm'))
+document.getElementById('confirm-yes').addEventListener('click', () => {
+  if (
+    asked !== null &&
+    (asked.view.reason !== undefined || (asked.view.siblings ?? []).length > 0)
+  ) {
+    const checked = checkAnswers(asked.view, {
+      reason: reasonField.value,
+      include: includeField.checked,
+    })
+    if (!checked.ok) {
+      confirmError.textContent = checked.say
+      confirmError.hidden = false
+      return
+    }
+    asked.answers = checked
+  }
+  dialog.close('confirm')
+})
 document.getElementById('confirm-no').addEventListener('click', () => dialog.close('cancel'))
 // Esc fires `cancel` and closes the dialog; focus goes back to the button that opened it, by its key, because a
 // refresh may have drawn the screen again meanwhile.
 dialog.addEventListener('close', () => {
-  const { action, key } = asked ?? {}
+  const { action, key, answers } = asked ?? {}
   asked = null
   if (action === undefined) return
-  if (dialog.returnValue === 'confirm') perform(action, key)
+  if (dialog.returnValue === 'confirm') perform(withAnswers(action, answers), key)
   else focusKey(key)
 })
+
+/** The action with what the owner typed into the dialog: a finding's reason, and whether findings with the same title are included. */
+function withAnswers(action, answers) {
+  if (answers === null || answers === undefined) return action
+  return {
+    ...action,
+    ...(answers.reason === undefined ? {} : { reason: answers.reason }),
+    includeSameTitle: answers.include,
+  }
+}
 /** Shows the other tab of the pull request screen from the data already read; nothing is requested. Says whether it switched. */
 function selectTab(name) {
   if (!canSelectTab(last, location.hash, tab, name)) return false
@@ -519,6 +571,14 @@ let paletteShown = { items: [], sections: [] }
 let paletteIndex = 0
 let paletteRun = null
 
+/** The finding card the element holds focus in (or is), as the data its buttons carry; null when it is not in one. */
+function focusedFinding(element) {
+  const card = element instanceof window.Element ? element.closest('[data-finding-card]') : null
+  if (!(card instanceof HTMLElement)) return null
+  const { repo, number, finding, head, ref, dismissed } = card.dataset
+  return { repo, number, id: finding, head, ref, dismissed: dismissed === 'yes' }
+}
+
 /** What the palette searches: the frame's inbox, the open tabs, the screen on show and the selected row on a group's page. */
 function paletteContext() {
   const route = parseRoute(location.hash)
@@ -531,6 +591,8 @@ function paletteContext() {
     tabs,
     route,
     pull: onScreen !== null && onScreen.route.name === 'pull' ? onScreen.data : null,
+    finding:
+      onScreen !== null && onScreen.route.name === 'pull' ? focusedFinding(paletteFrom) : null,
     selected: selected === null ? null : { repo: selected.repo, number: selected.number },
   }
 }

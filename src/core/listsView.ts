@@ -12,6 +12,8 @@ import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
+import { tilesOf } from './sinceNow.js'
+import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem } from './views.js'
 import type { NotificationCounts, RecordFindings } from './watch-ports.js'
@@ -289,6 +291,8 @@ export type FinishedRow = {
   /** An approval that carried comments. */
   withComments: boolean
   author: string | null
+  /** Changes asked and Approved only: what happened to the pull request since PRowlet spoke, from what the head-move pass stored; null when it never read the pull request. */
+  since?: Since | null
   at: string
   url: string | null
 }
@@ -305,6 +309,8 @@ export type FinishedDocument = {
   truncated: boolean
   /** Newest first, at most `FINISHED_ROWS`. */
   rows: FinishedRow[]
+  /** Approved only: the listed rows by what happened to them since (see `sinceNow.ts`). */
+  tiles?: SinceTiles
   /** Approved only: pull requests that passed review and were not approved, from the newest Comment rows. */
   held?: {
     count: number
@@ -355,8 +361,28 @@ export function finishedDocument(
   authorOf: ListDeps['authorOf'],
   now: number,
   held?: FinishedDocument['held'],
+  sinceOf?: (row: SinceRow & { repo: string; number: number }) => Since | null,
 ): FinishedDocument {
   const total = counts[FINISHED_LISTS[name].count]
+  const withSince = sinceOf !== undefined && (name === 'changes' || name === 'approved')
+  const listed = rows.map((n) => {
+    const item = itemOf(n, now)
+    const since =
+      withSince &&
+      (n.kind === 'posted' || n.kind === 'approved') &&
+      n.repo !== null &&
+      n.number !== null
+        ? sinceOf({
+            kind: n.kind,
+            jobId: n.jobId,
+            headSha: n.headSha,
+            at: n.createdAt,
+            repo: n.repo,
+            number: n.number,
+          })
+        : null
+    return { n, item, since }
+  })
   return {
     version: LISTS_VERSION,
     generatedAt: iso(now),
@@ -369,8 +395,7 @@ export function finishedDocument(
       failed: counts.failed,
     },
     truncated: total > rows.length,
-    rows: rows.map((n) => {
-      const item = itemOf(n, now)
+    rows: listed.map(({ item, since }) => {
       return {
         id: item.id,
         kind: item.kind,
@@ -383,10 +408,18 @@ export function finishedDocument(
           item.kind === 'approved' && (item.why?.startsWith(APPROVED_WITH_PREFIX) ?? false),
         author:
           item.repo !== null && item.number !== null ? authorOf(item.repo, item.number) : null,
+        ...(withSince ? { since } : {}),
         at: iso(item.at),
         url: item.url,
       }
     }),
+    ...(withSince && name === 'approved'
+      ? {
+          tiles: tilesOf(
+            listed.map(({ item, since }) => ({ repo: item.repo, number: item.number, since })),
+          ),
+        }
+      : {}),
     ...(held === undefined ? {} : { held }),
   }
 }

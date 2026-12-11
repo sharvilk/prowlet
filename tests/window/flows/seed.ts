@@ -41,6 +41,9 @@ export type Seeded = {
   drafts: number[]
 }
 
+/** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
+export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143 }
+
 export const NUMBERS: Seeded = {
   blockerDraft: 101,
   blockerDraft2: 102,
@@ -99,6 +102,21 @@ const FINDINGS: Record<number, KeptFinding[]> = {
   104: [finding('n4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33)],
   105: [finding('n5', 'nit', 'A trailing comma is missing', 'src/util/list.ts', 5)],
   106: [],
+  // the pull requests of the dismiss flows: in no list and no count, with a private draft the fake GitHub knows, so
+  // dismissing a finding there asks for no review and changes nothing a later flow reads
+  141: [
+    finding('d1', 'blocker', 'The cursor is never released', 'src/db/cursor.ts', 22),
+    finding('d2', 'major', 'The page size ignores the limit', 'src/db/page.ts', 8),
+  ],
+  // two findings with one title in one file and different bodies: dismissing one also reaches the other
+  142: [
+    finding('d3', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33),
+    {
+      ...finding('d4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 58),
+      text: 'A log line prints the whole object\nThe second call site does the same with the request.',
+    },
+  ],
+  143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
 }
 
 type Spec = {
@@ -366,6 +384,20 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       summary: 'The review failed: the engine stopped before it finished.',
     }),
   )
+  // The dismiss flows' own pull requests: a finished review and a private draft, in no list and no count.
+  for (const n of Object.values(OWN_PULLS)) {
+    const spec: Spec = { n, title: `Own pull request ${n}`, author: 'sam-r', ageMin: 3 * 24 * 60 }
+    enqueue(spec)
+    const id = claim(spec)
+    const findings = FINDINGS[n] ?? []
+    store.finish(id, 'done', now - spec.ageMin * MIN, findings.length, false, undefined, {
+      kind: 'draft',
+      reviewId: draftIdOf(n),
+      postedHead: headOf(n),
+      repositoryId: '5001',
+    })
+    store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(n), 0.3))
+  }
   // Running now, queued, and in the backlog.
   const runningSpec: Spec = {
     n: 131,
@@ -453,6 +485,12 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+
+  // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
+  store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')
+  store.noteHeadSeen('acme/web', 122, headOf(122), now - 5 * MIN, 'open')
+  store.noteHeadSeen('acme/api', 124, headOf(1124), now - 5 * MIN, 'open')
+  store.noteHeadSeen('acme/web', 125, headOf(125), now - 5 * MIN, 'closed')
 
   // What the notifications still to send do not matter here: mark every row sent.
   for (const row of store.listUnsent(now + HOUR, 1000)) store.markSent(row.id, row.createdAt)

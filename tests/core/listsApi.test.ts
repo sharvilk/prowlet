@@ -128,7 +128,9 @@ type Finished = {
     author: string | null
     counts: unknown
     withComments: boolean
+    since?: { word: string; asOf: string } | null
   }[]
+  tiles?: { standing: number; merged: number; withdrawn: number; standingAsOf: string | null }
   held?: {
     count: number
     cut: boolean
@@ -717,5 +719,105 @@ describe('the response cap on the finished lists', () => {
     assert.equal(held?.reasons.length, HELD_REASONS)
     assert.ok(held !== undefined && held.reasonCount > HELD_REASONS)
     assert.ok(held?.reasons.every((r) => r.sentence.length <= 400))
+  })
+})
+
+describe('what happened since, on Changes asked and Approved', () => {
+  const B = 'e'.repeat(40)
+  const wordsOf = (doc: Finished): Record<number, string | null | undefined> =>
+    Object.fromEntries(
+      doc.rows.map((r) => [r.number, r.since === undefined ? undefined : (r.since?.word ?? null)]),
+    )
+
+  const followUp = (n: number): void => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: n,
+        headSha: B,
+        baseSha: 'c'.repeat(40),
+        baseRef: 'main',
+        title: `Change ${n}`,
+        author: 'sam',
+        via: 'user',
+        state: 'queued',
+        source: 'search',
+        rereview: true,
+      },
+    )
+  }
+
+  it('says each Approved row’s word from what the pass stored, and counts the tiles from them', async () => {
+    const merged = note({ kind: 'approved', counts: null })
+    const same = note({ kind: 'approved', counts: null })
+    const moved = note({ kind: 'approved', counts: null })
+    const unread = note({ kind: 'approved', counts: null })
+    store.noteHeadSeen('acme/api', merged, HEAD, T0 - MIN, 'merged')
+    store.noteHeadSeen('acme/api', same, HEAD, T0 - MIN, 'open')
+    store.noteHeadSeen('acme/api', moved, B, T0 - MIN, 'open')
+    const doc = await getJson<Finished>('/api/lists/approved')
+    assert.deepEqual(wordsOf(doc), {
+      [merged]: 'merged',
+      [same]: 'no change',
+      [moved]: 'new commits since',
+      [unread]: null,
+    })
+    assert.deepEqual(doc.tiles, {
+      standing: 1,
+      merged: 1,
+      withdrawn: 0,
+      standingAsOf: new Date(T0 - MIN).toISOString(),
+    })
+    assert.equal(
+      doc.rows.find((r) => r.number === merged)?.since?.asOf,
+      new Date(T0 - MIN).toISOString(),
+    )
+  })
+
+  it('ignores a read made before PRowlet spoke: a pull request closed, then reopened and approved again, is not "closed"', async () => {
+    const reopened = note({ kind: 'approved', counts: null, createdAt: T0 - 10 * MIN })
+    store.noteHeadSeen('acme/api', reopened, HEAD, T0 - HOUR, 'closed')
+    const doc = await getJson<Finished>('/api/lists/approved')
+    assert.deepEqual(wordsOf(doc), { [reopened]: null })
+    assert.deepEqual(doc.tiles, { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null })
+  })
+
+  it('says each Changes asked row’s word, with a follow-up queued for a newer head', async () => {
+    const closed = note({ kind: 'posted', counts: { major: 1 } })
+    const queued = note({ kind: 'posted', counts: { major: 1 } })
+    const quiet = note({ kind: 'posted', counts: { major: 1 } })
+    store.noteHeadSeen('acme/api', closed, HEAD, T0 - MIN, 'closed')
+    store.noteHeadSeen('acme/api', queued, B, T0 - MIN, 'open')
+    followUp(queued)
+    store.noteHeadSeen('acme/api', quiet, HEAD, T0 - MIN, 'open')
+    const doc = await getJson<Finished>('/api/lists/changes')
+    assert.deepEqual(wordsOf(doc), {
+      [closed]: 'closed',
+      [queued]: 'follow-up queued',
+      [quiet]: 'no change',
+    })
+    assert.equal(doc.tiles, undefined)
+  })
+
+  it('leaves the word and the tiles out of the lists they are not for', async () => {
+    note({ kind: 'no_findings', counts: null })
+    note({ kind: 'failed', counts: null, summary: 'the review did not finish' })
+    for (const name of ['no-findings', 'failed']) {
+      const doc = await getJson<Finished>(`/api/lists/${name}`)
+      assert.equal(doc.rows.length, 1)
+      assert.equal('since' in (doc.rows[0] ?? {}), false)
+      assert.equal(doc.tiles, undefined)
+    }
   })
 })

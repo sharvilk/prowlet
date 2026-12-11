@@ -1130,3 +1130,131 @@ describe('folding a group of Needs you to its heading', () => {
     )
   })
 })
+
+describe('what happened since, on Changes asked and Approved', () => {
+  const route = (list: string) => render.parseRoute(`#/posted/${list}`)
+  const since = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
+  const nowOf = (view: Node[]): string[] =>
+    byClass(view, 'now').map((n) => textOf(n).replace(/^Now: /, ''))
+
+  it('draws a Now cell on each row of the lists that have one, with the word and the time of the read behind it', () => {
+    const rows = [
+      fin(1, { since: since('merged') }),
+      fin(2, { since: since('new commits since') }),
+      fin(3, { since: null }),
+    ]
+    const view = lists.finishedView(finDoc(rows), NOW, lists.newListsUi(null), route('comments'))
+    assert.deepEqual(nowOf(view), ['merged', 'new commits since', '–'])
+    const cells = byClass(view, 'now')
+    assert.match(String(cells[0]?.attrs['title']), /^As PRowlet last read it, /)
+    assert.match(String(cells[2]?.attrs['title']), /has not read this pull request/)
+    assert.equal(byClass(view, 'with-now').length, 3)
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+  })
+
+  it('puts the Approved side panel under the rows when there is a Now column, so the row keeps its width', () => {
+    const withNow = lists.finishedView(
+      finDoc([fin(1, { since: since('no change') })]),
+      NOW,
+      lists.newListsUi(null),
+      route('approved'),
+    )
+    assert.equal(byClass(withNow, 'stacked').length, 1)
+    const without = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      route('failed'),
+    )
+    assert.equal(byClass(without, 'stacked').length, 0)
+  })
+
+  it('says in the title of a word that rests on the jobs alone that it has no read time', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { since: { word: 'follow-up queued', asOf: null } })]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    const [cell] = byClass(view, 'now')
+    assert.match(String(cell?.attrs['title']), /own records/)
+    assert.deepEqual(nowOf(view), ['follow-up queued'])
+  })
+
+  it('names the column for a screen reader on every cell', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { since: since('no change') })]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    const [cell] = byClass(view, 'now')
+    assert.ok(cell !== undefined && textOf(cell).startsWith('Now: '))
+  })
+
+  it('draws every word the document can carry, as text', () => {
+    const words = [
+      'new commits since',
+      'follow-up queued',
+      'follow-up reviewed',
+      'approved after the fix',
+      'merged',
+      'closed',
+      'approval withdrawn',
+      'no change',
+    ]
+    const rows = words.map((w, i) => fin(i + 1, { since: since(w) }))
+    const view = lists.finishedView(finDoc(rows), NOW, lists.newListsUi(null), route('comments'))
+    assert.deepEqual(nowOf(view), words)
+  })
+
+  it('draws a word it does not know as text only, and a hostile one is never markup', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { since: since('<img src=x onerror=alert(1)>') })]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    assert.deepEqual(nowOf(view), ['<img src=x onerror=alert(1)>'])
+    assert.equal(flat(view).filter((n) => n.tag === 'img').length, 0)
+  })
+
+  it('has no Now cell on a list whose rows carry no word', () => {
+    const view = lists.finishedView(finDoc([fin(1)]), NOW, lists.newListsUi(null), route('failed'))
+    assert.equal(byClass(view, 'now').length, 0)
+    assert.equal(byClass(view, 'with-now').length, 0)
+  })
+
+  it('shows the Approved tiles from the document: standing, merged, withdrawn and the ones kept from approval', () => {
+    const doc = finDoc([fin(1, { kind: 'approved', since: since('merged') })], {
+      name: 'approved',
+      tiles: { standing: 5, merged: 3, withdrawn: 1, standingAsOf: ago(2 * 60 * MIN) },
+      held: { count: 7, cut: false, reasonCount: 0, reasons: [] },
+    })
+    const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
+    const tiles = byClass(view, 'kpi').map((n) => [textOf(n)])
+    assert.deepEqual(tiles, [
+      ['Standing5approval still stands, as of 2 h ago'],
+      ['Merged3merged since'],
+      ['Withdrawn1approval taken back'],
+      ['Kept7kept from approval'],
+    ])
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+  })
+
+  it('shows no tiles on a list without them, and Kept as 0 when the document names none held', () => {
+    const none = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    assert.equal(byClass(none, 'kpi').length, 0)
+    const doc = finDoc([], {
+      name: 'approved',
+      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
+    })
+    const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
+    assert.equal(textOf(byClass(view, 'kpi')[3] ?? null), 'Kept0kept from approval')
+  })
+})

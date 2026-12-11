@@ -228,6 +228,30 @@ export type StoredApprovalHold = {
   reviewId: number | null
 }
 
+/** What the head-move pass read a pull request to be. */
+export type PullState = 'open' | 'closed' | 'merged'
+
+/** One job of a pull request, as far as "what happened since" needs it (an outcome that was forgotten still shows). */
+export type PullSinceJob = {
+  id: number
+  headSha: string
+  rereview: boolean
+  /** A dry run: it posts nothing. */
+  dry: boolean
+  state: QueueState
+  outcome: OutcomeKind | null
+  /** An approved outcome whose approval was withdrawn or found already dismissed. */
+  approvalSettled: boolean
+}
+
+/** The stored facts "what happened since" reads for one pull request. */
+export type PullSince = {
+  /** The head the pass last saw and when it last read the pull request; null when it never has. `state` is null until a read stored one. */
+  seen: { head: string; lastReadAt: number; state: PullState | null; stateAt: number | null } | null
+  /** The newest jobs of the pull request, newest first. */
+  jobs: PullSinceJob[]
+}
+
 export type StoredOutcome = Omit<
   NewOutcome,
   'holdsApproval' | 'unconfirmedApproval' | 'heldUnread'
@@ -343,6 +367,8 @@ export type WatchStore = NotificationStore & {
   listJobs(states?: readonly QueueState[]): QueuedJob[]
   /** The newest `limit` jobs of one pull request (any state), newest first; reads the `(repo, number)` index, never the whole table. */
   listPullJobs(repo: string, number: number, limit: number): QueuedJob[]
+  /** What PRowlet holds about what happened to a pull request since it spoke: its `head_seen` row, its newest jobs and, when `jobId` is given, that job too however old. Reads only. */
+  pullSince(repo: string, number: number, jobId?: number | null): PullSince
   /**
    * A text that changes whenever anything in the database changes, whether this connection or another process wrote
    * it (SQLite's `data_version` and `total_changes()` together), so a reader can reuse an answer while it is unchanged.
@@ -433,8 +459,10 @@ export type WatchStore = NotificationStore & {
   /**
    * Notes that `head` is the pull request's head as of `now` and returns when PRowlet first saw it: `now` when it is a
    * head the store has not held for this pull request, else the time stored. A different head replaces the row's head and time.
+   * `state` is what the read said the pull request is (open, closed or merged); it is stored with the time of the read, and
+   * a call without one leaves the stored state alone.
    */
-  noteHeadSeen(repo: string, number: number, head: string, now: number): number
+  noteHeadSeen(repo: string, number: number, head: string, now: number, state?: PullState): number
   /** Notes that the head-move pass tried to read the pull request at `now`, whether or not the read worked: the pull requests are read in turn, the one tried longest ago first. Names that differ only in case are one pull request. */
   noteRead(repo: string, number: number, now: number): void
   /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */

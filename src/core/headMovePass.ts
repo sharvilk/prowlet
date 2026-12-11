@@ -646,7 +646,7 @@ function withFollowUpFacts(
   const now = deps.clock.now()
   const seen = deps.dry
     ? (deps.store.headSeenAt(repo, pull.number, pull.headSha) ?? now)
-    : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now)
+    : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now, facts.state)
   if (deps.onNewCommits !== true) return facts
   return {
     ...facts,
@@ -793,9 +793,12 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       if (!deps.dry) store.noteRead(repo, number, clock.now())
       const got = await read(passDeps.http, repo, number)
       const base = got.ok ? toFacts(got.pull) : null
+      // the head and the state are stored only for a read that answered for this very repository
       const facts =
-        got.ok && base !== null ? withFollowUpFacts(passDeps, got.pull, base, repo) : null
-      if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
+        got.ok && base !== null && asciiLower(got.pull.repo) === asciiLower(repo)
+          ? withFollowUpFacts(passDeps, got.pull, base, repo)
+          : null
+      if (!got.ok || facts === null) {
         unread.push(`${repo}#${number}`)
         if (!got.ok && got.stopPass) {
           // the rest would fail the same way: they are not checked either

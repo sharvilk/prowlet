@@ -2451,8 +2451,8 @@ approval go as before. After a `draft` or `needs_you` record that has a review i
 request's reviews once: PRowlet's own pending review holds the follow-up (history line "re-review waits ..."), and a
 pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
 
-**The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
-(whatever the setting; a dry run does not). The `head_seen` table (store version 18) has one row per pull request: the head,
+**The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now, state)` for every pull request it reads
+(whatever the setting; a dry run does not; `state` is what the read said: open, closed or merged, kept for the window's "Now" column, see "The list screens"). The `head_seen` table (store version 18, with `pull_state` and `state_at` from version 21) has one row per pull request: the head,
 when this store first saw it on PRowlet's clock, and when the pass last tried to read the pull request (`store.noteRead`, stamped before every read the pass attempts, whether it works or not, under the stored repository name, lower-cased). The same head returns the
 stored time (and refreshes the read time); a different head replaces head and first-seen time, so a head that goes A, B, A is
 a new sighting of A at the return. `headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never
@@ -3125,8 +3125,42 @@ reads (`localApi.ts`, `lists`):
   `APPROVED_WITH_PREFIX` (the constant the publisher builds the sentence from), so the page never matches a sentence.
 - **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
   No alert watches these endpoints: they are read by a person with the window open.
-- **Left out.** What happened to a pull request after PRowlet posted (new commits, merged, closed, approval taken back)
-  needs pull request state the store does not keep yet; no field stands in for it.
+- **Now, and the Approved tiles** (`sinceNow.ts`). On `changes` and `approved` only, each row carries
+  `since: { word, asOf } | null` (`asOf` is null when the word rests on the jobs alone) and `approved` carries `tiles: { standing, merged, withdrawn, standingAsOf }` (the oldest read behind the standing count); the other two lists carry
+  neither. They say what happened to the pull request since PRowlet spoke, from what the head-move pass stored, and ask
+  GitHub nothing:
+
+  ```text
+  notification row (kind, job id, head, time) ┐
+  store.pullSince(repo, number, job id)       ├─► sinceOf ─► word (the first rule that holds) + asOf
+    head_seen: head, last_read_at,        │
+      pull_state, state_at                │      merged | closed          the state the pass read (head_seen.pull_state)
+    newest 20 jobs + the row's own: head, │      approved after the fix   a later re-review job, other head, outcome approved, approval not settled
+      rereview, dry, state, outcome,      │
+      approval_settled                    ┘      approval withdrawn       the row's own approval (or that follow-up's) was settled
+                                               follow-up reviewed | queued   a later re-review job on another head: finished without approving | queued or reviewing
+                                               new commits since         the head last seen (in a read after the row's time) is not the head PRowlet spoke on
+                                               no change                 a read stored the state open, and the head is the same
+  rows' words ─► tilesOf ─► standing (no change, approved after the fix), merged, withdrawn   (by pull request, each counted once by its newest listed row)
+  ```
+
+  A stored read counts only when it was made at or after the row's time (`StoredNotification.createdAt`): PRowlet reviews
+  only open pull requests, so an older stored `closed` or `merged`, or a head stored before PRowlet spoke, is stale (a pull
+  request closed, reopened and reviewed again). A word needs a usable stored state to say "no change" (state `open`); a
+  pull request with no usable state (never read, only failed attempts, last read before migration 21 or before the row)
+  says nothing unless the jobs alone show something (a follow-up, a withdrawn approval), and then `asOf` is null. A Comment is read only while
+  `[rereview] on_new_commits` is on. `asOf` is `head_seen.state_at`, the time of the last successful read that stored a
+  state; a failed attempt never moves it. A job counts as a follow-up only when it is a re-review with a later job id on
+  another head, not a dry run, and queued, reviewing or done (a failed, backlog, superseded or dropped one does not). An
+  outcome that was forgotten (the pull request closed) still counts, because `jobs` is read directly
+  (`PULL_SINCE_JOBS_SQL`, the `(repo, number)` index, the newest 20, and the row's own job by id when it is older). One
+  row costs two or three indexed reads, so a list document makes at most 600; the document cache above bounds how often.
+  The head-move pass writes the state: it calls `noteHeadSeen(repo, number, head, now, state)` at every successful read
+  that answered for the stored repository (a read that names another repository after a rename or transfer writes
+  neither head nor state), before it decides, so the state of a pull request closed or merged is kept even though its
+  outcomes are then forgotten and it is never read again. A dry run writes nothing. The Approved list's "Kept" tile is
+  the held count above.
+- **Left out.** Nothing is asked of GitHub when a list is drawn: a pull request the pass has not read has no word.
 
 ## `prowlet reset` (`command-reset.ts`)
 
@@ -3446,12 +3480,13 @@ when the item leaves the list. `loadSnapshot` reads the record and the dismissal
 `POST /api/findings/undismiss` with `{ "repository", "number", "id", "head", "ref" }` pass every guard of an action (a session, `Sec-Fetch-Site`
 `same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
 plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number (`isFindingId`, the one check), `head` 40 lower-case hex digits, `ref` 8, the reason a
-text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The
+text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The body is read with its own limit, `MAX_FINDING_BODY_BYTES` (8 KiB: ordinary text of 2,000 characters in UTF-8, up to three bytes a character, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets 413), because the 1 KiB every other POST has would refuse a reason longer than about 800 characters before this check ran; one byte over 8 KiB is a 413. The
 handler runs the command through `WindowActions.dismissFinding` and `undismissFinding` and answers
 `{ ok, result, message }` as for the other actions (a refusing command is a 422). The pull request page's JSON
 (`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, ref, severity, category, security, path, title, kind, dismissed: { reason, at } | null, raised: 'severity' | 'security' | null }], gone: [{ id, ref, title, reason, at }] }`
-with times as ISO text and no fingerprint, or `null` when the pull request has no record. The window's button is not built;
-it waits for the new window designs.
+with times as ISO text and no fingerprint, or `null` when the pull request has no record. The window's pull request
+page draws it: a card for each holding finding with Dismiss finding or Undo dismissal, which send the id, the finding's
+`ref` and the record's `head` the card was drawn from.
 
 **What costs what.** A dismissal is one write to the state database and the same queued review as Review again (one
 review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
@@ -3693,7 +3728,7 @@ that the same server serves (below); the menu bar owl reads the same records thr
                               ≤ 32 connections                 │ 1 peer    loopback address                  403 (peer)
                               5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>                  403 (host)
                               ≤ 1 KiB POST body                │ 3 Sec-Fetch-Site  absent, same-origin, none 403 (site)
-                                                               │   (GET / as a top-level navigation may be cross-site)
+                              (8 KiB on the findings paths)    │   (GET / as a top-level navigation may be cross-site)
                                                                │ 4 Origin  a POST's own origin               403 (origin)
                                                                │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all;
                                                                │    POST /open: a form navigation, Origin `null` or its own)
@@ -3841,7 +3876,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
 | `GET /api/lists/needs-you` | `{ version: 1, generatedAt, truncated, total, drafts, yourCall, groups, repos, rows }`: every waiting item counted (`total`, `drafts`, `yourCall`, `groups` with `key`, `part` and `count`, `repos`), and at most 300 `rows` in group order, oldest first in a group, each `{ id, group, part, repo, number, title, why, counts, author, top, at, url }`; `top` is a draft's worst kept finding (`severity`, `title`, `file`, `line`) from its newest review record, else null; `author` is the pull request's newest job's author, else null. The waiting items are the ones `/api/inbox` lists (the same cached read), so `total` equals `counts.needsYou` |
 | `GET /api/lists/needs-you/<group>` | one group (`blockers`, `majors`, `minors`, `unrated`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`; any other name is `404`): `{ version: 1, generatedAt, truncated, group, part, total, repos, rows }` with at most 50 rows, oldest first, each a row as above plus `preview: { findings, more }`: the newest review record's kept findings, worst first, at most 8, each `{ severity, title, file, line, lens }`, and how many were not listed |
-| `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences |
+| `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences; `changes` and `approved` rows also carry `since: { word, asOf } | null` and `approved` carries `tiles: { standing, merged, withdrawn }` (see "The list screens") |
 | `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
 | `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `author` (the newest job's author, cleaned; null when none), `detail` (`pullDetail`, `pullDetail.ts`: the newest review record's gate and reasons, findings with title, explanation, lenses that found each and the verifier's verdict, one row per pass of the job's newest attempt from the pass usage rows with the lens result, time and cost, the files read, the totals; null when no review was kept), `draft` (`{ reviewId, headSha, jobId }` when the newest outcome is a private draft with a GitHub review id, else null) and `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, author, detail, draft, truncated }`; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
 | `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, zone, truncated, attempts, totals: { today, last7Days, last30Days }, reviews: { today, last7Days, last30Days }, daily, passes, reviewBudgetUsd }`; `reviews` counts the attempts that ran to their end; `daily` is `usageExtras`: 30 owner-local days, oldest first and today last, each `{ day, attempts, reviews, outputTokens, costUsd, partial }` (`partial` when a figure is missing or understated, and always for today); `passes` is the output tokens summed by pass name over the window, largest first, leaving out a pass that reported none; `reviewBudgetUsd` is `schedule.review_budget_usd`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
@@ -3957,7 +3992,7 @@ $ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: pr
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9) | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); the two findings paths read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |

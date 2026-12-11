@@ -740,10 +740,32 @@ export function palettePulls(inbox, tabs) {
   }))
 }
 
+/** The palette's item for the finding that has focus on the pull request page: dismiss it, or undo its dismissal. Null when none has focus there. */
+function findingItem(finding, target) {
+  if (finding === null || finding === undefined) return null
+  if (finding.repo !== target.repo || Number(finding.number) !== target.number) return null
+  const kind = finding.dismissed ? 'undismiss-finding' : 'dismiss-finding'
+  const action = parseAction({
+    action: kind,
+    repo: finding.repo,
+    number: String(finding.number),
+    finding: finding.id,
+    head: finding.head,
+    ref: finding.ref,
+  })
+  if (action === null) return null
+  return {
+    id: `action:${kind}`,
+    kind: 'action',
+    label: finding.dismissed ? `Undo dismissal of ${finding.id}` : `Dismiss finding ${finding.id}`,
+    run: { kind: 'confirm', action },
+  }
+}
+
 /**
  * The palette's results for a query, in sections: pull requests, then (for the target) the actions that exist, then
  * the views. `context` is `{ inbox, tabs, route, pull, selected }`: the frame's inbox reply, the open tabs, the route
- * on screen, the pull request page's document when it is on screen, and the selected row on a group's page. The target
+ * on screen, the pull request page's document when it is on screen, the finding card that has focus there (`finding`), and the selected row on a group's page. The target
  * of the actions is the pull request on screen, else the selected row, else (when something was typed) the first match.
  * Each item says what choosing it does (`run`); an action's run is only ever a request to confirm it.
  */
@@ -818,6 +840,7 @@ export function paletteResults(context, query) {
       act('review-again', 'Review again'),
       target.waiting ? act('dismiss', 'Dismiss from my inbox') : null,
       target.draft ? act('post-draft', 'Post the draft') : null,
+      findingItem(context.finding, target),
     )
     actionTitle = `For ${ref}`
   }

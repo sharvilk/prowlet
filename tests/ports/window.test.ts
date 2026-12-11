@@ -18,6 +18,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { resolveConfig } from '../../src/core/config.js'
 import {
   MAX_CONNECTIONS,
+  MAX_FINDING_BODY_BYTES,
   MAX_SESSION_BODY_BYTES,
   SESSION_COOKIE,
   SESSION_TTL_MS,
@@ -974,6 +975,45 @@ describe('the limits', () => {
     assert.equal(big.headers['set-cookie'], undefined)
     const fits = await redeem(port, token)
     assert.equal(fits.status, 303)
+  })
+
+  it('reads the limit a route asks for: 1 KiB by default, the findings limit when asked, and one byte over either is 413', async () => {
+    const handle: LocalApiHandle = async (request) => {
+      const wide = request.target === '/wide'
+      const text = await (wide ? request.body(MAX_FINDING_BODY_BYTES) : request.body())
+      return text === null
+        ? { status: 413, body: '{"error":"request too large"}' }
+        : { status: 200, body: JSON.stringify({ bytes: Buffer.byteLength(text) }) }
+    }
+    const server = createHttpServer(requestListener(handle))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as { port: number }).port
+    try {
+      const post = (path: string, bytes: number): Promise<Answer> =>
+        call(port, {
+          method: 'POST',
+          path,
+          headers: { 'Content-Type': 'application/json' },
+          body: 'x'.repeat(bytes),
+        })
+      const results = async (path: string, sizes: number[]): Promise<number[]> =>
+        Promise.all(sizes.map(async (n) => (await post(path, n)).status))
+      assert.deepEqual(
+        await results('/narrow', [MAX_SESSION_BODY_BYTES, MAX_SESSION_BODY_BYTES + 1]),
+        [200, 413],
+      )
+      assert.deepEqual(
+        await results('/wide', [MAX_FINDING_BODY_BYTES, MAX_FINDING_BODY_BYTES + 1]),
+        [200, 413],
+      )
+      assert.deepEqual(await results('/wide', [MAX_SESSION_BODY_BYTES + 1]), [200])
+      assert.ok(
+        MAX_FINDING_BODY_BYTES >= 2000 * 3 + 512,
+        'a 2,000-character reason in UTF-8 and the other fields fit',
+      )
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
   })
 
   it('answers 503 and drops the connection when a request outlives its time', async () => {

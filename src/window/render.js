@@ -42,6 +42,11 @@ const ATTRIBUTES = new Set([
   'data-row',
   'data-chip',
   'data-palette',
+  'data-finding',
+  'data-finding-card',
+  'data-head',
+  'data-ref',
+  'data-dismissed',
   'open',
   'aria-expanded',
   'aria-pressed',
@@ -73,6 +78,11 @@ export function toDom(doc, node) {
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
+    if ((name === 'data-finding' || name === 'data-finding-card') && !FINDING_ID_TEXT.test(text))
+      continue
+    if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
+    if (name === 'data-ref' && !REF_TEXT.test(text)) continue
+    if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -243,20 +253,38 @@ export function githubLink(repo, num, key, primary = false) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// actions: the five things the window may ask the service to do. A button carries only which action it is and, for
-// the two that name a pull request, the repository and number it was drawn for; `parseAction` checks them again before
-// anything is asked, and `actionRequest` builds the one path from them. Nothing else about a request comes from the page.
+// actions: the things the window may ask the service to do. A button carries only which action it is and, for the ones
+// that name a pull request, the repository and number it was drawn for (and, for a finding, its id, its `ref` and the
+// head of the review record it was drawn from); `parseAction` checks them again before anything is asked, and
+// `actionRequest` builds the one path from them. The only text of the owner's own in a request is a finding's reason.
 
 /** The actions, in the words of the buttons. */
-export const ACTION_KINDS = ['pause', 'resume', 'review-again', 'dismiss', 'post-draft']
+export const ACTION_KINDS = [
+  'pause',
+  'resume',
+  'review-again',
+  'dismiss',
+  'post-draft',
+  'dismiss-finding',
+  'undismiss-finding',
+]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
+/** The two actions on one finding of a pull request. */
+export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
+const FINDING_ID_TEXT = /^[FD][1-9][0-9]{0,3}$/
+const HEAD_TEXT = /^[0-9a-f]{40}$/
+const REF_TEXT = /^[0-9a-f]{8}$/
+/** The most characters of a reason the command keeps; the field takes no more. */
+export const REASON_MAX = 300
 const BUTTON_WORDS = {
   pause: 'Pause',
   resume: 'Resume',
   'review-again': 'Review again',
   dismiss: 'Dismiss',
   'post-draft': 'Post as a Comment review',
+  'dismiss-finding': 'Dismiss finding',
+  'undismiss-finding': 'Undo dismissal',
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
@@ -273,6 +301,26 @@ export function actionButton(kind, key, pull) {
     },
     BUTTON_WORDS[kind],
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
+  )
+}
+
+/** A button for an action on one finding: it carries the finding's id and `ref` and the head of the record they were read from. */
+export function findingButton(kind, key, pull, finding) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': kind,
+      'data-repo': pull.repo,
+      'data-number': String(pull.number),
+      'data-finding': finding.id,
+      'data-head': finding.head,
+      'data-ref': finding.ref,
+    },
+    BUTTON_WORDS[kind],
+    h('span', { class: 'sr' }, ` (finding ${finding.id} of ${pull.repo} number ${pull.number})`),
   )
 }
 
@@ -294,19 +342,59 @@ export function parseAction(data) {
   if (data === null || typeof data !== 'object') return null
   const kind = data['action']
   if (!ACTION_KINDS.includes(kind)) return null
-  if (!PULL_ACTIONS.includes(kind)) return { kind }
+  if (!PULL_ACTIONS.includes(kind) && !FINDING_ACTIONS.includes(kind)) return { kind }
   const repo = data['repo']
   const text = data['number']
   if (typeof repo !== 'string' || githubUrl(repo, Number(text)) === null) return null
   if (typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
-  return { kind, repo, number: Number(text) }
+  if (!FINDING_ACTIONS.includes(kind)) return { kind, repo, number: Number(text) }
+  const { finding, head, ref } = data
+  if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
+  if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return null
+  if (typeof ref !== 'string' || !REF_TEXT.test(ref)) return null
+  return { kind, repo, number: Number(text), id: finding, head, ref }
+}
+
+/**
+ * What the owner typed into the dialog of a finding action, checked: a reason (to dismiss) is needed and is cut to
+ * what the command keeps, and a dismissal that also reaches findings with the same title needs the box ticked.
+ * `ok: false` says in a sentence what is missing; the dialog stays open.
+ */
+export function checkAnswers(view, typed) {
+  const reason = String(typed.reason ?? '').trim()
+  if (view.reason !== undefined && reason === '') {
+    return {
+      ok: false,
+      say: 'Say why this is not a problem; the reason is kept with the dismissal.',
+    }
+  }
+  const siblings = view.siblings ?? []
+  if (siblings.length > 0 && typed.include !== true) {
+    return {
+      ok: false,
+      say: `This dismissal also reaches ${siblings.map((f) => f.id).join(', ')}. Tick the box to include them, or cancel.`,
+    }
+  }
+  return {
+    ok: true,
+    ...(view.reason === undefined ? {} : { reason: reason.slice(0, REASON_MAX) }),
+    include: siblings.length > 0,
+  }
+}
+
+/** The finding an action names (a holding finding of the document, or a dismissal the newest review no longer shows); undefined when the screen is for another pull request. */
+function findingOf(doc, mine, { id }) {
+  if (!mine || doc.findings === undefined || doc.findings === null) return undefined
+  return [...doc.findings.holding, ...doc.findings.gone].find((f) => f.id === id)
 }
 
 /**
  * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
  * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
- * left out rather than guessed.
+ * left out rather than guessed. Dismissing a finding also returns `reason` (a required text, at most `max` characters)
+ * and `siblings` (the findings with the same title in the same file the dismissal would also reach, which the owner
+ * must include); the page checks both with `checkAnswers`.
  */
 export function confirmView(action, doc, now = Date.now(), today = null) {
   const name = `${action.repo}#${action.number}`
@@ -370,6 +458,36 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         ]),
         confirm: 'Post the draft',
       }
+    case 'dismiss-finding': {
+      const finding = findingOf(doc, mine, action)
+      const siblings = (finding?.siblings ?? [])
+        .map((id) => findingOf(doc, mine, { id }))
+        .filter((f) => f !== undefined)
+        .map((f) => ({ id: f.id, title: f.title, path: f.path }))
+      return {
+        title: 'Dismiss this finding?',
+        text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
+        facts: facts([
+          ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
+          ['On this Mac', 'kept with your reason; you can undo it'],
+          ['Next', 'PRowlet tries to queue a review of the latest commit'],
+        ]),
+        reason: { max: REASON_MAX },
+        siblings,
+        confirm: 'Dismiss finding',
+      }
+    }
+    case 'undismiss-finding': {
+      const finding = findingOf(doc, mine, action)
+      return {
+        title: 'Undo the dismissal?',
+        text: `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
+        facts: facts([
+          ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],
+        ]),
+        confirm: 'Undo dismissal',
+      }
+    }
     case 'pause':
       return {
         title: 'Pause?',
@@ -389,6 +507,21 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
 
 /** The one request an action makes: its path (built from the checked parts) and the fixed body. */
 export function actionRequest(action) {
+  if (FINDING_ACTIONS.includes(action.kind)) {
+    const dismiss = action.kind === 'dismiss-finding'
+    return {
+      path: `/api/findings/${dismiss ? 'dismiss' : 'undismiss'}`,
+      body: JSON.stringify({
+        repository: action.repo,
+        number: action.number,
+        id: action.id,
+        head: action.head,
+        ref: action.ref,
+        ...(dismiss ? { reason: action.reason } : {}),
+        ...(dismiss && action.includeSameTitle === true ? { includeSameTitle: true } : {}),
+      }),
+    }
+  }
   const path = PULL_ACTIONS.includes(action.kind)
     ? `/api/${action.kind}/${action.repo}/${action.number}`
     : `/api/${action.kind}`
@@ -417,6 +550,8 @@ export const NOTICE_FADE_MS = 15000
  * The window's own sentence for each known result of the seven actions; the commands print these for a terminal, where
  * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
  */
+const FINDINGS_CHANGED =
+  'The findings of this pull request changed since you looked. They are shown again; choose the finding again.'
 const WINDOW_SENTENCES = {
   pause: [
     [
@@ -430,6 +565,8 @@ const WINDOW_SENTENCES = {
     [/^not paused$/, 'Not paused.'],
   ],
   'post-draft': [[/^posted the draft /, 'Posted the draft as a Comment review.']],
+  'dismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
+  'undismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
 }
 
 /** The sentence the window shows for a command's sentence: its own for a known result, else the command's without backticks. */
