@@ -12,8 +12,9 @@
 
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
-import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, repoKey } from './memory.js'
+import { SENTENCES, NOTE_ID_PATTERN, checkFact, isKnownOrigin, repoKey } from './memory.js'
 import { notesStore } from './memoryStore.js'
+import type { OwnerNote } from './memory.js'
 import { resolveRepo } from './watch-scope.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
 
@@ -42,6 +43,32 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     clock: context.ports.clock,
     rng: context.ports.rng,
   })
+
+/**
+ * Keeps one note for a repository on behalf of another command (`dismiss-finding --remember`). A note with the same
+ * text already kept for the repository is not written again. A file that cannot be read or written comes back as a
+ * sentence with the error code, never the error's text.
+ */
+export async function keepNote(
+  context: CommandContext,
+  repo: string,
+  fact: string,
+  from: string,
+): Promise<{ ok: true; note: OwnerNote; already: boolean } | { ok: false; sentence: string }> {
+  try {
+    const store = storeOf(context)
+    const checked = checkFact(fact)
+    if (!checked.ok) return checked
+    const opened = await store.list(repo)
+    if (!opened.ok) return opened
+    const same = opened.file.notes.find((note) => note.fact === checked.fact)
+    if (same !== undefined) return { ok: true, note: same, already: true }
+    const added = await store.add(repo, fact, from)
+    return added.ok ? { ok: true, note: added.note, already: false } : added
+  } catch (error) {
+    return { ok: false, sentence: `the notes could not be read or written (${errorCodeOf(error)})` }
+  }
+}
 
 export async function rememberCommand(context: CommandContext): Promise<number> {
   const [text, fact, ...rest] = context.args

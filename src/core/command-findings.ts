@@ -13,6 +13,10 @@
 // A dismissal reaches every holding finding with the same title in the same file; when it would reach others than the
 // one chosen, the command names them and refuses unless `--include-same-title` says the owner saw that.
 //
+// `--remember` on a dismissal also keeps the reason, word for word, as a note for the pull request's repository
+// (see `command-memory.ts`), with the dismissal as its origin. The dismissal is made first; a note that cannot be
+// written afterwards leaves the dismissal standing and the command says both. The finding's title is never copied.
+//
 // A dismissal is for that pull request only. Each dismissal and each undo writes one line to `prowlet log` (fixed
 // words and the id, never the finding's text).
 
@@ -35,14 +39,16 @@ import {
   holdingKeysOf,
 } from './findingDismissals.js'
 import type { FindingsView, GoneDismissal, HoldingFinding } from './findingDismissals.js'
+import { keepNote } from './command-memory.js'
 import { shortSha } from './history.js'
+import { checkFact, isoSeconds } from './memory.js'
 import { cleanLine } from './notifyEvent.js'
 import type { WatchStore } from './watch-ports.js'
 import { formatLocal } from './zonedTime.js'
 
 const FINDINGS_SYNOPSIS = 'findings <owner/repo#N>'
 const DISMISS_SYNOPSIS =
-  'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]'
+  'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title] [--remember]'
 const UNDISMISS_SYNOPSIS = 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]'
 
 export const FINDING_DISMISSED_LOG = (id: string): string =>
@@ -127,6 +133,11 @@ type Seen = { head?: string; ref?: string }
 type Parsed = { ref: Pull; id: string; flags: Map<string, string> }
 
 const INCLUDE_SAME_TITLE = '--include-same-title'
+const REMEMBER = '--remember'
+/** What a note's `from` line says for a note kept by a dismissal. */
+export const DISMISS_SOURCE = 'dismiss-finding'
+/** A finding's path is written by whoever opened the pull request, so only plain path characters reach a note. */
+const PATH_IN_NOTE_MAX = 40
 
 /**
  * The pull request, the id and the flags after them: `--flag value` pairs, and the `bare` flags that stand alone.
@@ -243,7 +254,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
   const given = parseFindingArgs(
     context.args,
     ['--reason', '--head', '--ref'],
-    [INCLUDE_SAME_TITLE],
+    [INCLUDE_SAME_TITLE, REMEMBER],
   )
   const text = given?.flags.get('--reason')
   if (given === null || text === undefined) return usage(context, DISMISS_SYNOPSIS)
@@ -254,6 +265,35 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       'prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")\n',
     )
     return EXIT_USAGE
+  }
+  const remember = given.flags.has(REMEMBER)
+  // A reason that cannot be a note is refused before anything is dismissed.
+  const fit = checkFact(reason)
+  if (remember && !fit.ok) {
+    context.io.err(`prowlet: the reason cannot be kept as a note: ${fit.sentence}\n`)
+    return EXIT_USAGE
+  }
+  /** Keeps the reason as the repository's note, after the dismissal; the line says what came of it. */
+  const noteFor = async (
+    finding: HoldingFinding,
+    now: number,
+  ): Promise<{ line: string; ok: boolean }> => {
+    const path = finding.path.replace(/[^A-Za-z0-9._\-/@+~]/g, '?').slice(0, PATH_IN_NOTE_MAX)
+    const from = `${DISMISS_SOURCE} ${label(ref)} ${finding.id} (${finding.severity}, ${finding.category}, ${path}) at ${isoSeconds(now)}`
+    const kept = await keepNote(context, ref.repo, reason, from)
+    if (!kept.ok) {
+      return {
+        line: `the finding was dismissed, but the note was not kept: ${kept.sentence}`,
+        ok: false,
+      }
+    }
+    const said = kept.already
+      ? `already remembered for ${ref.repo} as ${kept.note.id}`
+      : `noted ${kept.note.id} for ${ref.repo}; reviews do not use notes yet`
+    const never = finding.security
+      ? '; this is a security finding, and a note can never set a security finding aside'
+      : ''
+    return { line: `${said}${never}`, ok: true }
   }
   return withEntry(
     context,
@@ -268,7 +308,10 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       const shown = `${finding.id} (${finding.title}) of ${label(ref)}`
       if (finding.dismissed !== null) {
         context.io.out(`${shown} is already dismissed; nothing changed\n`)
-        return EXIT_OK
+        if (!remember) return EXIT_OK
+        const note = await noteFor(finding, now)
+        context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
+        return note.ok ? EXIT_OK : EXIT_FAILED
       }
       const alsoCovers = `${finding.siblings.join(', ')}, which ${finding.siblings.length === 1 ? 'has' : 'have'} the same title in the same file`
       if (finding.siblings.length > 0 && !given.flags.has(INCLUDE_SAME_TITLE)) {
@@ -305,7 +348,10 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       context.io.out(
         `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
       )
-      return EXIT_OK
+      if (!remember) return EXIT_OK
+      const note = await noteFor(finding, now)
+      context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
+      return note.ok ? EXIT_OK : EXIT_FAILED
     },
   )
 }
