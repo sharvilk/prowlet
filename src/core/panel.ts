@@ -101,6 +101,7 @@ import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { OwnerNote } from './memory.js'
+import { withoutQuotedNotes } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
 
 const COMMIT = /^[0-9a-f]{40}$/
@@ -173,6 +174,8 @@ export type PanelOptions = {
    * findings is, so a note never excuses a finding there. Empty or absent leaves every prompt as it was.
    */
   notes?: readonly OwnerNote[]
+  /** Called once for each finding whose text held a note word for word; the note was taken out of the finding first. */
+  onNoteQuoted?: (findings: number) => void
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -807,6 +810,12 @@ async function runPasses(
   }
 
   const noteFacts = (options.notes ?? []).map((n) => n.fact)
+  /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
+  const keepNotesPrivate = (findings: readonly Finding[]): Finding[] => {
+    const cleaned = withoutQuotedNotes(findings, noteFacts)
+    if (cleaned.changed > 0) options.onNoteQuoted?.(cleaned.changed)
+    return cleaned.findings
+  }
 
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
@@ -830,11 +839,12 @@ async function runPasses(
     if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
       coverageCalls.push(...ran.value.toolCalls)
-      found.push({ lens: 'trace', findings: answer.value.findings })
+      const traced = keepNotesPrivate(answer.value.findings)
+      found.push({ lens: 'trace', findings: traced })
       lensRecords.push({
         lens: 'trace',
         ran: true,
-        findings: answer.value.findings.length,
+        findings: traced.length,
         costUsd: ran.chargedUsd,
         readCalls: readCount(ran.value.toolCalls),
       })
@@ -866,11 +876,12 @@ async function runPasses(
     }
     signals = addSignals(signals, answer.value.signals)
     coverageCalls.push(...ran.value.toolCalls)
-    found.push({ lens, findings: answer.value.findings })
+    const lensFindings = keepNotesPrivate(answer.value.findings)
+    found.push({ lens, findings: lensFindings })
     lensRecords.push({
       lens,
       ran: true,
-      findings: answer.value.findings.length,
+      findings: lensFindings.length,
       costUsd: ran.chargedUsd,
       readCalls: readCount(ran.value.toolCalls),
     })

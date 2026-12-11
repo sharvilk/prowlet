@@ -2485,6 +2485,57 @@ describe('a review of a repository the owner keeps notes about', () => {
     assert.deepEqual(store.listNoteUse(), [])
   })
 
+  it('says in the history that a finding repeated a note, in a fixed sentence', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    h.setReviewer((_job, options) => {
+      options.onNoteQuoted?.(1)
+      return Promise.resolve(okResult(0))
+    })
+    await h.run('run', '--once')
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    assert.match(
+      done?.detail ?? '',
+      /; a finding repeated one of your notes word for word; the repeated text was removed before anything was posted/,
+    )
+    assert.ok(!(done?.detail ?? '').includes('first fact'))
+  })
+
+  it('does not count the notes as used when the review ran no finder pass (a cut diff, say)', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    h.setReviewer(() => Promise.resolve(panelReview({ lenses: [] })))
+    await h.run('run', '--once')
+    assert.deepEqual(store.listNoteUse(), [])
+    assert.ok(store.listEvents(9).some((e) => e.detail.startsWith('review done')))
+  })
+
+  it('gives a review the newest 50 notes of a hand-edited file and says so in the history', async () => {
+    enqueue(1)
+    const blocks = Array.from({ length: 52 }, (_, i) => {
+      const id = `m-${i.toString(16).padStart(8, '0')}`
+      const day = String(i + 1).padStart(2, '0')
+      const stamp =
+        i < 30 ? `2026-11-${day}T10:00:00Z` : `2026-12-${String(i - 29).padStart(2, '0')}T10:00:00Z`
+      return `## ${id}\nfact: fact ${i}\nfrom: edited by hand\nadded: ${stamp}`
+    })
+    const rig = notesRig({
+      [`${PROFILE}/repos/acme__api.md`]: `repo: acme/api\n\n${blocks.join('\n\n')}\n`,
+    })
+    const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
+    assert.equal(options.notes?.length, 50)
+    const facts = new Set(options.notes?.map((n) => n.fact))
+    assert.ok(!facts.has('fact 0') && !facts.has('fact 1'), 'the two oldest are left out')
+    assert.ok(facts.has('fact 51'))
+    assert.ok(
+      store
+        .listEvents(9)
+        .some((e) =>
+          e.detail.includes('more than 50, so this review was given only the newest 50'),
+        ),
+    )
+  })
+
   it('runs without the notes when they cannot be read, and the history says so', async () => {
     enqueue(1)
     const rig = notesRig()

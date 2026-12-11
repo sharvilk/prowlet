@@ -764,11 +764,15 @@ You can keep short notes about a repository, such as "SQL migrations are applied
 them with their ids, when each was written, where it came from and when it was last used, and `prowlet memory remove
 m-3f9a1c20` removes one. **A review is told your notes up front**: before it starts, the pass that follows each change and
 the four lenses (correctness, intent, security and the closer look at risky files) are given the notes of the pull
-request's own repository, as facts about how it is run, so they do not report "the migration has not run" as a blocker when
-a note says migrations are applied by hand. The passes that judge the findings, the cross-examination, the check that tries
-to refute a finding and the tie-break, are never given them, so no note can talk one of them out of a finding. Nothing sets a
-finding aside because of a note yet, and a note never excuses a security concern. If your notes cannot be read, the review
-runs without them and its history line says so.
+request's own repository, so they do not report "the migration has not run" as a blocker when a note says migrations are
+applied by hand. The pass that follows each change, the correctness lens and the intent lens may let a note shape what
+counts as a problem for process and convention (how the project is built, deployed, released and tested) and never for
+anything security-related. The security lens and the closer look at risky files take the notes as background only: a note
+never removes a finding or lowers a severity there. The passes that judge the findings, the cross-examination, the check
+that tries to refute a finding and the tie-break, are never given them. Nothing sets a finding aside because of a note yet.
+The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
+repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
+of a repository. If your notes cannot be read, the review runs without them and its history line says so.
 
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
