@@ -50,6 +50,7 @@ describe('moving the history aside', () => {
     assert.equal(moved.folder, join(dir, 'backups', 'reset-20261210-101500'))
     assert.deepEqual(moved.moved, ['state.db', 'state.db-wal', 'state.db-shm', 'prowlet.log'])
     assert.deepEqual((await readdir(moved.folder)).sort(), [
+      'manifest.txt',
       'prowlet.log',
       'state.db',
       'state.db-shm',
@@ -70,7 +71,7 @@ describe('moving the history aside', () => {
     await populate(['state.db', 'config.toml'])
     const moved = await nodeHistory(paths()).moveAside('s')
     assert.deepEqual(moved.moved, ['state.db'])
-    assert.deepEqual(await readdir(moved.folder), ['state.db'])
+    assert.deepEqual((await readdir(moved.folder)).sort(), ['manifest.txt', 'state.db'])
   })
 
   it('makes the folder private whatever the umask says', async () => {
@@ -159,6 +160,7 @@ describe('moving the history aside', () => {
     await assert.rejects(history.moveAside('s'), (error: unknown) => {
       assert.ok(error instanceof MoveAsideError)
       assert.equal(error.restored, false)
+      assert.deepEqual(error.left, ['state.db'])
       assert.equal(error.folder, join(dir, 'backups', 'reset-s'))
       return true
     })
@@ -173,7 +175,7 @@ describe('moving the history aside', () => {
     const moved = await nodeHistory(paths()).moveAside('s')
     await writeFile(join(dir, 'state.db'), 'fresh')
     await writeFile(join(dir, 'state.db-shm'), 'fresh')
-    assert.equal(await moved.undo(), true)
+    assert.deepEqual(await moved.undo(), [])
     assert.equal(await readFile(join(dir, 'state.db'), 'utf8'), 'old state.db')
     assert.equal(await readFile(join(dir, 'state.db-wal'), 'utf8'), 'old state.db-wal')
     assert.equal(await readFile(join(dir, 'prowlet.log'), 'utf8'), 'old prowlet.log')

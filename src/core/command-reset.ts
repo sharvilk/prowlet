@@ -1,15 +1,18 @@
 // `prowlet reset [--yes]`: start fresh. The history (the state database with its write-ahead and shared-memory files,
 // and the service log) is moved into `<state folder>/backups/reset-<local time>/`; the settings, the GitHub sign-in
-// and the repository clones stay. Nothing is deleted.
+// and the repository clones stay. Nothing is deleted. What the owner switched (pause, approvals off) and what keeps
+// an approval of PRowlet's own watched (its rows, the repository pins) is copied into the fresh database.
 //
 //   ask (terminal, unless --yes) ─► stop the background service (it stays installed) ─► take the single-instance lock
-//        │                                                                                   │ held by a foreground PRowlet:
-//        │ no / empty / not a terminal: nothing changes                                      │ nothing changes, one sentence
-//        ▼                                                                                   ▼
-//   read the pause switch ─► move the history aside ─► open a fresh database (its migrations run)
-//        │                      │ a failed move puts back what moved   │ a failure puts the old history back
-//        ▼                      ▼
-//   set the pause switch the old database had ─► release the lock ─► start the service again, wait for its first check
+//        │ no / empty / not a terminal: nothing changes                    │ held by a foreground PRowlet: nothing changes
+//        ▼                                                                  ▼
+//   read the old database under the lock: switches, standing approvals, WAL checkpoint
+//        │ cannot be checkpointed or listed: nothing changes   │ cannot be read at all: go on, fresh and paused, approvals off
+//        ▼
+//   move the history aside ─► open a fresh database (its migrations run) ─► switches ─► copy the standing approvals
+//        │ a failed move puts back what moved   │ any failure puts the old history back, nothing changes
+//        ▼
+//   release the lock ─► start the service again, wait for its first check
 //
 // A fresh database is a first run: the pull requests already waiting become the backlog and none is reviewed on its
 // own. Exit codes: 0 done (or declined); 1 refused or failed, with one stderr line saying why; 2 a usage error.
@@ -17,12 +20,19 @@
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, lockFailureSentence, usage } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
-import { describeLiveness, startService, stopService, waitForHeartbeat } from './service.js'
-import type { ServiceKind } from './service.js'
+import type { CarriedSwitches, OldHistory } from './ports.js'
+import {
+  describeLiveness,
+  recoverService,
+  startService,
+  stopService,
+  waitForHeartbeat,
+} from './service.js'
+import type { Recovery, ServiceKind } from './service.js'
+import { INITIAL_WATCH_STATE } from './watch-types.js'
 import { localParts } from './zonedTime.js'
 
 const SYNOPSIS = 'reset [--yes]'
-const DATABASE = 'state.db'
 
 const yes = (answer: string | null): boolean => /^\s*y(es)?\s*$/i.test(answer ?? '')
 const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
@@ -36,7 +46,33 @@ function stampOf(ms: number, timeZone: string): string {
 const heldSentence = (pid: number): string =>
   `another PRowlet is running in this state folder (process ${pid}), so nothing was changed; stop it (press Ctrl-C in its terminal, or run \`kill ${pid}\`), then run \`prowlet reset\` again`
 
+const stillExitingSentence = (pid: number): string =>
+  `the background service was stopped but its process (${pid}) still holds the lock and has not exited yet, so nothing was moved; wait a minute for it to finish, then run \`prowlet reset\` again`
+
+const linkSentence = (path: string): string =>
+  `${path} is a symbolic link, and reset does not move links, so nothing was moved; replace it with the real file or folder, then run \`prowlet reset\` again`
+
+const RECOVERY_LINE: Record<Exclude<Recovery['state'], 'start_failed'>, string> = {
+  running: 'The background service is still running.',
+  started: 'The background service is running again.',
+  stopping:
+    'The background service is still stopping and may end up stopped: when `prowlet status` shows it stopped, run `prowlet service install`.',
+}
+
 type Stopped = { kind: ServiceKind; file: string } | null
+
+type Renewed =
+  | {
+      ok: true
+      folder: string
+      moved: readonly string[]
+      paused: boolean
+      pausedFor: CarriedSwitches['pausedFor']
+      approvalsOff: boolean
+      kept: number
+      unreadable: 'empty' | 'corrupt' | 'newer' | null
+    }
+  | { ok: false; sentence: string; stuck: boolean }
 
 export async function resetCommand(context: CommandContext): Promise<number> {
   const { args, io, ports } = context
@@ -56,6 +92,8 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   try {
     present = await app.history.present()
   } catch (error) {
+    const path = (error as { path?: unknown }).path
+    if (typeof path === 'string') return stop(linkSentence(path))
     return stop(`the state folder could not be read (${errorCodeOf(error)})`)
   }
   if (present.length === 0) {
@@ -63,7 +101,6 @@ export async function resetCommand(context: CommandContext): Promise<number> {
     return EXIT_OK
   }
 
-  const stamp = stampOf(ports.clock.now(), app.systemTimeZone())
   if (!confirmed) {
     if (!setup.terminal.interactive) {
       return stop(
@@ -73,13 +110,14 @@ export async function resetCommand(context: CommandContext): Promise<number> {
     say("This moves PRowlet's history aside. Nothing is deleted.")
     say(`  moves   ${present.join(', ')}`)
     say(`  from    ${app.paths.folder}`)
-    say(`  to      ${app.paths.folder}/backups/reset-${stamp}/`)
+    say(`  to      ${app.paths.folder}/backups/reset-<the time of the reset>/`)
     say(
       '  stays   config.toml and its .bak files, clones/, the window token and everything else in that folder',
     )
     say(
-      'Reviews stay paused if they are paused now, and a running background service is stopped and started again.',
+      '  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval PRowlet posted on a pull request still watched',
     )
+    say('A running background service is stopped for a moment and started again.')
     say('Every pull request waiting for you becomes the backlog; none is reviewed until you ask.')
     if (!yes(await setup.terminal.ask('Reset? [y/N] '))) {
       say('Left everything as it was.')
@@ -89,7 +127,13 @@ export async function resetCommand(context: CommandContext): Promise<number> {
 
   const stopped = await stopService(ports)
   if (stopped.ok === false) {
-    return stop(`${stopped.reason}; nothing was moved; check \`prowlet status\``)
+    if (stopped.issued === undefined) return stop(`${stopped.reason}; nothing was moved`)
+    const back = await recoverService(ports, stopped.issued)
+    const line =
+      back.state === 'start_failed'
+        ? `The background service is stopped (${back.reason}); \`prowlet service install\` starts it.`
+        : RECOVERY_LINE[back.state]
+    return stop(`${stopped.reason}; nothing was moved. ${line}`)
   }
   if (stopped.ok === 'foreground') return stop(heldSentence(stopped.pid))
   const serviceWas: Stopped = stopped.state === 'stopped' ? stopped : null
@@ -137,16 +181,16 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   }
   if (!lock.ok) {
     const back = await bringBack(false)
-    return stop(`${heldSentence(lock.heldBy)}. ${back.line}`)
+    return stop(
+      `${serviceWas === null ? heldSentence(lock.heldBy) : stillExitingSentence(lock.heldBy)}. ${back.line}`,
+    )
   }
 
-  let result:
-    | { ok: true; folder: string; moved: readonly string[]; paused: boolean }
-    | { ok: false; sentence: string }
+  let result: Renewed
   try {
-    result = await moveAndRenew(context, present.includes(DATABASE), stamp)
+    result = await moveAndRenew(context)
   } catch (error) {
-    result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})` }
+    result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})`, stuck: false }
   }
   let released = true
   try {
@@ -157,6 +201,11 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   }
 
   if (!result.ok) {
+    if (result.stuck) {
+      return stop(
+        `${result.sentence}${serviceWas === null ? '' : '. The background service was not started'}`,
+      )
+    }
     const back = await bringBack(false)
     return stop(`${result.sentence}. ${back.line}`)
   }
@@ -164,74 +213,152 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   say('Reset done. PRowlet starts from a clean history.')
   say(`  moved to   ${result.folder}/  (${result.moved.join(', ')})`)
   say('  deleted    nothing; delete that folder by hand when you no longer want the old history')
-  say('  kept       config.toml and its .bak files, clones/, the window token')
-  say(
-    result.paused
-      ? '  reviews    paused, as before; `prowlet resume` starts them'
-      : '  reviews    not paused; pull requests already waiting are the backlog, `prowlet review <owner/repo#N>` asks for one',
-  )
+  say('  kept       config.toml and its .bak files, clones/, the window token, the repository pins')
+  if (result.unreadable !== null) {
+    say(
+      `  old state  could not be read (${result.unreadable}), so nothing was carried over and no approval of PRowlet's is being watched; the old files are in the backup folder`,
+    )
+    say(
+      '  reviews    paused and approving off until you have looked; `prowlet resume` and `prowlet approvals on` undo that',
+    )
+  } else {
+    say(
+      result.kept === 0
+        ? "  approvals  none of PRowlet's approvals was standing, so none needs watching"
+        : `  approvals  kept watching ${result.kept} approval${result.kept === 1 ? '' : 's'} PRowlet posted; a new commit still takes each back`,
+    )
+    say(
+      result.paused
+        ? result.pausedFor === 'usage-limit'
+          ? '  reviews    paused by a usage limit, as before; `prowlet resume` starts them'
+          : '  reviews    paused, as before; `prowlet resume` starts them'
+        : '  reviews    not paused; pull requests already waiting are the backlog, `prowlet review <owner/repo#N>` asks for one',
+    )
+    if (result.approvalsOff) {
+      say('  approving  off, as before; `prowlet approvals on` turns it on')
+    }
+  }
   say(`  service    ${back.line}`)
-  if (!back.ok)
-    return stop('the history was reset, but the background service is not running as it should')
+  if (!back.ok) {
+    return stop(
+      `the reset is DONE and must not be run again; the background service is not running as it should (see above): check \`prowlet status\` and ${app.paths.log}. Exit status 1 only tells a script that the service is not up`,
+    )
+  }
   return released ? EXIT_OK : EXIT_FAILED
 }
 
-/** Reads the pause switch, moves the history aside and opens a fresh database that starts paused when the old one was. */
-async function moveAndRenew(
-  context: CommandContext,
-  hadDatabase: boolean,
-  stamp: string,
-): Promise<
-  | { ok: true; folder: string; moved: readonly string[]; paused: boolean }
-  | { ok: false; sentence: string }
-> {
-  const { app } = context.ports
-  let paused = false
-  let pausedAt: number | null = null
-  if (hadDatabase) {
-    try {
-      const old = await app.openStateReadOnly()
-      try {
-        const state = old.getState()
-        paused = state.paused
-        pausedAt = state.pausedAt
-      } finally {
-        old.close()
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        sentence: `the old state database could not be read to find out whether reviews are paused (${errorCodeOf(error)}), so nothing was moved`,
-      }
+/** Only what differs from a database that was never used, so a reset with nothing to carry writes nothing. */
+function changedFromStart(switches: Partial<CarriedSwitches>): Partial<CarriedSwitches> {
+  return Object.fromEntries(
+    Object.entries(switches).filter(
+      ([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(INITIAL_WATCH_STATE[key as keyof CarriedSwitches]),
+    ),
+  )
+}
+
+const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
+  paused: true,
+  pausedAt: now,
+  pausedFor: null,
+  approvalsOff: true,
+})
+
+/** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
+async function moveAndRenew(context: CommandContext): Promise<Renewed> {
+  const { app, clock } = context.ports
+  const old: OldHistory = await app.history.readOld()
+  if (old.kind === 'failed') {
+    return {
+      ok: false,
+      stuck: false,
+      sentence:
+        old.step === 'checkpoint'
+          ? `the old state database could not be checkpointed (${old.code}), so nothing was moved; close whatever has it open and run \`prowlet reset\` again`
+          : `the old state database's approvals could not be listed (${old.code}), so nothing was moved`,
     }
   }
 
   let moved
   try {
-    moved = await app.history.moveAside(stamp)
+    moved = await app.history.moveAside(stampOf(clock.now(), app.systemTimeZone()))
   } catch (error) {
-    const restored = (error as { restored?: unknown }).restored
-    const where = (error as { folder?: unknown }).folder
-    const folder = typeof where === 'string' ? where : 'the backup folder'
+    const path = (error as { path?: unknown }).path
+    if (typeof path === 'string') return { ok: false, stuck: false, sentence: linkSentence(path) }
+    const left = (error as { left?: unknown }).left
+    const folder = (error as { folder?: unknown }).folder
+    const movedCount = (error as { movedCount?: unknown }).movedCount
+    const code = errorCodeOf(error)
+    if (Array.isArray(left) && left.length > 0 && typeof folder === 'string') {
+      return { ok: false, stuck: true, sentence: stuckSentence(app.paths.folder, folder, left) }
+    }
+    if (Array.isArray(left) && movedCount !== 0) {
+      return {
+        ok: false,
+        stuck: false,
+        sentence: `the history could not be moved (${code}); what was moved was put back and nothing changed`,
+      }
+    }
     return {
       ok: false,
-      sentence: `the history could not be moved (${errorCodeOf(error)}); ${restored === false ? `some files could not be put back and are in ${folder}` : 'what was moved was put back and nothing changed'}`,
+      stuck: false,
+      sentence: `the backup folder could not be made (${code}); nothing was moved`,
     }
   }
 
+  const undo = async (reason: string): Promise<Renewed> => {
+    const left = await moved.undo().catch(() => [...moved.moved])
+    return left.length === 0
+      ? {
+          ok: false,
+          stuck: false,
+          sentence: `${reason}; the old history was put back and nothing changed`,
+        }
+      : {
+          ok: false,
+          stuck: true,
+          sentence: `${reason}; ${stuckSentence(app.paths.folder, moved.folder, left)}`,
+        }
+  }
+
+  const switches: Partial<CarriedSwitches> =
+    old.kind === 'read'
+      ? old.switches
+      : old.kind === 'unreadable'
+        ? UNREADABLE_CARRY(clock.now())
+        : {}
   try {
     const fresh = await app.openStore()
     try {
-      if (paused) fresh.patchState({ paused: true, pausedAt })
+      fresh.patchState(changedFromStart(switches))
     } finally {
       fresh.close()
     }
   } catch (error) {
-    const back = await moved.undo().catch(() => false)
-    return {
-      ok: false,
-      sentence: `a fresh state database could not be made (${errorCodeOf(error)}); ${back ? 'the old history was put back and nothing changed' : `the old history could not all be put back and is in ${moved.folder}`}`,
+    return undo(`a fresh state database could not be made (${errorCodeOf(error)})`)
+  }
+  let kept = 0
+  if (old.kind === 'read') {
+    try {
+      kept = (await app.history.carryOver(old.carry)).approvals
+    } catch (error) {
+      const pull = (error as { pull?: unknown }).pull
+      return undo(
+        `the records that keep ${typeof pull === 'string' ? `the approval on ${pull}` : 'the approvals'} watched could not be copied (${errorCodeOf(error)})`,
+      )
     }
   }
-  return { ok: true, folder: moved.folder, moved: moved.moved, paused }
+  return {
+    ok: true,
+    folder: moved.folder,
+    moved: moved.moved,
+    paused: switches.paused === true,
+    pausedFor: switches.pausedFor ?? null,
+    approvalsOff: switches.approvalsOff === true,
+    kept,
+    unreadable: old.kind === 'unreadable' ? old.why : null,
+  }
 }
+
+const stuckSentence = (folder: string, backup: string, left: readonly string[]): string =>
+  `the history could not be put back whole: ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} in ${backup}, and the rest is in ${folder}. Move ${left.length === 1 ? 'it' : 'each'} back into ${folder} by hand (for example \`mv ${backup}/${left[0]} ${folder}/\`; remove any new ${left.includes('state.db') ? 'state.db, state.db-wal and state.db-shm' : 'file of that name'} there first), then run \`prowlet service install\` to start the service`

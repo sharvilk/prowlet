@@ -97,7 +97,7 @@ export const COMMANDS: readonly Command[] = [
     name: 'reset',
     synopsis: 'reset',
     summary:
-      'start fresh: move the history (reviews, findings, inbox, activity, usage) aside and keep the settings, the sign-in and the clones',
+      'start fresh: move the history (reviews, findings, inbox, activity, usage) aside; the settings, the sign-in, the clones, the pause and approvals switches and the approvals still standing carry on (stops and starts the background service)',
     options: {
       synopsis: '--yes',
       summary: 'ask nothing; without it a terminal is asked first and anything else is refused',

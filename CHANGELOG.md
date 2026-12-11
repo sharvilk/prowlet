@@ -13,10 +13,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Added
 
 - `prowlet reset [--yes]` starts fresh: it moves the history (the state database with its `-wal` and `-shm` files, and
-  `prowlet.log`) into `backups/reset-<local time>/` in the state folder and opens a new database, keeping `config.toml`
-  and its `.bak` files, `clones/` and the window token. Nothing is deleted. It stops the background service while it
-  works and starts it again, refuses while a PRowlet runs in a terminal, carries the pause switch over, and asks first
-  at a terminal (`--yes` asks nothing; without a terminal it refuses). Pull requests already waiting become the backlog.
+  `prowlet.log`) into `backups/reset-<local time>/` in the state folder, with a manifest, and opens a new database,
+  keeping `config.toml` and its `.bak` files, `clones/` and the window token. Nothing is deleted. It carries over the pause
+  and approvals switches, the repository pins and the records of every approval PRowlet posted that still stands, so a new
+  commit still takes each back. It stops the background service while it works and starts it again, refuses while a PRowlet
+  runs in a terminal or when a history file is a symbolic link, goes ahead on a database it cannot read (starting paused with
+  approving off), and asks first at a terminal (`--yes` asks nothing; without a terminal it refuses). Pull requests
+  already waiting become the backlog.
 
 ## [0.1.0-beta.11] - 2026-12-10
 

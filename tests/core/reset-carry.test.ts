@@ -1,0 +1,624 @@
+// `prowlet reset`: what is carried into the fresh history (the owner's switches, the approvals PRowlet posted that still
+// stand, the repository pins), the databases it cannot read, the service when a stop or a rollback fails, and the
+// real file lock.
+
+import assert from 'node:assert/strict'
+import { copyFile, mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import { markerFor } from '../../src/core/marker.js'
+import { headMovePass } from '../../src/core/headMovePass.js'
+import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { formatLock } from '../../src/core/lockfile.js'
+import type { PostSettings } from '../../src/core/watch-scope.js'
+import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import { MoveAsideError, CarryError } from '../../src/ports/history.js'
+import { fileLock } from '../../src/ports/lockfile.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
+import { MIGRATIONS } from '../../src/ports/watch-store.js'
+import { clearState } from '../approvalFixtures.js'
+import { fakeWriter } from '../fakeWriter.js'
+import { FakeGithub, json } from '../fake-github.js'
+import { fixedClock } from '../fakes.js'
+import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import { at, folder, freshState, machine, names, plistOf, seedFolder } from '../resetRig.js'
+import { PLIST, UNIT, ran, rig } from '../setup-rig.js'
+
+const T0 = Date.parse('2026-12-06T20:00:00Z')
+const OLD = sha(0xa1)
+const NEW = sha(0xee)
+const REPO = 'acme/api'
+const SETTINGS: PostSettings = {
+  publish: 'post',
+  approve: true,
+  acceptStaleApproval: false,
+  holdForOthers: true,
+  approveRequiresFullRead: true,
+  loweredHoldsApproval: false,
+  refutedHoldsApproval: 'lens',
+  skipLabels: ['no-ai-review'],
+  skipAuthors: [],
+}
+
+/** PRowlet approved pull request `n` at OLD: a job made, claimed and finished with an approved outcome (and its log row). */
+function approve(store: WatchStore, n: number, settled = false): number {
+  const job: NewJob = {
+    repo: REPO,
+    number: n,
+    headSha: OLD,
+    baseSha: sha(0xb1),
+    baseRef: 'main',
+    title: `pull ${n}`,
+    author: 'sam-author',
+    via: 'user',
+    state: 'queued',
+    source: 'notification',
+  }
+  store.saveCheck(
+    {
+      repo: REPO,
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: T0 - 60_000,
+      fingerprint: null,
+      detail: null,
+    },
+    job,
+  )
+  const claimed = store.claimNext(T0 - 50_000)
+  assert.ok(claimed)
+  store.finish(claimed.id, 'done', T0 - 40_000, 0, false, undefined, {
+    kind: 'approved',
+    reviewId: 4000 + n,
+    postedHead: OLD,
+    repositoryId: '5001',
+  })
+  store.logApproval(REPO, n, OLD, T0 - 40_000)
+  store.noteHeadSeen(REPO, n, OLD, T0 - 40_000)
+  if (settled) store.markApprovalSettled(claimed.id, T0 - 30_000)
+  return claimed.id
+}
+
+const approvedReview = (n: number) => ({
+  id: 4000 + n,
+  state: 'APPROVED',
+  user: { login: OWNER },
+  body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(OLD)}`,
+})
+
+/** The head-move pass over the fresh database, with every pull request's head moved to NEW. */
+async function movedHeads(store: WatchStore, pulls: number[]) {
+  const gh = new FakeGithub()
+  const w = fakeWriter()
+  gh.on('/repos/acme/api/pulls/', (p) => {
+    const n = Number(p.split('/')[5])
+    if (p.includes('/reviews')) return json(200, [approvedReview(n)])
+    return json(200, pullJson({ number: n, head: NEW, users: [OWNER] }))
+  })
+  const deps: HeadMovePassDeps = {
+    http: gh,
+    store,
+    clock: fixedClock(T0),
+    dry: false,
+    account: OWNER,
+    limits: NO_LIMITS,
+    memory: { unread: '', dry: '', wait: '' },
+    approval: {
+      writer: () => w.writer,
+      readState: () => Promise.resolve(clearState(OLD)),
+      readSettings: () => Promise.resolve(SETTINGS),
+      sleep: () => Promise.resolve(),
+    },
+  }
+  const report = await headMovePass(deps)
+  return { report, gh, w, pulls }
+}
+
+const OWNER_LOGIN = { login: OWNER }
+
+describe('the owner’s switches are carried over', () => {
+  it('approvals off stays off, and the output says so', async () => {
+    await seedFolder({ approvalsOff: true })
+    const m = await machine()
+    const { code, out } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0)
+    const store = await freshState()
+    assert.equal(store.getState().approvalsOff, true)
+    assert.equal(store.getState().paused, false)
+    store.close()
+    assert.ok(out.includes('approving  off, as before'), out)
+  })
+
+  it('approvals on leaves the switch alone and prints no approving line', async () => {
+    await seedFolder()
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().approvalsOff, false)
+    store.close()
+    assert.ok(!out.includes('approving'), out)
+    assert.ok(out.includes("none of PRowlet's approvals was standing"), out)
+  })
+
+  it('a pause PRowlet made itself for the usage limit stays that kind of pause, with its limit', async () => {
+    await seedFolder({
+      paused: { at: 77 },
+      pausedFor: 'usage-limit',
+      write: (s) =>
+        s.patchState({
+          usageLimit: {
+            kind: 'reset',
+            at: 5,
+            resetAt: 99,
+            relimits: 1,
+            failedChecks: 0,
+            cleared: false,
+          } as never,
+        }),
+    })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().paused, true)
+    assert.equal(store.getState().pausedFor, 'usage-limit')
+    assert.equal(store.getState().pausedAt, 77)
+    assert.notEqual(store.getState().usageLimit, null)
+    store.close()
+    assert.ok(out.includes('paused by a usage limit, as before'), out)
+  })
+
+  it('keeps the repository pins, which are trust anchors and not history', async () => {
+    await seedFolder({ write: (s) => s.pinRepository(REPO, '5001', 123) })
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getPin(REPO), '5001')
+    store.close()
+  })
+})
+
+describe('the approvals that still stand keep being watched', () => {
+  const seed = {
+    plain: true,
+    write: (s: WatchStore) => {
+      s.patchState(OWNER_LOGIN)
+      s.pinRepository(REPO, '5001', T0)
+      approve(s, 1)
+      approve(s, 2)
+      approve(s, 3, true)
+    },
+  }
+
+  it('two standing approvals are copied and withdrawn on a new commit; the settled one is not', async () => {
+    await seedFolder(seed)
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('approvals  kept watching 2 approvals PRowlet posted'), out)
+    const store = await freshState()
+    assert.deepEqual(
+      store
+        .listJobs()
+        .map((j) => j.number)
+        .sort(),
+      [1, 2],
+      'only the standing approvals’ rows came across',
+    )
+    const { report, w, gh } = await movedHeads(store, [1, 2, 3])
+    assert.equal(report.withdrawn, 2)
+    assert.deepEqual(
+      w
+        .dismissed()
+        .map((d) => [d.number, d.reviewId])
+        .sort(),
+      [
+        [1, 4001],
+        [2, 4002],
+      ],
+    )
+    assert.deepEqual(gh.paths('/repos/acme/api/pulls/3'), [], 'the settled approval is not read')
+    store.close()
+  })
+
+  it('does the same before the reset: the withdrawals match (control)', async () => {
+    await seedFolder(seed)
+    const old = await freshState() // the old database, read before any reset
+    const { report } = await movedHeads(old, [1, 2, 3])
+    assert.equal(report.withdrawn, 2)
+    old.close()
+  })
+
+  it('the watcher’s first pass over the fresh history leaves the copied approvals alone', async () => {
+    await seedFolder(seed)
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.listOutcomes(REPO, 1).length, 1)
+    assert.equal(store.listOutcomes(REPO, 1)[0]?.kind, 'approved')
+    assert.equal(store.listOutcomes(REPO, 1)[0]?.approvalSettled, false)
+    store.close()
+  })
+
+  it('an approval that cannot be copied whole refuses, names the pull request and moves nothing', async () => {
+    await seedFolder(seed)
+    const m = await machine({
+      history: (real) => ({
+        ...real,
+        carryOver: () => Promise.reject(new CarryError('EIO', 'acme/api#2')),
+      }),
+      rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the approval on acme/api#2'), err)
+    assert.ok(err.includes('the old history was put back and nothing changed'), err)
+    assert.ok(err.includes('The background service is running again'), err)
+    const store = await freshState()
+    assert.equal(store.listJobs().length, 3, 'the old database is back, whole')
+    store.close()
+    assert.deepEqual(await names(), [
+      'backups',
+      'clones',
+      'config.toml',
+      'config.toml.bak',
+      'prowlet.log',
+      'state.db',
+      'window-token',
+    ])
+  })
+})
+
+describe('a database that cannot be read does not block a reset', () => {
+  const cases: [string, 'corrupt' | 'empty' | 'newer', () => Promise<void>][] = [
+    ['corrupt', 'corrupt', () => writeFile(at('state.db'), 'this is not a database')],
+    ['zero-byte', 'empty', () => writeFile(at('state.db'), '')],
+    [
+      'from a newer PRowlet',
+      'newer',
+      async () => {
+        const sqlite = await loadSqlite()
+        const db = new sqlite.DatabaseSync(at('state.db'))
+        db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+        db.close()
+      },
+    ],
+  ]
+  for (const [label, why, make] of cases) {
+    it(`${label}: moved aside, a fresh paused history with approvals off, and the output says what it could not read`, async () => {
+      await seedFolder()
+      await make()
+      const before = await readFile(at('state.db'))
+      const m = await machine()
+      const { code, out, err } = await m.prowlet('reset', '--yes')
+      assert.equal(code, 0, err)
+      assert.ok(out.includes(`could not be read (${why})`), out)
+      assert.ok(out.includes('no approval of PRowlet’s is being watched'.replace('’', "'")), out)
+      assert.ok(out.includes('backups/reset-'), out)
+      const store = await freshState()
+      assert.equal(store.getState().paused, true)
+      assert.equal(store.getState().approvalsOff, true)
+      assert.deepEqual(store.listJobs(), [])
+      store.close()
+      assert.deepEqual(await readFile(at('backups/reset-20261125-210000/state.db')), before)
+    })
+  }
+})
+
+describe('the service when a stop fails after it was issued', () => {
+  const live = async () => ({ files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 })
+  const BOOTOUT = 'launchctl bootout gui/501/dev.prowlet.service'
+
+  it('macOS: a stop that times out but took effect is followed by a start, and nothing moves', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: await live(),
+      answer: (line) => (line === BOOTOUT ? { ...ran(0), timedOut: true } : undefined),
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the service did not stop in time'), err)
+    assert.ok(err.includes('nothing was moved. The background service is running again.'), err)
+    assert.ok(m.calls.some((c) => c.startsWith('launchctl bootstrap')))
+    assert.ok(!m.events.includes('move'))
+    assert.ok((await names()).includes('state.db'))
+  })
+
+  it('macOS: a job that macOS still lists after the wait is reported as still stopping, with the command', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: { files: (await live()).files, loaded: true, stopsAfterPrints: 1000 },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('macOS still lists it'), err)
+    assert.ok(err.includes('still stopping and may end up stopped'), err)
+    assert.ok(err.includes('prowlet service install'), err)
+    assert.ok(!m.events.includes('move'))
+  })
+
+  it('macOS: a job that unloads during the second wait is started again', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: { files: (await live()).files, loaded: true, stopsAfterPrints: 70 },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('The background service is running again'), err)
+    assert.ok(m.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
+  it('macOS: a start that fails after that says the service is stopped and how to start it', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: await live(),
+      answer: (line) =>
+        line === BOOTOUT
+          ? { ...ran(0), timedOut: true }
+          : line.startsWith('launchctl bootstrap')
+            ? ran(1, '', 'no')
+            : undefined,
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('The background service is stopped'), err)
+    assert.ok(err.includes('`prowlet service install` starts it'), err)
+  })
+
+  describe('on Linux', () => {
+    const linux = { platform: 'linux', files: { '/run/systemd/system': '' } }
+    const unit = async (): Promise<Record<string, string>> => {
+      const first = await rig(linux)
+      await first.prowlet('service', 'install')
+      return { ...linux.files, [UNIT]: first.files.files.get(UNIT)?.text ?? '' }
+    }
+    const up = async () => ({ ...linux, files: await unit(), loaded: true, servicePid: 900 })
+
+    it('a stop that fails leaves the service running and says so; nothing moves', async () => {
+      await seedFolder()
+      const m = await machine({
+        rig: await up(),
+        answer: (line) =>
+          line.startsWith('systemctl --user stop') ? ran(1, '', 'busy') : undefined,
+      })
+      const { code, err } = await m.prowlet('reset', '--yes')
+      assert.equal(code, 1)
+      assert.ok(err.includes('the service could not be stopped'), err)
+      assert.ok(err.includes('The background service is still running.'), err)
+      assert.ok(!m.events.includes('move'))
+    })
+
+    it('a move that fails puts the history back and starts the service again', async () => {
+      await seedFolder()
+      const m = await machine({ rig: await up(), failRename: 2 })
+      const { code, err } = await m.prowlet('reset', '--yes')
+      assert.equal(code, 1)
+      assert.ok(err.includes('what was moved was put back and nothing changed'), err)
+      assert.deepEqual(m.events, ['stop', 'lock', 'move', 'unlock', 'start'])
+    })
+
+    it('a start that fails after the reset says the reset is done, and how to start the service', async () => {
+      await seedFolder()
+      const m = await machine({
+        rig: await up(),
+        answer: (line) =>
+          line.startsWith('systemctl --user start') ? ran(1, '', 'no') : undefined,
+      })
+      const { code, out, err } = await m.prowlet('reset', '--yes')
+      assert.equal(code, 1)
+      assert.ok(out.includes('`prowlet service install` starts it'), out)
+      assert.ok(err.includes('the reset is DONE and must not be run again'), err)
+      assert.deepEqual(await names(at('backups')), ['reset-20261125-210000'])
+    })
+  })
+
+  it('a running service from a startup file PRowlet did not write is refused, naming the file', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: { files: { [PLIST]: 'not prowlet\n' }, loaded: true, servicePid: 900 },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes(PLIST), err)
+    assert.ok(err.includes('PRowlet did not write'), err)
+    assert.ok(!m.events.includes('move'))
+    assert.ok(!m.calls.some((c) => /bootout/.test(c)))
+  })
+
+  it('a stopped service whose process still holds the lock is not called another PRowlet, and no kill is suggested', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: await live(),
+      lock: {
+        inspect: () => Promise.resolve({ held: false as const }),
+        acquire: () => Promise.resolve({ ok: false as const, heldBy: 900 }),
+      },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('still holds the lock'), err)
+    assert.ok(!err.includes('kill'), err)
+    assert.ok(!err.includes('another PRowlet'), err)
+    assert.ok(
+      m.calls.some((c) => c.startsWith('launchctl bootstrap')),
+      'the service is started again',
+    )
+  })
+})
+
+describe('a rollback that fails', () => {
+  it('leaves the service stopped and says which files are where and how to put them back', async () => {
+    await seedFolder({ wal: true })
+    const m = await machine({
+      rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
+      failRenameFrom: 2,
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('could not be put back whole: state.db is in'), err)
+    assert.ok(err.includes(`and the rest is in ${folder}`), err)
+    assert.ok(err.includes('by hand'), err)
+    assert.ok(err.includes('The background service was not started'), err)
+    assert.ok(!m.calls.some((c) => c.startsWith('launchctl bootstrap')))
+    const manifest = await readFile(at('backups/reset-20261125-210000/manifest.txt'), 'utf8')
+    assert.match(manifest, /^prowlet reset in progress/, 'a half-done backup is recognisable')
+  })
+
+  it('also when the fresh database fails and the old files cannot be put back', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
+      history: (real) => ({
+        ...real,
+        moveAside: async (stamp) => {
+          const moved = await real.moveAside(stamp)
+          return { ...moved, undo: () => Promise.resolve(['state.db']) }
+        },
+        carryOver: () => Promise.reject(new CarryError('EIO', null)),
+      }),
+      openFreshFails: false,
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('state.db is in'), err)
+    assert.ok(err.includes('The background service was not started'), err)
+    assert.ok(!m.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
+  it('a move that dies before the first file says nothing moved', async () => {
+    await seedFolder()
+    const m = await machine({
+      history: (real) => ({
+        ...real,
+        moveAside: () => Promise.reject(new MoveAsideError('EACCES', [], '/x', 0)),
+      }),
+    })
+    const { err } = await m.prowlet('reset', '--yes')
+    assert.ok(err.includes('the backup folder could not be made (EACCES); nothing was moved'), err)
+  })
+})
+
+describe('the old database is checkpointed before it moves', () => {
+  it('a real write-ahead log: the backup’s main file alone holds the rows, and its log is empty', async () => {
+    await seedFolder({ wal: true })
+    const m = await machine()
+    const { code } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0)
+    const backup = at('backups/reset-20261125-210000')
+    assert.ok(!(await names(backup)).includes('state.db-wal'), 'no log is left to be replayed')
+    await copyFile(join(backup, 'state.db'), at('alone.db'))
+    const sqlite = await loadSqlite()
+    const db = new sqlite.DatabaseSync(at('alone.db'), { readOnly: true })
+    const row = db.prepare('SELECT count(*) AS n FROM jobs').get() as { n: number }
+    db.close()
+    assert.equal(row.n, 1)
+  })
+
+  it('a checkpoint that fails refuses and moves nothing', async () => {
+    await seedFolder()
+    const m = await machine({
+      history: (real) => ({
+        ...real,
+        readOld: () => Promise.resolve({ kind: 'failed', step: 'checkpoint', code: 'BUSY' }),
+      }),
+      rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('could not be checkpointed (BUSY), so nothing was moved'), err)
+    assert.ok(!m.events.includes('move'))
+    assert.ok(err.includes('The background service is running again'), err)
+  })
+
+  it('the manifest names what moved, and says the move is complete', async () => {
+    await seedFolder()
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const text = await readFile(at('backups/reset-20261125-210000/manifest.txt'), 'utf8')
+    assert.match(text, /^prowlet reset complete; these files were moved here from /)
+    assert.ok(text.includes('state.db\n') && text.includes('prowlet.log\n'), text)
+  })
+})
+
+describe('links and the backups folder', () => {
+  it('a state.db that is a symbolic link is refused, with nothing moved', async () => {
+    await seedFolder()
+    await copyFile(at('state.db'), at('real.db'))
+    await (await import('node:fs/promises')).rm(at('state.db'))
+    await symlink(at('real.db'), at('state.db'))
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('is a symbolic link'), err)
+    assert.ok(err.includes(at('state.db')), err)
+    assert.ok(!(await names()).includes('backups'))
+  })
+
+  it('a backups folder that is a symbolic link is refused', async () => {
+    await seedFolder()
+    await mkdir(at('elsewhere'))
+    await symlink(at('elsewhere'), at('backups'))
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('is a symbolic link'), err)
+    assert.deepEqual(await readdir(at('elsewhere')), [])
+  })
+
+  it('an existing backups folder with loose permissions is made private', async () => {
+    await seedFolder()
+    await mkdir(at('backups'), { mode: 0o755 })
+    const m = await machine()
+    assert.equal((await m.prowlet('reset', '--yes')).code, 0)
+    assert.equal((await stat(at('backups'))).mode & 0o777, 0o700)
+  })
+})
+
+describe('the lock, through the real file lock', () => {
+  const STARTED = 'Tue Nov 25 10:00:00 2026'
+  const table = (rows: Record<number, string>) => ({
+    run: (_file: string, args: readonly string[]) => {
+      const row = rows[Number(args[1])]
+      return Promise.resolve(row === undefined ? ran(1, '') : ran(0, `${row}\n`))
+    },
+  })
+
+  it('a live PRowlet holding the lock file stops the reset before anything moves', async () => {
+    await seedFolder()
+    await writeFile(at('prowlet.lock'), formatLock({ pid: 4242, started: STARTED }))
+    const m = await machine({
+      lock: fileLock({
+        path: at('prowlet.lock'),
+        processes: table({
+          4242: `${STARTED} /usr/local/bin/node`,
+          500: `${STARTED} /usr/local/bin/node`,
+        }),
+        selfPid: 500,
+      }),
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 1)
+    assert.ok(err.includes('process 4242'), err)
+    assert.ok(!m.events.includes('move'))
+    assert.ok((await names()).includes('state.db'))
+  })
+
+  it('a stale lock is taken and released: no lock file is left behind', async () => {
+    await seedFolder()
+    await writeFile(at('prowlet.lock'), formatLock({ pid: 4242, started: STARTED }))
+    const m = await machine({
+      lock: fileLock({
+        path: at('prowlet.lock'),
+        processes: table({ 500: `${STARTED} /usr/local/bin/node` }),
+        selfPid: 500,
+      }),
+    })
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(!(await names()).includes('prowlet.lock'))
+  })
+})

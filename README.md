@@ -490,7 +490,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead. `prowlet ui` is another name for it |
 | `prowlet menubar install\|remove\|status` | the owl in the macOS menu bar (see [The menu bar](#the-menu-bar)); `init` offers it |
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
-| `prowlet reset` | starts fresh: moves the history (reviews, findings, dismissals, inbox, activity, usage) aside and keeps the settings, the GitHub sign-in and the clones; asks first at a terminal (`--yes` asks nothing). See [Start fresh](#start-fresh) |
+| `prowlet reset` | starts fresh: moves the history (reviews, findings, dismissals, inbox, activity, usage) aside and keeps the settings, the GitHub sign-in, the clones, the pause and approvals switches and the approvals still standing; asks first at a terminal (`--yes` asks nothing). See [Start fresh](#start-fresh) |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
@@ -1148,35 +1148,51 @@ remove` deletes it.
 
 ## Start fresh
 
-`prowlet reset` clears PRowlet's history and keeps everything you set up. It moves the state database (`state.db` with its
-`-wal` and `-shm` files) and `prowlet.log` into a new folder, `backups/reset-<local time>/` inside `~/.prowlet`, and
-leaves `config.toml` and its `.bak` files, `clones/`, the GitHub sign-in (PRowlet stores no token) and the window token
-where they are. Nothing is deleted: delete the backup folder by hand when you no longer want the old history. A second
-reset in the same second gets a folder of its own.
+`prowlet reset` clears PRowlet's history and keeps everything you set up. It moves the state database (`state.db`, and its
+`-wal` and `-shm` files when there are any) and `prowlet.log` into a new folder, `backups/reset-<local time>/` inside
+`~/.prowlet`, with a `manifest.txt` that lists what moved. `config.toml` and its `.bak` files, `clones/`, the GitHub
+sign-in (PRowlet stores no token) and the window token stay where they are. Nothing is deleted: delete the backup folder
+by hand when you no longer want the old history. A second reset in the same second gets a folder of its own.
+
+Some of the old state is not history, so it is copied into the new database:
+
+- the pause switch (`prowlet pause`) and the approvals switch (`prowlet approvals off`), as you left them; a pause PRowlet
+  made itself for a usage limit stays that kind of pause;
+- the repository pins, which tell a repository that was deleted and made again from the one PRowlet watched;
+- the records of every approval PRowlet posted that still stands on an open pull request, so a new commit still takes the
+  approval back, as it would have without the reset. An approval already taken back or settled is history and is not
+  copied.
+
+Everything else (reviews, findings, dismissals, inbox, activity, usage, the queue) starts empty.
 
 ```text
 $ prowlet reset
 This moves PRowlet's history aside. Nothing is deleted.
   moves   state.db, state.db-wal, state.db-shm, prowlet.log
   from    /Users/you/.prowlet
-  to      /Users/you/.prowlet/backups/reset-20261125-210000/
+  to      /Users/you/.prowlet/backups/reset-<the time of the reset>/
   stays   config.toml and its .bak files, clones/, the window token and everything else in that folder
-Reviews stay paused if they are paused now, and a running background service is stopped and started again.
+  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval PRowlet posted on a pull request still watched
+A running background service is stopped for a moment and started again.
 Every pull request waiting for you becomes the backlog; none is reviewed until you ask.
 Reset? [y/N] y
 Reset done. PRowlet starts from a clean history.
-  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, state.db-wal, state.db-shm, prowlet.log)
+  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (manifest.txt, state.db, prowlet.log)
   deleted    nothing; delete that folder by hand when you no longer want the old history
-  kept       config.toml and its .bak files, clones/, the window token
+  kept       config.toml and its .bak files, clones/, the window token, the repository pins
+  approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back
   reviews    paused, as before; `prowlet resume` starts them
+  approving  off, as before; `prowlet approvals on` turns it on
   service    The background service was stopped and started again. PRowlet is running; its first check is done.
 ```
 
 Anything but `y` or `yes` at the question changes nothing. `prowlet reset --yes` asks nothing; without a terminal and
-without `--yes` it refuses. The pause switch carries over: if reviews were paused, the fresh database starts paused. The
-new database is a first run, so every pull request already waiting for you becomes the backlog and none is reviewed
-until you run `prowlet review <owner/repo#N>`. If `prowlet start` or `prowlet run --once` is running in a terminal, reset
-changes nothing and names its process id.
+without `--yes` it refuses. The new database is a first run, so every pull request already waiting for you becomes the
+backlog and none is reviewed until you run `prowlet review <owner/repo#N>`. If `prowlet start` or `prowlet run --once` is
+running in a terminal, reset changes nothing and names its process id. If the old database cannot be read (damaged,
+empty, or written by a newer PRowlet) reset still goes ahead, because that is when you need it: the new history starts
+paused with approving off, nothing is carried over, no approval is watched, and the output says so. If the background
+service does not show life after it is started again, the output says the reset is done and must not be run again.
 
 ## License
 

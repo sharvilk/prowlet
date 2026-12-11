@@ -3,20 +3,17 @@
 // service, the failures and the prompt.
 
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { watchOnce } from '../../src/core/watcher.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
-import type { WatchStore } from '../../src/core/watch-ports.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
-import { nodeHistory } from '../../src/ports/history.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
-import { MIGRATIONS, openWatchStateReadOnly, openWatchStore } from '../../src/ports/watch-store.js'
+import { MIGRATIONS, openWatchStore } from '../../src/ports/watch-store.js'
 import { FakeGithub, json } from '../fake-github.js'
 import {
   OWNER,
@@ -27,175 +24,7 @@ import {
   viewerJson,
 } from '../fixtures/github.js'
 import { PLIST, UNIT, ran, rig } from '../setup-rig.js'
-import type { Options } from '../setup-rig.js'
-
-let folder: string
-beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'prowlet-reset-'))
-})
-afterEach(async () => {
-  await rm(folder, { recursive: true, force: true })
-})
-
-const at = (name: string): string => join(folder, name)
-const names = async (path = folder): Promise<string[]> => (await readdir(path)).sort()
-
-const JOB = {
-  repo: 'o/n',
-  number: 1,
-  headSha: 'a'.repeat(40),
-  baseSha: 'b'.repeat(40),
-  baseRef: 'main',
-  title: 'old review',
-  author: 'a',
-  via: 'user' as const,
-  state: 'queued' as const,
-  source: 'notification' as const,
-}
-const CHECK = {
-  repo: 'o/n',
-  number: 1,
-  seenUpdatedAt: null,
-  verdict: 'accepted' as const,
-  reason: null,
-  baseline: false,
-  checkedAt: 1,
-  fingerprint: null,
-  detail: null,
-}
-
-/** An old state folder: a database with a queued review and (when asked) a pause, its side files, a log, the settings, a clone, the window token. */
-async function seedFolder(paused: { at: number } | null = null): Promise<void> {
-  const old = await openWatchStore(at('state.db'))
-  old.saveCheck(CHECK, JOB)
-  if (paused !== null) old.patchState({ paused: true, pausedAt: paused.at })
-  old.close()
-  await writeFile(at('state.db-wal'), 'wal')
-  await writeFile(at('state.db-shm'), 'shm')
-  await writeFile(at('prowlet.log'), 'old log\n')
-  await writeFile(at('config.toml'), '[github]\naccount = "x"\n')
-  await writeFile(at('config.toml.bak'), 'older settings\n')
-  await writeFile(at('window-token'), 'token')
-  await mkdir(at('clones/o'), { recursive: true })
-  await writeFile(at('clones/o/n.git'), 'clone')
-}
-
-async function plistOf(): Promise<string> {
-  const first = await rig()
-  await first.prowlet('service', 'install')
-  return first.files.files.get(PLIST)?.text ?? ''
-}
-
-/** A rig whose state folder is the temporary one, with the real history port, real databases and a lock that records its use. */
-async function machine(
-  options: {
-    rig?: Options
-    answers?: string[]
-    interactive?: boolean
-    lockHeldBy?: number
-    failRename?: number
-    openFreshFails?: boolean
-    passOnStart?: boolean
-  } = {},
-) {
-  const r = await rig({
-    answers: options.answers ?? [],
-    interactive: options.interactive ?? false,
-    ...options.rig,
-  })
-  const events: string[] = []
-  const paths = {
-    folder,
-    config: at('config.toml'),
-    state: at('state.db'),
-    lock: at('prowlet.lock'),
-    clones: at('clones'),
-    log: at('prowlet.log'),
-  }
-  let renames = 0
-  let lastOpened: WatchStore | undefined
-  const history = nodeHistory(paths, {
-    rename: (from, to) => {
-      renames++
-      if (renames === options.failRename) {
-        return Promise.reject(Object.assign(new Error('refused'), { code: 'EACCES' }))
-      }
-      return rename(from, to)
-    },
-  })
-  let opened = 0
-  r.ports.app = {
-    ...r.ports.app,
-    paths,
-    history: {
-      present: () => history.present(),
-      moveAside: (stamp) => {
-        events.push('move')
-        return history.moveAside(stamp)
-      },
-    },
-    openStore: async () => {
-      opened++
-      if (options.openFreshFails === true && opened === 1) {
-        throw Object.assign(new Error('disk'), { code: 'ENOSPC' })
-      }
-      const store = await openWatchStore(paths.state)
-      const handle: WatchStore = {
-        ...store,
-        close: () => {
-          if (lastOpened === handle) lastOpened = undefined
-          store.close()
-        },
-      }
-      lastOpened = handle
-      return handle
-    },
-    openStateReadOnly: () => openWatchStateReadOnly(paths.state),
-    lock: {
-      inspect: () =>
-        Promise.resolve(
-          options.lockHeldBy === undefined
-            ? { held: false as const }
-            : { held: true as const, pid: options.lockHeldBy },
-        ),
-      acquire: () => {
-        if (options.lockHeldBy !== undefined) {
-          events.push('lock busy')
-          return Promise.resolve({ ok: false as const, heldBy: options.lockHeldBy })
-        }
-        events.push('lock')
-        return Promise.resolve({
-          ok: true as const,
-          release: () => {
-            events.push('unlock')
-            return Promise.resolve()
-          },
-        })
-      },
-    },
-  }
-  const run = r.ports.processes.run
-  r.ports.processes = {
-    run: (file, args, runOptions) => {
-      const word = args[0] ?? ''
-      if (/^(bootout|bootstrap|stop|start)$/.test(word)) events.push(`${word}`)
-      if (word === '--user' && /^(stop|start)$/.test(args[1] ?? '')) events.push(args[1] as string)
-      return run(file, args, runOptions)
-    },
-  }
-  const sleep = r.ports.sleeper.sleep
-  r.ports.sleeper = {
-    sleep: (ms, signal) => {
-      if (options.passOnStart !== false) lastOpened?.patchState({ lastPassAt: r.clock.now() + ms })
-      return sleep(ms, signal)
-    },
-  }
-  return { ...r, events, paths }
-}
-
-async function freshState(): Promise<WatchStore> {
-  return openWatchStore(at('state.db'))
-}
+import { at, folder, freshState, machine, names, plistOf, seedFolder } from '../resetRig.js'
 
 describe('what moves and what stays', () => {
   it('moves the database, its side files and the log into a private backup folder and keeps everything else', async () => {
@@ -204,12 +33,8 @@ describe('what moves and what stays', () => {
     const { code, out, err } = await m.prowlet('reset', '--yes')
     assert.equal(code, 0, err)
     const backup = at('backups/reset-20261125-210000')
-    assert.deepEqual(await names(backup), [
-      'prowlet.log',
-      'state.db',
-      'state.db-shm',
-      'state.db-wal',
-    ])
+    assert.deepEqual(await names(backup), ['manifest.txt', 'prowlet.log', 'state.db'])
+    assert.match(await readFile(join(backup, 'manifest.txt'), 'utf8'), /^prowlet reset complete/)
     assert.equal(await readFile(join(backup, 'prowlet.log'), 'utf8'), 'old log\n')
     assert.equal((await stat(backup)).mode & 0o777, 0o700)
     // everything that is not history is untouched, byte for byte
@@ -298,7 +123,7 @@ describe('the fresh database', () => {
 
 describe('the pause switch', () => {
   it('carries a pause over: the fresh database starts paused, from the same moment', async () => {
-    await seedFolder({ at: 1_700_000_000_000 })
+    await seedFolder({ paused: { at: 1_700_000_000_000 } })
     const m = await machine()
     const { code, out } = await m.prowlet('reset', '--yes')
     assert.equal(code, 0)
@@ -318,19 +143,6 @@ describe('the pause switch', () => {
     assert.equal(store.getState().pausedAt, null)
     store.close()
     assert.ok(out.includes('reviews    not paused'), out)
-  })
-
-  it('refuses, moving nothing, when the old database cannot be read to find out', async () => {
-    await seedFolder()
-    await writeFile(at('state.db'), 'this is not a database')
-    const m = await machine()
-    const { code, err } = await m.prowlet('reset', '--yes')
-    assert.equal(code, 1)
-    assert.ok(err.includes('could not be read to find out whether reviews are paused'), err)
-    assert.ok(err.includes('so nothing was moved'), err)
-    assert.equal(await readFile(at('state.db'), 'utf8'), 'this is not a database')
-    assert.ok(!(await names()).includes('backups'))
-    assert.ok(m.events.includes('unlock'), 'the lock is released')
   })
 })
 
@@ -394,8 +206,6 @@ describe('the lock', () => {
       'config.toml.bak',
       'prowlet.log',
       'state.db',
-      'state.db-shm',
-      'state.db-wal',
       'window-token',
     ])
   })
@@ -459,7 +269,7 @@ describe('the background service', () => {
     assert.equal(code, 1)
     assert.ok(out.includes('The background service is stopped'), out)
     assert.ok(out.includes('`prowlet service install` starts it'), out)
-    assert.ok(err.includes('the history was reset, but the background service is not running'), err)
+    assert.ok(err.includes('the reset is DONE and must not be run again'), err)
     assert.deepEqual(await names(at('backups')), ['reset-20261125-210000'])
   })
 
@@ -522,7 +332,7 @@ describe('failures roll back', () => {
     await seedFolder()
     const m = await machine({
       rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
-      failRename: 3,
+      failRename: 2,
     })
     const { code, err } = await m.prowlet('reset', '--yes')
     assert.equal(code, 1)
@@ -537,8 +347,6 @@ describe('failures roll back', () => {
       'config.toml.bak',
       'prowlet.log',
       'state.db',
-      'state.db-shm',
-      'state.db-wal',
       'window-token',
     ])
     const old = await openWatchStore(at('state.db'))
@@ -547,7 +355,7 @@ describe('failures roll back', () => {
   })
 
   it('a fresh database that cannot be made puts the old history back', async () => {
-    await seedFolder({ at: 5 })
+    await seedFolder({ paused: { at: 5 } })
     const m = await machine({ openFreshFails: true })
     const { code, err } = await m.prowlet('reset', '--yes')
     assert.equal(code, 1)
@@ -582,8 +390,8 @@ describe('failures roll back', () => {
 })
 
 describe('the question', () => {
-  const asked = async (answers: string[], interactive = true) => {
-    await seedFolder()
+  const asked = async (answers: string[], interactive = true, seed = {}) => {
+    await seedFolder(seed)
     const m = await machine({ answers, interactive })
     const result = await m.prowlet('reset')
     return { m, ...result }
@@ -591,11 +399,11 @@ describe('the question', () => {
   const moved = async (): Promise<boolean> => (await names()).includes('backups')
 
   it('tells what moves, where to and what stays, then asks', async () => {
-    const { m, out } = await asked(['y'])
+    const { m, out } = await asked(['y'], true, { wal: true })
     assert.deepEqual(m.terminal.asked, ['Reset? [y/N] '])
     assert.ok(out.includes('moves   state.db, state.db-wal, state.db-shm, prowlet.log'), out)
     assert.ok(out.includes(`from    ${folder}`), out)
-    assert.ok(out.includes(`to      ${folder}/backups/reset-20261125-210000/`), out)
+    assert.ok(out.includes(`to      ${folder}/backups/reset-<the time of the reset>/`), out)
     assert.ok(
       out.includes('stays   config.toml and its .bak files, clones/, the window token'),
       out,

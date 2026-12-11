@@ -426,7 +426,9 @@ export function memoryAppletFiles(
 /** A history port for tests that are not about `prowlet reset`: nothing may be read or moved. */
 export const noHistory: HistoryPort = {
   present: () => Promise.reject(new Error('no history may be read in this test')),
+  readOld: () => Promise.reject(new Error('no history may be read in this test')),
   moveAside: () => Promise.reject(new Error('no history may be moved in this test')),
+  carryOver: () => Promise.reject(new Error('no history may be copied in this test')),
 }
 
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {

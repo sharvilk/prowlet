@@ -644,20 +644,22 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
 
 /**
  * What `stopService` found: no service of PRowlet's here, one installed but not running (left that way), one that was
- * running and is now stopped, one it could not stop, or a foreground PRowlet holding the lock.
+ * running and is now stopped, one it could not stop, or a foreground PRowlet holding the lock. A failure carries
+ * `issued` when the stop command had already been given: the service may end up stopped whatever the answer was.
  */
 export type StopOutcome =
   | { ok: true; state: 'none' }
   | { ok: true; state: 'idle'; kind: ServiceKind }
   | { ok: true; state: 'stopped'; kind: ServiceKind; file: string }
-  | { ok: false; reason: string }
+  | { ok: false; reason: string; issued?: { kind: ServiceKind; file: string } }
   | { ok: 'foreground'; pid: number }
 
 /**
  * Stops the installed background service and keeps it from coming back by itself: macOS `launchctl bootout` (the
  * startup file stays), Linux `systemctl --user stop`. Unlike a restart it waits until the process is gone. A machine
- * with no service manager, or a startup file PRowlet did not write, has no service of ours to stop; one that is
- * installed but not running is left as it is. Nothing is stopped while a foreground PRowlet holds the lock.
+ * with no service manager has no service to stop; one that is installed but not running is left as it is. A startup
+ * file PRowlet did not write beside a loaded service of that name is refused, naming the file. Nothing is stopped
+ * while a foreground PRowlet holds the lock.
  */
 export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
   const { setup } = ports
@@ -670,10 +672,17 @@ export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
   } catch (error) {
     return { ok: false, reason: `${file} could not be read (${errorCodeOf(error)})` }
   }
-  if (existing === undefined || !isOurs(existing, manager.kind)) return { ok: true, state: 'none' }
-  if (!(await unitState(ports, manager.kind)).live) {
-    return { ok: true, state: 'idle', kind: manager.kind }
+  if (existing === undefined) return { ok: true, state: 'none' }
+  const live = (await unitState(ports, manager.kind)).live
+  if (!isOurs(existing, manager.kind)) {
+    return live
+      ? {
+          ok: false,
+          reason: `a service is running from ${file}, which PRowlet did not write, so reset will not stop it; stop it yourself, then run \`prowlet reset\` again`,
+        }
+      : { ok: true, state: 'none' }
   }
+  if (!live) return { ok: true, state: 'idle', kind: manager.kind }
   let held: { held: false } | { held: true; pid: number } = { held: false }
   try {
     held = await ports.app.lock.inspect()
@@ -683,6 +692,7 @@ export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
   if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
     return { ok: 'foreground', pid: held.pid }
   }
+  const issued = { kind: manager.kind, file }
   const ran =
     manager.kind === 'launchd'
       ? await runTool(
@@ -699,12 +709,14 @@ export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
       reason: timedOut
         ? 'the service did not stop in time (it may still be finishing a GitHub write)'
         : `the service could not be stopped (${ran.why})`,
+      issued,
     }
   }
   if (manager.kind === 'launchd' && !(await waitUntilUnloaded(ports))) {
     return {
       ok: false,
       reason: `the service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write`,
+      issued,
     }
   }
   return { ok: true, state: 'stopped', kind: manager.kind, file }
@@ -726,6 +738,37 @@ export async function startService(
     }
   }
   return { ok: true, message: 'Started the background service' }
+}
+
+/** Where the service stands after a stop that failed, or after a rollback: running, started again, still stopping, or stopped and not startable. */
+export type Recovery =
+  | { state: 'running' }
+  | { state: 'started' }
+  | { state: 'stopping' }
+  | { state: 'start_failed'; reason: string }
+
+/**
+ * After a stop that was given but reported a failure: looks at the service, gives a job that is still being torn down
+ * one more wait, and starts it again when it is down. A service still running is left running.
+ */
+export async function recoverService(
+  ports: ServicePorts,
+  stopped: { kind: ServiceKind; file: string },
+): Promise<Recovery> {
+  let live = (await unitState(ports, stopped.kind)).live
+  if (live && stopped.kind === 'launchd') {
+    // a job that is still listed may be on its way out; one more wait tells which
+    if (await waitUntilUnloaded(ports)) live = false
+    else {
+      // listed for a minute: if the stop was never effective it is running, otherwise it is stopping; the manager says only that it is listed
+      return (await servicePid(ports, 'launchd')) === null
+        ? { state: 'stopping' }
+        : { state: 'running' }
+    }
+  }
+  if (live) return { state: 'running' }
+  const started = await startService(ports, stopped)
+  return started.ok ? { state: 'started' } : { state: 'start_failed', reason: started.reason }
 }
 
 /**

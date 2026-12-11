@@ -794,21 +794,32 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 `prowlet status` names a process that `ps -p <n> -o comm=,lstart=` shows is not PRowlet, stop the service and delete
 `<state folder>/prowlet.lock`. No alerts exist.
 
-## history.ts: moving the history aside for `prowlet reset`
+## history.ts: the history for `prowlet reset`
 
 `nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names four files and no others: `state.db`,
 `state.db-wal`, `state.db-shm` and `prowlet.log`, in the state folder.
 
 ```text
- <state folder>/state.db, -wal, -shm, prowlet.log      one rename each, only the ones present
-        └──► <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh (mkdir, never reused)
+ readOld    state.db ─► opened read-write (migrations run) ─► switches, standing approvals, their rows ─► WAL checkpoint (TRUNCATE) ─► closed
+ moveAside  manifest.txt, then one rename each of the files present
+              └──► <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh (mkdir, never reused)
+ carryOver  the rows readOld read ─► the fresh database, one transaction, every approval counted back
 ```
 
-`moveAside(stamp)` makes the folder (`backups/` too, 0700 whatever the umask), then renames the files in. A rename that
-fails puts back what was moved and rejects with `MoveAsideError` (`code`, `restored`, `folder`); a file it never moved is
-not touched. `undo()` on a finished move first removes the fresh database (and side files) made since, then moves the old
-files back; it answers false when something could not be put back. Nothing is ever deleted except that fresh database.
-Everything else in the state folder is not named here, so it cannot move.
+`present()` and `moveAside` refuse (`MoveRefusedError`) when `backups` or a history file is a symbolic link: a link is never
+moved as if it were the file. `backups/` is forced to 0700 whatever the umask or its earlier mode. `readOld` never rejects:
+an empty, damaged or newer file is `unreadable`; a checkpoint or listing that fails is `failed`. It reads the rows before
+anything moves, so the backup is never opened again and its `-wal` and `-shm` files are gone once `readOld` closes the
+database.
+
+`moveAside(stamp)` writes `manifest.txt` first ("reset in progress", the names), renames the files in, and rewrites it
+("reset complete"). A rename that fails puts back what was moved and rejects with `MoveAsideError` (`code`, `left`,
+`folder`, `movedCount`); `left` names the files that could not be put back; a file it never moved is not touched. `undo()`
+on a finished move first removes the fresh database (and side files) made since, then moves the old files back, and returns
+the names that could not be put back. Nothing is ever deleted except that fresh database and the manifest of a move that was
+put back whole. `carryOver` copies each part by the columns both databases have, so an older old schema works, and rejects
+with `CarryError` (`code`, `pull`) after rolling its transaction back. Everything else in the state folder is not named
+here, so it cannot move.
 
 ## signals.ts: stop requests
 
