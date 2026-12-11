@@ -614,6 +614,10 @@ export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
   'gebconfig.groovy',
   'myocamlbuild.ml',
   'setup.ml',
+  'finish.m',
+  '_targets.r',
+  'directory.build.props',
+  'directory.build.targets',
 ])
 
 /** Build and install scripts that count only at the repository root; deeper they are usually application code. */

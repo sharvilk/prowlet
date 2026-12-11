@@ -125,18 +125,52 @@ const AWS_PAIR = new RegExp(
 // secret. A quoted value of any length counts for a name that ends in password, passwd or secret
 // (`password: "abcde"`); for the other names a quoted value needs six characters, an unquoted one eight and a digit.
 const ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*(?::=|=>|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*(?:=>(?=\s*["'])|:=|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
 // A passcode or passphrase is short by nature (a PIN, a few words), so its value counts at any length: quoted
 // whatever it holds, unquoted when it holds a digit (`passcode=4829`, `"passcode": 4829`). The usual exemptions
 // apply (a number under a quantity name such as `PASSCODE_LENGTH`, an environment reference, a template
 // variable, a placeholder word). The bare value ends at a closing brace, bracket or backtick.
 const PASSCODE_ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*(?::=|=>|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)}\]\x60]+))/gi
-// A line that is only `NAME=value` or `name: value` for such a name is an env or YAML entry: its value is masked
-// even without a digit (a diceware passphrase has none). Words that are types or keywords in code stay, so
-// `passcode: string` and `passcode = undefined` are left alone; a line with anything else on it is code, not an entry.
-const PASSCODE_ENTRY =
-  /^([ \t]*(?:export[ \t]+)?[A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*[ \t]*[:=][ \t]*)([^\s"'=:;,(){}[\]\x60<>]+)[ \t]*$/gim
+  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*(?:=>(?=\s*["'])|:=|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)}\]\x60]+))/gi
+// A line that is only `NAME=value` or `name: value` (with an optional `- ` list marker or `export`) for a key that
+// ends in passcode or passphrase is an env or YAML entry: its value is the rest of the line up to a ` #` comment, and
+// it is masked even without a digit (a diceware passphrase has none and often has spaces). Not masked, because they
+// are code or config and not a secret: a type or keyword word (`string`, `undefined`, `true`, `yes`, `~`, see
+// CODE_WORDS), a single word with an initial capital and no digit (a type name such as `PasscodeHash`), a dotted
+// word (`os.environ`), the key's own name (`self.passphrase = passphrase`), and the usual exemptions (a number under
+// a quantity name, an environment reference, a placeholder word). A key that only contains the word
+// (`passcode_enabled`) is not an entry. Limits: a one-word secret that looks like a type name or a keyword is posted;
+// a value holding a quote, `=`, `;`, a bracket, `|` or `&` is code and is left alone.
+const ENTRY_WORD = String.raw`[^\s"'=;(){}[\]\x60<>|&#]+`
+const PASSCODE_ENTRY = new RegExp(
+  String.raw`^([ \t]*(?:-[ \t]+)?(?:export[ \t]+)?)([A-Za-z0-9_.-]*(?:passcode|passphrase))([ \t]*[:=][ \t]*)(${ENTRY_WORD}(?:[ \t]+${ENTRY_WORD})*)((?:[ \t]+#.*)?)[ \t]*$`,
+  'gim',
+)
+// `passphrase: |` or `>` starts a YAML block scalar: the more indented lines after it are the value.
+const PASSCODE_BLOCK_HEADER =
+  /^([ \t]*(?:-[ \t]+)?)[A-Za-z0-9_.-]*(?:passcode|passphrase)[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*(?:#.*)?$/i
+
+function maskBlockScalars(input: string): { text: string; count: number } {
+  const lines = input.split('\n')
+  let count = 0
+  for (let i = 0; i < lines.length; i++) {
+    const header = PASSCODE_BLOCK_HEADER.exec((lines[i] ?? '').replace(/\r$/, ''))
+    if (header === null) continue
+    const keyColumn = (header[1] ?? '').length
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j] ?? ''
+      if (line.trim() === '') continue
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? ''
+      if (indent.length <= keyColumn) break
+      if (!MARKERS.has(line.trim())) {
+        count++
+        lines[j] = `${indent}${mark('secret')}${line.endsWith('\r') ? '\r' : ''}`
+      }
+      i = j
+    }
+  }
+  return { text: lines.join('\n'), count }
+}
 const CODE_WORDS: ReadonlySet<string> = new Set([
   'string',
   'str',
@@ -158,6 +192,11 @@ const CODE_WORDS: ReadonlySet<string> = new Set([
   'false',
   'required',
   'optional',
+  'yes',
+  'no',
+  'on',
+  'off',
+  '~',
 ])
 const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
 
@@ -261,14 +300,28 @@ function redactSecretsOnce(input: string): Redacted {
       return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`
     },
   )
-  text = text.replace(PASSCODE_ENTRY, (all, head: string, value: string) => {
-    if (MARKERS.has(value) || CODE_WORDS.has(value.toLowerCase())) return all
-    const name = head.replace(/^[ \t]*(?:export[ \t]+)?/, '').replace(/[ \t]*[:=][ \t]*$/, '')
-    if (plainlyNotASecret(name, value)) return all
-    count++
-    kinds = addKinds(kinds, { secret: 1 })
-    return `${head}${mark('secret')}`
-  })
+  text = text.replace(
+    PASSCODE_ENTRY,
+    (all, lead: string, name: string, glue: string, value: string, comment: string) => {
+      const oneWord = !/\s/.test(value)
+      if (MARKERS.has(value) || CODE_WORDS.has(value.toLowerCase())) return all
+      if (oneWord) {
+        if (/^[A-Z][^\d]*$/.test(value)) return all
+        if (/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(value)) return all
+        if (/(?:passcode|passphrase)$/i.test(value)) return all
+      }
+      if (plainlyNotASecret(name, value)) return all
+      count++
+      kinds = addKinds(kinds, { secret: 1 })
+      return `${lead}${name}${glue}${mark('secret')}${comment}`
+    },
+  )
+  const blocks = maskBlockScalars(text)
+  text = blocks.text
+  if (blocks.count > 0) {
+    count += blocks.count
+    kinds = addKinds(kinds, { secret: blocks.count })
+  }
   text = text.replace(
     ASSIGNMENT,
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
