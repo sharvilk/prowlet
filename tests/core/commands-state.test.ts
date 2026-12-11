@@ -373,6 +373,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      not running',
+        '  version      0 (no service is running)',
         '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
@@ -659,6 +660,26 @@ describe('prowlet status', () => {
     }
   })
 
+  it('shows the version of this command and of the running service, and says to restart when they differ', async () => {
+    const started = (version: string) => ({ version, nodePath: '/n', cliPath: '/c', at: T0 - 1000 })
+    const h = harness()
+    h.setLock({ held: true, pid: 4123 })
+    store.patchState({ startedWith: started('0') })
+    const same = (await h.run('status')).out
+    assert.match(same, /\n {2}version {6}0 \(the running service is on the same version\)\n/)
+    assert.doesNotMatch(same, /prowlet restart/)
+    store.patchState({ startedWith: started('0-older') })
+    const differs = (await h.run('status')).out
+    assert.match(
+      differs,
+      /\n {2}version {6}0; the running service is still on 0-older: run `prowlet restart`\n/,
+    )
+    h.setLock({ held: false })
+    const stopped = (await h.run('status')).out
+    assert.match(stopped, /\n {2}version {6}0 \(no service is running\)\n/)
+    assert.doesNotMatch(stopped, /0-older|prowlet restart/)
+  })
+
   it('shows a running service, the queue by state, today’s count and what comes next', async () => {
     const h = harness()
     h.setLock({ held: true, pid: 4123 })
@@ -673,6 +694,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      running (process 4123)',
+        '  version      0 (the running service has not recorded its version)',
         '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',

@@ -167,6 +167,8 @@ prowlet status
 
 `account` is `[github] account`: `@<login> (stays the same if you switch accounts in gh)`. While the last watch pass failed on the account (`account_mismatch` or `account_unavailable`) the row shows that failure's own sentence instead, the same one `doctor` and the pass line show: for example ``GitHub answered as another account than @<login>, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)``, or ``` `gh` has no sign-in for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account ```. A `config.toml` with no `[github] account` is refused before any row is printed (see "Configuration errors" in the core README).
 
+`version` is this command's version, then what the running service started with (`startedWith`, recorded by `prowlet start`): `0.3.1 (the running service is on the same version)`, ``0.3.1; the running service is still on 0.3.0: run `prowlet restart` `` (after an update the service keeps the old build until it restarts), `0.3.1 (no service is running)`, or `0.3.1 (the running service has not recorded its version)`. `status` has no `--json`.
+
 `service` is the single-instance lock. `background` is the startup file for the background service (macOS and
 Linux only; no row on another platform): `installed and loaded`, ``installed but not loaded; `prowlet service install` loads
 it``, ``not installed; `prowlet service install` sets it up``, `cannot be installed here: <why>` (CI, a container, no systemd: nothing is
@@ -643,7 +645,7 @@ Switched on in code, opt-in for each repository: approving (see "Publishing a re
 
 Sets PRowlet up once and leaves it running in the background. The code is `core/command-init.ts`; the checks are
 `core/init-checks.ts`, the text of the file `core/init-config.ts`, the repository suggestions `core/init-suggest.ts`, the
-service `core/service.ts`.
+service `core/service.ts`, the recorded repository ids `core/init-pins.ts`.
 
 ```text
  flags ─► root? ─► config on disk (missing | valid | invalid) ─► checks: git, gh signed in with `repo`, claude signed in
@@ -745,6 +747,20 @@ block marked `Active account: true`, else the only one listed; when `gh` is sign
 `prowlet: nothing was written`, exit 1), and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
 defaults: team requests count, approval off). At a terminal, with no `--yes`, no `--repos` and no config yet, it first lists the repositories behind
 recent review requests ("Repository suggestions" above) and asks which to review; otherwise it makes no suggestion read.
+
+After the account line, `init` looks at the repository ids PRowlet recorded (the state database; none, or no state yet, means nothing to do) and asks GitHub for each repository's id now:
+
+```text
+ recorded id reads fine, same as GitHub ─► nothing said
+ recorded id reads fine, differs ────────► ``<repo>: GitHub now gives this name a different repository id (<new>) from the one PRowlet recorded (<old>). It may have been deleted and made again ... PRowlet changed nothing and will not approve there.``
+                                           never changed, with or without --yes: it is a different repository
+ recorded id cannot be read (not 1 to 20 digits) ─► ``<repo>: PRowlet cannot read the GitHub id it recorded ... GitHub gives it id <new>.``
+     --yes ─► ``Recorded id <new> for <repo>.``
+     terminal ─► ``Record id <new> for <repo>? [y/N] ``; y records it, anything else prints ``Left <repo> as it was.``
+     no terminal, no --yes ─► ``Left it as it was. To record id <new>, run `prowlet init --yes` or answer at a terminal.``
+```
+
+An unreadable id is the only one `init` ever records again, through one store call that refuses a readable id. While an id cannot be read, PRowlet approves nothing in that repository. If GitHub cannot be read, or no longer shows the repository, an unreadable id is left and said; a readable one is left without a word. None of this changes init's exit code, and there is no setting for it.
 
 After the config step `init` always says which account PRowlet acts as: ``GitHub account: PRowlet acts as @<login>, even if you switch accounts in gh.`` Running `init` again on a config with no account (a file written by an older beta; it reads here, and nowhere else), or an account other than the active one (after a `gh auth switch`), lists `GitHub account: none -> @<login>` (or `@<old> -> @<login>`) among the changes, and applies it only on `--yes` or a yes at the terminal. A change of account declined that way leaves the file as it was and exits 0; an older file with no account that is left that way ends with ``prowlet: <path> still does not say which GitHub account PRowlet acts as, so PRowlet will not run; run `prowlet init --yes` to set it to @<login>`` and exit 1, with no service installed.
 

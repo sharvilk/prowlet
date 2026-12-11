@@ -3,7 +3,7 @@
 
 import { main } from '../src/core/cli.js'
 import type { Ports, Ran } from '../src/core/ports.js'
-import type { WatchStore } from '../src/core/watch-ports.js'
+import type { GithubHttp, WatchStore } from '../src/core/watch-ports.js'
 import { openWatchStore } from '../src/ports/watch-store.js'
 import {
   fakePorts,
@@ -86,13 +86,17 @@ export type Options = {
   heartbeat?: { waitMs: number; pollMs: number }
   /** What the state database says the running service was started with: this PRowlet, or one at another version. */
   startedWith?: 'current' | 'other'
+  /** The state database to use instead of a fresh in-memory one (to start from recorded repository ids). */
+  store?: WatchStore
+  /** GitHub's answers; without it any GitHub read fails the test. */
+  github?: GithubHttp
   /** What `loginctl show-user --property=Linger --value` prints (default `yes`). */
   linger?: string
 }
 
 export async function rig(options: Options = {}) {
   const platform = options.platform ?? 'darwin'
-  const store = await openWatchStore(':memory:')
+  const store = options.store ?? (await openWatchStore(':memory:'))
   const clock = fixedClock(Date.parse('2026-11-25T21:00:00Z'))
   const files = memoryFiles(options.files)
   const appletFiles = memoryAppletFiles(files)
@@ -264,6 +268,7 @@ export async function rig(options: Options = {}) {
                 : { held: true as const, pid: options.lockHeldBy },
             )),
       },
+      ...(options.github === undefined ? {} : { github: () => options.github as GithubHttp }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined } as WatchStore),
       openStateReadOnly: () =>
         Promise.resolve({

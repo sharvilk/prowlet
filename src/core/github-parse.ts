@@ -107,6 +107,11 @@ export function parseDefaultBranch(json: unknown): string {
   return branch
 }
 
+/** The repository's numeric id as digits, from `/repos/{owner}/{name}`. */
+export function parseRepositoryId(json: unknown): string {
+  return String(int(obj(json, 'repo'), 'id', 'repo'))
+}
+
 /** The ids of the teams the owner belongs to, from `/user/teams`. */
 export function parseTeams(json: unknown): number[] {
   return arr(json, 'teams').map((t) => int(obj(t, 'team'), 'id', 'team'))

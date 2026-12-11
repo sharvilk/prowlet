@@ -426,6 +426,17 @@ export type WatchStore = NotificationStore & {
    * changes nothing, whatever id it brings. `repositoryId` must be 1 to 20 digits (else a `StoreError`).
    */
   pinRepository(repo: string, repositoryId: string, now: number): void
+  /**
+   * Records `repositoryId` for a repository whose stored id cannot be read (not 1 to 20 digits). `recorded` when it
+   * did; `readable` when the stored id reads fine, whatever it is (nothing changes: a readable id that differs is
+   * another repository, never a damaged record); `absent` when the repository has no pin (nothing changes).
+   * `repositoryId` must be 1 to 20 digits (else a `StoreError`).
+   */
+  rerecordUnreadablePin(
+    repo: string,
+    repositoryId: string,
+    now: number,
+  ): 'recorded' | 'readable' | 'absent'
   /** The pinned id of the repository; null when there is no pin or the stored value is not 1 to 20 digits. Never throws for what the file holds. */
   getPin(repo: string): string | null
   /** Every pin, by repository name; an unreadable stored id comes back as null. */

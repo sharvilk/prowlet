@@ -4,10 +4,16 @@ import { describe, it } from 'node:test'
 import { systemSleeper } from '../../src/ports/sleep.js'
 
 describe('systemSleeper', () => {
-  it('waits for the time given', async () => {
-    const started = Date.now()
-    await systemSleeper.sleep(40, new AbortController().signal)
-    assert.ok(Date.now() - started >= 30)
+  it('waits for the time given, and not a moment less', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let woke = false
+    const waiting = systemSleeper.sleep(40, new AbortController().signal).then(() => (woke = true))
+    t.mock.timers.tick(39)
+    await Promise.resolve()
+    assert.equal(woke, false)
+    t.mock.timers.tick(1)
+    await waiting
+    assert.equal(woke, true)
   })
 
   it('ends at once when aborted during the wait, and leaves no timer behind', async () => {

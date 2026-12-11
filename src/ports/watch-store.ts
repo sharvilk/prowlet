@@ -1661,6 +1661,26 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    rerecordUnreadablePin(repo, repositoryId, now) {
+      checkRepo(repo)
+      checkNow(now)
+      if (typeof repositoryId !== 'string' || !PIN_PATTERN.test(repositoryId)) {
+        throw new StoreError('a repository id must be 1 to 20 digits')
+      }
+      return transaction(() => {
+        const row = get('SELECT repository_id FROM repo_pins WHERE repo = ?', repo)
+        if (row === undefined) return 'absent'
+        if (readPinValue(row['repository_id']) !== null) return 'readable'
+        run(
+          'UPDATE repo_pins SET repository_id = ?, pinned_at = ? WHERE repo = ?',
+          repositoryId,
+          now,
+          repo,
+        )
+        return 'recorded'
+      })
+    },
+
     getPin(repo) {
       checkRepo(repo)
       return readPinValue(

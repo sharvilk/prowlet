@@ -92,9 +92,15 @@ describe('sleep', () => {
     assert.ok(Date.now() - started < 2000)
   })
 
-  it('waits the time given', async () => {
-    const started = Date.now()
-    await sleep(30, new AbortController().signal)
-    assert.ok(Date.now() - started >= 25)
+  it('waits the time given, and not a moment less', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let woke = false
+    const waiting = sleep(30, new AbortController().signal).then(() => (woke = true))
+    t.mock.timers.tick(29)
+    await Promise.resolve()
+    assert.equal(woke, false)
+    t.mock.timers.tick(1)
+    await waiting
+    assert.equal(woke, true)
   })
 })

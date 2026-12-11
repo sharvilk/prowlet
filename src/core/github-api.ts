@@ -12,6 +12,7 @@ import {
   parseDefaultBranch,
   parseNotifications,
   parsePull,
+  parseRepositoryId,
   parseSearch,
   parseTeams,
   parseViewerLogin,
@@ -324,6 +325,17 @@ export async function getPullWithText(
       rawBody: root.body ?? '',
       approval: readApprovalFacts(res.body),
     }
+  } catch (error) {
+    if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
+    throw error
+  }
+}
+
+/** The repository's numeric id as GitHub gives it now; null when the repository is not found. */
+export async function getRepositoryId(http: GithubHttp, repo: RepoKey): Promise<string | null> {
+  const { owner, name } = splitRepoKey(repo)
+  try {
+    return parseRepositoryId((await readGithub(http, `/repos/${owner}/${name}`)).body)
   } catch (error) {
     if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
     throw error

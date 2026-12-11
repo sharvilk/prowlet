@@ -3,6 +3,7 @@
 // nobody recognised, with carriage returns turned into line breaks, invisible and control characters removed and secrets redacted, and only to the owner at the terminal.
 //
 //   service      running (process 4123) | not running
+//   version      0.3.1 (the running service is on the same version) | 0.3.1; the running service is still on 0.3.0: run `prowlet restart` | 0.3.1 (no service is running)
 //   window       local API on 127.0.0.1:47615 | window off ([window] enabled = false) | window unavailable: port 47615 in use; set window.port   (only while a service runs)
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
 //   account      @octo-owner (stays the same if you switch accounts in gh)
@@ -44,6 +45,18 @@ import type { State } from './command-common.js'
 
 const row = (label: string, text: string): string => `  ${label.padEnd(11)}  ${text}\n`
 
+/** This command's version, and what the running service started with; they differ after an update until `prowlet restart`. */
+function describeVersions(
+  own: string,
+  startedWith: { version: string } | null,
+  serviceRunning: boolean,
+): string {
+  if (!serviceRunning) return `${own} (no service is running)`
+  if (startedWith === null) return `${own} (the running service has not recorded its version)`
+  if (startedWith.version === own) return `${own} (the running service is on the same version)`
+  return `${own}; the running service is still on ${startedWith.version}: run \`prowlet restart\``
+}
+
 export async function statusCommand(context: CommandContext): Promise<number> {
   if (context.args.length > 0) return usage(context, 'status')
   return withState(context, (state) => report(state))
@@ -63,6 +76,12 @@ async function report({ config, store, context }: State): Promise<number> {
     row(
       'service',
       health.service.running ? `running (process ${health.service.pid})` : 'not running',
+    ),
+  )
+  lines.push(
+    row(
+      'version',
+      describeVersions(context.ports.setup.version, state.startedWith, health.service.running),
     ),
   )
   const window = health.service.running
