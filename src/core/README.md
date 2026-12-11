@@ -1476,16 +1476,15 @@ path normalisation as above:
     `Workspace.swift` (a bare `Project.swift` that is an app model goes to the owner too: it fails toward the owner),
     `toxfile.py`, `dodo.py`, `pavement.py`, `testem.js`, `robofile.php`, `knexfile.js`, `knexfile.ts`, `ormconfig.ts`,
     `ormconfig.js`, `jakefile.js`, `envoy.blade.php`, `pelicanconf.py`, `publishconf.py`, `castor.php`, `phinx.php`,
-    `scoper.inc.php`, and for other ecosystems `tools.go` (Go tool pins), `manage.py` and `settings.py` (Django: every
-    `manage.py` command, `test` and `collectstatic` included, imports `settings.py`, so both run at test and image-build
-    time, not only at deploy), `build.zig`, `build.jl`, `Setup.hs`, `Setup.lhs`, `project.clj`, `profiles.clj`,
+    `scoper.inc.php`, and for other ecosystems `tools.go` (Go tool pins), `manage.py` (Django: every `manage.py` command,
+    `test` and `collectstatic` included, runs it, at test and image-build time, not only at deploy; the `settings.py` it
+    imports is ordinary application code, read in full and approvable like the rest of the application), `build.zig`, `build.jl`, `Setup.hs`, `Setup.lhs`, `project.clj`, `profiles.clj`,
     `build.clj`, `build.fsx`, `Makefile.PL`, `Build.PL`, `build.groovy`, `settings.groovy`, `build.kts`,
     `settings.kts`, `user.clj` (Clojure loads it on every start, `lein test` included), `xmake.lua`, `premake4.lua`,
     `premake5.lua`, `Shakefile.hs`, `Build.hs` (Shake build programs; any depth, so a Haskell module that happens
     to be named `Build` is held too, which fails toward the owner), `startup.m`, `finish.m` (MATLAB calls it when it exits) and `buildfile.m` (MATLAB), `_targets.R` (`targets::tar_make()` runs it), `Directory.Build.props` and `Directory.Build.targets` (MSBuild imports them on every build), `.Rprofile`, `install.libs.R` (run by `R CMD INSTALL`), `SpockConfig.groovy` and `GebConfig.groovy` (loaded from the test classpath on every test run), `myocamlbuild.ml` and `setup.ml` (OCaml build plugins)
-    (`BUILD_TOOL_NAMES`), at any depth. These names are matched wherever they sit on purpose: a `settings.py`
-    that is not Django's (an application's own settings module), a `tools.go` that pins nothing and a Prolog
-    `build.pl` are held too, which fails toward the owner; a change to one is posted but never approved;
+    (`BUILD_TOOL_NAMES`), at any depth. These names are matched wherever they sit on purpose: a `tools.go` that pins
+    nothing and a Prolog `build.pl` are held too, which fails toward the owner; a change to one is posted but never approved;
   - by where the path sits or how it ends (`runsAtBuildByPath`): an Elixir `config/` folder's `.exs` files
     (`config.exs`, `runtime.exs`, `dev.exs`, `test.exs`, `prod.exs`) and anything under `lib/mix/tasks/`; a folder
     named like a C# analyzer or source-generator project (`Analyzer`, `Analyzers`, `SourceGenerator`,

@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request that changes a file named `settings.py` can be approved again after a full review, like any other
+  Python file. Django loads it on every start, but it loads the rest of the application the same way, and the name also
+  matched other projects' own settings modules. Django's `manage.py` is still never approved, because every Django
+  command, tests included, runs it.
+
 ## [0.1.0-beta.12] - 2026-12-11
 
 ### Added
