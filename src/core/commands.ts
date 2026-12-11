@@ -17,6 +17,7 @@ import { menubarCommand } from './command-menubar.js'
 import { openCommand } from './command-open.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { queueCommand } from './command-queue.js'
+import { resetCommand } from './command-reset.js'
 import { reviewCommand } from './command-review.js'
 import { runCommand } from './command-run.js'
 import { startCommand } from './command-start.js'
@@ -91,6 +92,17 @@ export const COMMANDS: readonly Command[] = [
     summary:
       'restart the background service, whatever version it is (after an update or a change to config.toml)',
     handler: restartCommand,
+  },
+  {
+    name: 'reset',
+    synopsis: 'reset',
+    summary:
+      'start fresh: move the history (reviews, findings, inbox, activity, usage) aside and keep the settings, the sign-in and the clones',
+    options: {
+      synopsis: '--yes',
+      summary: 'ask nothing; without it a terminal is asked first and anything else is refused',
+    },
+    handler: resetCommand,
   },
   {
     name: 'run',

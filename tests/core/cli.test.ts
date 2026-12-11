@@ -40,6 +40,7 @@ describe('help', () => {
         'start',
         'service',
         'restart',
+        'reset',
         'run',
         'status',
         'inbox',

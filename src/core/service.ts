@@ -19,6 +19,10 @@
 //            restarted, whatever version started it. It never sets up a service from nothing, and does
 //            nothing when a foreground PRowlet holds the lock
 //
+//   stop / start (`prowlet reset`): the service is stopped until it is gone and kept down (macOS `launchctl bootout`,
+//            Linux `systemctl --user stop`), then started from its unchanged startup file (`launchctl bootstrap`,
+//            `systemctl --user start`); a foreground PRowlet holding the lock stops nothing
+//
 //   confirm: a foreground PRowlet holds the lock? ─► say so; else (unless nothing changed) poll the
 //            state database for a successful watch pass, or a review claimed, after loading
 //
@@ -636,6 +640,92 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
     message: `Restarted the background service (${file})${note}`,
     kind: manager.kind,
   }
+}
+
+/**
+ * What `stopService` found: no service of PRowlet's here, one installed but not running (left that way), one that was
+ * running and is now stopped, one it could not stop, or a foreground PRowlet holding the lock.
+ */
+export type StopOutcome =
+  | { ok: true; state: 'none' }
+  | { ok: true; state: 'idle'; kind: ServiceKind }
+  | { ok: true; state: 'stopped'; kind: ServiceKind; file: string }
+  | { ok: false; reason: string }
+  | { ok: 'foreground'; pid: number }
+
+/**
+ * Stops the installed background service and keeps it from coming back by itself: macOS `launchctl bootout` (the
+ * startup file stays), Linux `systemctl --user stop`. Unlike a restart it waits until the process is gone. A machine
+ * with no service manager, or a startup file PRowlet did not write, has no service of ours to stop; one that is
+ * installed but not running is left as it is. Nothing is stopped while a foreground PRowlet holds the lock.
+ */
+export async function stopService(ports: ServicePorts): Promise<StopOutcome> {
+  const { setup } = ports
+  const manager = await detectManager(setup)
+  if (manager.kind === 'none') return { ok: true, state: 'none' }
+  const file = serviceFile(setup, manager.kind)
+  let existing: string | undefined
+  try {
+    existing = await setup.files.read(file)
+  } catch (error) {
+    return { ok: false, reason: `${file} could not be read (${errorCodeOf(error)})` }
+  }
+  if (existing === undefined || !isOurs(existing, manager.kind)) return { ok: true, state: 'none' }
+  if (!(await unitState(ports, manager.kind)).live) {
+    return { ok: true, state: 'idle', kind: manager.kind }
+  }
+  let held: { held: false } | { held: true; pid: number } = { held: false }
+  try {
+    held = await ports.app.lock.inspect()
+  } catch {
+    // the lock cannot be read: nothing to say about a holder
+  }
+  if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
+    return { ok: 'foreground', pid: held.pid }
+  }
+  const ran =
+    manager.kind === 'launchd'
+      ? await runTool(
+          ports,
+          LAUNCHCTL,
+          ['bootout', `${domain(setup)}/${SERVICE_LABEL}`],
+          BOOTOUT_TIMEOUT_MS,
+        )
+      : await runTool(ports, 'systemctl', ['--user', 'stop', SYSTEMD_UNIT], BOOTOUT_TIMEOUT_MS)
+  const timedOut = ran.why === 'it took too long'
+  if (!ran.ok && (timedOut || (await isLoaded(ports, manager.kind)))) {
+    return {
+      ok: false,
+      reason: timedOut
+        ? 'the service did not stop in time (it may still be finishing a GitHub write)'
+        : `the service could not be stopped (${ran.why})`,
+    }
+  }
+  if (manager.kind === 'launchd' && !(await waitUntilUnloaded(ports))) {
+    return {
+      ok: false,
+      reason: `the service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write`,
+    }
+  }
+  return { ok: true, state: 'stopped', kind: manager.kind, file }
+}
+
+/** Starts the service `stopService` stopped, from its startup file as it is. */
+export async function startService(
+  ports: ServicePorts,
+  stopped: { kind: ServiceKind; file: string },
+): Promise<Outcome> {
+  const ran =
+    stopped.kind === 'launchd'
+      ? await bootstrapAgent(ports, stopped.file)
+      : await runTool(ports, 'systemctl', ['--user', 'start', SYSTEMD_UNIT])
+  if (!ran.ok) {
+    return {
+      ok: false,
+      reason: `${stopped.kind === 'launchd' ? '`launchctl bootstrap`' : '`systemctl --user start`'} failed (${ran.why})`,
+    }
+  }
+  return { ok: true, message: 'Started the background service' }
 }
 
 /**

@@ -2693,7 +2693,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                └ clones    ► the clone store's size limit (ports/reviewRunner.ts, ports/cloneStore.ts)
 
  command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
- command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-log.ts   command-run.ts   command-start.ts
+ command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-reset.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
@@ -3127,6 +3127,85 @@ reads (`localApi.ts`, `lists`):
   No alert watches these endpoints: they are read by a person with the window open.
 - **Left out.** What happened to a pull request after PRowlet posted (new commits, merged, closed, approval taken back)
   needs pull request state the store does not keep yet; no field stands in for it.
+
+## `prowlet reset` (`command-reset.ts`)
+
+Starts fresh: the history moves aside, the settings stay. The file moves are in the ports (`ports/history.ts`); the
+service steps are `stopService` and `startService` in `service.ts`, which restart does not use.
+
+```text
+ prowlet reset [--yes]
+    │  history files present?  none ─► "Nothing to reset", exit 0
+    ▼
+ terminal and no --yes ─► print what moves / where to / what stays, ask "Reset? [y/N]"
+    │                      anything but y or yes ─► "Left everything as it was.", exit 0
+    │  no terminal and no --yes ─► refused, exit 1
+    ▼
+ stopService ──► installed and running: bootout (macOS) / systemctl --user stop (Linux), waits until it is gone
+    │             installed, not running ─► left as it is        no service here ─► nothing to stop
+    │             a foreground PRowlet holds the lock ─► refused, nothing stopped
+    ▼
+ lock.acquire ──► held ─► service started again if it was stopped, refused, exit 1
+    ▼
+ read the pause switch from the old database, read-only (`paused`, `pausedAt`)
+    ▼
+ history.moveAside ──► state.db, state.db-wal, state.db-shm, prowlet.log (each only if present)
+    │                    into backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/  mode 0700, local time
+    ▼
+ openStore on the new path ─► every migration runs ─► patchState({ paused: true, pausedAt }) if it was paused
+    ▼
+ lock.release ──► startService ──► wait for the first watch pass (the heartbeat, as `restart` does)
+```
+
+What is kept: `config.toml` and its `.bak` files, `clones/`, the window token and anything else in the state folder.
+The history port names only the four history files, so nothing else can move. Only the pause switch is carried over; a
+pause PRowlet made itself after repeated usage limits becomes an ordinary pause, because the limit state is history.
+
+A fresh database has no `firstStartAt`, so the watcher's first pass treats every request already waiting as the backlog
+(see "The first start and the backlog"): none is reviewed until `prowlet review <owner/repo#N>` asks.
+
+Failures, and what is left behind each:
+
+- A move that fails part-way puts back what had moved; the old history is as it was, the service is started again.
+- A fresh database that cannot be made takes the history back out of the backup folder and removes the partial new one.
+- If the lock was taken between the stop and the reset, the service is started again and nothing moves.
+- A service that will not stop leaves everything as it was.
+
+Exit codes: 0 done, or declined, or nothing to reset; 1 refused or failed; 2 a usage error. Every sentence, on standard
+error unless noted, each beginning `prowlet: `:
+
+| Situation | Sentence | State afterwards |
+| --- | --- | --- |
+| an argument other than `--yes` | `usage: prowlet reset [--yes]` (exit 2) | unchanged |
+| no terminal, no `--yes` | `reset changes your history and nothing asked about it: not at a terminal; add --yes` | unchanged |
+| the state folder cannot be read | `the state folder could not be read (<code>)` | unchanged |
+| answered anything but y or yes | `Left everything as it was.` (standard output, exit 0) | unchanged |
+| no history files | `Nothing to reset: <folder> holds no history yet.` (standard output, exit 0) | unchanged |
+| a PRowlet in a terminal, or a `run --once`, holds the lock | `another PRowlet is running in this state folder (process <n>), so nothing was changed; stop it (press Ctrl-C in its terminal, or run `kill <n>`), then run `prowlet reset` again` | unchanged; a service that was stopped is started again, and the sentence ends with how that went |
+| the lock cannot be taken | the lock sentences `underLock` uses, then `; nothing was moved.` | unchanged; service started again |
+| the service did not stop in time, or could not be stopped, or macOS still lists it | `the service did not stop in time (it may still be finishing a GitHub write); nothing was moved; check `prowlet status`` (the other two read the same way) | unchanged; the service may be running |
+| the old database cannot be read | `the old state database could not be read to find out whether reviews are paused (<code>), so nothing was moved` | unchanged; service started again |
+| a move failed | `the history could not be moved (<code>); what was moved was put back and nothing changed` or `...; some files could not be put back and are in <backup folder>` | restored, or the named folder holds the rest |
+| a fresh database could not be made | `a fresh state database could not be made (<code>); the old history was put back and nothing changed` or `...; the old history could not all be put back and is in <backup folder>` | restored, or the named folder holds the rest |
+| the service would not start again | in the summary: `The background service is stopped (<why>); `prowlet service install` starts it.`; then `the history was reset, but the background service is not running as it should` | history reset; service stopped |
+| no first check within the wait | `The background service was started but has not finished a check yet; check `prowlet status` and <log>.`; then the same last sentence | history reset |
+| the lock file could not be removed | `the lock file could not be removed (<code>)` | history reset; exit 1 |
+
+The last lines of every failure that touched the service say how it ended: `The background service is running again.`,
+`The background service is stopped (...)`, `The background service is installed but was not running, and still is not`,
+or `No background service is set up here, so none was stopped or started.` No alert watches the command: it is run by a
+person at a terminal.
+
+A successful run, from a test:
+
+```text
+Reset done. PRowlet starts from a clean history.
+  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, state.db-wal, state.db-shm, prowlet.log)
+  deleted    nothing; delete that folder by hand when you no longer want the old history
+  kept       config.toml and its .bak files, clones/, the window token
+  reviews    paused, as before; `prowlet resume` starts them
+  service    The background service was stopped and started again. PRowlet is running; its first check is done.
+```
 
 ## `prowlet dismiss` (`command-dismiss.ts`)
 

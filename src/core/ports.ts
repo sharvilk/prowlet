@@ -115,6 +115,31 @@ export type ConfigFile =
       writableByOthers?: boolean
     }
 
+/** What `prowlet reset` moved aside, and the way back. */
+export type MovedAside = {
+  /** The new backup folder. */
+  folder: string
+  /** The file names that went into it. */
+  moved: readonly string[]
+  /** Puts them back, removing a fresh database made since; false when something could not be put back. */
+  undo(): Promise<boolean>
+}
+
+/**
+ * PRowlet's history files (the state database with its write-ahead and shared-memory files, and the service log), for
+ * `prowlet reset`. It never touches anything else in the state folder.
+ */
+export type HistoryPort = {
+  /** The names of the history files that exist now. */
+  present(): Promise<string[]>
+  /**
+   * Moves them into a new folder `backups/reset-<stamp>` (or `-2`, `-3` ... when that exists) in the state folder, mode
+   * 0700. Rejects with an error named `MoveAsideError` (`code`, `restored`, `folder`) after putting back whatever it
+   * had moved.
+   */
+  moveAside(stamp: string): Promise<MovedAside>
+}
+
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */
 export type AppPorts = {
   /** Where things live, for messages. */
@@ -136,6 +161,8 @@ export type AppPorts = {
   /** Opens an existing state database to read its values only: nothing is created, changed or migrated. Rejects like `openStore`. */
   openStateReadOnly(): Promise<Pick<WatchStore, 'getState' | 'listJobs' | 'listPins' | 'close'>>
   lock: LockPort
+  /** The history files `prowlet reset` moves aside. */
+  history: HistoryPort
   /**
    * The program's one GitHub login: the owner's `gh` account, with its short token cache. The same
    * instance every time. `github()` reads with it and `approvalWriter()` writes with it: a pending review is

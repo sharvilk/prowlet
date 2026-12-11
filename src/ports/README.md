@@ -794,6 +794,22 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 `prowlet status` names a process that `ps -p <n> -o comm=,lstart=` shows is not PRowlet, stop the service and delete
 `<state folder>/prowlet.lock`. No alerts exist.
 
+## history.ts: moving the history aside for `prowlet reset`
+
+`nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names four files and no others: `state.db`,
+`state.db-wal`, `state.db-shm` and `prowlet.log`, in the state folder.
+
+```text
+ <state folder>/state.db, -wal, -shm, prowlet.log      one rename each, only the ones present
+        └──► <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh (mkdir, never reused)
+```
+
+`moveAside(stamp)` makes the folder (`backups/` too, 0700 whatever the umask), then renames the files in. A rename that
+fails puts back what was moved and rejects with `MoveAsideError` (`code`, `restored`, `folder`); a file it never moved is
+not touched. `undo()` on a finished move first removes the fresh database (and side files) made since, then moves the old
+files back; it answers false when something could not be put back. Nothing is ever deleted except that fresh database.
+Everything else in the state folder is not named here, so it cannot move.
+
 ## signals.ts: stop requests
 
 `processSignals.subscribe(handler)` adds a SIGINT, a SIGTERM and a SIGHUP listener to the process and returns the function that
@@ -1005,6 +1021,8 @@ is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` 
 disk space, for `doctor`; it returns `null` when a folder cannot be read, never deletes anything, and treats a missing
 folder as none.
 `makeCheckFolder` makes one fresh empty `check-*` folder under the same root, after the same ownership and permission checks, for the small `claude -p` check that ends a usage-limit wait; the app's `clearCheck` removes it in every outcome, and the check never runs in the state folder. The check is started with the same deny rules as a review pass (it is given `stateFolder`).
+
+`app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user.
 
 `PROWLET_HOME` is the one way to point PRowlet at another state folder (tests and probes use it). The rule:
 

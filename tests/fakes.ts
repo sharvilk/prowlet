@@ -12,6 +12,7 @@ import type {
   AppletFiles,
   BrowserPort,
   FilePort,
+  HistoryPort,
   LinkOutcome,
   LinkPort,
   Ports,
@@ -422,6 +423,12 @@ export function memoryAppletFiles(
   return fake
 }
 
+/** A history port for tests that are not about `prowlet reset`: nothing may be read or moved. */
+export const noHistory: HistoryPort = {
+  present: () => Promise.reject(new Error('no history may be read in this test')),
+  moveAside: () => Promise.reject(new Error('no history may be moved in this test')),
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -458,6 +465,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
         acquire: () => Promise.reject(new Error('no lock may be taken in this test')),
         inspect: () => Promise.reject(new Error('no lock may be read in this test')),
       },
+      history: noHistory,
       tokens: () => {
         throw new Error('no GitHub login in this test')
       },
