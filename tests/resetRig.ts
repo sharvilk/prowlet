@@ -199,10 +199,16 @@ export async function machine(
       },
     },
   }
+  const groups: { line: string; group: boolean }[] = []
   const run = r.ports.processes.run
   r.ports.processes = {
     run: (file, args, runOptions) => {
       const word = args[0] ?? ''
+      if (/(launchctl|systemctl)$/.test(file))
+        groups.push({
+          line: `${file.split('/').pop()} ${args.join(' ')}`,
+          group: runOptions?.group === true,
+        })
       if (/^(bootout|bootstrap|stop|start)$/.test(word)) events.push(`${word}`)
       if (word === '--user' && /^(stop|start)$/.test(args[1] ?? '')) events.push(args[1] as string)
       const line = [file.split('/').pop(), ...args].join(' ')
@@ -221,7 +227,7 @@ export async function machine(
       return sleep(ms, signal)
     },
   }
-  return { ...r, events, paths }
+  return { ...r, events, paths, groups }
 }
 
 export async function freshState(): Promise<WatchStore> {

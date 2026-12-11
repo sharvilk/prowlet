@@ -6,13 +6,18 @@
 //   ask (terminal, unless --yes) ─► stop the background service (it stays installed) ─► take the single-instance lock
 //        │ no / empty / not a terminal: nothing changes                    │ held by a foreground PRowlet: nothing changes
 //        ▼                                                                  ▼
-//   read the old database under the lock: switches, standing approvals, WAL checkpoint
-//        │ cannot be checkpointed or listed: nothing changes   │ cannot be read at all: go on, fresh and paused, approvals off
+//   open the old database under the lock ─► the service's start-up recovery ─► WAL checkpoint ─► read the switches and the
+//        │                                                  rows of every approval that may be on GitHub, and every approval record
+//        │ cannot be opened, recovered, checkpointed or listed: nothing changes
+//        │ empty, newer or damaged (also found during the recovery): go on, fresh and paused, approvals off, nothing carried
 //        ▼
-//   move the history aside ─► open a fresh database (its migrations run) ─► switches ─► copy the standing approvals
+//   move the history aside ─► open a fresh database (its migrations run) ─► switches ─► copy the approvals' rows
 //        │ a failed move puts back what moved   │ any failure puts the old history back, nothing changes
 //        ▼
-//   release the lock ─► start the service again, wait for its first check
+//   release the lock ─► start the service again (stop signals are held until it has started) ─► wait for its first check
+//
+// A stop signal that arrives before anything has moved cancels the reset: nothing moves, the service is started again and
+// the command exits with the signal's code. One that arrives later is held until the service has started.
 //
 // A fresh database is a first run: the pull requests already waiting become the backlog and none is reviewed on its
 // own. Exit codes: 0 done (or declined); 1 refused or failed, with one stderr line saying why; 2 a usage error.
@@ -30,7 +35,7 @@ import {
 import { releaseInterruptedReviews } from './command-turn.js'
 import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
-import type { CarriedSwitches, OldHistory } from './ports.js'
+import type { CarriedSwitches, OldHistory, StartOptions } from './ports.js'
 import {
   describeLiveness,
   recoverService,
@@ -81,9 +86,10 @@ type Renewed =
       approvalsOff: boolean
       kept: number
       pins: number
+      flagged: string[]
       unreadable: 'empty' | 'corrupt' | 'newer' | null
     }
-  | { ok: false; sentence: string; stuck: boolean }
+  | { ok: false; sentence: string; stuck: boolean; cancelled?: true }
 
 export async function resetCommand(context: CommandContext): Promise<number> {
   const { args, io, ports } = context
@@ -136,22 +142,42 @@ export async function resetCommand(context: CommandContext): Promise<number> {
     }
   }
 
-  const received: string[] = []
+  const signals: string[] = []
   const unsubscribe = ports.signals.subscribe((signal) => {
-    received.push(signal)
+    signals.push(signal)
   })
+  let released = false
+  const held: Held = {
+    signals,
+    reported: false,
+    release: () => {
+      if (released) return
+      released = true
+      unsubscribe()
+    },
+  }
   let code: number
   try {
-    code = await carryOut(context)
+    code = await carryOut(context, held)
   } finally {
-    unsubscribe()
+    held.release()
   }
-  const signal = received[0]
-  if (signal === undefined) return code
+  const signal = signals[0]
+  if (signal === undefined || held.reported) return code
   io.err(
-    `prowlet: ${signal} was received while the reset ran; it was finished first, so the files and the service are consistent\n`,
+    code === EXIT_OK
+      ? `prowlet: ${signal} was received while the reset ran; the reset was finished first\n`
+      : `prowlet: ${signal} was received while the reset ran; it was held until the end, and the lines above say what state the files and the service are in\n`,
   )
   return code === EXIT_OK ? (SIGNAL_CODES[signal] ?? EXIT_FAILED) : code
+}
+
+/** The stop signals caught from the stop on, and when to stop catching them. */
+type Held = {
+  signals: string[]
+  /** Set when the cancelled path already said so. */
+  reported: boolean
+  release(): void
 }
 
 const SIGNAL_CODES: Record<string, number> = {
@@ -161,16 +187,25 @@ const SIGNAL_CODES: Record<string, number> = {
 }
 
 /** Everything from the stop to the start: no stop signal ends it part-way (the caller holds them). */
-async function carryOut(context: CommandContext): Promise<number> {
-  const { io, ports } = context
-  const { app } = ports
+async function carryOut(context: CommandContext, held: Held): Promise<number> {
+  const { io } = context
+  const { app } = context.ports
+  const ports = context.ports
+  // the service manager's tools lead their own process group, so a Ctrl-C or a hang-up in the terminal reaches only this command, which holds it
+  const tools = {
+    ...ports,
+    processes: {
+      run: (file: string, args: readonly string[], options: StartOptions) =>
+        ports.processes.run(file, args, { ...options, group: true }),
+    },
+  }
   const say = (line: string): void => io.out(`${line}\n`)
   const stop = (reason: string): number => {
     io.err(`prowlet: ${reason}\n`)
     return EXIT_FAILED
   }
 
-  const stopped = await stopService(ports, {
+  const stopped = await stopService(tools, {
     onStop: () =>
       say(
         'Stopping the background service; it first finishes any GitHub write it is in the middle of, which can take a few minutes...',
@@ -178,7 +213,7 @@ async function carryOut(context: CommandContext): Promise<number> {
   })
   if (stopped.ok === false) {
     if (stopped.issued === undefined) return stop(`${stopped.reason}; nothing was moved`)
-    const back = await recoverService(ports, stopped.issued)
+    const back = await recoverService(tools, stopped.issued)
     const line =
       back.state === 'start_failed'
         ? `The background service is stopped (${back.reason}); \`prowlet service install\` starts it.`
@@ -201,7 +236,8 @@ async function carryOut(context: CommandContext): Promise<number> {
     }
     say('Starting the background service again...')
     const since = ports.clock.now()
-    const started = await startService(ports, serviceWas)
+    const started = await startService(tools, serviceWas)
+    held.release()
     if (!started.ok) {
       return {
         ok: false,
@@ -226,6 +262,17 @@ async function carryOut(context: CommandContext): Promise<number> {
     }
   }
 
+  const cancel = async (): Promise<number> => {
+    const signal = held.signals[0] ?? ''
+    const back = await bringBack(false)
+    held.reported = true
+    io.err(
+      `prowlet: ${signal} was received before anything was moved, so nothing was moved. ${back.line}\n`,
+    )
+    return SIGNAL_CODES[signal] ?? EXIT_FAILED
+  }
+  if (held.signals.length > 0) return cancel()
+
   let lock
   try {
     lock = await app.lock.acquire()
@@ -242,8 +289,7 @@ async function carryOut(context: CommandContext): Promise<number> {
 
   let result: Renewed
   try {
-    say('Moving the history aside...')
-    result = await moveAndRenew(context, serviceWas !== null)
+    result = await moveAndRenew(context, serviceWas !== null, () => held.signals[0])
   } catch (error) {
     result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})`, stuck: false }
   }
@@ -256,6 +302,7 @@ async function carryOut(context: CommandContext): Promise<number> {
   }
 
   if (!result.ok) {
+    if (result.cancelled) return cancel()
     if (result.stuck) {
       return stop(
         `${result.sentence}${serviceWas === null ? '' : '. The background service was not started'}`,
@@ -294,6 +341,11 @@ async function carryOut(context: CommandContext): Promise<number> {
     if (result.approvalsOff) {
       say('  approving  off, as before; `prowlet approvals on` turns it on')
     }
+    for (const pull of result.flagged) {
+      say(
+        `  checking   ${pull}: a review that may have approved it was interrupted; PRowlet is looking for that approval on GitHub`,
+      )
+    }
   }
   say(`  service    ${back.line}`)
   if (!back.ok) {
@@ -322,12 +374,23 @@ const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
 })
 
 /** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
-async function moveAndRenew(context: CommandContext, hadService: boolean): Promise<Renewed> {
+async function moveAndRenew(
+  context: CommandContext,
+  hadService: boolean,
+  signalled: () => string | undefined,
+): Promise<Renewed> {
   const { app, clock } = context.ports
   const config = { schedule: { timeZone: await recoveryZone(context) } }
-  const old: OldHistory = await app.history.readOld((store) =>
-    releaseInterruptedReviews({ config, store, context }),
-  )
+  const flagged: string[] = []
+  const old: OldHistory = await app.history.readOld((store) => {
+    const known = new Set(
+      store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).map((h) => h.jobId),
+    )
+    releaseInterruptedReviews({ config, store, context })
+    for (const hold of store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER)) {
+      if (!known.has(hold.jobId)) flagged.push(`${hold.repo}#${hold.number}`)
+    }
+  })
   if (old.kind === 'failed') {
     const why: Record<typeof old.step, string> = {
       open: `the old state database could not be opened (${old.code}), so nothing was moved; if another program has it open or it is not yours, deal with that and run \`prowlet reset\` again`,
@@ -338,6 +401,10 @@ async function moveAndRenew(context: CommandContext, hadService: boolean): Promi
     return { ok: false, stuck: false, sentence: why[old.step] }
   }
 
+  if (signalled() !== undefined) {
+    return { ok: false, stuck: false, cancelled: true, sentence: 'a stop signal arrived' }
+  }
+  context.io.out('Moving the history aside...\n')
   let moved
   try {
     moved = await app.history.moveAside(stampOf(clock.now(), app.systemTimeZone()))
@@ -423,6 +490,7 @@ async function moveAndRenew(context: CommandContext, hadService: boolean): Promi
     approvalsOff: switches.approvalsOff === true,
     kept,
     pins,
+    flagged,
     unreadable: old.kind === 'unreadable' ? old.why : null,
   }
 }

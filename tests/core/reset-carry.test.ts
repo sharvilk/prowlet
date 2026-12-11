@@ -576,11 +576,12 @@ describe('the old database is checkpointed before it moves', () => {
       }),
       rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
     })
-    const { code, err } = await m.prowlet('reset', '--yes')
+    const { code, out, err } = await m.prowlet('reset', '--yes')
     assert.equal(code, 1)
     assert.ok(err.includes('could not be checkpointed (BUSY), so nothing was moved'), err)
     assert.ok(!m.events.includes('move'))
     assert.ok(err.includes('The background service is running again'), err)
+    assert.ok(!out.includes('Moving the history aside'), out)
   })
 
   it('the manifest names what moved, and says the move is complete', async () => {
@@ -747,6 +748,7 @@ describe('an approval that may already be on GitHub is watched too', () => {
       s.logApproval(REPO, 1, OLD, T0 - 45_000)
     })
     assert.ok(out.includes('kept watching 1 approval'), out)
+    assert.ok(out.includes('checking   acme/api#1: a review that may have approved it'), out)
     assert.deepEqual(await withdrawnAfter(), [[1, 4001]])
   })
 
@@ -890,6 +892,144 @@ describe('a database that opens badly', () => {
     assert.ok(!out.includes('repository pin'), out)
     const store = await freshState()
     assert.equal(store.getState().paused, true)
+    store.close()
+  })
+})
+
+describe('every approval record is carried, not only the standing ones', () => {
+  it('a settled approval’s record survives, so a later re-review is never taken for a first approval', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        approve(s, 1)
+        approve(s, 3, true)
+      },
+    })
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.approvalLogged(REPO, 1, OLD), true)
+    assert.equal(
+      store.approvalLogged(REPO, 3, OLD),
+      true,
+      'the settled approval’s record is kept too',
+    )
+    store.close()
+  })
+})
+
+describe('the service manager’s tools lead their own process group', () => {
+  it('every launchctl call of a reset asks for a group of its own, so a Ctrl-C reaches only the held command', async () => {
+    await seedFolder()
+    const m = await machine({
+      rig: { files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 },
+    })
+    await m.prowlet('reset', '--yes')
+    assert.ok(m.groups.some((g) => g.line.startsWith('launchctl bootout')))
+    assert.ok(m.groups.some((g) => g.line.startsWith('launchctl bootstrap')))
+    assert.deepEqual(
+      m.groups.filter((g) => !g.group),
+      [],
+    )
+  })
+})
+
+describe('a stop signal and when it counts', () => {
+  const live = async () => ({ files: { [PLIST]: await plistOf() }, loaded: true, servicePid: 900 })
+  const fakeSignals = (m: Awaited<ReturnType<typeof machine>>) => {
+    const box: { handler: ((s: 'SIGINT' | 'SIGTERM' | 'SIGHUP') => void) | undefined } = {
+      handler: undefined,
+    }
+    m.ports.signals = {
+      subscribe: (h) => {
+        box.handler = h
+        return () => {
+          box.handler = undefined
+        }
+      },
+    }
+    return box
+  }
+
+  it('one that arrives while the service is stopping cancels the reset: nothing moves, the service starts, the code is the signal’s', async () => {
+    await seedFolder()
+    const ref: { box?: ReturnType<typeof fakeSignals> } = {}
+    const m = await machine({
+      rig: await live(),
+      answer: (line) => {
+        if (line.startsWith('launchctl bootout')) ref.box?.handler?.('SIGTERM')
+        return undefined
+      },
+    })
+    ref.box = fakeSignals(m)
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 143)
+    assert.ok(
+      err.includes('SIGTERM was received before anything was moved, so nothing was moved'),
+      err,
+    )
+    assert.ok(err.includes('The background service is running again'), err)
+    assert.deepEqual(m.events, ['bootout', 'bootstrap'])
+    assert.ok((await names()).includes('state.db'))
+    assert.ok(!(await names()).includes('backups'))
+  })
+
+  it('one that arrives after the lock, before the move, cancels it too, with the lock released', async () => {
+    await seedFolder()
+    const ref: { box?: ReturnType<typeof fakeSignals> } = {}
+    const m = await machine({
+      rig: await live(),
+      history: (real) => ({
+        ...real,
+        readOld: (recover) => {
+          ref.box?.handler?.('SIGINT')
+          return real.readOld(recover)
+        },
+      }),
+    })
+    ref.box = fakeSignals(m)
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 130)
+    assert.ok(err.includes('before anything was moved'), err)
+    assert.deepEqual(m.events, ['bootout', 'lock', 'unlock', 'bootstrap'])
+    assert.ok(!(await names()).includes('backups'))
+  })
+
+  it('the hold is released once the service has started: the heartbeat wait is not held', async () => {
+    await seedFolder()
+    const m = await machine({ rig: await live() })
+    const box = fakeSignals(m)
+    const holds: boolean[] = []
+    const inner = m.ports.sleeper.sleep
+    m.ports.sleeper = {
+      sleep: (ms, signal) => {
+        holds.push(box.handler !== undefined)
+        return inner(ms, signal)
+      },
+    }
+    const { code } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0)
+    assert.ok(holds.length > 0)
+    assert.deepEqual(holds.filter(Boolean), [])
+  })
+})
+
+describe('a settings value that is not valid JSON', () => {
+  it('goes the unreadable way: paused, approvals off, nothing carried, and the reason is said', async () => {
+    await seedFolder()
+    const sqlite = await loadSqlite()
+    const db = new sqlite.DatabaseSync(at('state.db'))
+    db.exec("INSERT OR REPLACE INTO kv (key, value) VALUES ('paused', 'not json{')")
+    db.close()
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('could not be read (corrupt)'), out)
+    const store = await freshState()
+    assert.equal(store.getState().paused, true)
+    assert.equal(store.getState().approvalsOff, true)
     store.close()
   })
 })

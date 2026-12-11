@@ -1169,8 +1169,9 @@ Everything else (reviews, findings, dismissals, inbox, activity, usage, the queu
 
 The old database is brought up to this PRowlet's schema before it moves (as every command does when it opens it), so the
 backup is in the current schema: an older PRowlet cannot open it. Reset stops the background service first, which can take
-a few minutes while it finishes a GitHub write; it prints a line before each slow step and, if you press Ctrl-C, finishes the
-step it is in (so the files and the service are consistent) and then reports the signal.
+a few minutes while it finishes a GitHub write; it prints a line before each slow step. Ctrl-C (or a `kill`) before anything has moved
+cancels the reset: nothing moves, the service is started again and the command exits with the signal's code. Once the
+history starts to move the reset finishes and starts the service before it reports the signal.
 
 ```text
 $ prowlet reset

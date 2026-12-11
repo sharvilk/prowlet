@@ -321,13 +321,16 @@ export function nodeHistory(
                 one,
                 pull,
               ),
-              collectRows(db, 'approval_log', 'lower(repo) = lower(?) AND number = ?', one, pull),
               collectRows(db, 'head_seen', 'lower(repo) = lower(?) AND number = ?', one, pull),
             )
             const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
             pulls.push({ ...p, approved })
           }
-          parts.push(collectRows(db, 'repo_pins', '1 = 1', [], null))
+          // every approval record, not only the standing ones: a later re-review must find that a head was already approved
+          parts.push(
+            collectRows(db, 'approval_log', '1 = 1', [], null),
+            collectRows(db, 'repo_pins', '1 = 1', [], null),
+          )
           return { kind: 'read', switches, standing, carry: { parts, pulls } }
         } catch (error) {
           return failure('approvals', error)

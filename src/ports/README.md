@@ -812,7 +812,9 @@ moved as if it were the file. `backups/` is forced to 0700 whatever the umask or
 
 `readOld(recover)` never rejects. It returns `none` (no file), `unreadable` (empty, from a newer PRowlet, or damaged: SQLite
 reports the file as corrupt or not a database, whether at the open, the checkpoint or the listing), `failed` (anything else:
-busy, permission, I/O, or a recovery or listing that failed; a reset refuses and moves nothing) or `read`. `recover` is the
+busy, permission, I/O, or a recovery or listing that failed for a reason other than damage; a reset refuses and moves
+nothing) or `read`. Damage found while the recovery runs (or while the store reads its settings: a value that is not JSON
+carries the code `sqlite-11`) takes the `unreadable` path too. `recover` is the
 service's start-up recovery (a review that died between its approval record and its outcome becomes an unconfirmed
 approval), run on the old database before anything is read. The switches are read after the checkpoint, and the rows are
 read before anything moves, so the backup is never opened again. Every handle on the old database is closed before it
@@ -820,7 +822,7 @@ returns, on every path (a handle left open would later close over the fresh data
 path); `openWatchStore` closes its own handle when a migration refuses. The old database is migrated first, so the backup
 is in this PRowlet's schema and an older PRowlet cannot open it.
 
-The rows that keep an approval watched are those of every pull request with an approved outcome that is not settled, or an
+Every `approval_log` row is read (all pull requests), so a later re-review finds that a head was already approved. The other rows that keep an approval watched are those of every pull request with an approved outcome that is not settled, or an
 open hold that may be live: an `unconfirmed` hold, or a `held` hold whose head has an `approval_log` row.
 
 `moveAside(stamp)` writes `manifest.txt` first ("reset in progress", the names), renames the files in, and rewrites it

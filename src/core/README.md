@@ -3142,7 +3142,9 @@ copied across. The file work is in the ports (`ports/history.ts`); the service s
     │                      anything but y or yes ─► "Left everything as it was.", exit 0
     │  no terminal and no --yes ─► refused, exit 1
     ▼
- (from here to the start, SIGINT, SIGTERM and SIGHUP are held; one received is reported at the end)
+ (from here until the service has started, SIGINT, SIGTERM and SIGHUP are held; the service manager's tools run in their
+ own process group, so a Ctrl-C in the terminal reaches only this command. One received before anything has moved cancels:
+ nothing moves, the service is started again, exit 130, 143 or 129. One received later is reported at the end.)
  stopService ──► prints "Stopping the background service..." ─► bootout (macOS) / systemctl --user stop (Linux), waits until it is gone
     │             installed, not running ─► left as it is        no service here ─► nothing to stop
     │             a foreground PRowlet holds the lock, or a startup file PRowlet did not write ─► refused, nothing stopped
@@ -3154,7 +3156,9 @@ copied across. The file work is in the ports (`ports/history.ts`); the service s
     │                         (releaseInterruptedReviews) ─► WAL checkpoint (TRUNCATE) ─► the switches and the rows of
     │                         every approval that may be on GitHub are read ─► every handle closed
     │                         busy, no permission, I/O, or a recovery, checkpoint or listing that failed ─► refused, nothing moved
-    │                         empty, newer, or damaged (SQLite says corrupt) ─► go on: the fresh database starts paused, approvals off
+    │                         empty, newer, or damaged (SQLite says corrupt, at the open, the recovery, the checkpoint or
+    │                         the listing; a value in the settings table that is not JSON counts) ─► go on: the fresh
+    │                         database starts paused, approvals off, nothing carried
     ▼
  "Moving the history aside..." ─► history.moveAside ──► manifest.txt first, then state.db, state.db-wal, state.db-shm, prowlet.log (each only if present)
     │                    into backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/  mode 0700, local time, named now
@@ -3184,12 +3188,12 @@ withdrawn when a new commit lands.
 | --- | --- | --- |
 | `jobs` | the pull request's outcome rows that are not forgotten, and the job of a live hold, every column | the outcome kind, the posted review's id, the head it was posted at, the repository id and whether it is settled |
 | `approval_holds` | the pull request's unsettled live holds (`unconfirmed`, or `held` with its head's approval record) | an approval write that may be live is looked for before anything is decided |
-| `approval_log` | the pull request's rows | a head already approved is not approved twice |
+| `approval_log` | every row, all pull requests | a head already approved is not approved twice, and a later re-review finds that an earlier approval was made (so it is recorded as an approval, not as a Comment) |
 | `head_seen` | the pull request's row | when the current head was first seen, and whose turn the read is |
 | `repo_pins` | all rows | the repository id check |
 
 Not carried: an approval already settled or taken back, a held Comment with no approval record (it is not an approval; the
-hold goes with the history), and everything else (`approval_log` of other pull requests, review records, findings, dismissals, the queue,
+hold goes with the history), and everything else (review records, findings, dismissals, the queue,
 notifications, events, usage). A fresh database has no `firstStartAt`, so the watcher's first pass treats every request
 already waiting as the backlog (see "The first start and the backlog"): none is reviewed until `prowlet review
 <owner/repo#N>` asks.
@@ -3210,8 +3214,10 @@ Failures, and what is left behind each:
 - A stop that was given but reported a failure is looked at again; a service that is down is started, one still running
   (Linux) is left, one macOS still lists after the second wait is "still stopping and may end up stopped", with the
   command to run once it has stopped.
-- A SIGINT, SIGTERM or SIGHUP during the reset is held until the service is back (or the failure is reported); the
-  command then says the signal was received and exits 130, 143 or 129 (a failure keeps exit 1).
+- A SIGINT, SIGTERM or SIGHUP before anything has moved (while the service stops, or before the move) cancels the reset:
+  nothing moves, the service is started again and the exit code is the signal's. One during the move and the copy is held:
+  the reset finishes and starts the service, then reports it (exit 130, 143 or 129; a failure keeps exit 1). The hold ends
+  once the service has started, so the wait for its first check can be interrupted.
 - A service that will not start again after a good reset leaves the history reset: the output says it is done and must not be
   run again.
 
@@ -3236,8 +3242,9 @@ unless noted, each beginning `prowlet: `:
 | the old database cannot be opened (busy, no permission, I/O) | `the old state database could not be opened (<code>), so nothing was moved; if another program has it open or it is not yours, deal with that and run `prowlet reset` again` | unchanged; service started again |
 | the interrupted reviews cannot be settled | `the old state database's interrupted reviews could not be settled (<code>), so nothing was moved` | unchanged; service started again |
 | the old database's approvals cannot be listed | `the old state database's approvals could not be listed (<code>), so nothing was moved` | unchanged; service started again |
-| the old database is empty, from a newer PRowlet, or damaged (including a damaged page found while checkpointing or listing) | not an error: output line `old state  could not be read (empty, corrupt or newer), so nothing was carried over and no approval of PRowlet's is being watched; the old files are in the backup folder`, and `reviews    paused and approving off until you have looked; `prowlet resume` and `prowlet approvals on` undo that`; no `kept ... pins` count is printed | reset done |
-| a signal arrived during the reset | `<signal> was received while the reset ran; it was finished first, so the files and the service are consistent` | reset finished; exit 130, 143 or 129 |
+| the old database is empty, from a newer PRowlet, or damaged (including a damaged page found while recovering, checkpointing or listing, and a setting that is not valid JSON) | not an error: output line `old state  could not be read (empty, corrupt or newer), so nothing was carried over and no approval of PRowlet's is being watched; the old files are in the backup folder`, and `reviews    paused and approving off until you have looked; `prowlet resume` and `prowlet approvals on` undo that`; no `kept ... pins` count is printed | reset done |
+| a signal arrived before anything moved | `<signal> was received before anything was moved, so nothing was moved.` and how the service stands | unchanged; service started again; exit 130, 143 or 129 |
+| a signal arrived during the move or the copy | `<signal> was received while the reset ran; the reset was finished first` (or, when the reset failed, `it was held until the end, and the lines above say what state the files and the service are in`) | reset finished or failed as reported; exit 130, 143 or 129 when it finished |
 | the backup folder or manifest could not be made | `the backup folder could not be made (<code>); nothing was moved` | unchanged |
 | a move failed | `the history could not be moved (<code>); what was moved was put back and nothing changed` | restored |
 | a move failed and could not be undone, or the undo after a later failure could not | `the history could not be put back whole: <files> is in <backup folder>, and the rest is in <state folder>. Move it back into <state folder> by hand (for example `mv <backup>/<file> <state folder>/`; remove any new state.db, state.db-wal and state.db-shm there first), then run `prowlet service install` to start the service` (that last clause only when a service had been stopped), then `. The background service was not started` when it had been stopped | the named files are in the backup folder; service stopped |
@@ -3260,6 +3267,7 @@ Reset done. PRowlet starts from a clean history.
   approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back
   reviews    paused, as before; `prowlet resume` starts them
   approving  off, as before; `prowlet approvals on` turns it on
+  checking   acme/api#7: a review that may have approved it was interrupted; PRowlet is looking for that approval on GitHub
   service    The background service was stopped and started again. PRowlet is running; its first check is done.
 ```
 

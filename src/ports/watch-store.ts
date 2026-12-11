@@ -1108,8 +1108,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         try {
           state[row['key'] as string] = JSON.parse(row['value'] as string)
         } catch {
+          // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
           throw new StoreError(
             `the state database holds an unreadable value for '${String(row['key'])}'`,
+            'sqlite-11',
           )
         }
       }
