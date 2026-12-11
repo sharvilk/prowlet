@@ -3510,7 +3510,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 | `--remember` with a reason that cannot be a note (after cleaning, it holds a hidden character such as an em space) | `prowlet: the reason cannot be kept as a note: <the note's sentence>`; nothing is dismissed | 2 |
 | `--remember` with a reason over 300 characters | `prowlet: the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note`; nothing is dismissed | 2 |
 | `--remember` for a repository not on the allow-list | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first`; nothing is dismissed | 2 |
-| `--remember` on a dismissal that went through (or on a finding already dismissed), the note kept | one more stdout line: `noted <note id> for <repo>; reviews do not use notes yet`, or `already remembered for <repo> as <note id>` when the same text is already a note; for a security finding it ends `; this is a security finding, and a note can never set a security finding aside` | 0 |
+| `--remember` on a dismissal that went through (or on a finding already dismissed), the note kept | one more stdout line: `noted <note id> for <repo>; see: prowlet memory <repo>`, or `already remembered for <repo> as <note id>` when the same text is already a note; for a security finding it ends `; this is a security finding, and a note can never set a security finding aside` | 0 |
 | `--remember`, the dismissal made, the note not written (a notes file that cannot be read or written, 50 notes already) | the dismissal's line on stdout, then on standard error `prowlet: the finding was dismissed, but the note was not kept: <the note's sentence>`; the dismissal stands | 1 |
 | an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (or `no review could be queued (...)`; the held approvals are settled either way) | 0 |
 
@@ -3529,7 +3529,7 @@ before anything is dismissed (exit 2, "shorten it to keep it as a note"), so the
 character note limit is never reached from here. A repository that is not on the allow-list is refused first too, with
 `remember`'s sentence and exit 2. A path is cut to its last 40 characters (the file name), fewer when a long repository
 name leaves less room under the 200 character limit of a `from` line; when even none fits, the line leaves out the
-rating and path. The note is stored and listed only; no review reads it yet, and a
+rating and path. The note is listed by `prowlet memory`, and a
 note can never set a security finding aside, which the output says for one. The window's dismiss action takes the same
 flag as an optional last argument; no window button sends it yet. Tests: `tests/core/dismiss-remember.test.ts`.
 

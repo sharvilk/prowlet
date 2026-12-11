@@ -34,6 +34,7 @@ import {
 import {
   REASON_MAX,
   cleanReason,
+  cleanedReasonLength,
   entryById,
   findingsViewOf,
   holdSettingsOf,
@@ -140,8 +141,6 @@ const REMEMBER = '--remember'
 export const DISMISS_SOURCE = 'dismiss-finding'
 /** A finding's path is written by whoever opened the pull request, so only plain path characters reach a note. */
 const PATH_IN_NOTE_MAX = 40
-/** How a reason that `cleanReason` cut short ends. */
-const CUT_MARK = '\u2026'
 
 /**
  * The `from` line of a note kept by a dismissal. The path keeps its end (the file name), at most 40 characters and
@@ -287,7 +286,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     return EXIT_USAGE
   }
   const remember = given.flags.has(REMEMBER)
-  if (remember && Array.from(reason).length === REASON_MAX && reason.endsWith(CUT_MARK)) {
+  if (remember && cleanedReasonLength(text) > REASON_MAX) {
     context.io.err(
       `prowlet: the reason is longer than ${REASON_MAX} characters, so it would be cut; shorten it to keep it as a note\n`,
     )
@@ -314,7 +313,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     }
     const said = kept.already
       ? `already remembered for ${ref.repo} as ${kept.note.id}`
-      : `noted ${kept.note.id} for ${ref.repo}; reviews do not use notes yet`
+      : `noted ${kept.note.id} for ${ref.repo}; see: prowlet memory ${ref.repo}`
     const never = finding.security
       ? '; this is a security finding, and a note can never set a security finding aside'
       : ''

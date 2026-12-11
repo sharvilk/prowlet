@@ -259,6 +259,12 @@ export function cleanReason(text: string): string {
   return cleanLine(redacted, REASON_MAX)
 }
 
+/** How many characters a reason has after the same cleaning and redaction as `cleanReason`, before any cut. */
+export function cleanedReasonLength(text: string): number {
+  const all = Number.MAX_SAFE_INTEGER
+  return Array.from(redactHomePaths(redactSecrets(cleanLine(text, all)).text).text).length
+}
+
 /** The repository's settings that decide which earlier findings held an approval. */
 export function holdSettingsOf(config: ProwletConfig, repo: string): HoldSettings {
   const { settings } = resolveRepo(config.watch, repo)

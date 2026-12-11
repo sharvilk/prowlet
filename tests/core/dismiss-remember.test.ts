@@ -146,7 +146,7 @@ describe('dismiss-finding --remember', () => {
       result.out,
       /^dismissed F1 \(The loop skips the last row\) of acme\/api#412 on this Mac only/,
     )
-    assert.match(result.out, /noted m-[0-9a-f]{8} for acme\/api; reviews do not use notes yet\n$/)
+    assert.match(result.out, /noted m-[0-9a-f]{8} for acme\/api; see: prowlet memory acme\/api\n$/)
     assert.match(
       notesText() ?? '',
       new RegExp(
@@ -364,6 +364,41 @@ describe('dismiss-finding --remember', () => {
     assert.match(notesText() ?? '', /fact: y{300}\n/)
     const plain = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', long)
     assert.equal(plain.code, 0)
+  })
+
+  it('refuses a reason whose cut would land on a space, and every cut position of a long sentence', async () => {
+    seed()
+    const words = 'alpha beta gamma delta '.repeat(20)
+    for (let at = 295; at <= 301; at += 1) {
+      const reason = `${'w'.repeat(at - 1)} ${words}`
+      const refused = await run(
+        'dismiss-finding',
+        'acme/api#412',
+        'F1',
+        '--reason',
+        reason,
+        '--remember',
+      )
+      assert.equal(refused.code, 2, `space at ${at}`)
+    }
+    for (let n = 1; n <= 40; n += 1) {
+      const reason = `${words}`.slice(0, 300 + n)
+      const refused = await run(
+        'dismiss-finding',
+        'acme/api#412',
+        'F1',
+        '--reason',
+        reason,
+        '--remember',
+      )
+      assert.equal(refused.code, 2, `length ${reason.length}`)
+    }
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    assert.equal(notesText(), undefined)
+    const fits = 'alpha beta gamma delta '.repeat(20).slice(0, 300)
+    const ok = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', fits, '--remember')
+    assert.equal(ok.code, 0)
+    assert.equal(/^fact: (.*)$/m.exec(notesText() ?? '')?.[1], fits.trim())
   })
 
   it('refuses a repository that is not on the allow-list before dismissing, as remember does', async () => {
