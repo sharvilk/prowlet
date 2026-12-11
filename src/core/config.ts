@@ -9,14 +9,14 @@
 //   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup, lowered_holds_approval, refuted_holds_approval, approval_mode, sensitive_files, unusual_files   (watch-scope.ts)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
-//                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
+//                interactive_unknown, review_budget_usd, review_model, ask_stream, ask_model, ask_budget_usd   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
 //   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
 //   [window]     enabled (true unless false: false starts no local API), port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
-//   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
-//   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
+//   [limits]     what holds back a review or a pass, and what bounds a chat question (asks_per_day, ask_*); every key is off until set (limits.ts)
+//   [timeouts]   how long a pass, a git step or one chat answer (ask_minutes) may take; [retries] how many tries before giving up (giveUp.ts)
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass, or none, when the lenses split on the nit line; a split never stops the review (reviewSettings.ts)
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
@@ -70,7 +70,7 @@ import { PUBLISHING_KEYS, describePublishing, resolvePublishing } from './publis
 import type { PublishingSettings } from './publishingSettings.js'
 import { REREVIEW_KEYS, describeRereview, resolveRereview } from './retention.js'
 import type { RereviewSettings } from './retention.js'
-import { resolveScheduleConfig } from './scheduler.js'
+import { describeAskSchedule, resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from './watch-scope.js'
@@ -158,6 +158,10 @@ const KNOWN_KEYS = new Set([
   'schedule.interactive_unknown',
   'schedule.review_budget_usd',
   'schedule.review_model',
+  'schedule.ask_stream',
+  'schedule.ask_model',
+  'schedule.ask_budget_usd',
+  'limits.ask_scope',
   'notify.macos',
   'notify.webhook',
   'github.account',
@@ -268,6 +272,9 @@ export function resolveUnpinnedConfig(
       'interactive_unknown',
       'review_budget_usd',
       'review_model',
+      'ask_stream',
+      'ask_model',
+      'ask_budget_usd',
     ]
     for (const key of Object.keys(scheduleTable ?? {})) {
       if (!known.includes(key)) add(`schedule.${key}`, 'unknown setting')
@@ -401,6 +408,7 @@ export function describeSettings(config: ProwletConfig): string[] {
   return [
     ...clones,
     ...describeLimits(config.limits),
+    ...describeAskSchedule(config.schedule),
     ...describeGiveUp(config.timeouts, config.retries),
     ...describeReview(config.review),
     ...describePublishing(config.publishing),

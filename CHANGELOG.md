@@ -16,6 +16,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
   address on another host are refused in a sentence that says so.
+- `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
+  answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
+  `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
+  and `ask_scope`, and `[timeouts]` takes `ask_minutes` (10 minutes by default). `prowlet status` and `prowlet doctor`
+  list the ones you set. PRowlet's state database also moves to version 22 to hold questions; a database at version 21
+  upgrades in place with its rows kept, and an older PRowlet will not open it.
 
 ### Changed
 

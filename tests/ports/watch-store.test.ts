@@ -1930,19 +1930,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 21)
+    assert.equal(MIGRATIONS.length, 22)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      21,
+      22,
     )
     raw.close()
-    const newer = join(dir, 'newer22.db')
+    const newer = join(dir, 'newer23.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 22')
+    other.exec('PRAGMA user_version = 23')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -3228,7 +3228,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 21)
+    assert.equal(MIGRATIONS.length, 22)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3655,12 +3655,16 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 21)
+    assert.equal(MIGRATIONS.length, 22)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
-      assert.ok(!MIGRATIONS.slice(14).join('\n').includes(name))
+      assert.ok(!MIGRATIONS.slice(14, 21).join('\n').includes(name))
     }
+    assert.match(
+      MIGRATIONS[21] ?? '',
+      /^\s*CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns \(repo, number\)/,
+    )
   })
 
   it('upgrades a version 13 database to the current version, keeping its rows, with the three tables empty and indexed', async () => {
@@ -3713,11 +3717,14 @@ describe('review records, questions and retention rows (migration 14)', () => {
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
-    const insert = (state: string): void =>
+    const insert = (state: string, number: number): void =>
       raw.exec(`INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
-                VALUES ('acme/api', 1, '${HEAD14}', '${state}', 'q', 1, 'command')`)
-    for (const state of ['asked', 'running', 'answered', 'failed', 'cancelled']) insert(state)
-    assert.throws(() => insert('lost'))
+                VALUES ('acme/api', ${number}, '${HEAD14}', '${state}', 'q', 1, 'command')`)
+    // a pull request may hold one pending turn, so each pending state gets its own
+    for (const [at, state] of ['asked', 'running', 'answered', 'failed', 'cancelled'].entries()) {
+      insert(state, at + 1)
+    }
+    assert.throws(() => insert('lost', 9))
     const plan = (
       raw
         .prepare(

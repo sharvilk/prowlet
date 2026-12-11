@@ -431,6 +431,7 @@ describe('the [timeouts] and [retries] tables', () => {
       crossMs: 10 * 60_000,
       verifyMs: 10 * 60_000,
       tiebreakMs: 10 * 60_000,
+      askMs: 10 * 60_000,
       gitNetworkMs: 10 * 60_000,
       cloneMs: 30 * 60_000,
     })
@@ -479,6 +480,120 @@ describe('the [timeouts] and [retries] tables', () => {
       "line 2: 'retries.breaker': unknown setting",
     ])
     assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
+  })
+})
+
+describe('the chat settings', () => {
+  const ASK_SENTENCES: Record<string, string> = {
+    'schedule.ask_stream': 'must be true or false',
+    'schedule.ask_model':
+      'must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"',
+    'schedule.ask_budget_usd': 'must be a number of dollars above 0',
+    'limits.ask_scope': 'must be "changed_files" or "whole_tree"',
+    'timeouts.ask_minutes': 'must be a number of minutes above 0',
+  }
+  const text = (key: string, value: string): string => {
+    const [table, name] = key.split('.') as [string, string]
+    return `[${table}]\n${name} = ${value}\n`
+  }
+
+  it('are off or at their defaults for an empty file', () => {
+    const config = load('')
+    assert.equal(config.schedule.askStream, true)
+    assert.equal(config.schedule.askModel, null)
+    assert.equal(config.schedule.askBudgetUsd, null)
+    assert.equal(config.limits.askScope, 'changed_files')
+    assert.equal(config.limits.asksPerDay, null)
+    assert.equal(config.timeouts.askMs, 10 * 60_000)
+    assert.deepEqual(describeSettings(config), [])
+  })
+
+  it('round-trip: each of the nine keys is read and shown', () => {
+    const config = load(
+      `[schedule]
+ask_stream = false
+ask_model = "opus[1m]"
+ask_budget_usd = 0.75
+[limits]
+ask_scope = "whole_tree"
+asks_per_day = 12
+ask_diff_chars = 80000
+ask_conversation_entries = 30
+ask_comment_chars = 1500
+[timeouts]
+ask_minutes = 4
+`,
+    )
+    assert.equal(config.schedule.askStream, false)
+    assert.equal(config.schedule.askModel, 'opus[1m]')
+    assert.equal(config.schedule.askBudgetUsd, 0.75)
+    assert.equal(config.limits.askScope, 'whole_tree')
+    assert.equal(config.limits.asksPerDay, 12)
+    assert.equal(config.limits.askDiffChars, 80000)
+    assert.equal(config.limits.askConversationEntries, 30)
+    assert.equal(config.limits.askCommentChars, 1500)
+    assert.equal(config.timeouts.askMs, 4 * 60_000)
+    assert.deepEqual(describeSettings(config), [
+      'asks_per_day = 12',
+      'ask_diff_chars = 80000',
+      'ask_conversation_entries = 30',
+      'ask_comment_chars = 1500',
+      'ask_scope = "whole_tree"',
+      'ask_stream = false',
+      'ask_model = "opus[1m]"',
+      'ask_budget_usd = 0.75',
+      'ask_minutes = 4',
+    ])
+  })
+
+  it('shows the defaults written out as nothing', () => {
+    const config = load(
+      '[schedule]\nask_stream = true\n[limits]\nask_scope = "changed_files"\n[timeouts]\nask_minutes = 10\n',
+    )
+    assert.deepEqual(describeSettings(config), [])
+  })
+
+  for (const [key, sentence] of Object.entries(ASK_SENTENCES)) {
+    const bads: Record<string, string[]> = {
+      'schedule.ask_stream': ['"yes"', '1'],
+      'schedule.ask_model': ['"-x"', '"two words"', '5', '""'],
+      'schedule.ask_budget_usd': ['0', '-1', '"5"', 'true'],
+      'limits.ask_scope': ['"all"', '"Changed_Files"', 'true', '1'],
+      'timeouts.ask_minutes': ['0', '-1', '"5"', 'true'],
+    }
+    it(`refuses a bad ${key} with its fixed sentence`, () => {
+      for (const bad of bads[key] as string[]) {
+        assert.deepEqual(problems(text(key, bad)), [`line 2: '${key}': ${sentence}`])
+      }
+    })
+  }
+
+  it('refuses an ask_minutes above the timer limit', () => {
+    assert.deepEqual(problems('[timeouts]\nask_minutes = 35792\n'), [
+      "line 2: 'timeouts.ask_minutes': must be at most 35791 minutes (Node's timer limit)",
+    ])
+  })
+
+  it('refuses the count keys that are not whole numbers, as the other limits do', () => {
+    for (const key of [
+      'asks_per_day',
+      'ask_diff_chars',
+      'ask_conversation_entries',
+      'ask_comment_chars',
+    ]) {
+      assert.deepEqual(problems(`[limits]\n${key} = 1.5\n`), [
+        `line 2: 'limits.${key}': must be a whole number, or 0 for no limit`,
+      ])
+    }
+  })
+
+  it('still refuses a nearby key nobody reads', () => {
+    assert.deepEqual(problems('[limits]\nask_scopes = "whole_tree"\n'), [
+      "line 2: 'limits.ask_scopes': unknown setting",
+    ])
+    assert.deepEqual(problems('[schedule]\nask_budget = 1\n'), [
+      "line 2: 'schedule.ask_budget': unknown setting",
+    ])
   })
 })
 

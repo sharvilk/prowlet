@@ -597,6 +597,23 @@ describe('prowlet status', () => {
     )
   })
 
+  it('shows each chat setting beside its value when it is set, and nothing for the defaults', async () => {
+    const defaults = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}ask_stream = true\n[limits]\nask_scope = "changed_files"\n[timeouts]\nask_minutes = 10\n`,
+    })
+    const quiet = (await defaults.run('status')).out
+    assert.ok(!quiet.includes('ask_'), quiet)
+    const h = harness({
+      kind: 'text',
+      text: `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nask_stream = false\nask_model = "opus"\nask_budget_usd = 0.5\n[limits]\nask_scope = "whole_tree"\nasks_per_day = 20\nask_diff_chars = 90000\nask_conversation_entries = 40\nask_comment_chars = 2000\n[timeouts]\nask_minutes = 3\n`,
+    })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}limits {7}asks_per_day = 20 · ask_diff_chars = 90000 · ask_conversation_entries = 40 · ask_comment_chars = 2000 · ask_scope = "whole_tree" · ask_stream = false · ask_model = "opus" · ask_budget_usd = 0\.5 · ask_minutes = 3\n/,
+    )
+  })
+
   it('lists a [rereview] setting that is not the default, and nothing for one that is', async () => {
     const same = harness({
       kind: 'text',
