@@ -46,7 +46,15 @@ export type ScheduleConfig = {
   reviewBudgetUsd: number | null
   /** The model every review pass runs on (`--model`); null leaves the owner's own default. */
   reviewModel: string | null
+  /** Whether a chat answer is written as it arrives. */
+  askStream: boolean
+  /** The model a chat answer runs on; null follows the review model. */
+  askModel: string | null
+  /** What one chat answer may spend, in dollars; null for no budget. */
+  askBudgetUsd: number | null
 }
+
+export const DEFAULT_ASK_STREAM = true
 
 export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
   dailyCap: null,
@@ -55,12 +63,18 @@ export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
   whenInteractiveUnknown: 'run',
   reviewBudgetUsd: null,
   reviewModel: null,
+  askStream: DEFAULT_ASK_STREAM,
+  askModel: null,
+  askBudgetUsd: null,
 }
 
 /** The reviewer pass's part of a budget; the disprove pass gets the rest. */
 const REVIEWER_SHARE = 2 / 3
 
 export type ConfigIssue = { key: string; message: string }
+
+const MODEL_SENTENCE =
+  'must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"'
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 
@@ -91,6 +105,9 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  *   interactive_unknown   "run" | "wait"
  *   review_budget_usd     a number above 0 (no upper bound); absent means no budget
  *   review_model          a model alias or name (letters, digits, . _ : - [ ]), up to 100 characters; absent means the default
+ *   ask_stream            true | false; absent means true
+ *   ask_model             a model, as review_model; absent follows review_model
+ *   ask_budget_usd        a number above 0; absent means no budget
  */
 export function resolveScheduleConfig(
   input: Readonly<Record<string, unknown>>,
@@ -144,14 +161,40 @@ export function resolveScheduleConfig(
   const model = input['review_model']
   if (model !== undefined) {
     if (typeof model === 'string' && REVIEW_MODEL.test(model)) config.reviewModel = model
-    else
-      bad(
-        'review_model',
-        'must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"',
-      )
+    else bad('review_model', MODEL_SENTENCE)
+  }
+
+  const stream = input['ask_stream']
+  if (stream !== undefined) {
+    if (typeof stream === 'boolean') config.askStream = stream
+    else bad('ask_stream', 'must be true or false')
+  }
+
+  const askModel = input['ask_model']
+  if (askModel !== undefined) {
+    if (typeof askModel === 'string' && REVIEW_MODEL.test(askModel)) config.askModel = askModel
+    else bad('ask_model', MODEL_SENTENCE)
+  }
+
+  const askBudget = input['ask_budget_usd']
+  if (askBudget !== undefined) {
+    if (typeof askBudget === 'number' && Number.isFinite(askBudget) && askBudget > 0) {
+      config.askBudgetUsd = askBudget
+    } else bad('ask_budget_usd', 'must be a number of dollars above 0')
   }
 
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: config }
+}
+
+/** The chat settings of `[schedule]` that are set, as `key = value` text for `status` and `doctor`; `ask_stream` shows when it is off. */
+export function describeAskSchedule(
+  config: Pick<ScheduleConfig, 'askStream' | 'askModel' | 'askBudgetUsd'>,
+): string[] {
+  const set: string[] = []
+  if (config.askStream !== DEFAULT_ASK_STREAM) set.push(`ask_stream = ${config.askStream}`)
+  if (config.askModel !== null) set.push(`ask_model = "${config.askModel}"`)
+  if (config.askBudgetUsd !== null) set.push(`ask_budget_usd = ${config.askBudgetUsd}`)
+  return set
 }
 
 /**

@@ -10,12 +10,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- A pull request you asked PRowlet to review, or that PRowlet has reviewed, is no longer put back in the first-start
-  backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
-- A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
-  backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
+- `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
+  answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
+  `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
+  and `ask_scope`, and `[timeouts]` takes `ask_minutes` (10 minutes by default). `prowlet status` and `prowlet doctor`
+  list the ones you set. PRowlet's state database also moves to version 22 to hold questions; a database at version 21
+  upgrades in place with its rows kept, and an older PRowlet will not open it.
 
 ### Changed
 
@@ -70,6 +72,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Python file. Django loads it on every start, but it loads the rest of the application the same way, and the name also
   matched other projects' own settings modules. Django's `manage.py` is still never approved, because every Django
   command, tests included, runs it.
+
+### Fixed
+
+- A pull request you asked PRowlet to review, or that PRowlet has reviewed, is no longer put back in the first-start
+  backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
+- A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
+  backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
 
 ## [0.1.0-beta.12] - 2026-12-11
 

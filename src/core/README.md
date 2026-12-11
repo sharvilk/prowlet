@@ -347,6 +347,9 @@ naming its key, never a silent default):
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+| `ask_stream` | whether a chat answer is written as it arrives; `true` or `false` | true |
+| `ask_model` | the model a chat answer runs on, with the same rules as `review_model` | the review model (`review_model`, or your default model) |
+| `ask_budget_usd` | what one chat answer may spend, any amount above 0 | none |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
 `ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table
@@ -2857,6 +2860,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -2898,6 +2902,9 @@ wait_for_interactive = false
 interactive_unknown = "run"
 # review_budget_usd = 1.5      # no budget unless set
 # review_model = "sonnet"      # your default Claude model unless set
+# ask_stream = true            # a chat answer is written as it arrives; false writes it once at the end
+# ask_model = "sonnet"         # the model a chat answer runs on; the review model unless set
+# ask_budget_usd = 0.5         # what one chat answer may spend; no budget unless set
 
 [notify]                       # read and checked; `prowlet start` sends through them
 macos = false
@@ -2927,6 +2934,11 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # history_rows_kept = 1000
 # notifications_kept = 1000
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
+# asks_per_day = 20            # chat questions a local day
+# ask_diff_chars = 100000      # diff characters put in a chat question's prompt
+# ask_conversation_entries = 50   # conversation entries read for a chat question
+# ask_comment_chars = 2000     # characters of one comment put in a chat question's prompt
+# ask_scope = "changed_files"  # the files a chat answer may read: "changed_files" or "whole_tree"
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
 # trace_minutes = 20
@@ -2935,6 +2947,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # cross_minutes = 10
 # verify_minutes = 10
 # tiebreak_minutes = 10
+# ask_minutes = 10
 # git_network_minutes = 10
 # clone_minutes = 30
 
@@ -2971,6 +2984,49 @@ setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a wh
 a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
+
+### Chat settings
+
+Nine keys bound a chat question about a pull request. Nothing answers a question yet: the keys are read, checked and
+shown, so a later change can use them, and no key changes what a review does. Here "ask" is a chat question; it has
+nothing to do with asking for a review again. Each key sits in the table of the setting it resembles, so it travels
+through the structure that table already fills:
+
+```text
+[schedule] ask_stream, ask_model, ask_budget_usd ──resolveScheduleConfig──► ScheduleConfig.askStream, askModel, askBudgetUsd
+[limits]   asks_per_day, ask_diff_chars,
+           ask_conversation_entries, ask_comment_chars ──resolveLimits──► Limits.asksPerDay, askDiffChars, askConversationEntries, askCommentChars
+[limits]   ask_scope ──────────────────────────────────resolveLimits──► Limits.askScope
+[timeouts] ask_minutes ────────────────────────────────resolveTimeouts─► Timeouts.askMs
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `[schedule] ask_stream` | an answer is written as it arrives; `true` or `false` | `true` |
+| `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
+| `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
+| `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
+| `[limits] asks_per_day` | questions asked a local day; `0` is no limit | no limit |
+| `[limits] ask_diff_chars` | diff characters put in the prompt; `0` is no limit | no limit |
+| `[limits] ask_conversation_entries` | conversation entries read; `0` is no limit | no limit |
+| `[limits] ask_comment_chars` | characters of one comment in the prompt; `0` is no limit | no limit |
+| `[timeouts] ask_minutes` | the longest one answer may take: a number above 0, at most 35791 | 10 |
+
+`prowlet status` and `prowlet doctor` list a key beside its value only when it is not the built-in one: a count or a
+budget or a model when set, `ask_stream` when `false`, `ask_scope` when `"whole_tree"`, `ask_minutes` when not 10. They
+are in the same `limits` row as the other settings, in this order: the four counts, `ask_scope`, `ask_stream`,
+`ask_model`, `ask_budget_usd`, then the timeouts. `ask_minutes` is not part of the review's own longest run (`reviewLimitMs`).
+
+The issues, one fixed sentence each (the value is never repeated): `'schedule.ask_stream': must be true or false`;
+`'schedule.ask_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and
+square brackets, such as "sonnet" or "opus[1m]"`; `'schedule.ask_budget_usd': must be a number of dollars above 0`;
+`'limits.ask_scope': must be "changed_files" or "whole_tree"` (any other word, capital letters included, and any other type);
+the four counts say `must be a whole number, or 0 for no limit`; `'timeouts.ask_minutes'` says `must be a number of minutes
+above 0`, or `must be at most 35791 minutes (Node's timer limit)`. A name that is not one of these (`ask_scopes`) is `unknown setting`.
+Where they show: `prowlet status` and `prowlet doctor` (the `limits` row and `limits.set`) and the window's Settings
+screen, all through `describeSettings`. The window's changed-settings list (`listedValues` in `views.ts`) does not
+include the ask keys yet; that comes with the window's Ask tab.
+The chat turns the store keeps are described in the ports README, "Chat turns".
 
 ### `open_links_with` (`openLinks.ts`)
 

@@ -990,6 +990,7 @@ describe('a long review is still life', () => {
         crossMs: 60_000,
         verifyMs: 60_000,
         tiebreakMs: 60_000,
+        askMs: 60_000,
         gitNetworkMs: 60_000,
         cloneMs: 60_000,
       },
