@@ -109,6 +109,8 @@ const pull = (repo: string, number: number, title: string): PullView => ({
       headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
       at: NOW - 2 * HOUR,
       failure: null,
+      attempts: 1,
+      dry: false,
     },
   ],
   outcomes: [

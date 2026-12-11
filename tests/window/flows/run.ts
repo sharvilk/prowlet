@@ -455,21 +455,19 @@ flow(
       page.eval<string>(
         "document.getElementById('confirm-error').hidden ? '' : document.getElementById('confirm-error').innerText",
       )
-    await step(
-      'the holding findings are cards with Dismiss, each with its id and file',
-      async () => {
-        await go(
-          page,
-          `#/pull/acme/api/${OWN_PULLS.plain}`,
-          title(`Own pull request ${OWN_PULLS.plain}`),
-        )
-        await has(page, 'Findings holding the approval')
-        assert.equal(await page.count('article[data-finding-card]'), 2)
-        assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
-        await has(page, 'src/db/cursor.ts')
-        await page.shot('holding-findings')
-      },
-    )
+    await step('the finding cards carry Dismiss, each with its id and file', async () => {
+      await go(
+        page,
+        `#/pull/acme/api/${OWN_PULLS.plain}`,
+        title(`Own pull request ${OWN_PULLS.plain}`),
+      )
+      await has(page, 'The cursor is never released')
+      assert.equal(await page.count('.holding-block'), 0, 'one set of cards')
+      assert.equal(await page.count('article[data-finding-card]'), 2)
+      assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
+      await has(page, 'src/db/cursor.ts')
+      await page.shot('holding-findings')
+    })
     await step('Cancel changes nothing, and a reason is required', async () => {
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
@@ -524,6 +522,10 @@ flow(
         title(`Own pull request ${OWN_PULLS.siblings}`),
       )
       assert.equal(await page.count('article[data-finding-card]'), 2)
+      // minors are folded; the owner opens the group first
+      await page.eval(
+        `document.querySelectorAll('details.sev-group').forEach((d) => (d.open = true))`,
+      )
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       assert.ok(await visible(page, 'Also dismiss F2', '#confirm'), 'the dialog names the sibling')
       await page.click('#confirm-reason')
@@ -1017,11 +1019,17 @@ flow('head moved during a review', async ({ page }, step) => {
     'the findings come worst first with the counts above and the nits folded',
     async () => {
       await has(page, '1 blocker · 2 minors · 2 nits')
+      assert.equal(await page.count('.summary-line'), 1)
       const titles = await page.eval<string[]>(
         `[...document.querySelectorAll('.review-block .finding-title')].map((n) => n.innerText)`,
       )
       assert.equal(titles[0], 'The batch size is never checked')
-      assert.equal(await page.count('.review-block details.nit-list'), 1)
+      assert.equal(await page.count('.review-block details.folded.sev-nit'), 1)
+      assert.equal(
+        await page.count('.review-block details.explain'),
+        0,
+        'one-sentence bodies need no fold',
+      )
     },
   )
   await step('the header says what the new commit needs and offers Review again', async () => {

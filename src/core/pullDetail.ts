@@ -11,6 +11,7 @@
 // own; why a pass other than a lens did not run; the number of lines each file changed; the attempt limit.
 
 import type { PassName } from './budget.js'
+import { keyOfKept } from './earlierFindings.js'
 import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
@@ -51,6 +52,8 @@ export type DetailFinding = {
   foundBy: string[]
   verdict: string
   tiebreak: { severity: string; reason: string } | null
+  /** The id (`F1`...) it has among the findings that hold the approval, when it is one; the first of findings that merge into one. */
+  holdId: string | null
 }
 
 export type DetailPass = {
@@ -92,6 +95,8 @@ export type DetailInput = {
   record: StoredReviewRecord | null
   /** Pass rows that may belong to the record's job; others are ignored. */
   usage: readonly StoredPassUsage[]
+  /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
+  holding?: readonly { id: string; key: string }[]
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -118,7 +123,11 @@ export function bySeverity<T extends { severity: string; file: string; line: num
   )
 }
 
-function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
+function findingsOf(
+  all: readonly KeptFinding[],
+  holding: readonly { id: string; key: string }[],
+): DetailFinding[] {
+  const claimed = new Set<string>()
   const byId = new Map(all.map((f) => [f.id, f]))
   return bySeverity(all)
     .slice(0, DETAIL_FINDINGS)
@@ -130,7 +139,10 @@ function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
       ]
       for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
       const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      const hold = holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
+      if (hold !== undefined) claimed.add(hold.id)
       return {
+        holdId: hold?.id ?? null,
         id: f.id,
         severity: f.severity,
         category: f.category,
@@ -231,7 +243,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: findingsOf(record.findings),
+    findings: findingsOf(record.findings, input.holding ?? []),
     counts: countsOf(record.findings),
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,

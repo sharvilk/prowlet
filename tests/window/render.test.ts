@@ -1893,7 +1893,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
     assert.equal(headings.includes('The draft'), false)
     assert.equal(headings.includes('What was read'), false)
-    assert.deepEqual(headings, ['Why it needs you', 'Notices'])
+    assert.deepEqual(headings, ['Why it needs you', 'Timeline'])
   })
 
   it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
@@ -2877,15 +2877,15 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('shows a reminder only under Notices on the pull request page', () => {
+  it('shows a reminder only in the timeline on the pull request page', () => {
     const view = render.pullView(
       pullDoc({ notifications: [{ ...item({ kind: 'reminder', why: null }), waiting: false }] }),
       NOW,
     )
     const text = said(view)
-    const notices = text.indexOf('Notices')
-    assert.ok(notices >= 0, 'the page has a Notices section')
-    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed under Notices')
+    const notices = text.indexOf('Timeline')
+    assert.ok(notices >= 0, 'the page has a Timeline')
+    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed in the Timeline')
     assert.ok(!text.includes('Needs you'), 'there is no Needs you section for it')
     assert.deepEqual(
       build(view).elements.filter((e) => e.attrs['data-action'] === 'dismiss'),

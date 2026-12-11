@@ -23,6 +23,8 @@ export type PullStory = {
     /** The pull request has a newer commit than the one reviewed. */
     moved: boolean
   } | null
+  /** Why there is no review to show yet (queued, reviewing, failed, a dry run, never reviewed); null when a review was kept. */
+  pending: string | null
   /** What happened last, in words; shown when nothing waits on the owner. */
   happened: string
   /** What comes next, in words. */
@@ -102,9 +104,24 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
         ? 'PRowlet has not looked at it yet.'
         : 'PRowlet has not reviewed it yet.'
       : `${OUTCOME_HAPPENED[last.kind] ?? 'PRowlet did something on'} commit ${shortSha(last.headSha)}.`
+  const pending =
+    detail !== null
+      ? null
+      : newest === undefined
+        ? 'PRowlet has not reviewed this pull request yet.'
+        : newest.dry && newest.state === 'done'
+          ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
+          : state === null
+            ? 'PRowlet has not kept a review of this pull request yet.'
+            : `${state.label}.${
+                newest.state === 'failed' && newest.attempts > 0
+                  ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
+                  : ''
+              } ${state.next}`
   return {
     head,
     state,
+    pending,
     review:
       detail === null
         ? null

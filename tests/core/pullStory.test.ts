@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { keyOfKept } from '../../src/core/earlierFindings.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine } from '../../src/core/pullStory.js'
@@ -311,5 +312,18 @@ describe('when nothing waits', () => {
     const story = pullStory(view, null)
     assert.equal(story.happened, `PRowlet approved commit ${A.slice(0, 7)}.`)
     assert.match(story.next, /unless the author pushes a new commit/)
+  })
+})
+
+describe('which finding carries Dismiss', () => {
+  it('gives the finding that holds the approval its holding id, once, and the others none', () => {
+    const rec = record()
+    const key = keyOfKept(rec.findings.find((f) => f.id === 'x1') as KeptFinding)
+    const detail = pullDetail({ record: rec, usage: [], holding: [{ id: 'F1', key }] })
+    assert.ok(detail)
+    assert.deepEqual(
+      detail.findings.filter((f) => f.holdId !== null).map((f) => [f.id, f.holdId]),
+      [['x1', 'F1']],
+    )
   })
 })

@@ -19,6 +19,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The pull request page is easier to read. It opens with one summary line (findings by severity, files read, the gate
+  in words, what was posted, passes and time). Findings are grouped by severity with blockers and majors open and
+  minors, nits and questions folded with their count; each card shows its place, title and first sentence, with the full
+  explanation behind "Show explanation". Dismiss and Undo sit on the finding's own card instead of a second list. The
+  four record lists became one Timeline showing the newest five ("Show all N" for the rest), and the review panel and
+  the files read fold to one line each. A pull request with no review yet says why: queued, reviewing, failed (with the
+  reason and how many times it was tried), a dry run, or never reviewed.
+- The owl's needs-you state is now a round bite out of the face with the green dot inside it, and the owl says
+  "Checking" before PRowlet has answered, so no state rests on colour alone.
 - The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit
   (and says when that is an earlier one); when nothing waits, the page says what PRowlet did last and what comes next.
   The review opens with its outcome in one line ("Not approved: 1 blocker", "Approved", "Posted a Comment with 3

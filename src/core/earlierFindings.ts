@@ -151,6 +151,13 @@ export type HoldSettings = {
   loweredHoldsApproval?: unknown
 }
 
+/** The fingerprint a stored finding has among the findings that hold an approval (the same one `earlierFindingsOf` gives it). */
+export function keyOfKept(kept: StoredReviewRecord['findings'][number]): string {
+  const category = CATEGORIES.find((candidate) => candidate === kept.category) ?? FALLBACK_CATEGORY
+  const [first = ''] = kept.text.split('\n')
+  return fingerprintOf(kept.file, category, line(first, FALLBACK_TITLE))
+}
+
 /**
  * The earlier findings of the newest review record: every finding that held the approval in that review. Two findings
  * with one fingerprint are one entry only when the record shows them linked (the examiner's `sameAs`, or one group) or

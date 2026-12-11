@@ -2868,6 +2868,81 @@ dialog.palette .palette-keys {
   font-weight: 600;
 }
 
+/* The pull request page, kept readable: one summary line, findings grouped by severity with their explanation folded,
+   the panels folded to one line, one timeline. */
+.pull-screen .summary-line {
+  margin: 0 0 var(--space-12);
+  color: var(--text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pull-screen .sev-group > .group-head {
+  margin: 0;
+  padding: var(--space-10) var(--space-16) 0;
+  line-height: 1.2;
+  font: 600 12.5px var(--font-sans);
+  color: var(--text-2);
+}
+.pull-screen .sev-group > summary {
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--line-row);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.pull-screen .file-head {
+  margin: 0;
+  padding: var(--space-4) var(--space-16) 0;
+  line-height: 1.2;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.pull-screen .file-head code {
+  overflow-wrap: anywhere;
+}
+.explain > summary {
+  margin-top: var(--space-6);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.explain .finding-body.full {
+  margin-top: var(--space-6);
+}
+.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  cursor: pointer;
+}
+.fold .fold-title {
+  font: 600 15px var(--font-sans);
+  color: var(--text);
+}
+.fold .count {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+.fold[open] > summary {
+  border-bottom: 1px solid var(--line-row);
+}
+.fold > .files {
+  padding: var(--space-8) var(--space-16);
+}
+.timeline .tl-kind {
+  color: var(--text-3);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.timeline-more > summary {
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--line-row);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

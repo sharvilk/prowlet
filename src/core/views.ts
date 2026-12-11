@@ -683,11 +683,21 @@ export type PullView = {
   /** Its review right now: queued (with its place) or being reviewed; null when neither. */
   review: ReviewNow | null
   /** The job states, newest first. */
-  jobs: { id: number; state: QueueState; headSha: string; at: number; failure: string | null }[]
+  jobs: {
+    id: number
+    state: QueueState
+    headSha: string
+    at: number
+    failure: string | null
+    /** How many times a review of this commit was started. */
+    attempts: number
+    /** The review that finished it was a dry run: nothing was posted. */
+    dry: boolean
+  }[]
   /** What the finished reviews did, newest first. */
   outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
   /** Notifications about it, newest first; `waiting` is true while one still waits on you. */
-  notifications: (InboxItem & { waiting: boolean; commit: string | null })[]
+  notifications: (InboxItem & { waiting: boolean; commit: string | null; dry: boolean })[]
   /** The history rows about it, newest first. */
   activity: ActivityRow[]
   /** The findings that hold its approval, with their ids, and the ones the owner dismissed; null when it has no review record. */
@@ -721,6 +731,8 @@ export function pullView(input: PullInput): PullView {
       headSha: j.headSha,
       at: j.updatedAt,
       failure: j.state === 'failed' || j.state === 'dropped' ? failureSentence(j.failure) : null,
+      attempts: j.attempts,
+      dry: j.dry,
     })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
@@ -729,6 +741,7 @@ export function pullView(input: PullInput): PullView {
     notifications: mine.map((n) => ({
       ...itemOf(n, now),
       commit: n.headSha,
+      dry: n.dry,
       waiting: isWaiting(n, input.state) && !isSuperseded(n, input.notifications, input.jobs),
     })),
     activity: activityView(
