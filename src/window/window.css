@@ -2434,10 +2434,12 @@ dialog h2 {
   color: var(--coral);
 }
 .act-row.hold {
-  border-left: 3px solid var(--amber);
+  border-left: 0;
+  box-shadow: inset 3px 0 0 var(--amber);
 }
 .act-row.fail {
-  border-left: 3px solid var(--coral);
+  border-left: 0;
+  box-shadow: inset 3px 0 0 var(--coral);
 }
 
 /* Usage: three-period strip, the cost chart, tokens by pass and the limits */
@@ -2970,8 +2972,7 @@ time .abs {
 .tw {
   overflow-x: auto;
 }
-.tw td:first-child,
-.tw th {
+.tw td:first-child {
   white-space: nowrap;
 }
 .act-row .when .abs {

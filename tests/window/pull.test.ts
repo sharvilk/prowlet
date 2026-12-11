@@ -154,7 +154,7 @@ describe('the page from a stored review', () => {
       textOf,
     )
     assert.deepEqual(folds, [
-      'The review panel3 passes · 1 m 25 sGATE · REVISE',
+      'The review panel3 passes · 1 m 25 ssomething needs fixing',
       'Files read1 in full, 1 from the diff alone',
     ])
   })

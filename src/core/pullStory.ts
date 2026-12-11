@@ -37,7 +37,12 @@ export type PullStory = {
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 /** The outcome of a review in one line. `whyNothing` is PRowlet's own sentence for why it wrote nothing, when it has one. */
-export function reviewLine(detail: PullDetail, moved: boolean, whyNothing: string | null): string {
+export function reviewLine(
+  detail: PullDetail,
+  moved: boolean,
+  whyNothing: string | null,
+  reasonShownAbove = false,
+): string {
   const kept = detail.findings.filter((f) => f.kept).length
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
   const blockers = detail.counts['blocker'] ?? 0
@@ -66,7 +71,11 @@ export function reviewLine(detail: PullDetail, moved: boolean, whyNothing: strin
       const why =
         whyNothing === NEEDS_YOU_SUMMARIES.head_moved
           ? 'the author pushed a new commit while PRowlet was reviewing'
-          : (whyNothing ?? 'it needs your own review')
+          : whyNothing === null
+            ? 'it needs your own review'
+            : reasonShownAbove
+              ? 'the reason is under "Why it needs you"'
+              : whyNothing.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase())
       return [`Posted nothing: ${why.replace(/\.$/, '')}`, notApproved]
         .filter((x) => x !== null)
         .join('. ')
@@ -98,11 +107,11 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
           hasEarlier,
         })
   const moved = detail !== null && head !== null && head !== detail.headSha
-  const whyNothing =
+  const stopNotice =
     detail === null
-      ? null
-      : (view.notifications.find((n) => n.commit === detail.headSha && n.kind === 'needs_you')
-          ?.why ?? null)
+      ? undefined
+      : view.notifications.find((n) => n.commit === detail.headSha && n.kind === 'needs_you')
+  const whyNothing = stopNotice?.why ?? null
   const last = view.outcomes[0]
   const happened =
     last === undefined
@@ -149,7 +158,7 @@ export function pullStory(view: PullView, detail: PullDetail | null): PullStory 
       detail === null
         ? null
         : {
-            line: reviewLine(detail, moved, whyNothing),
+            line: reviewLine(detail, moved, whyNothing, stopNotice?.waiting === true),
             commit: detail.headSha,
             moved,
           },

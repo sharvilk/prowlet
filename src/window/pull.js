@@ -346,7 +346,7 @@ export function passPanel(detail) {
               detail.totalMs === null ? '' : ` · ${totalWords(detail.totalMs)}`
             }`,
           ),
-      h('span', { class: 'count' }, `GATE · ${detail.gate}`),
+      h('span', { class: 'count' }, SHORT_GATE[detail.gate] ?? detail.gate),
     ),
     detail.passes.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No pass of this review was recorded.')
@@ -742,6 +742,12 @@ function pendingPanel(doc) {
   return panel('review-h', 'The review', null, h('p', { class: 'panel-text' }, words))
 }
 
+/** What an item says when PRowlet stored no sentence for it. */
+const DEFAULT_WHY = {
+  draft_ready: 'PRowlet reviewed this and left a private draft for you.',
+  needs_you: 'PRowlet left this one for you to review yourself.',
+}
+
 /** What the owner does about an item that waits, by its kind. */
 const NEXT_STEP = {
   needs_you: 'Open it on GitHub and review it yourself.',
@@ -794,7 +800,7 @@ function detailPanels(doc, now, empty, waiting) {
                   'div',
                   { class: 'why' },
                   waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
-                  n.why === null ? null : h('span', {}, n.why),
+                  h('span', {}, n.why ?? DEFAULT_WHY[n.kind] ?? ''),
                   n.commit
                     ? h(
                         'span',

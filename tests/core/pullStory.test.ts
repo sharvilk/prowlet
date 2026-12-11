@@ -204,26 +204,35 @@ describe('a head that moved during a review', () => {
 })
 
 describe('a newer commit that was not the reason', () => {
-  it('keeps the stored reason and lets the page say apart that the pull request moved on', () => {
-    const view = moved()
-    const other = 'The change touches files that need your own review.'
-    const withOther = pullView({
-      ...{ repo: 'acme/api', number: 412 },
-      notifications: [note({ summary: other })],
-      jobs: view.jobs.length > 0 ? [job(), job({ id: 2, headSha: B, state: 'backlog' })] : [],
-      outcomes: [],
-      events: [],
-      state: INITIAL_WATCH_STATE,
-      now: NOW,
-    })
-    const story = pullStory(withOther, detailOf())
+  const other = 'The change touches files that need your own review.'
+  const storyWith = (over: Partial<StoredNotification>) =>
+    pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [note({ summary: other, ...over })],
+        jobs: [job(), job({ id: 2, headSha: B, state: 'backlog' })],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      }),
+      detailOf(),
+    )
+
+  it('keeps the stored reason once it is no longer waiting, and says apart that the pull request moved on', () => {
+    const story = storyWith({ lastTouchedAt: NOW })
     assert.equal(story.review?.moved, true)
     assert.equal(
       story.review?.line,
-      'Posted nothing: The change touches files that need your own review. Not approved: 1 blocker'.replace(
-        'The change',
-        'The change',
-      ),
+      'Posted nothing: the change touches files that need your own review. Not approved: 1 blocker',
+    )
+  })
+
+  it('points to "Why it needs you" while the same reason is waiting there', () => {
+    assert.equal(
+      storyWith({}).review?.line,
+      'Posted nothing: the reason is under "Why it needs you". Not approved: 1 blocker',
     )
   })
 })
@@ -276,7 +285,7 @@ describe('the outcome line', () => {
         false,
         'The change was too big to review in full, so it needs your own review.',
       ),
-      'Posted nothing: The change was too big to review in full, so it needs your own review',
+      'Posted nothing: the change was too big to review in full, so it needs your own review',
     ))
 })
 
