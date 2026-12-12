@@ -1511,7 +1511,7 @@ flow('backlog', async ({ page, server }, step) => {
 /** Scrolls the first Activity row that says `words` to the middle of the window, so a picture shows it. */
 const showRow = async (page: Page, words: string): Promise<void> => {
   const found = await page.eval<boolean>(
-    `(() => { const r = [...document.querySelectorAll('#screen .act-row')].find((e) => e.innerText.includes(${JSON.stringify(words)})); if (!r) return false; r.scrollIntoView({ block: 'center' }); return true })()`,
+    `(() => { const r = [...document.querySelectorAll('#screen .act-row')].find((e) => e.innerText.includes(${JSON.stringify(words)})); if (!r) return false; r.scrollIntoView({ block: 'center' }); document.scrollingElement.scrollTop = 0; return true })()`,
   )
   assert.ok(found, `no Activity row says "${words}"`)
   await sleep(150)
@@ -1808,7 +1808,12 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
           `getComputedStyle(document.querySelector('#side .rlabel[title="${LONG_REPO}"] .rhead')).textOverflow`,
         )
         assert.equal(ellipsis, 'ellipsis')
+        await page.eval(
+          `document.getElementById('side').scrollTop = document.getElementById('side').scrollHeight`,
+        )
+        await sleep(100)
         await page.shotOf(`long-name-${width}-sidebar`, '#side')
+        await page.eval(`document.getElementById('side').scrollTop = 0`)
         await go(page, '#/backlog', title('Backlog'))
         await page.shot(`long-name-${width}-backlog`)
         await go(page, '#/', title('Home'))
