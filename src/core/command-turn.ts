@@ -966,6 +966,7 @@ export async function claimAndReview(
         panel: record.panel,
         passUsage: result.passUsage ?? [],
         step,
+        foldDuplicates: config.publishing.foldDuplicates,
         now: doneAt,
       }),
     )

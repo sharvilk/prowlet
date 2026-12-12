@@ -125,6 +125,8 @@ export type KeptFinding = {
   endLine: number | null
   /** The finding's title and explanation, cleaned. */
   text: string
+  /** The finding's diagram as kept, when it had one; `text` ends with it. It was never escaped for Markdown, so the page does not undo any escaping in it. A record made before this field has the diagram inside `text` only. */
+  diagram?: string
   kept: boolean
   /** Set when the owner had dismissed this finding when the review was kept: the review does not list it, count it or hold anything for it. A record made before the mark is matched against the pull request's dismissals by fingerprint. */
   dismissed?: true
@@ -147,6 +149,8 @@ export type KeptFinding = {
  * that no column is needed for the second.
  */
 export type KeptCoverage = {
+  /** The `fold_duplicates` setting the review was written up with, so its counts do not change when the setting does. Absent on a record made before it was kept: today's setting is used. */
+  foldDuplicates?: boolean
   /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */
   redactionKinds?: Record<string, number>
   /** Files a Read opened with every changed hunk inside the lines read. */

@@ -3130,7 +3130,9 @@ page, the owner's notice and the posted text give the same numbers.
 - A finding the cross-examiner linked to another is listed once; the others are `folded` and the page does not draw them.
   The entry says "Also found at file:line".
 - A finding the verifier could not disprove (verdict `unsure`) is a question, not a refuted one.
-- `fold_duplicates = false` in the repository's settings turns the fold off here as it does for the publisher.
+- `fold_duplicates = false` in the settings turns the fold off here as it does for the publisher. The record keeps the
+  value the review was written with (`coverage.foldDuplicates`), so changing the setting later does not change an
+  older review's counts; a record made before that uses today's setting.
 - A finding the owner had dismissed when the review was kept carries `dismissed: true` in the record (the panel's
   dismissed findings; the publisher lists none of them). It is in no count, and the page draws it only as a dismissed
   card (`posted: 'dismissed'`). A record made before the mark is matched against the pull request's dismissals by

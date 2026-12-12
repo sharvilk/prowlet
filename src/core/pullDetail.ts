@@ -112,7 +112,7 @@ export type DetailInput = {
   usage: readonly StoredPassUsage[]
   /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
   holding?: readonly { id: string; key: string }[]
-  /** The repository's `fold_duplicates` setting (on unless it says otherwise). */
+  /** The `fold_duplicates` setting as it is now (on unless it says otherwise); used only for a record that did not keep the one it was written with. */
   foldDuplicates?: boolean
   /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
   dismissals?: readonly StoredDismissal[]
@@ -160,7 +160,13 @@ function findingsOf(
         ...all.filter((g) => g.sameAs === f.id),
       ]
       for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
-      const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      // The diagram is drawn as it was kept: it was never escaped, so no backslash in it is undone.
+      const diagram =
+        f.diagram !== undefined && f.text.endsWith(`\n${f.diagram}`) ? f.diagram : null
+      const prose = diagram === null ? f.text : f.text.slice(0, f.text.length - diagram.length - 1)
+      const { first: title, rest: explanation } = splitFirstLine(prose, DETAIL_TITLE_CHARS)
+      const body =
+        diagram === null ? explanation : `${explanation}${explanation === '' ? '' : '\n'}${diagram}`
       // Matched by fingerprint (file, category, title). Findings that share one (the same title in one file) pair with
       // the holding findings in order, so two siblings can swap cards; they carry the same fingerprint and the same
       // dismissal reach, so a dismissal of either covers both. Only a finding that stood can hold the approval, so a
@@ -257,7 +263,11 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   if (record === null) return null
   const { attempt, passes } = passesOf(record, input.usage)
   const all = withDismissals(record.findings, input.dismissals ?? [], record.createdAt)
-  const posted = postedView(all, record.postedKind, input.foldDuplicates ?? true)
+  const posted = postedView(
+    all,
+    record.postedKind,
+    record.coverage.foldDuplicates ?? input.foldDuplicates ?? true,
+  )
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
   return {
