@@ -15,6 +15,7 @@ import {
   githubUrl,
   h,
   kindTag,
+  kindWords,
   number,
   panel,
   parseTab,
@@ -32,6 +33,11 @@ const OUTCOME_WORDS = {
   draft: 'Left a private draft',
   posted: 'Posted a comment review',
 }
+/** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
+const jobWord = (j, doc) =>
+  j.state === 'done' && doc.story?.notRun === true && j.headSha === doc.story.head
+    ? 'No review ran'
+    : (JOB_WORDS[j.state] ?? 'Unknown')
 const JOB_WORDS = {
   queued: 'Waiting in the queue',
   backlog: 'In the backlog',
@@ -67,10 +73,10 @@ const SEVERITY_WORDS = {
 
 /** What the verifier said of a finding, in words. */
 export function verdictWords(finding) {
-  if (finding.kept === false) return 'refuted by the verifier'
-  if (finding.verdict === 'confirmed') return 'kept by the verifier'
-  if (finding.verdict === 'unsure') return 'the verifier was unsure'
-  return 'not put to the verifier'
+  if (finding.kept === false) return 'checked and ruled out'
+  if (finding.verdict === 'confirmed') return 'checked and confirmed'
+  if (finding.verdict === 'unsure') return 'checked, not sure'
+  return 'not double-checked'
 }
 
 const lineText = (finding) => {
@@ -80,15 +86,43 @@ const lineText = (finding) => {
     : `${finding.file}:${finding.line}`
 }
 
+/** The first sentence of an explanation (or its first line), for the card; the whole text stays behind "Show explanation". */
+export function firstSentence(text) {
+  const line = String(text).split('\n')[0]
+  const match = /^(.+?[.!?])(\s|$)/.exec(line)
+  return match === null ? line : match[1]
+}
+
 /**
  * One finding as a card: the severity square and word, where it is, who found it and what the verifier said, then its
- * title and explanation.
+ * title and the first sentence of its explanation, the rest behind "Show explanation" (kept in the page, so the
+ * browser's find reaches it). `hold` is given for a finding that holds the approval: its card carries Dismiss (or Undo
+ * when it is dismissed) and what happened to a dismissal.
  */
-export function findingCard(finding) {
+export function findingCard(finding, hold = null) {
   const severity = Object.hasOwn(SEVERITY_WORDS, finding.severity) ? finding.severity : 'nit'
+  const preview = firstSentence(finding.body)
+  const dismissed = hold !== null && hold.f.dismissed !== null
+  const attrs =
+    hold === null
+      ? {}
+      : {
+          'data-finding-card': hold.f.id,
+          'data-repo': hold.doc.repo,
+          'data-number': String(hold.doc.number),
+          'data-finding': hold.f.id,
+          'data-head': hold.head,
+          'data-ref': hold.f.ref,
+          'data-dismissed': dismissed ? 'yes' : 'no',
+        }
   return h(
     'article',
-    { class: `finding sev-${severity}${finding.kept === false ? ' refuted' : ''}` },
+    {
+      class: `finding sev-${severity}${finding.kept === false ? ' refuted' : ''}${
+        hold === null ? '' : ' hold'
+      }${dismissed ? ' dismissed' : ''}`,
+      ...attrs,
+    },
     h(
       'div',
       { class: 'finding-head' },
@@ -102,7 +136,15 @@ export function findingCard(finding) {
       ),
     ),
     h('h3', { class: 'finding-title' }, finding.title),
-    finding.body === '' ? null : h('p', { class: 'finding-body' }, finding.body),
+    preview === '' ? null : h('p', { class: 'finding-body' }, preview),
+    finding.body === '' || finding.body === preview
+      ? null
+      : h(
+          'details',
+          { class: 'explain' },
+          h('summary', {}, 'Show explanation'),
+          h('p', { class: 'finding-body full' }, finding.body),
+        ),
     finding.tiebreak === null
       ? null
       : h(
@@ -110,41 +152,15 @@ export function findingCard(finding) {
           { class: 'finding-note' },
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
+    hold === null ? null : holdNotes(hold, dismissed),
   )
 }
 
-const RAISED_WORDS = {
-  severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',
-  security: 'A dismissal of this finding no longer reaches it: it is a security finding now.',
-}
-
-/** One finding that holds the approval, with the button that dismisses it or undoes its dismissal. */
-function holdingCard(f, doc, head, now) {
-  const severity = Object.hasOwn(SEVERITY_WORDS, f.severity) ? f.severity : 'nit'
+/** What the owner did to a holding finding, a raised severity, and the button that dismisses it or undoes that. */
+function holdNotes({ f, doc, head, now }, dismissed) {
   const pull = { repo: doc.repo, number: doc.number }
   const seen = { id: f.id, head, ref: f.ref }
-  const dismissed = f.dismissed !== null
-  return h(
-    'article',
-    {
-      class: `finding hold sev-${severity}${dismissed ? ' dismissed' : ''}`,
-      'data-finding-card': f.id,
-      'data-repo': doc.repo,
-      'data-number': String(doc.number),
-      'data-finding': f.id,
-      'data-head': head,
-      'data-ref': f.ref,
-      'data-dismissed': dismissed ? 'yes' : 'no',
-    },
-    h(
-      'div',
-      { class: 'finding-head' },
-      h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
-      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
-      h('code', { class: 'where' }, f.path),
-      h('span', { class: 'found-by' }, f.security ? `${f.id} · security` : f.id),
-    ),
-    h('h3', { class: 'finding-title' }, f.title),
+  return [
     dismissed
       ? h(
           'p',
@@ -167,6 +183,40 @@ function holdingCard(f, doc, head, now) {
             seen,
           ),
     ),
+  ]
+}
+
+const RAISED_WORDS = {
+  severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',
+  security: 'A dismissal of this finding no longer reaches it: it is a security finding now.',
+}
+
+/** A finding that holds the approval but is not among the review's cards (the list was cut): its own small card. */
+function holdingCard(f, doc, head, now) {
+  const severity = Object.hasOwn(SEVERITY_WORDS, f.severity) ? f.severity : 'nit'
+  const dismissed = f.dismissed !== null
+  return h(
+    'article',
+    {
+      class: `finding hold sev-${severity}${dismissed ? ' dismissed' : ''}`,
+      'data-finding-card': f.id,
+      'data-repo': doc.repo,
+      'data-number': String(doc.number),
+      'data-finding': f.id,
+      'data-head': head,
+      'data-ref': f.ref,
+      'data-dismissed': dismissed ? 'yes' : 'no',
+    },
+    h(
+      'div',
+      { class: 'finding-head' },
+      h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
+      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
+      h('code', { class: 'where' }, f.path),
+      h('span', { class: 'found-by' }, f.security ? `${f.id} · security` : f.id),
+    ),
+    h('h3', { class: 'finding-title' }, f.title),
+    holdNotes({ f, doc, head, now }, dismissed),
   )
 }
 
@@ -212,14 +262,14 @@ function goneCard(g, doc, head, now) {
 }
 
 /**
- * The findings that hold the approval in the newest review, each with Dismiss (or Undo when it is dismissed), and the
- * dismissals the newest review no longer shows. Null when the pull request has none of either.
+ * The holding findings the review's own cards do not carry (`shown` has the ids that they do), and the dismissals the
+ * newest review no longer shows. Null when there are none of either.
  */
-function holdingBlock(doc, now) {
+function holdingBlock(doc, now, shown) {
   const found = doc.findings ?? null
   if (found === null || !Array.isArray(found.holding) || !Array.isArray(found.gone)) return null
-  if (found.holding.length === 0 && found.gone.length === 0) return null
-  const open = found.holding.filter((f) => f.dismissed === null).length
+  const apart = found.holding.filter((f) => !shown.has(f.id))
+  if (apart.length === 0 && found.gone.length === 0) return null
   return h(
     'section',
     { class: 'panel holding-block', 'aria-labelledby': 'holding-h' },
@@ -227,15 +277,9 @@ function holdingBlock(doc, now) {
       'div',
       { class: 'review-title' },
       h('h2', { id: 'holding-h' }, 'Findings holding the approval'),
-      h(
-        'span',
-        { class: 'note' },
-        found.holding.length === 0
-          ? 'none in the newest review'
-          : `${open} of ${found.holding.length} still hold it · commit ${short(found.head)}`,
-      ),
+      h('span', { class: 'note' }, `commit ${short(found.head)}`),
     ),
-    found.holding.map((f) => holdingCard(f, doc, found.head, now)),
+    apart.map((f) => holdingCard(f, doc, found.head, now)),
     found.gone.length === 0
       ? null
       : [
@@ -263,6 +307,11 @@ const GATE_WORDS = {
   REVISE: 'A finding above a nit stood after the verifier.',
   STOP: 'The review stopped before it could judge the change.',
 }
+const SHORT_GATE = {
+  PASS: 'nothing serious found',
+  REVISE: 'something needs fixing',
+  STOP: 'the review stopped early',
+}
 const REASON_WORDS = {
   diff_truncated: 'the diff was cut',
   file_list_mismatch: "git's file list and the diff disagreed",
@@ -287,12 +336,12 @@ export function passPanel(detail) {
     .filter((w) => w !== undefined)
     .join('; ')
   return h(
-    'section',
-    { class: 'panel passes', 'aria-labelledby': 'passes-h' },
+    'details',
+    { class: 'panel passes fold' },
     h(
-      'h2',
+      'summary',
       { id: 'passes-h' },
-      'The review panel',
+      h('span', { class: 'fold-title' }, 'The review panel'),
       detail.passes.length === 0
         ? null
         : h(
@@ -302,6 +351,7 @@ export function passPanel(detail) {
               detail.totalMs === null ? '' : ` · ${totalWords(detail.totalMs)}`
             }`,
           ),
+      h('span', { class: 'count' }, SHORT_GATE[detail.gate] ?? detail.gate),
     ),
     detail.passes.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No pass of this review was recorded.')
@@ -337,35 +387,31 @@ export function passPanel(detail) {
   )
 }
 
-/** "This review": what the review used, from what was stored; a figure that was not stored is left out. */
+/** "This review": what the review used, from what was stored, as chips on a card headed like the other two; a figure that was not stored is left out. */
 function usagePanel(detail) {
-  const stats = compact([
+  const chips = compact([
     detail.outputTokens === null
       ? null
-      : h(
-          'div',
-          {},
-          h('span', { class: 'k' }, 'Output tokens'),
-          h('b', {}, number(detail.outputTokens)),
-        ),
+      : h('span', { class: 'count' }, `${number(detail.outputTokens)} output tokens`),
     detail.costUsd === null
       ? null
       : h(
-          'div',
-          {},
-          h('span', { class: 'k' }, 'API-equivalent'),
-          h('b', {}, `${dollars(detail.costUsd)}${detail.costPartial ? '+' : ''}`),
+          'span',
+          { class: 'count' },
+          `${dollars(detail.costUsd)}${detail.costPartial ? '+' : ''} API-equivalent`,
         ),
-    detail.attempt === null
-      ? null
-      : h('div', {}, h('span', { class: 'k' }, 'Attempt'), h('b', {}, String(detail.attempt))),
+    detail.attempt === null ? null : h('span', { class: 'count' }, `attempt ${detail.attempt}`),
   ])
-  return stats.length === 0
+  return chips.length === 0
     ? null
-    : panel('usage-h', 'This review', null, h('div', { class: 'stats' }, stats))
+    : h(
+        'section',
+        { class: 'panel side-card', 'aria-labelledby': 'usage-h' },
+        h('h2', { id: 'usage-h' }, h('span', { class: 'fold-title' }, 'This review'), chips),
+      )
 }
 
-/** "Files read": which changed files the review read in full and which it knew from the diff alone. */
+/** "Files read": which changed files the review read in full and which it knew from the diff alone; folded to one line. */
 function filesPanel(detail) {
   const total = detail.filesInFull.length + detail.filesDiffOnly.length
   if (total === 0) return null
@@ -375,14 +421,18 @@ function filesPanel(detail) {
       h('li', {}, h('code', {}, f), h('span', { class: 'quiet' }, ' diff only')),
     ),
   ]
-  return panel(
-    'files-h',
-    'Files read',
-    null,
+  return h(
+    'details',
+    { class: 'panel files-fold fold' },
     h(
-      'p',
-      { class: 'panel-text quiet' },
-      `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone`,
+      'summary',
+      { id: 'files-h' },
+      h('span', { class: 'fold-title' }, 'Files read'),
+      h(
+        'span',
+        { class: 'count' },
+        `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone`,
+      ),
     ),
     h('ul', { class: 'files' }, rows),
     detail.filesCut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
@@ -392,17 +442,111 @@ function filesPanel(detail) {
 const DRAFT_NOTE = 'private · not posted'
 const FROM_NEWEST = 'Findings from the newest review, which is not the one that left this draft.'
 
-/** The review block: the findings as cards, and for a waiting draft the Post button. */
-function reviewBlock(doc, detail) {
+const COUNT_ORDER = ['blocker', 'major', 'minor', 'question', 'nit']
+
+/** "1 blocker · 10 minors · 7 nits": the findings that stood, by severity. */
+function countsLine(counts) {
+  const parts = COUNT_ORDER.filter((k) => (counts?.[k] ?? 0) > 0).map((k) => {
+    const n = counts[k]
+    const word = SEVERITY_WORDS[k].toLowerCase()
+    return `${n} ${n === 1 ? word : `${word}s`}`
+  })
+  return parts.join(' · ')
+}
+
+const GROUP_WORDS = {
+  blocker: ['Blockers', 'blocker'],
+  major: ['Majors', 'major'],
+  minor: ['Minors', 'minor'],
+  question: ['Questions', 'question'],
+  nit: ['Nits', 'nit'],
+}
+const OPEN_SEVERITIES = ['blocker', 'major']
+
+/** Findings of one severity; a small heading per file only when the severity spans more than one (the list is in file order). */
+function fileGroups(findings, card) {
+  const many = new Set(findings.map((f) => f.file)).size > 1
+  const out = []
+  let file = null
+  for (const f of findings) {
+    if (many && f.file !== file) {
+      file = f.file
+      out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
+    }
+    out.push(card(f))
+  }
+  return out
+}
+
+/** The findings that stood, grouped by severity: blockers and majors open, the rest folded with their count. */
+function severityGroups(kept, card) {
+  const known = Object.keys(GROUP_WORDS)
+  return known
+    .map((severity) => {
+      const own = kept.filter((f) => (known.includes(f.severity) ? f.severity : 'nit') === severity)
+      if (own.length === 0) return null
+      const [, word] = GROUP_WORDS[severity]
+      if (OPEN_SEVERITIES.includes(severity))
+        return h(
+          'section',
+          { class: `sev-group sev-${severity}` },
+          h('h3', { class: 'group-head' }, plural(own.length, word, `${word}s`)),
+          fileGroups(own, card),
+        )
+      return h(
+        'details',
+        { class: `sev-group folded sev-${severity}` },
+        h('summary', {}, plural(own.length, word, `${word}s`)),
+        fileGroups(own, card),
+      )
+    })
+    .filter((n) => n !== null)
+}
+
+/** The one-line summary of a review: severities, files, the gate, what was posted, passes and time. */
+export function summaryLine(detail) {
+  const files = detail.filesInFull.length + detail.filesDiffOnly.length
+  const posted = DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '')
+  return [
+    countsLine(detail.counts) || 'No finding stood',
+    files === 0 ? null : plural(files, 'file read', 'files read'),
+    SHORT_GATE[detail.gate] ?? null,
+    posted ?? null,
+    detail.passes.length === 0
+      ? null
+      : `${plural(detail.passes.length, 'pass', 'passes')}${
+          detail.totalMs === null ? '' : ` in ${totalWords(detail.totalMs)}`
+        }`,
+  ]
+    .filter((x) => x !== null)
+    .join(' · ')
+}
+
+/**
+ * The review block: its outcome in one line, the findings as cards (worst first, one set: the cards that hold the
+ * approval carry Dismiss themselves), and for a waiting draft the Post button.
+ */
+function reviewBlock(doc, detail, now, shown) {
   const draft = doc.draft ?? null
+  const story = doc.story?.review ?? null
   const kept = detail.findings.filter((f) => f.kept)
   const refuted = detail.findings.filter((f) => !f.kept)
+  const holds = new Map((doc.findings?.holding ?? []).map((f) => [f.id, f]))
+  const head = doc.findings?.head
+  const card = (f) => {
+    const hold = f.holdId === null || f.holdId === undefined ? undefined : holds.get(f.holdId)
+    if (hold === undefined || typeof head !== 'string') return findingCard(f)
+    shown.add(hold.id)
+    return findingCard(f, { f: hold, doc, head, now })
+  }
   const title = draft === null ? 'The review' : 'The draft review'
   // the findings come from the newest review record, the draft from the newest outcome; they can be two jobs
   const elsewhere = draft !== null && draft.jobId !== detail.jobId
   const note =
     draft === null
-      ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
+      ? story === null
+        ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
+        : ''
       : `${DRAFT_NOTE} · commit ${short(draft.headSha)}`
   return h(
     'section',
@@ -411,22 +555,38 @@ function reviewBlock(doc, detail) {
       'div',
       { class: 'review-title' },
       h('h2', { id: 'review-h' }, title),
-      h('span', { class: 'note' }, note),
+      note === '' ? null : h('span', { class: 'note' }, note),
       draft === null || githubUrl(doc.repo, doc.number) === null
         ? null
         : actionButton('post-draft', 'post-draft', { repo: doc.repo, number: doc.number }),
     ),
+    story === null
+      ? null
+      : h(
+          'p',
+          { class: 'outcome-line' },
+          h('b', {}, story.line),
+          doc.story?.held ? h('span', {}, ` · ${doc.story.held}`) : null,
+          h('span', { class: 'quiet' }, ` · reviewed commit ${short(story.commit)}`),
+        ),
+    story !== null && story.moved
+      ? h(
+          'p',
+          { class: 'panel-text quiet moved-note' },
+          `The pull request has a newer commit${doc.story?.head ? `, ${short(doc.story.head)}` : ''}: this review is of the earlier one.`,
+        )
+      : null,
     elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
-      : kept.map((f) => findingCard(f)),
+      : severityGroups(kept, card),
     refuted.length === 0
       ? null
       : h(
           'details',
           { class: 'refuted-list' },
           h('summary', {}, `${plural(refuted.length, 'finding', 'findings')} the verifier refuted`),
-          refuted.map((f) => findingCard(f)),
+          fileGroups(refuted, card),
         ),
     detail.findingsCut
       ? h('p', { class: 'quiet' }, 'More findings are kept than are shown here.')
@@ -488,72 +648,215 @@ function waitNode(iso, now) {
   )
 }
 
+/** The outcome or job state a notice of each kind only repeats (an approval and its "Approved" notice are one event). */
+const NOTICE_REPEATS = {
+  approved: 'approved',
+  posted: 'posted',
+  draft_ready: 'draft',
+  needs_you: 'needs_you',
+  failed: 'failed',
+}
+
+const TIMELINE_SHOWN = 5
+/** The history lines that say again what a job, an outcome or a notice row of the timeline already says. */
+const HISTORY_ECHOES = new Set([
+  'review_started',
+  'review_done',
+  'review_failed',
+  'review_usage',
+  'notification',
+])
+const SAME_EVENT_MS = 90_000
+
 /**
- * The Detail tab: why it needs you and the review in the left column, the panel and the review's figures on the
- * right, then PRowlet's records.
+ * One timeline from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
+ * first, rows of one event (one commit, within a minute and a half) merged into one: the newest few shown, the rest
+ * behind "Show all N". The reason a review failed or needed you is given once, on the review card and in "Why it
+ * needs you", so the rows only name what happened.
  */
-function detailPanels(doc, now, empty, waiting) {
-  const rows = (id, title, items) => panel(id, title, null, h('ul', { class: 'rows' }, items))
-  const detail = doc.detail ?? null
-  const records = compact([
-    doc.jobs.length === 0
+function timelinePanel(doc, now) {
+  const items = [
+    ...doc.jobs.map((j) => ({
+      at: Date.parse(j.at),
+      commit: j.headSha,
+      iso: j.at,
+      parts: [
+        `${jobWord(j, doc)} · commit ${short(j.headSha)}`,
+        j.dry ? 'dry run, nothing posted' : null,
+        j.state === 'failed' && j.attempts > 0
+          ? `tried ${plural(j.attempts, 'time', 'times')}`
+          : null,
+        j.state === 'dropped' && j.failure ? j.failure : null,
+      ],
+      says: j.state === 'failed' ? ['failed'] : [],
+    })),
+    ...doc.outcomes.map((o) => ({
+      at: Date.parse(o.at),
+      commit: o.headSha,
+      iso: o.at,
+      parts: [OUTCOME_WORDS[o.kind] ?? 'Did something'],
+      says: [o.kind],
+    })),
+    ...doc.notifications.map((n) => ({
+      at: Date.parse(n.at),
+      commit: n.commit ?? null,
+      iso: n.at,
+      parts: [n.dry ? `${kindWords(n.kind)} (dry run)` : kindWords(n.kind)],
+      repeats: NOTICE_REPEATS[n.kind] ?? null,
+    })),
+    ...doc.activity.map((a) => ({
+      at: Date.parse(a.at),
+      commit: null,
+      iso: a.at,
+      parts: [a.detail],
+      history: true,
+      echoes: HISTORY_ECHOES.has(a.kind),
+    })),
+  ]
+    .filter((item) => Number.isFinite(item.at))
+    .sort((a, b) => b.at - a.at)
+  const merged = []
+  for (const item of items) {
+    const into = merged.find(
+      (m) =>
+        !item.history &&
+        !m.history &&
+        m.commit === item.commit &&
+        Math.abs(m.at - item.at) <= SAME_EVENT_MS,
+    )
+    if (into === undefined) merged.push({ ...item, parts: item.parts.filter((x) => x !== null) })
+    else {
+      // a notice that only repeats what a job or an outcome of the same event already says is left out
+      const repeated =
+        item.repeats !== null && item.repeats !== undefined && into.says?.includes(item.repeats)
+      if (!repeated) into.parts.push(...item.parts.filter((x) => x !== null))
+      into.says = [...(into.says ?? []), ...(item.says ?? [])]
+    }
+  }
+  for (const m of merged) {
+    if (
+      m.repeats !== null &&
+      m.repeats !== undefined &&
+      m.says?.includes(m.repeats) &&
+      m.parts.length > 1
+    ) {
+      m.parts = m.parts.slice(1)
+    }
+  }
+  // a history line that only repeats a row of the same event (a review that started, finished or failed, a notice) is
+  // dropped; one that says something else (the head moved, an approval was dismissed, a draft was posted) stays
+  const rows = merged.filter(
+    (m) =>
+      !m.history ||
+      !m.echoes ||
+      !merged.some((o) => !o.history && Math.abs(o.at - m.at) <= SAME_EVENT_MS),
+  )
+  if (rows.length === 0 && !doc.truncated) return null
+  const li = (m) =>
+    h(
+      'li',
+      { class: 'tl-row' },
+      timeNode(m.iso, now, undefined, true),
+      h('span', { class: 'tl-text' }, m.parts.join(' · ')),
+    )
+  const shown = rows.slice(0, TIMELINE_SHOWN)
+  const rest = rows.slice(TIMELINE_SHOWN)
+  return panel(
+    'timeline-h',
+    'Timeline',
+    null,
+    h('ul', { class: 'rows timeline' }, shown.map(li)),
+    rest.length === 0
       ? null
-      : rows(
-          'jobs-h',
-          'Reviews',
-          doc.jobs.map((j) =>
-            h(
-              'li',
-              {},
-              `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)} · `,
-              timeNode(j.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.outcomes.length === 0
-      ? null
-      : rows(
-          'out-h',
-          'What PRowlet did',
-          doc.outcomes.map((o) =>
-            h(
-              'li',
-              {},
-              `${OUTCOME_WORDS[o.kind] ?? 'Did something'} · commit ${short(o.headSha)} · `,
-              timeNode(o.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.notifications.length === 0
-      ? null
-      : rows(
-          'notes-h',
-          'Notices',
-          doc.notifications.map((n) =>
-            h(
-              'li',
-              {},
-              kindTag(n.kind, n.counts),
-              ' ',
-              n.why === null ? null : h('span', {}, `${n.why} `),
-              timeNode(n.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.activity.length === 0
-      ? null
-      : rows(
-          'hist-h',
-          'History',
-          doc.activity.map((a) => h('li', {}, timeNode(a.at, now, undefined, true), ' ', a.detail)),
+      : h(
+          'details',
+          { class: 'timeline-more' },
+          h('summary', {}, `Show all ${rows.length}`),
+          h('ul', { class: 'rows timeline' }, rest.map(li)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,
-  ])
-  if (empty) return [h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.')]
+  )
+}
+
+/** The words for a pull request with no review kept: queued, reviewing, failed, a dry run, or never reviewed. */
+function pendingPanel(doc) {
+  const words = doc.story?.pending ?? null
+  if (words === null) return null
+  return panel('review-h', 'The review', null, h('p', { class: 'panel-text' }, words))
+}
+
+/** What an item says when PRowlet stored no sentence for it. */
+const DEFAULT_WHY = {
+  draft_ready: 'PRowlet reviewed this and left a private draft for you.',
+  needs_you: 'PRowlet left this one for you to review yourself.',
+}
+
+/** What a private draft with nothing in it says, in place of the usual draft sentences. */
+const EMPTY_DRAFT_WHY = 'PRowlet found nothing to flag, so its private draft is empty.'
+const EMPTY_DRAFT_NEXT = 'Post the empty review here, or dismiss it.'
+/** The same when nothing waits, so there is no Dismiss to offer. */
+const EMPTY_DRAFT_POST = 'Post the empty review here.'
+
+/** The waiting private draft is of a review that kept no finding. */
+function emptyDraft(doc) {
+  const detail = doc.detail ?? null
+  return (
+    doc.draft !== null &&
+    doc.draft !== undefined &&
+    detail !== null &&
+    detail.jobId === doc.draft.jobId &&
+    Object.values(detail.counts ?? {}).every((n) => n === 0)
+  )
+}
+
+/** What the owner does about an item that waits, by its kind. */
+const NEXT_STEP = {
+  needs_you: 'Open it on GitHub and review it yourself.',
+  draft_ready: 'Open the draft on GitHub to edit and send it, or Post it here.',
+}
+
+const nextStep = (n, zeroDraft) =>
+  zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+
+/** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
+function quietWhy(doc) {
+  if (doc.draft && emptyDraft(doc)) {
+    return `${EMPTY_DRAFT_WHY} The draft is on commit ${short(doc.draft.headSha)}. ${EMPTY_DRAFT_POST}`
+  }
+  if (doc.draft) {
+    return `PRowlet left a private draft on commit ${short(doc.draft.headSha)} that is not posted. Post it here, or open it on GitHub to edit and send it.`
+  }
+  // what a held approval says is on the review card, and what a pending review says is under "The review": here, only
+  // what PRowlet last did, and what comes next when no review is on the way
+  const said = `Nothing is waiting on you here. ${doc.story?.happened ?? ''}`.trim()
+  const ended = doc.story?.ended ?? null
+  if (ended === null && (doc.story?.held || doc.story?.pending || doc.story?.state)) return said
+  return `${said} ${doc.story?.next ?? ''}`.trim()
+}
+
+/**
+ * The Detail tab: a one-line summary, why it needs you and the review in the left column, the folded panel and the
+ * review's figures on the right, then one timeline.
+ */
+function detailPanels(doc, now, empty, waiting) {
+  const detail = doc.detail ?? null
+  if (empty)
+    return [
+      h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.'),
+      h(
+        'p',
+        { class: 'quiet' },
+        'It shows up here once PRowlet finds it as a request for you, or reviews it.',
+      ),
+    ]
+  const shown = new Set()
+  const zeroDraft = emptyDraft(doc)
+  const review = detail === null ? pendingPanel(doc) : reviewBlock(doc, detail, now, shown)
   return [
+    detail === null ? null : h('p', { class: 'summary-line' }, summaryLine(detail)),
     h(
       'div',
-      { class: 'pull-grid' },
+      { class: detail === null ? 'pull-grid no-side' : 'pull-grid' },
       h(
         'div',
         { class: 'pull-main' },
@@ -562,38 +865,65 @@ function detailPanels(doc, now, empty, waiting) {
           'Why it needs you',
           null,
           waiting.length === 0
-            ? h('p', { class: 'panel-text quiet' }, 'Nothing is waiting on you here.')
+            ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
             : waiting.map((n) =>
                 h(
                   'div',
                   { class: 'why' },
-                  kindTag(n.kind, n.counts),
-                  ' ',
-                  n.why === null ? null : h('span', {}, n.why),
+                  waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
+                  h(
+                    'span',
+                    {},
+                    n.why ??
+                      (zeroDraft && n.kind === 'draft_ready'
+                        ? EMPTY_DRAFT_WHY
+                        : (DEFAULT_WHY[n.kind] ?? '')),
+                  ),
+                  n.commit
+                    ? h(
+                        'span',
+                        { class: 'quiet' },
+                        ` On commit ${short(n.commit)}${
+                          doc.story?.head && doc.story.head !== n.commit
+                            ? ' (an earlier commit)'
+                            : ''
+                        }.`,
+                      )
+                    : null,
+                  nextStep(n, zeroDraft)
+                    ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
+                    : null,
                   ' ',
                   waitNode(n.at, now),
                 ),
               ),
         ),
-        detail === null ? null : reviewBlock(doc, detail),
-        holdingBlock(doc, now),
-        records,
+        review,
+        holdingBlock(doc, now, shown),
+        timelinePanel(doc, now),
       ),
       detail === null
         ? null
         : h(
             'aside',
             { class: 'pull-side' },
-            passPanel(detail),
             usagePanel(detail),
+            passPanel(detail),
             filesPanel(detail),
           ),
     ),
   ]
 }
 
-/** The tag under the title: the review in progress, or what PRowlet's newest review decided. */
+/** The tag under the title: where the review stands in words, with what happens next; else the review in progress. */
 function stateTag(doc) {
+  const state = doc.story?.state ?? null
+  if (state !== null) {
+    return [
+      h('span', { class: 'tag t-neu review-now' }, state.label),
+      h('span', { class: 'state-next quiet' }, ` ${state.next}`),
+    ]
+  }
   const words = reviewWords(doc.review)
   return words === null ? null : h('span', { class: 'tag t-neu review-now' }, words)
 }
@@ -612,26 +942,35 @@ export function pullView(doc, now, tab = 'detail') {
     doc.activity.length === 0
   const waiting = doc.notifications.filter((n) => n.waiting)
   const selected = parseTab(tab)
-  const head = doc.detail?.headSha ?? doc.jobs[0]?.headSha
+  const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
   const facts = compact([
     typeof doc.author === 'string' && doc.author !== '' ? doc.author : null,
     head === undefined || head === '' ? null : `head ${short(head)}`,
-    doc.jobs.length === 0 ? null : (JOB_WORDS[doc.jobs[0].state] ?? null),
+    doc.jobs.length === 0 || doc.story?.state ? null : jobWord(doc.jobs[0], doc),
   ])
+  // an item that waits and a review state are two messages: the chip says what waits, the sentence where the review stands
+  const split = (doc.story?.state ?? null) !== null && waiting.length > 0
   const tags = compact([
-    stateTag(doc),
-    ...waiting.slice(0, 1).map((n) => kindTag(n.kind, n.counts)),
+    ...(split ? [] : [stateTag(doc)].flat()),
+    ...waiting
+      .slice(0, 1)
+      .map((n) =>
+        n.kind === 'draft_ready' && emptyDraft(doc)
+          ? h('span', { class: 'tag t-draft' }, 'Draft ready · no findings')
+          : kindTag(n.kind, n.counts),
+      ),
   ])
+  const stateLine = split ? `${doc.story.state.label}. ${doc.story.state.next}` : null
   return [
     h(
       'div',
       { class: 'pull-screen' },
-      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags),
+      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine),
     ),
   ]
 }
 
-function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags) {
+function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine) {
   return compact([
     h(
       'p',
@@ -654,11 +993,12 @@ function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags)
               doc.repo,
               doc.number,
               { review: 'review-pull', dismiss: 'dismiss-pull' },
-              { dismiss: waiting.length > 0 },
+              { dismiss: waiting.length > 0, review: doc.story?.canReview !== false },
             ),
       ),
     ),
     tags.length === 0 ? null : h('p', { class: 'meta' }, tags),
+    stateLine === null ? null : h('p', { class: 'meta state-line' }, stateLine),
     facts.length === 0 ? null : h('p', { class: 'meta facts' }, facts.join(' · ')),
     tabRow(selected),
     h(

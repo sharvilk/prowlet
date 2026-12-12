@@ -87,6 +87,7 @@ import {
 } from './views.js'
 import type { InboxView } from './views.js'
 import { pullDetail, waitingDraft } from './pullDetail.js'
+import { pullStory, seenOf } from './pullStory.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
@@ -171,6 +172,8 @@ export const PAGE_FILES = [
   'pull.js',
   'screens.js',
   'favicon.svg',
+  'mascot-watching.svg',
+  'mascot-problem.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
 ] as const
@@ -203,6 +206,8 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/pull.js', { file: 'pull.js', type: JS }],
   ['/screens.js', { file: 'screens.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
+  ['/mascot-watching.svg', { file: 'mascot-watching.svg', type: SVG }],
+  ['/mascot-problem.svg', { file: 'mascot-problem.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
 ])
@@ -873,14 +878,28 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const record = store.getLatestReviewRecord(key, number)
     const newestJob = view.jobs[0]
     const author = jobs.find((j) => j.id === newestJob?.id)?.author ?? null
-    const waiting = waitingDraft(store.listOutcomes(key, number))
+    const outcomes = store.listOutcomes(key, number)
+    const newestOutcome = outcomes[outcomes.length - 1]
+    const waiting = waitingDraft(outcomes)
+    const detail = pullDetail({
+      record,
+      usage: record === null ? [] : store.listJobUsage(record.jobId),
+      holding: (view.findings?.holding ?? []).map((f) => ({ id: f.id, key: f.key })),
+    })
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
-      detail: pullDetail({
-        record,
-        usage: record === null ? [] : store.listJobUsage(record.jobId),
-      }),
+      detail,
+      story: pullStory(
+        view,
+        detail,
+        seenOf(
+          view,
+          store.pullSince(key, number, record?.jobId ?? null),
+          newestOutcome,
+          config.rereview.onNewCommits,
+        ),
+      ),
       draft:
         waiting === null
           ? null
