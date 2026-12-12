@@ -904,6 +904,7 @@ describe('what the page may carry', () => {
         const attrs: Record<string, string> = {}
         made.push(attrs)
         return {
+          style: { setProperty: () => undefined },
           setAttribute: (n: string, v: string) => void (attrs[n] = v),
           appendChild: () => undefined,
         }
@@ -990,6 +991,7 @@ describe('the Actions menu of a row', () => {
         const attrs: Record<string, string> = {}
         made.push(attrs)
         return {
+          style: { setProperty: () => undefined },
           setAttribute: (name: string, value: string) => {
             attrs[name] = value
           },

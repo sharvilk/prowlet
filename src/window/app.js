@@ -703,6 +703,11 @@ tabbar.addEventListener('click', (event) => {
 })
 window.addEventListener('resize', fitTabBar)
 window.addEventListener('resize', fitStatusBar)
+// the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
+document.fonts?.ready.then(() => {
+  fitTabBar()
+  fitStatusBar()
+})
 
 const palette = document.getElementById('palette')
 const paletteInput = document.getElementById('palette-input')

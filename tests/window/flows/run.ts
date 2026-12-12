@@ -232,6 +232,21 @@ flow('home', async ({ page }, step) => {
       `the bars share colours: ${JSON.stringify(fills)}`,
     )
   })
+  await step(
+    'the counts agree: Started today covers the reviews run in the hour, and the Ended today rows add up',
+    async () => {
+      const figures = await page.eval<Record<string, number>>(
+        `(() => { const out = {}; for (const k of document.querySelectorAll('.kpi')) out[k.querySelector('.kpi-l').innerText] = Number(k.querySelector('.kpi-v').innerText.replace(/,/g, '')); const t = document.querySelector('#done-h'); out.ended = Number(t.innerText.split('·')[1]); out.endedRows = [...document.querySelectorAll('.done-n')].reduce((a, e) => a + Number(e.innerText), 0); return out })()`,
+      )
+      assert.equal(figures['ended'], figures['endedRows'], 'the rows do not add up to Ended today')
+      const started = figures['Started today'] ?? 0
+      assert.ok(
+        started >= (figures['Reviews run in the last hour'] ?? 0),
+        `Started today ${started} is below the reviews run in the last hour`,
+      )
+      assert.ok(started >= 1, 'nothing started today')
+    },
+  )
   await step('there is no alert while nothing is off', async () => {
     assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
   })
@@ -943,6 +958,132 @@ flow('narrow window', async ({ page }, step) => {
     const bar = await page.text('#statusbar')
     assert.ok(bar.includes('Running') && bar.includes('Usage limit') && bar.includes('today'), bar)
   })
+  await page.viewport(1280)
+})
+
+flow('tabs at 1024', async ({ page }, step) => {
+  await page.viewport(1024)
+  for (const n of [121, 101, 102, 111])
+    await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
+  await go(page, '#/', title('Home'))
+  await step('a tab that does not fit is counted in a visible button, on Home too', async () => {
+    const strip = await page.eval<{
+      hidden: number
+      shown: number
+      more: string
+      moreIn: boolean
+      cut: string[]
+    }>(`(() => {
+      const bar = document.getElementById('tabbar').getBoundingClientRect()
+      const tabs = [...document.querySelectorAll('#tabbar .tab')]
+      const more = document.querySelector('#tabbar .tab-more')
+      const m = more ? more.getBoundingClientRect() : null
+      return {
+        hidden: tabs.filter((t) => t.hidden).length,
+        shown: tabs.filter((t) => !t.hidden).length,
+        more: more ? more.innerText : '',
+        moreIn: m !== null && m.width > 0 && m.left >= bar.left - 1 && m.right <= bar.right + 1,
+        cut: tabs.filter((t) => !t.hidden && t.getBoundingClientRect().right > bar.right + 1).map((t) => t.innerText),
+      }
+    })()`)
+    assert.ok(strip.shown >= 1, 'no tab is shown')
+    assert.ok(strip.hidden > 0, `four pull request tabs fit at 1024: ${JSON.stringify(strip)}`)
+    assert.equal(strip.more, `${strip.hidden} more`, JSON.stringify(strip))
+    assert.deepEqual(strip.cut, [], 'a tab is cut at the strip edge with no mark')
+    assert.ok(strip.moreIn, `the more button is not inside the tab bar: ${JSON.stringify(strip)}`)
+  })
+  await page.viewport(1280)
+})
+
+flow('references', async ({ page }, step) => {
+  type Cut = { head: boolean; tail: boolean; num: boolean; numInside: boolean; text: string }
+  /** Draws rows through the page's own render code into the list's own row class, and measures what is cut. */
+  const measure = (refs: [string, number][]): Promise<Cut[]> =>
+    page.eval<Cut[]>(`(async () => {
+      const render = await import('/render.js')
+      document.getElementById('ref-probe')?.remove()
+      const box = document.createElement('ul')
+      box.id = 'ref-probe'
+      box.className = 'lrows'
+      box.style.cssText = 'list-style:none;margin:0;padding:0'
+      for (const [repo, n] of ${JSON.stringify(refs)}) {
+        const row = document.createElement('li')
+        row.className = 'lrow'
+        row.append(render.toDom(document, render.pullName(repo, n, 'probe-' + n)))
+        for (let i = 0; i < 4; i++) row.append(document.createElement('span'))
+        box.append(row)
+      }
+      document.getElementById('screen').prepend(box)
+      const out = [...box.querySelectorAll('.repo')].map((r) => {
+        const cut = (e) => e.scrollWidth > e.clientWidth
+        const num = r.querySelector('.rnum')
+        return {
+          head: cut(r.querySelector('.rhead')),
+          tail: cut(r.querySelector('.rtail')),
+          num: cut(num),
+          numInside: num.getBoundingClientRect().right <= r.getBoundingClientRect().right + 1,
+          text: r.querySelector('.rhead').innerText + '|' + r.querySelector('.rtail').innerText,
+        }
+      })
+      return out
+    })()`)
+  await go(page, '#/', title('Home'))
+  for (const width of [1024, 1440, 1920]) {
+    await page.viewport(width)
+    await sleep(200)
+    await step(
+      `at ${width}: the number is whole, a name is cut only for want of room, two long names differ`,
+      async () => {
+        const [six, shortName, long, apiRow, webRow] = await measure([
+          ['acme/api', 123456],
+          ['acme/api', 12],
+          ['acme-payments-platform/platform-api', 4012],
+          ['acme-payments-platform-eu/api', 12],
+          ['acme-payments-platform-eu/web', 12],
+        ])
+        assert.ok(six && shortName && long && apiRow && webRow)
+        for (const r of [six, shortName, long, apiRow, webRow]) {
+          assert.equal(r.num, false, `a number is cut at ${width}`)
+          assert.ok(r.numInside, `a number leaves its reference at ${width}`)
+        }
+        assert.equal(
+          shortName.head || shortName.tail,
+          false,
+          `acme/api is cut at ${width}: ${shortName.text}`,
+        )
+        if (width >= 1440)
+          assert.equal(
+            long.head || long.tail,
+            false,
+            `a 35-character name is cut at ${width} with room to spare`,
+          )
+        assert.notEqual(
+          apiRow.text,
+          webRow.text,
+          'two repositories under one long owner look the same',
+        )
+        assert.equal(apiRow.tail, false)
+        assert.equal(webRow.tail, false)
+        await page.eval(`document.getElementById('ref-probe').remove()`)
+      },
+    )
+    await step(
+      `at ${width}: Usage's attempts do not cut a short repository, and the sidebar keeps a name's end`,
+      async () => {
+        await go(page, '#/usage', title('Usage'))
+        const cutShort = await page.eval<string[]>(
+          `[...document.querySelectorAll('#screen td .repo')].filter((r) => [...r.querySelectorAll('.rhead,.rtail,.rnum')].some((e) => e.scrollWidth > e.clientWidth)).map((r) => r.title)`,
+        )
+        assert.deepEqual(cutShort, [], `the Attempts table cuts a reference at ${width}`)
+        assert.ok((await page.count('#screen td .repo')) > 0, 'the Attempts table has no reference')
+        const side = await page.eval<string[]>(
+          `[...document.querySelectorAll('#side .rlabel')].filter((r) => r.querySelector('.rtail').scrollWidth > r.querySelector('.rtail').clientWidth).map((r) => r.title)`,
+        )
+        assert.deepEqual(side, [], `the sidebar cuts the end of a name at ${width}`)
+        await go(page, '#/', title('Home'))
+      },
+    )
+  }
   await page.viewport(1280)
 })
 

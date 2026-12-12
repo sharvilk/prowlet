@@ -6,7 +6,7 @@ import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
-import { localDay } from '../../../src/core/zonedTime.js'
+import { localDay, startOfLocalDay } from '../../../src/core/zonedTime.js'
 import type { PassUsage } from '../../../src/core/usage.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../../src/core/watch-ports.js'
 import { sha } from '../../fixtures/github.js'
@@ -546,8 +546,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
 
-  // The daily counter agrees with the one review the usage rows show today (in the harness's zone).
-  store.addReviews(localDay(now, harnessZone(now)), 1)
+  // The daily counter agrees with the reviews the seeded jobs finished today (in the harness's zone), so "Started today"
+  // never reads less than what ended; it is what the claim path would have counted.
+  const zone = harnessZone(now)
+  const ranToday = store.listFinishedReviews(startOfLocalDay(now, zone)).length
+  store.addReviews(localDay(now, zone), Math.max(1, ranToday))
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')

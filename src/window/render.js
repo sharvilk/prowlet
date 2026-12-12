@@ -14,6 +14,7 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
+  'data-keep',
   'data-action',
   'data-repo',
   'data-number',
@@ -83,6 +84,7 @@ export function toDom(doc, node) {
     if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
     if (name === 'data-ref' && !REF_TEXT.test(text)) continue
     if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
+    if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -92,6 +94,8 @@ export function toDom(doc, node) {
       continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
+    // the width kept uncut, in characters, as a style property: set through the style object, which the page's policy allows
+    if (name === 'data-keep') element.style.setProperty('--keep', `${text}ch`)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
   for (const child of node.children) element.appendChild(toDom(doc, child))
@@ -286,6 +290,37 @@ export function againTag(review) {
 
 export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
+/** The most of a repository's end that is kept when its name is cut: its own name and the slash before it, up to this many characters. */
+const REPO_TAIL_MAX = 22
+
+/**
+ * A repository's name in two parts for a row that may have no room for all of it: the start (the owner's, cut with an
+ * ellipsis when it must be) and the end (the repository's own name with its slash, kept). The two read as the full name
+ * in one line; the full name is also in the title of whatever holds it.
+ */
+export function repoName(repo) {
+  const { at } = repoSplit(repo)
+  return h(
+    'span',
+    { class: 'rname' },
+    h('span', { class: 'rhead' }, repo.slice(0, at)),
+    h('span', { class: 'rtail' }, repo.slice(at)),
+  )
+}
+
+/** Where a repository's name is split: the start is at `[0, at)`, the kept end is `repo.length - at` characters. */
+function repoSplit(repo) {
+  const slash = repo.indexOf('/')
+  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
+  return { at: repo.length - keep, keep }
+}
+
+/** The characters kept uncut in a reference: the end of the repository's name and "#number". */
+function keepOf(repo, num) {
+  if (repo === null || repo === undefined) return null
+  return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
+}
+
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
@@ -293,14 +328,19 @@ export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'St
 export function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
-  // the repository gives way first when the column is narrow; "#number" is its own part that never shrinks
+  // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
+  // as wide as its own text and never shrinks
   const parts =
     repo === null || repo === undefined
       ? label
-      : [h('span', { class: 'rname' }, repo), h('span', { class: 'rnum' }, `#${num}`)]
+      : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo', title: label }, parts)
-    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
+    ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
+    : h(
+        'a',
+        { class: 'repo', href, title: label, 'data-key': key, 'data-keep': keepOf(repo, num) },
+        parts,
+      )
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -1004,7 +1044,17 @@ function sideRow(
         title,
       },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
-      h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      mono && typeof words === 'string' && words.includes('/')
+        ? h(
+            'span',
+            {
+              class: 'rlabel grow mono',
+              title: words,
+              'data-keep': Math.min(99, repoSplit(words).keep),
+            },
+            repoName(words),
+          )
+        : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
   )

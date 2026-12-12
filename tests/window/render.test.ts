@@ -18,6 +18,7 @@ type Doc = {
   createTextNode(text: string): string
 }
 type FakeElement = Fake & {
+  style: { setProperty(name: string, value: string): void }
   setAttribute(name: string, value: string): void
   appendChild(child: Fake | string): void
 }
@@ -162,6 +163,7 @@ const doc: Doc = {
       name,
       attrs: {},
       kids: [],
+      style: { setProperty: () => undefined },
       setAttribute(attr, value) {
         element.attrs[attr] = value
       },
@@ -3171,7 +3173,7 @@ describe('the frame as built', () => {
       ?.kids.find(
         (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
       )
-    assert.equal(repoWords?.attrs['class'], 'cut grow mono', 'repository names are in mono')
+    assert.equal(repoWords?.attrs['class'], 'rlabel grow mono', 'repository names are in mono')
   })
 
   describe('the stylesheet', () => {
