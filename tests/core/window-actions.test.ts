@@ -162,6 +162,20 @@ describe('the window actions run the terminal commands', () => {
     assert.deepEqual(tokenReads, [])
   })
 
+  it('review again, which the Backlog list offers as Review now, moves a backlog job to the queue and adds no write path of its own', async () => {
+    seen()
+    assert.deepEqual(
+      store.listJobs(['backlog']).map((j) => j.number),
+      [412],
+    )
+    assert.equal((await actions().reviewAgain('acme/api', 412)).exit, 0)
+    assert.deepEqual(store.listJobs(['backlog']), [])
+    assert.deepEqual(
+      store.listJobs(['queued']).map((j) => [j.number, j.promoted]),
+      [[412, true]],
+    )
+  })
+
   it("never moves the service's pinned account, even when config.toml names another one", async () => {
     waiting()
     seen()

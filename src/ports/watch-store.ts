@@ -20,6 +20,7 @@ import type {
   TurnState,
 } from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
+import { droppedSentence } from '../core/history.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -1266,6 +1267,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     notificationsKept: null,
   }
 
+  /** Writes one history row and trims the history to what is kept; the caller holds the transaction. */
+  const insertEvent = (event: HistoryEvent, now: number): void => {
+    run(
+      `INSERT INTO events (at, kind, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, ?, ?)`,
+      now,
+      event.kind,
+      event.repo,
+      event.number,
+      event.headSha,
+      event.detail,
+    )
+    if (keep.historyRowsKept !== null) {
+      run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyRowsKept)
+    }
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
@@ -1322,20 +1339,46 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.verdict === 'skipped' &&
             check.reason !== null &&
             !UNDECIDED_SKIPS.has(check.reason)
+          const waitingWhere = `number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
+                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
+          const waitingParams = [
+            check.number,
+            check.repo,
+            alsoUnder ?? check.repo,
+            check.reason,
+            ...REREVIEW_PASSES,
+          ]
+          // The pull requests whose owner-requested jobs are about to be dropped, told once each in the history.
+          const asked =
+            decided && check.reason !== null
+              ? all(
+                  `SELECT DISTINCT repo FROM jobs WHERE ${waitingWhere} AND owner_requested = 1`,
+                  ...(waitingParams as (string | number)[]),
+                )
+              : []
           const dropped = decided
             ? run(
                 `UPDATE jobs SET state = 'dropped', failure = ?, updated_at = ?
-                 WHERE number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
-                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`,
+                 WHERE ${waitingWhere}`,
                 check.reason,
                 check.checkedAt,
-                check.number,
-                check.repo,
-                alsoUnder ?? check.repo,
-                check.reason,
-                ...REREVIEW_PASSES,
+                ...(waitingParams as (string | number)[]),
               )
             : 0
+          if (dropped > 0) {
+            for (const row of asked) {
+              insertEvent(
+                {
+                  kind: 'dropped',
+                  repo: row['repo'] as string,
+                  number: check.number,
+                  headSha: null,
+                  detail: droppedSentence(check.reason),
+                },
+                check.checkedAt,
+              )
+            }
+          }
           return { job: 'none', dropped }
         }
         const now = check.checkedAt
@@ -1585,13 +1628,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     retire(id, state, reason, now) {
-      run(
-        `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
-        state,
-        reason,
-        now,
-        id,
-      )
+      transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          state,
+          reason,
+          now,
+          id,
+        )
+        if (changed === 0 || state !== 'dropped') return
+        const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
+        if (job === undefined || job['owner_requested'] !== 1) return
+        insertEvent(
+          {
+            kind: 'dropped',
+            repo: job['repo'] as string,
+            number: job['number'] as number,
+            headSha: null,
+            detail: droppedSentence(reason),
+          },
+          now,
+        )
+      })
     },
 
     clearAsk(id) {
@@ -2766,23 +2824,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     addEvent(event: HistoryEvent, now: number) {
-      transaction(() => {
-        run(
-          `INSERT INTO events (at, kind, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, ?, ?)`,
-          now,
-          event.kind,
-          event.repo,
-          event.number,
-          event.headSha,
-          event.detail,
-        )
-        if (keep.historyRowsKept !== null) {
-          run(
-            `DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`,
-            keep.historyRowsKept,
-          )
-        }
-      })
+      transaction(() => insertEvent(event, now))
     },
 
     recordUsage(attempt, passes, now) {

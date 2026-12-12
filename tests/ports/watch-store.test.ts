@@ -635,6 +635,48 @@ describe('the queue', () => {
     store.close()
   })
 
+  it('writes one history row for a dropped pull request the owner asked for, and nothing for one nobody asked for', async () => {
+    const store = await openWatchStore(':memory:')
+    // asked for: a job queued by the watcher (the owner was a requested reviewer), two heads of one pull request
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: 'c'.repeat(40) }))
+    // not asked for: a re-review that follows a job nobody asked for
+    store.saveCheck(check({ number: 2 }), job({ number: 2, rereview: true }))
+    store.saveCheck(check({ number: 1, verdict: 'skipped', reason: 'not_open', checkedAt: 9 }))
+    store.saveCheck(check({ number: 2, verdict: 'skipped', reason: 'draft', checkedAt: 10 }))
+    assert.deepEqual(
+      store.listEvents(10).map((e) => [e.kind, e.repo, e.number, e.detail, e.at]),
+      [['dropped', 'acme/api', 1, 'Dropped: the pull request is closed or merged', 9]],
+    )
+    // a read that only failed drops nothing and says nothing
+    store.saveCheck(check({ number: 3 }), job({ number: 3 }))
+    store.saveCheck(check({ number: 3, verdict: 'skipped', reason: 'unreadable', checkedAt: 11 }))
+    assert.equal(store.listEvents(10).length, 1)
+    store.close()
+  })
+
+  it('writes the history row when a claimed job is retired as dropped, for an asked-for job only', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2, rereview: true }))
+    for (let n = 0; n < 2; n++) {
+      const claimed = store.claimNext(100 + n)
+      assert.ok(claimed)
+      store.retire(claimed.id, 'dropped', 'not_requested', 200 + n)
+    }
+    assert.deepEqual(
+      store.listEvents(10).map((e) => [e.kind, e.number, e.detail]),
+      [['dropped', 1, 'Dropped: your review is no longer requested']],
+    )
+    // a superseded job is not a drop
+    store.saveCheck(check({ number: 4 }), job({ number: 4 }))
+    const claimed = store.claimNext(300)
+    assert.ok(claimed)
+    store.retire(claimed.id, 'superseded', null, 301)
+    assert.equal(store.listEvents(10).length, 1)
+    store.close()
+  })
+
   it('drops the waiting jobs of a pull request a skip refused, under both names, and keeps one being reviewed', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 1 }), job({ number: 1, repo: 'acme/old' }))
