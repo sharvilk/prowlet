@@ -88,6 +88,33 @@ describe('the record of a finished review', () => {
     assert.equal(rec.costPartial, false)
   })
 
+  it('keeps a diagram apart, marks a dismissed finding, and keeps the fold setting it was written with', () => {
+    const { panel } = panelRun({ kept: [finding('f1', { diagram: 'a \\/ b' })] })
+    const first = panel.blocking[0]
+    assert.ok(first)
+    panel.dismissed = [{ finding: { ...first, id: 'g1' }, held: 'blocking', at: 5 }]
+    const rec = buildReviewRecord({
+      job,
+      panel,
+      passUsage: [],
+      step: {},
+      foldDuplicates: false,
+      now: 1,
+    })
+    assert.equal(rec.findings[0]?.diagram, 'a \\/ b')
+    assert.equal(rec.findings[0]?.text.endsWith('\na \\/ b'), true)
+    assert.deepEqual(
+      rec.findings.map((f) => [f.id, f.dismissed ?? false]),
+      [
+        ['f1', false],
+        ['g1', true],
+      ],
+    )
+    assert.equal(rec.coverage.foldDuplicates, false)
+    const plain = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    assert.equal('foldDuplicates' in plain.coverage, false)
+  })
+
   it('keeps the tie-break’s severity and cleaned reason with the finding it settled, and notes it in the text', () => {
     const { panel } = panelRun({ lowered: [finding('f1')] })
     const settled = panel.nits[0]

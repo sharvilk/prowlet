@@ -3,7 +3,6 @@
 // missing figure says why it is missing.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -17,6 +16,8 @@ type Render = {
   againWords(review: unknown): string | null
   againTag(review: unknown): Node | null
   pullName(repo: string | null, num: number, key: string): Node
+  h(tag: string, attrs: Record<string, unknown> | null, ...children: unknown[]): Node
+  toDom(doc: unknown, node: unknown): unknown
 }
 type Lists = {
   newListsUi(route: unknown): Ui
@@ -175,12 +176,46 @@ describe('a pull request reference in a list', () => {
     assert.equal(textOf(parts[1] ?? null), '#412')
     assert.equal(textOf(link), 'acme/a-repository-with-a-very-long-name-indeed#412')
     assert.equal(link.attrs['title'], 'acme/a-repository-with-a-very-long-name-indeed#412')
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-    assert.match(css, /\.repo \.rnum \{\s*white-space: nowrap;/)
-    assert.match(
-      css,
-      /\.repo \.rname \{\s*display: inline-block;\s*max-width: calc\(100% - 6ch\);\s*overflow: hidden;\s*text-overflow: ellipsis;/,
+    // the name is two parts: the start that gives way, and the end of the repository's name that is kept
+    const name = parts[0]
+    const pieces = (name?.children ?? []).filter((c): c is Node => typeof c !== 'string')
+    assert.deepEqual(pieces.map(classes), ['rhead', 'rtail'])
+    // the kept end is the repository's name, cut at its own start when the name is long
+    assert.equal(textOf(pieces[1] ?? null), 'tory-with-a-very-long-name-indeed'.slice(-22))
+    assert.equal(
+      textOf(pieces[0] ?? null) + textOf(pieces[1] ?? null),
+      'acme/a-repository-with-a-very-long-name-indeed',
     )
+  })
+
+  it("keeps each repository's own name in the kept end, so two repositories under one long owner read differently", () => {
+    const tail = (repo: string): string => {
+      const name = render.pullName(repo, 12, 'ref-3').children[0] as Node
+      return textOf((name.children[1] as Node | undefined) ?? null)
+    }
+    assert.equal(tail('acme-payments-platform/api'), '/api')
+    assert.equal(tail('acme-payments-platform/web'), '/web')
+    assert.notEqual(tail('acme-payments-platform/api'), tail('acme-payments-platform/web'))
+  })
+
+  it('sets the width a reference keeps uncut through the style object, only from a small whole number', () => {
+    const set: string[] = []
+    const fake = {
+      createTextNode: (text: string) => text,
+      createElement: () => ({
+        style: { setProperty: (n: string, v: string) => void set.push(`${n}=${v}`) },
+        setAttribute: () => undefined,
+        appendChild: () => undefined,
+      }),
+    }
+    const { toDom } = render
+    toDom(fake, render.pullName('acme-payments-platform/api', 123456, 'k'))
+    // "/api" and "#123456"
+    assert.deepEqual(set, ['--keep=11ch'])
+    set.length = 0
+    toDom(fake, render.h('span', { 'data-keep': 'calc(1px)' }))
+    toDom(fake, render.h('span', { 'data-keep': '0' }))
+    assert.deepEqual(set, [])
   })
 
   it('draws a reference with no repository as plain text', () => {

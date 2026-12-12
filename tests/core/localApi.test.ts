@@ -1865,6 +1865,7 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
       yourCall: number
       failed: number
     }
+    endedToday: Home['doneToday']
     kpis: { needsYou: { total: number; drafts: number; yourCall: number } }
     repos: { repo: string; waiting: number; finished: number }[]
   }
@@ -1987,6 +1988,34 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
       Object.values(day).reduce((sum, n) => sum + n, 0),
       4,
       'the four reviews that ended',
+    )
+  })
+
+  it('a notice raised later about a review that already ended is not a second review: a held approval and a push', async () => {
+    const approved = sent({ kind: 'approved', number: 1, jobId: 11, counts: null }, T0 - 50 * MIN)
+    sent(
+      {
+        kind: 'needs_you',
+        number: 1,
+        jobId: 11,
+        summary: 'The approval is held',
+        episode: 'approval:11:5',
+      },
+      T0 - 40 * MIN,
+    )
+    sent({ kind: 'posted', number: 2, jobId: 12, counts: { minor: 1 } }, T0 - 30 * MIN)
+    sent(
+      { kind: 'needs_you', number: 2, jobId: 12, summary: 'A push', episode: 'head_move:12' },
+      T0 - 20 * MIN,
+    )
+    sent({ kind: 'needs_you', number: 3, jobId: 13, summary: 'Left to you' }, T0 - 10 * MIN)
+    assert.notEqual(approved, null)
+    const { inbox } = await bothSides(rig())
+    // the contract's count is of notices; the window's is of reviews
+    assert.equal(inbox.home.doneToday.yourCall, 3)
+    assert.deepEqual(
+      { ...inbox.home.endedToday },
+      { commented: 1, approved: 1, draftsLeft: 0, noFindings: 0, yourCall: 1, failed: 0 },
     )
   })
 

@@ -352,7 +352,7 @@ the terminal UI and `GET /api/pull/...`; the how is in [../core/README.md](../co
 When a review finishes, PRowlet keeps a record of it so that questions about the review can be answered later from what
 PRowlet found, not from a fresh guess. Only text PRowlet has cleaned is stored: every text goes through `stripHidden`,
 then `redactSecrets`, then `redactHomePaths` (`cleanForRecord` in `core/keptReview.ts`) before it reaches the store,
-whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKinds` (the count of values replaced by marker kind, never the values; absent on a record made before kinds were kept, which reads as kinds unknown; no column was added). The store takes the record as it is given and checks only its numbers, commits and gate.
+whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKinds` (the count of values replaced by marker kind, never the values; absent on a record made before kinds were kept, which reads as kinds unknown; no column was added), and `foldDuplicates` (the `fold_duplicates` setting the review was written with; absent on an older record). A finding in the `findings` JSON may carry `dismissed: true` (the owner had dismissed it, so the review did not list it) and `diagram` (its diagram, never Markdown-escaped; the text ends with it). The store takes the record as it is given and checks only its numbers, commits and gate.
 
 ```text
  review finishes ok ─► publishStep ─► finish (job state, outcome, notification: one transaction)

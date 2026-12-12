@@ -320,6 +320,7 @@ export type ApiStore = Pick<
   | 'listArrivals'
   | 'listFinishedReviews'
   | 'countNotificationsSince'
+  | 'countReviewsEndedSince'
   | 'countFinishedByRepoSince'
   | 'listNotificationsOfKindSince'
   | 'getLatestRecordFindings'

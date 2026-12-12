@@ -83,9 +83,9 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
 | Approved, Commented, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
 | People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
-| Each repository | its `needsYou` items; a repository that has only finished items shows 0; at most 12 are listed, the rest in one line | Home |
+| Each repository | "waiting · finished": its items waiting now and its reviews finished in the last 24 hours; a repository with only finished items shows 0 waiting; at most 12 are listed, the rest in one line | the repository's Needs you list (`#/needs-you/repo/<owner>/<name>`) |
 
-The row of the list on screen is the current page (`aria-current`). A repository row opens Home. No count is ever
+The row of the list on screen is the current page (`aria-current`). No count is ever
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
 **Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (regular weight), then
@@ -93,9 +93,11 @@ reviewing (with "since HH:MM" while one runs: the service keeps no per-pass prog
 backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
 differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
 stopped while a review was running and "GitHub check failed: <sentence>" when the last pass could not reach GitHub (a
-rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago · updated 3 s ago"
-(the first from `health.lastCheckAt`, the second from the page's last successful read; "Stale: last read 24 s ago" in
-amber once a poll failed), GitHub
+rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago" (from `health.lastCheckAt`) and, as a segment of its own that
+never shrinks or drops, the freshness: "updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
+amber while the poll fails (the age of the last read of the documents that worked) or "Could not read the page:
+retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
+check, only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
 out otherwise), the usage-limit state ("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
@@ -159,7 +161,7 @@ with `font-src 'self'`: the page never asks another host for a font or anything 
 latin1 string and sent as its bytes (`binary` in the response); the package gate does not read the font files as text but
 still reads their licences.
 
-**Not here yet.** The author split, the command palette, and a list of one repository (a repository row opens Home).
+**Not here yet.** The author split (People and Bots). A repository row in the sidebar opens that repository's Needs you list, and the command palette is in.
 
 ## Staying live
 
@@ -179,7 +181,12 @@ still reads their licences.
 - A read that failed is not tried again for 10 s (`readFailed`), so a service that is down is asked once per tick, not
   three times.
 - A poll that cannot be answered also changes the state word: "Running" is replaced by an amber "Not reachable" (the
-  health block is the last one heard, so it would be a guess), and the stale age stays next to it.
+  health block is the last one heard, so it would be a guess), and the stale age stays next to it. That age is the
+  age of the last read of the documents that worked (`fullReadAt`), not of the last poll. When the poll works but the
+  documents could not be read, the state word stays and the bar says "Could not read the page: retrying" in amber.
+- The status bar's freshness ("updated N s ago", "Stale: last read N ago", "Could not read the page: retrying") is a
+  segment of its own that never shrinks or drops. When the bar is too narrow for everything, `fitStatusBar` hides
+  "Times in ..." first, then "Last GitHub check", only as far as the room needs; the queue segments go below 900 px.
 - The first read after the page loads and a manual Refresh each take the change mark just before they read, so a change
   made during the read is seen by the next poll and a Refresh is not followed by a read of the same thing.
 - The change mark moves on any write to the state database, by the service or by a command in a terminal, so a review
@@ -283,8 +290,10 @@ two never share a class.
 
 **Ended today.** Every review that ended since the owner's day began: Commented, Approved, No findings and Failed (the
 four results, the ones called "finished" everywhere) and Left to you (a private draft or the call left to the owner,
-`doneToday.draftsLeft` plus `yourCall`), so the rows add up to the number in the heading. A notice written today counts
-in the day it was written even after its pull request was merged and it stopped waiting. What waits on the owner now is
+`endedToday.draftsLeft` plus `yourCall`), so the rows add up to the number in the heading. The numbers are
+of reviews, one each (`home.endedToday`: the notices a review's own end raised, not a held approval's or a push's later
+notice about the same review), not of notices (`doneToday`, the inbox contract, still counts those). A review counts
+in the day it ended even after its pull request was merged and it stopped waiting. What waits on the owner now is
 a different number (it can include notices from earlier days) and is said on its own line under it ("Waiting on you
 now: N drafts, N your call", from the live Needs you figures).
 
@@ -296,7 +305,7 @@ count reviews finished in the last 24 hours (a pull request reviewed twice count
 | Words | Means | Window | Where |
 | --- | --- | --- | --- |
 | Started today | reviews begun, the number the daily cap limits | the owner's day | Home's fifth number, Settings |
-| Ended today (panel title) | every review that ended: the four finished results and Left to you | the owner's day | Home's panel |
+| Ended today (panel title) | every review that ended, one each (`home.endedToday`): the four finished results and Left to you | the owner's day | Home's panel |
 | Commented, Approved, No findings, Failed (the panel's first four rows) | "finished" reviews: the four result kinds, dry runs left out | the owner's day | Home's panel |
 | reviews run today (terminal) | jobs that ended `done`, dry runs included (a draft left or a call left counts) | the owner's day | `prowlet queue` |
 | Reviews run in the last hour, "N reviews run" under Median wait | jobs that ended `done`, dry runs left out (a draft left or a call left counts) | 60 minutes; 24 hours for the median | Home's third and fourth numbers, the "requests arrive faster" alert |
@@ -517,8 +526,8 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Pull page, an approval older than a day | no review record is kept: "Approved with 7 findings; the review itself is no longer kept." (the job row's count), and "The approval still stands" only when the pass last read it open at the same commit | `tests/core/pullStory.test.ts` (`an approval whose review is no longer kept`) |
 | Pull page, the first card | headed "Why it needs you" while something waits, "Status" otherwise | `tests/window/pull.test.ts` |
 | Pull page, a backlog job | "In the backlog: open at the first start, ..." for a job the first-start search listed; "found after the first start, but the request was already open before it, ..." for one a notification found | `tests/core/pullStory.test.ts` (`a backlog job says how it entered the backlog`) |
-| List rows, the reference | "#number" is its own part and is never cut; the repository name is cut first | `tests/window/counts.test.ts` (`a pull request reference in a list`) |
-| Needs you, one repository chosen | "Showing acme/api · Show all" under the heading; the heading's count is what the filter leaves; the chips wrap at a narrow window | `tests/window/lists.test.ts` |
+| List rows, the reference | "#number" is a part as wide as its own text and never shrinks (any number of digits); a long repository name is cut in the middle, only when its row has no room: the owner's start gives way with an ellipsis and the end of the repository's name stays (`repoName`: the name and its slash, up to 22 characters), so two repositories under one long owner read differently; the full name is in the title. The column grows with the window (`--repo-col`, 190 to 400 px). The Usage attempts table and the sidebar's repository rows follow the same rule | `tests/window/counts.test.ts` (`a pull request reference in a list`); the flow `references` measures it at 1024, 1440 and 1920 |
+| Needs you, one repository chosen | "Showing acme/api · Show all" under the heading; the heading's count, each group's count and the sentence under the heading ("a private draft for N and left M") are what the filter leaves, counted from the rows the page holds (with a plus when it holds fewer rows than items); the chips keep the whole list's counts; the chips wrap at a narrow window | `tests/window/lists.test.ts` |
 | Pull page, readability | one summary line above the columns (`summaryLine`); findings by severity (blocker and major open, minor, question and nit folded with their count, refuted folded; a finding the owner dismissed is left out of every count and drawn once, as a dismissed card, under "Dismissed by you"), a file heading inside each; a card shows severity, place, title and the first sentence, the rest behind "Show explanation" (in the page, so find-in-page reaches it); the card of a finding that holds the approval carries Dismiss or Undo (matched through `holdId` on the finding) and only holding findings the cards do not carry, and dismissals no longer in the review, get a block of their own; one Timeline of reviews, what PRowlet did, notices (dry runs labelled) and history, newest 5 and "Show all N"; the review panel and Files read are closed `details`; no review kept says why (`story.pending`): a failed review gives one reason, the sentence of its failed notice (the one the Failed list shows), else the one stored on the job; a commit left to the owner says "No review ran" when PRowlet stopped before reading it (a fork, a sensitive or too big change) and "The review ran, but PRowlet kept nothing from it" when it ended in a verdict it could not act on; a private draft with nothing in it says PRowlet found nothing, so post the empty review or dismiss it; a notice that only repeats what its job or outcome already says ("Approved on GitHub" and "Approved") is left out of the timeline; a waiting item and the review state are a chip and a sentence, not one line of three messages; below 1100 px the page is one column; the three side cards are headed alike | `tests/window/pull.test.ts` (`the page kept readable`); `tests/core/pullStory.test.ts` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |
 | Pull page, nothing waiting                                       | "Nothing is waiting on you here." and no Dismiss                                                                                                                                                                             | `says nothing waits on the owner here...`                               |

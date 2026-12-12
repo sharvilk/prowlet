@@ -18,6 +18,7 @@ type Doc = {
   createTextNode(text: string): string
 }
 type FakeElement = Fake & {
+  style: { setProperty(name: string, value: string): void }
   setAttribute(name: string, value: string): void
   appendChild(child: Fake | string): void
 }
@@ -162,6 +163,7 @@ const doc: Doc = {
       name,
       attrs: {},
       kids: [],
+      style: { setProperty: () => undefined },
       setAttribute(attr, value) {
         element.attrs[attr] = value
       },
@@ -271,6 +273,7 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
     outcomes24h: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
     finished: { commented: [], approved: [], noFindings: [], failed: [] },
     doneToday: { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 },
+    endedToday: { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 },
     repos: [...new Set(needsYou.flatMap((i) => (i.repo === null ? [] : [i.repo])))]
       .map((repo) => ({
         repo,
@@ -2183,13 +2186,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.ok(legendAt >= 0 && legendAt < firstRepoAt, 'the legend comes before the rows')
       assert.equal(texts.filter((t) => t.includes('finished in the last 24 hours')).length, 1)
-      const parts = nodes.filter(
-        (n) => n.attrs['class'] === 'mid-a' || n.attrs['class'] === 'mid-b',
+      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow mono')
+      assert.equal(label.length, 2, 'both repository names are cut in two parts')
+      assert.equal(
+        label.find((n) => n.attrs['title'] === long)?.attrs['title'],
+        long,
+        'the full name is in the title',
       )
-      assert.equal(parts.length, 2, 'only the long name is split')
-      const [a, b] = parts.map((n) => String(n.children[0]))
-      assert.equal(`${a}${b}`, long)
-      assert.equal(b, long.slice(-10))
     })
 
     it('links every list row to its own screen, the repositories to what waits in them and the author rows to the plain page, and gives the author rows no count', () => {
@@ -3217,7 +3220,7 @@ describe('the frame as built', () => {
       ?.kids.find(
         (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
       )
-    assert.equal(repoWords?.attrs['class'], 'grow mono mid', 'repository names are in mono')
+    assert.equal(repoWords?.attrs['class'], 'rlabel grow mono', 'repository names are in mono')
   })
 
   describe('the stylesheet', () => {

@@ -289,12 +289,28 @@ function drawStatus(now) {
   const view = statusBarView(health, {
     now,
     readAt: poll.readAt,
-    stale: poll.pulseFailedSince !== null || state.failedSince !== null,
+    fullReadAt: poll.fullReadAt,
+    stale: poll.pulseFailedSince !== null,
+    readFailed: poll.pulseFailedSince === null && state.failedSince !== null,
   })
   const key = JSON.stringify(view)
   if (key === statusShown) return
   statusShown = key
   redraw(statusbar, view, () => document.getElementById('title'))
+  fitStatusBar()
+}
+
+/** Drops the zone, then the last GitHub check, only as far as the status bar needs room; the freshness and the rest stay. */
+function fitStatusBar() {
+  const drop = [
+    ...statusbar.querySelectorAll('.sb-zone'),
+    ...statusbar.querySelectorAll('.sb-checked'),
+  ]
+  for (const seg of drop) seg.hidden = false
+  for (const seg of drop) {
+    if (statusbar.scrollWidth <= statusbar.clientWidth) return
+    seg.hidden = true
+  }
 }
 
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
@@ -688,6 +704,12 @@ tabbar.addEventListener('click', (event) => {
   }
 })
 window.addEventListener('resize', fitTabBar)
+window.addEventListener('resize', fitStatusBar)
+// the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
+document.fonts?.ready.then(() => {
+  fitTabBar()
+  fitStatusBar()
+})
 
 const palette = document.getElementById('palette')
 const paletteInput = document.getElementById('palette-input')

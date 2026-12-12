@@ -3130,7 +3130,9 @@ page, the owner's notice and the posted text give the same numbers.
 - A finding the cross-examiner linked to another is listed once; the others are `folded` and the page does not draw them.
   The entry says "Also found at file:line".
 - A finding the verifier could not disprove (verdict `unsure`) is a question, not a refuted one.
-- `fold_duplicates = false` in the repository's settings turns the fold off here as it does for the publisher.
+- `fold_duplicates = false` in the settings turns the fold off here as it does for the publisher. The record keeps the
+  value the review was written with (`coverage.foldDuplicates`), so changing the setting later does not change an
+  older review's counts; a record made before that uses today's setting.
 - A finding the owner had dismissed when the review was kept carries `dismissed: true` in the record (the panel's
   dismissed findings; the publisher lists none of them). It is in no count, and the page draws it only as a dismissed
   card (`posted: 'dismissed'`). A record made before the mark is matched against the pull request's dismissals by
@@ -3146,7 +3148,8 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
  readInbox ─ store.listArrivals(since) ─────────────► when each job was found (jobs_by_created)
            ├ store.listFinishedReviews(since) ──────► when each job finished done, and its wait (jobs_by_finish)
            ├ store.countNotificationsSince(24 h ago) ► true counts for the tabs and the sidebar (notifications_by_time)
-           ├ store.countNotificationsSince(midnight) ► "Finished today"
+           ├ store.countNotificationsSince(midnight) ► `doneToday` (notices, the contract)
+           ├ store.countReviewsEndedSince(midnight) ─► `endedToday` (one per review: notices with no episode)
            ├ store.listNotificationsOfKindSince ×4 ─► the newest ten finished reviews of each kind (`home.finished`)
            ├ store.countFinishedByRepoSince ────────► finished reviews by repository (`home.repos`, with the named ones)
            ├ store.listPullJobs(repo, number, 1) ───► the author of a listed row only (at most 4 rows a group)
@@ -3220,6 +3223,7 @@ reads (`localApi.ts`, `lists`):
   with a repository (so no notice about PRowlet itself), of one kind, newest first, `LIMIT`ed. It follows the `notifications_by_time` index in its own
   order, so there is no sort and no scan (a query-plan test in `tests/ports/watch-store.test.ts` pins that); the total
   is the same `countNotificationsSince` Home uses, with the same predicate.
+- **The forced index.** The per-repository count (`COUNT_FINISHED_BY_REPO_SQL`) names `notifications_by_time` itself (`INDEXED BY`). `openWatchStore` prepares that statement once at open, so a file without the index is refused at start with "the state database has no index named notifications_by_time", not at the first read of the inbox (`tests/ports/watch-store.test.ts`).
 - **Records.** A draft's `top` and a group page's `preview` come from the pull request's newest review record, read with
   `getLatestRecordFindings` (`LATEST_RECORD_FINDINGS_SQL`: the `review_records_by_pull` index, and only the `job_id` and
   `findings` columns, so the draft text, the reasons and the coverage of the record are never read): only findings the

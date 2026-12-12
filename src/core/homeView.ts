@@ -263,6 +263,8 @@ export type HomeInput = {
   finishedByRepo: readonly { repo: string; n: number }[]
   watched: readonly string[]
   today: NotificationCounts
+  /** The reviews that ended since the owner's day began, one per review, by what they left. */
+  endedToday: NotificationCounts
   cost: { reviews: number; costUsd: number | null; partial: boolean }
   dailyCap: number | null
   authorOf: (repo: string, number: number) => string | null
@@ -303,6 +305,19 @@ export type HomeView = {
    * leaving the owner a draft or the call (not posted, not approved); the window shows them as "Left to you".
    */
   doneToday: {
+    commented: number
+    approved: number
+    draftsLeft: number
+    noFindings: number
+    yourCall: number
+    failed: number
+  }
+  /**
+   * The reviews that ended since the owner's day began, one per review, by what each left. `doneToday` counts every
+   * notice of the day, so a review whose approval was then held shows in two of its rows; this does not. The window's
+   * "Ended today" and "Left to you" read this.
+   */
+  endedToday: {
     commented: number
     approved: number
     draftsLeft: number
@@ -392,6 +407,7 @@ export function homeView(input: HomeInput): HomeView {
   const waits = input.reviewed.flatMap((r) => (r.waitMs === null ? [] : [r.waitMs]))
   const c = input.outcomes24h
   const d = input.today
+  const e = input.endedToday
   return {
     kpis: {
       needsYou: {
@@ -427,6 +443,14 @@ export function homeView(input: HomeInput): HomeView {
       noFindings: d.no_findings,
       yourCall: d.needs_you,
       failed: d.failed,
+    },
+    endedToday: {
+      commented: e.posted,
+      approved: e.approved,
+      draftsLeft: e.draft_ready,
+      noFindings: e.no_findings,
+      yourCall: e.needs_you,
+      failed: e.failed,
     },
     ...reposOf(items, input.finishedByRepo, input.watched),
     groups: groupNeedsYou(items, input.authorOf),

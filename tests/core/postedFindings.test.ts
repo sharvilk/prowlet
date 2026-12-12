@@ -133,6 +133,15 @@ describe('the write-up of a review', () => {
     assert.equal(detail.counts['major'], 2)
   })
 
+  it('counts by the fold setting the review was written with, not the one in force now', () => {
+    const rec = recordOf(panel(), 'comment')
+    rec.coverage.foldDuplicates = false
+    assert.equal(pullDetail({ record: rec, usage: [], foldDuplicates: true })?.counts['major'], 2)
+    delete rec.coverage.foldDuplicates
+    assert.equal(pullDetail({ record: rec, usage: [], foldDuplicates: true })?.counts['major'], 1)
+    assert.equal(pullDetail({ record: rec, usage: [], foldDuplicates: false })?.counts['major'], 2)
+  })
+
   describe('a finding the owner dismissed', () => {
     /** F1 major and F3 minor stand; F9 major was dismissed (it held the approval). */
     function dismissedPanel(): PanelResult {

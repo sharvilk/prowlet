@@ -372,6 +372,8 @@ export type HomeSource = {
   /** The repositories the settings name, listed even when nothing is waiting or finished there. */
   watched: readonly string[]
   today: NotificationCounts
+  /** The reviews that ended since the owner's day began, one per review. */
+  endedToday: NotificationCounts
   dailyCap: number | null
   /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
   authorOf: (repo: string, number: number) => string | null
@@ -578,6 +580,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     })),
     watched: source?.watched ?? [],
     today: source?.today ?? NO_NOTIFICATIONS,
+    endedToday: source?.endedToday ?? NO_NOTIFICATIONS,
     cost: {
       reviews: health.today.reviews,
       costUsd: health.today.costUsd,
@@ -616,6 +619,7 @@ export type InboxStore = HealthStore &
     | 'listArrivals'
     | 'listFinishedReviews'
     | 'countNotificationsSince'
+    | 'countReviewsEndedSince'
     | 'countFinishedByRepoSince'
     | 'listNotificationsOfKindSince'
     | 'listPullJobs'
@@ -679,6 +683,7 @@ export function readInbox(
         finishedByRepo: store.countFinishedByRepoSince(now - HOME_WINDOW_MS),
         watched,
         today: store.countNotificationsSince(dayStart),
+        endedToday: store.countReviewsEndedSince(dayStart),
         dailyCap,
         authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,
       },

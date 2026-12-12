@@ -631,11 +631,12 @@ const DONE_ROWS = [
 
 /**
  * Every review that ended since the owner's day began: the four results (commented, approved, no findings, failed) and
- * the ones that left the draft or the call to the owner, so the rows add up to the number in the title. Apart from it,
+ * the ones that left the draft or the call to the owner, so the rows add up to the number in the title. It counts
+ * reviews (`home.endedToday`), not notices. Apart from it,
  * what waits on the owner now.
  */
 function donePanel(inbox) {
-  const done = inbox.home.doneToday
+  const done = inbox.home.endedToday
   const waiting = inbox.home.kpis.needsYou
   const rows = [
     ...DONE_ROWS.map(([key, words, tone]) => [words, tone, done[key]]),
@@ -649,7 +650,7 @@ function donePanel(inbox) {
       class: 'panel',
       'aria-labelledby': 'done-h',
       title:
-        'Every review that ended since your day began. Left to you: a private draft for you or the call left to you.',
+        'Reviews that ended since your day began, one each, by how it ended. Left to you: a private draft for you or the call left to you. A later notice about the same review (an approval held, a push) is not counted again.',
     },
     h('h2', { id: 'done-h', class: 'ph' }, `Ended today · ${number(total)}`),
     total === 0

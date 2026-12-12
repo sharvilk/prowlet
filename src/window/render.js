@@ -14,6 +14,7 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
+  'data-keep',
   'data-action',
   'data-repo',
   'data-number',
@@ -85,6 +86,7 @@ export function toDom(doc, node) {
     if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
     if (name === 'data-ref' && !REF_TEXT.test(text)) continue
     if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
+    if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -94,6 +96,8 @@ export function toDom(doc, node) {
       continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
+    // the width kept uncut, in characters, as a style property: set through the style object, which the page's policy allows
+    if (name === 'data-keep') element.style.setProperty('--keep', `${text}ch`)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
   for (const child of node.children) element.appendChild(toDom(doc, child))
@@ -310,6 +314,37 @@ export function againTag(review) {
 
 export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
+/** The most of a repository's end that is kept when its name is cut: its own name and the slash before it, up to this many characters. */
+const REPO_TAIL_MAX = 22
+
+/**
+ * A repository's name in two parts for a row that may have no room for all of it: the start (the owner's, cut with an
+ * ellipsis when it must be) and the end (the repository's own name with its slash, kept). The two read as the full name
+ * in one line; the full name is also in the title of whatever holds it.
+ */
+export function repoName(repo) {
+  const { at } = repoSplit(repo)
+  return h(
+    'span',
+    { class: 'rname' },
+    h('span', { class: 'rhead' }, repo.slice(0, at)),
+    h('span', { class: 'rtail' }, repo.slice(at)),
+  )
+}
+
+/** Where a repository's name is split: the start is at `[0, at)`, the kept end is `repo.length - at` characters. */
+function repoSplit(repo) {
+  const slash = repo.indexOf('/')
+  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
+  return { at: repo.length - keep, keep }
+}
+
+/** The characters kept uncut in a reference: the end of the repository's name and "#number". */
+function keepOf(repo, num) {
+  if (repo === null || repo === undefined) return null
+  return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
+}
+
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
@@ -317,14 +352,19 @@ export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'St
 export function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
-  // the repository gives way first when the column is narrow; "#number" is its own part that never shrinks
+  // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
+  // as wide as its own text and never shrinks
   const parts =
     repo === null || repo === undefined
       ? label
-      : [h('span', { class: 'rname' }, repo), h('span', { class: 'rnum' }, `#${num}`)]
+      : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo', title: label }, parts)
-    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
+    ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
+    : h(
+        'a',
+        { class: 'repo', href, title: label, 'data-key': key, 'data-keep': keepOf(repo, num) },
+        parts,
+      )
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -1032,18 +1072,6 @@ export function sideCounts(inbox) {
   }
 }
 
-/** The last characters of a long name that stay on screen when its middle is cut: enough to tell `-api` from `-web`. */
-const NAME_TAIL = 10
-
-/** A long name as two parts, so the room it lacks is taken from the middle and its end stays readable. */
-function middleCut(name) {
-  if (name.length <= NAME_TAIL * 2) return name
-  return [
-    h('span', { class: 'mid-a' }, name.slice(0, -NAME_TAIL)),
-    h('span', { class: 'mid-b' }, name.slice(-NAME_TAIL)),
-  ]
-}
-
 /**
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
  * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
@@ -1054,7 +1082,7 @@ function sideRow(
   words,
   count,
   level,
-  { marker = null, mono = false, hash = '', title = null, middle = false } = {},
+  { marker = null, mono = false, hash = '', title = null } = {},
 ) {
   return h(
     'li',
@@ -1069,8 +1097,16 @@ function sideRow(
         title,
       },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
-      middle
-        ? h('span', { class: 'grow mono mid' }, middleCut(words))
+      mono && typeof words === 'string' && words.includes('/')
+        ? h(
+            'span',
+            {
+              class: 'rlabel grow mono',
+              title: words,
+              'data-keep': Math.min(99, repoSplit(words).keep),
+            },
+            repoName(words),
+          )
         : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
@@ -1172,7 +1208,6 @@ export function sidebarView(inbox, hash = '') {
               0,
               {
                 mono: true,
-                middle: true,
                 title: `${r.repo}: ${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
               },
             ),
@@ -1208,9 +1243,9 @@ export function clockWithZone(ms) {
 }
 
 /** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
-function barState(health, stale = false) {
+function barState(health, unreachable = false) {
   // the health block is the last one heard: while the service cannot be reached, "Running" would be a guess
-  if (stale) return { word: 'Not reachable', class: 'problem' }
+  if (unreachable) return { word: 'Not reachable', class: 'problem' }
   if (!health.service.running) return { word: 'Stopped', class: 'stopped' }
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
@@ -1227,8 +1262,11 @@ function barState(health, stale = false) {
  * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
  * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
  * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
- * and today's cost. `fresh` is `{ now, readAt, stale }`: when the page last heard from the service and whether the
- * latest poll failed. Narrow windows drop the queue and the requests, never the freshness, the usage-limit state or the cost.
+ * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed }`: when the page last heard from the
+ * service, when it last read its documents for good, whether the latest poll failed (`stale`: the service cannot be
+ * reached) and whether the poll works but the documents could not be read (`readFailed`). A narrow window drops the
+ * queue and the requests, and the zone and the last GitHub check as far as the room needs (`fitStatusBar`), never the
+ * freshness, the usage-limit state or the cost.
  */
 export function statusBarView(health, fresh = null) {
   const state = barState(health, fresh !== null && fresh.stale)
@@ -1251,8 +1289,10 @@ export function statusBarView(health, fresh = null) {
     fresh === null
       ? null
       : fresh.stale
-        ? `Stale: last read ${fresh.readAt === null ? 'never' : ageWords(fresh.now - fresh.readAt)}`
-        : `updated ${ageWords(fresh.now - fresh.readAt)}`
+        ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
+        : fresh.readFailed === true
+          ? 'Could not read the page: retrying'
+          : `updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1283,17 +1323,24 @@ export function statusBarView(health, fresh = null) {
           `The last check of GitHub did not work (${agoWords(health.lastFailure.at, fresh === null ? Date.now() : fresh.now)}). It tries again on its own.`,
         ),
     h('span', { class: 'sp' }),
-    [checked, updated].filter((t) => t !== null).length === 0
+    checked === null
       ? null
       : seg(
-          [checked, updated].filter((t) => t !== null).join(' · '),
-          fresh !== null && fresh.stale ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
-          'When PRowlet last checked GitHub, and when this window last heard from the service. It asks every 2 seconds.',
+          checked,
+          'sb-seg sb-checked',
+          'When PRowlet last checked GitHub. A narrow window drops this first after the zone.',
+        ),
+    updated === null
+      ? null
+      : seg(
+          updated,
+          fresh.stale || fresh.readFailed === true ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
+          'When this window last heard from the service, and whether its pages could be read. It asks every 2 seconds.',
         ),
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
-    shownZone === undefined ? null : seg(`Times in ${shownZone}`),
+    shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
@@ -1660,9 +1707,9 @@ export const FULL_READ_MS = 10000
 /** How long the cheap poll may take. */
 export const PULSE_TIMEOUT_MS = 4000
 
-/** What the page remembers of its polling: the store's last change mark, when the documents were last read, when anything was last read, and since when the poll has failed. */
+/** What the page remembers of its polling: the store's last change mark, when the documents were last tried, when anything was last heard (a poll counts), when the documents were last read for good, and since when the poll has failed. */
 export function newPoll() {
-  return { mark: null, fullAt: null, readAt: null, pulseFailedSince: null }
+  return { mark: null, fullAt: null, readAt: null, fullReadAt: null, pulseFailedSince: null }
 }
 
 /**
@@ -1687,7 +1734,7 @@ export function pulseFailed(poll, now) {
  * poll instead of waiting for the 10-second fallback; null keeps the mark the poll last saw.
  */
 export function readSucceeded(poll, now, mark = null) {
-  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now }
+  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now, fullReadAt: now }
 }
 
 /** The documents were tried and could not be read: the next try waits `FULL_READ_MS`, so a service that is down is not asked three times every 2 seconds. */
