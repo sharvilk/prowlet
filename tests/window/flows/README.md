@@ -30,7 +30,8 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
   approved, no-findings, Comment and held-approval outcomes; a failure; a running review, a queued job and a backlog
   entry; usage rows over 20 days; history rows; what the head-move pass last read of four pull requests (merged, open at
   the same head, open at a newer head, closed: the "Now" column); and three pull requests only the dismiss flows use
-  (a plain one, one with two findings of one title in one file for the same-title box, and one a refusal is made on),
+  (a plain one, one with two findings of one title in one file for the same-title box, one a refusal is made on, and one
+  whose review left out a finding the owner had dismissed, which the page counts once and draws as its own card),
   each with a finished review and a private draft the fake GitHub knows, in no list and no count. Times are relative to
   the start of the run. One server and store serve every flow in turn, so the dismiss flows work only on their own pull
   requests and leave every pull request the other flows read as they found it.
@@ -47,6 +48,12 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
   refused action's 422 reply) says which.
 - Chrome is started through the process port in its own process group and is stopped, with the server and the profile
   folder, when the run ends or fails; the run does not leave a process behind.
+
+Measured flows: `references` draws reference rows through the page's own render code and measures what is cut at 1024,
+1440 and 1920 (the number whole, two long names under one owner told apart, a short name never cut, the Usage attempts
+and the sidebar the same); `tabs at 1024` checks a tab that does not fit is counted in a visible button; `screens at
+three widths` takes the Home, repository, Usage, dismissed-finding and stale status bar screens at each width. The
+seed's started counter is set from the reviews that ended today, so the counts on a screen agree.
 
 Limits: it needs Chrome at the usual macOS or Linux path; one window size (1280 by 800, and 700 for the narrow flow);
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the

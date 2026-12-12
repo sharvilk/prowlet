@@ -43,7 +43,8 @@
 }
 :root {
   color-scheme: dark;
-  --repo-col: clamp(190px, 22vw, 400px); /* Repository column */
+  --repo-col: clamp(190px, 20vw, 340px); /* Repository column of a list row */
+  --repo-col-home: clamp(190px, 14vw, 300px); /* The same in Home's narrower panel */
   --bg: #060707; /* Page background */
   --chrome: #030404; /* Top bar */
   --sidebar: #040505; /* Sidebar */
@@ -1314,7 +1315,7 @@ main > .home {
   border-top: 1px solid var(--line-row);
 }
 .grp-row {
-  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .grp-row .repo,
 .now-row .repo {
@@ -1344,6 +1345,13 @@ main > .home {
 }
 .tw td .repo {
   max-width: 320px;
+}
+/* An underline is not drawn through an inline-block, so the start of a name gets its own. */
+.tw a.repo .rhead,
+.grp-row .repo:hover .rhead,
+.now-row .repo:hover .rhead,
+.lrow .repo:hover .rhead {
+  text-decoration: underline;
 }
 .grp-row .repo:hover,
 .now-row .repo:hover {
@@ -1413,7 +1421,7 @@ main > .home {
   font-size: 12px;
 }
 .home .recent-row {
-  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) auto 90px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) auto 90px auto;
   border-top: 1px solid var(--line-row);
   padding: var(--space-8) var(--space-16);
 }

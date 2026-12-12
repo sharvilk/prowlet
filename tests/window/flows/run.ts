@@ -1034,15 +1034,16 @@ flow('references', async ({ page }, step) => {
     await step(
       `at ${width}: the number is whole, a name is cut only for want of room, two long names differ`,
       async () => {
-        const [six, shortName, long, apiRow, webRow] = await measure([
+        const [six, shortName, long, mid, apiRow, webRow] = await measure([
           ['acme/api', 123456],
           ['acme/api', 12],
           ['acme-payments-platform/platform-api', 4012],
+          ['acme-payments/platform-api', 4012],
           ['acme-payments-platform-eu/api', 12],
           ['acme-payments-platform-eu/web', 12],
         ])
-        assert.ok(six && shortName && long && apiRow && webRow)
-        for (const r of [six, shortName, long, apiRow, webRow]) {
+        assert.ok(six && shortName && long && mid && apiRow && webRow)
+        for (const r of [six, shortName, long, mid, apiRow, webRow]) {
           assert.equal(r.num, false, `a number is cut at ${width}`)
           assert.ok(r.numInside, `a number leaves its reference at ${width}`)
         }
@@ -1052,6 +1053,12 @@ flow('references', async ({ page }, step) => {
           `acme/api is cut at ${width}: ${shortName.text}`,
         )
         if (width >= 1440)
+          assert.equal(
+            mid.head || mid.tail,
+            false,
+            `a 26-character name is cut at ${width} with room to spare`,
+          )
+        if (width >= 1920)
           assert.equal(
             long.head || long.tail,
             false,
@@ -1086,6 +1093,80 @@ flow('references', async ({ page }, step) => {
   }
   await page.viewport(1280)
 })
+
+flow('a dismissed finding', async ({ page }, step) => {
+  const n = OWN_PULLS.dismissedOut
+  await go(page, `#/pull/acme/api/${n}`, title(`Own pull request ${n}`))
+  await step(
+    'the page counts one finding and draws the dismissed one only as its own card',
+    async () => {
+      await has(page, 'Dismissed by you, left out of the review: 1')
+      assert.equal(await page.count('#screen .finding.dismissed'), 1)
+      assert.equal(await page.count('#screen .finding'), 2)
+      const where = await page.eval<string>(
+        `document.querySelector('#screen .finding.dismissed').innerText`,
+      )
+      assert.match(where, /cache is never cleared/)
+      assert.match(where, /Dismissed by you/)
+      const review = await page.eval<string>(`document.querySelector('.review-block').innerText`)
+      assert.ok(!/2 findings|1 major/i.test(review.split('Dismissed by you')[0] ?? ''), review)
+    },
+  )
+})
+
+flow(
+  'screens at three widths',
+  async ({ page, server }, step) => {
+    const repoView = '#/needs-you/repo/acme/api'
+    for (const width of [1024, 1440, 1920]) {
+      await page.viewport(width, 1300)
+      await step(`${width}: Home`, async () => {
+        await go(page, '#/', title('Home'))
+        await has(page, 'Ended today')
+      })
+      await step(`${width}: a repository view`, async () => {
+        await go(page, repoView, title('Needs you'))
+        await has(page, 'Showing acme/api')
+        const counts = await page.eval<string[]>(
+          `[...document.querySelectorAll('.lgroup .grp-n')].map((e) => e.innerText)`,
+        )
+        const rows = await page.eval<number[]>(
+          `[...document.querySelectorAll('.lgroup')].map((g) => g.querySelectorAll('.lrows > li').length)`,
+        )
+        assert.deepEqual(counts, rows.map(String), 'a group count differs from the rows under it')
+      })
+      await step(`${width}: Usage`, async () => {
+        await go(page, '#/usage', title('Usage'))
+        await has(page, 'Attempts')
+      })
+      await step(`${width}: a pull page with a dismissed finding`, async () => {
+        const n = OWN_PULLS.dismissedOut
+        await go(page, `#/pull/acme/api/${n}`, title(`Own pull request ${n}`))
+        await has(page, 'Dismissed by you, left out of the review: 1')
+      })
+      await step(`${width}: the status bar in a stale state`, async () => {
+        await go(page, '#/', title('Home'))
+        await server.stopListening()
+        await page.waitFor(
+          "/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          'the stale words',
+        )
+        const bar = await page.eval<{ ok: boolean }>(
+          `(() => { const b = document.getElementById('statusbar'); const f = b.querySelector('.sb-fresh'); return { ok: !!f && b.scrollWidth <= b.clientWidth + 1 && f.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1 } })()`,
+        )
+        assert.ok(bar.ok, `the stale freshness is cut at ${width}`)
+        await page.shot(`stale-status-bar-${width}`)
+        await server.startListening()
+        await page.waitFor(
+          "!/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          'the stale words to clear',
+        )
+      })
+    }
+    await page.viewport(1280)
+  },
+  true,
+)
 
 flow('keyboard only', async ({ page }, step) => {
   await page.send('Page.reload')

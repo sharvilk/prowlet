@@ -1,6 +1,7 @@
 // The synthetic store the flows run over: every kind of item the window draws, all of it made up (acme, invented
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
+import { keyOfKept } from '../../../src/core/earlierFindings.js'
 import { engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
@@ -45,7 +46,7 @@ export type Seeded = {
 }
 
 /** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
-export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143 }
+export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143, dismissedOut: 144 }
 
 export const NUMBERS: Seeded = {
   blockerDraft: 101,
@@ -139,6 +140,11 @@ const FINDINGS: Record<number, KeptFinding[]> = {
     ),
   ],
   143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
+  // one finding stands; the other was dismissed before the review was kept, so the review left it out
+  144: [
+    finding('x1', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33),
+    finding('x2', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14),
+  ],
 }
 
 type Spec = {
@@ -449,7 +455,10 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     const spec: Spec = { n, title: `Own pull request ${n}`, author: 'sam-r', ageMin: 3 * 24 * 60 }
     enqueue(spec)
     const id = claim(spec)
-    const findings = FINDINGS[n] ?? []
+    const own = FINDINGS[n] ?? []
+    const findings = own.map((f) =>
+      n === OWN_PULLS.dismissedOut && f.id === 'x2' ? { ...f, dismissed: true as const } : f,
+    )
     store.finish(id, 'done', now - spec.ageMin * MIN, findings.length, false, undefined, {
       kind: 'draft',
       reviewId: draftIdOf(n),
@@ -457,6 +466,20 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       repositoryId: '5001',
     })
     store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(n), 0.3))
+    const gone = findings.find((f) => f.dismissed === true)
+    if (gone !== undefined) {
+      store.dismissFinding({
+        repo: 'acme/api',
+        number: n,
+        fingerprint: keyOfKept(gone),
+        title: 'The cache is never cleared',
+        reason: 'The cache is cleared by the caller',
+        severity: 'major',
+        security: false,
+        headSha: headOf(n),
+        now: now - spec.ageMin * MIN + MIN,
+      })
+    }
   }
   // Running now, queued, and in the backlog.
   const runningSpec: Spec = {
@@ -546,11 +569,14 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
 
-  // The daily counter agrees with the reviews the seeded jobs finished today (in the harness's zone), so "Started today"
-  // never reads less than what ended; it is what the claim path would have counted.
+  // The daily counter agrees with the reviews that ended today (in the harness's zone), so "Started today" never reads
+  // less than what ended; it is what the claim path would have counted.
   const zone = harnessZone(now)
-  const ranToday = store.listFinishedReviews(startOfLocalDay(now, zone)).length
-  store.addReviews(localDay(now, zone), Math.max(1, ranToday))
+  const endedToday = Object.values(store.countReviewsEndedSince(startOfLocalDay(now, zone))).reduce(
+    (sum, n) => sum + n,
+    0,
+  )
+  store.addReviews(localDay(now, zone), Math.max(1, endedToday))
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')

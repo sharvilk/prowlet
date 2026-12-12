@@ -93,9 +93,11 @@ reviewing (with "since HH:MM" while one runs: the service keeps no per-pass prog
 backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
 differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
 stopped while a review was running and "GitHub check failed: <sentence>" when the last pass could not reach GitHub (a
-rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago · updated 3 s ago"
-(the first from `health.lastCheckAt`, the second from the page's last successful read; "Stale: last read 24 s ago" in
-amber once a poll failed), GitHub
+rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago" (from `health.lastCheckAt`) and, as a segment of its own that
+never shrinks or drops, the freshness: "updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
+amber while the poll fails (the age of the last read of the documents that worked) or "Could not read the page:
+retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
+check, only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
 out otherwise), the usage-limit state ("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
@@ -301,7 +303,7 @@ count reviews finished in the last 24 hours (a pull request reviewed twice count
 | Words | Means | Window | Where |
 | --- | --- | --- | --- |
 | Started today | reviews begun, the number the daily cap limits | the owner's day | Home's fifth number, Settings |
-| Ended today (panel title) | every review that ended: the four finished results and Left to you | the owner's day | Home's panel |
+| Ended today (panel title) | every review that ended, one each (`home.endedToday`): the four finished results and Left to you | the owner's day | Home's panel |
 | Commented, Approved, No findings, Failed (the panel's first four rows) | "finished" reviews: the four result kinds, dry runs left out | the owner's day | Home's panel |
 | reviews run today (terminal) | jobs that ended `done`, dry runs included (a draft left or a call left counts) | the owner's day | `prowlet queue` |
 | Reviews run in the last hour, "N reviews run" under Median wait | jobs that ended `done`, dry runs left out (a draft left or a call left counts) | 60 minutes; 24 hours for the median | Home's third and fourth numbers, the "requests arrive faster" alert |
