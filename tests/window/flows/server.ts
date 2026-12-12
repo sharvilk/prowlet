@@ -30,7 +30,7 @@ import { fakePorts } from '../../fakes.js'
 import { fakeWriter } from '../../fakeWriter.js'
 import type { FakeWriter } from '../../fakeWriter.js'
 import { pullJson } from '../../fixtures/github.js'
-import { ME, NUMBERS, OWN_PULLS, draftIdOf, headOf, seed } from './seed.js'
+import { ME, NUMBERS, OWN_PULLS, draftIdOf, harnessZone, headOf, seed } from './seed.js'
 
 /** The page's own folder: the same files the build copies into the package. */
 // PROWLET_WINDOW_FOLDER serves another copy of the window's files (to compare two versions of the page).
@@ -71,7 +71,7 @@ export async function startServer(): Promise<Server> {
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
     `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = 3\n`
-  const resolved = resolveConfig(configText, 'UTC')
+  const resolved = resolveConfig(configText, harnessZone(now))
   if (!resolved.ok) throw new Error('the harness config did not resolve')
 
   // GitHub as it answers while every seeded draft is still pending at its head.

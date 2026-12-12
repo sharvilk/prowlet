@@ -178,23 +178,35 @@ still reads their licences.
   and no request can hang it: `fetchJson` gives up after 8 s (the poll after 4 s) and counts that as unreachable.
 - A read that failed is not tried again for 10 s (`readFailed`), so a service that is down is asked once per tick, not
   three times.
+- A poll that cannot be answered also changes the state word: "Running" is replaced by an amber "Not reachable" (the
+  health block is the last one heard, so it would be a guess), and the stale age stays next to it.
+- The first read after the page loads and a manual Refresh each take the change mark just before they read, so a change
+  made during the read is seen by the next poll and a Refresh is not followed by a read of the same thing.
 - The change mark moves on any write to the state database, by the service or by a command in a terminal, so a review
   that finishes, an item handled in the terminal and a new request all show within about 2 seconds. What does not show
   that fast is upstream of PRowlet: GitHub is checked every 60 seconds, a moved head every 5 minutes, and a handled or
   merged pull request leaves Needs you at the next touch sweep (hourly for a day, then every 6 hours).
-- Measured against the service with the flow harness's seeded store, one window left open for 60 seconds with nothing
-  changing (requests the page made, and store method calls the service made to answer them; before = the window as it
-  was, after = this):
+- **What the change mark does not see.** The mark moves on writes to the state database, so anything that changes with
+  the clock or outside it is picked up only by the 10-second fallback read, and each has that bound: quiet hours
+  starting or ending, a pause or a usage-limit hold expiring, "today" rolling over at the owner's midnight, a throttle
+  ending and the reviews held back for a GitHub rate limit (each at most 10 seconds late, plus up to 5 seconds when the
+  health block comes from the pulse cache), settings edited in the terminal (at most 10 seconds), and the service lock
+  (the service starting or stopping; the status bar shows it within about 5 seconds because the pulse answer is kept
+  that long while the mark is unchanged: reading the lock means a file read and a check of the process on every poll,
+  which is not a cheap read, so the pulse cache is not keyed on it).
+- Measured with the API test rig (a store read counted per method call, a pinned clock, one window idle for a minute:
+  a poll every 2 seconds and the heavy documents every 10 seconds; `an idle minute` in `tests/core/localApi.test.ts`):
 
-| Screen | Requests per minute, before | after | Store calls per minute, before | after |
+| Screen | Requests per minute, before | after | Store reads per minute, before | after |
 | --- | --- | --- | --- | --- |
-| Home | 6 (all `/api/inbox`) | 36 (30 `/api/pulse`, 6 `/api/inbox`) | 156 | 226 |
-| A pull request | 12 (6 pull, 6 inbox) | 42 (30 pulse, 6 pull, 6 inbox) | 228 | 304 |
+| Home | 6 (all `/api/inbox`) | 36 (30 `/api/pulse`, 6 `/api/inbox`) | 114 | 184 |
+| A pull request | 12 (6 pull, 6 inbox) | 42 (30 pulse, 6 pull, 6 inbox) | 186 | 256 |
 
-  So an idle window asks five times as often but each poll is one `changeMark` read (a pulse answer is kept 5 seconds
-  while the mark is unchanged, so 14 of 30 cost nothing more); the heavy documents are read as often as before
-  (every 10 seconds), and the price of seeing a change in 2 seconds instead of 10 is about 45% more store calls while
-  nothing changes. When something does change, the heavy read happens at once instead of up to 10 seconds later.
+  So an idle window asks five times as often, but 20 of the 30 polls are answered from the pulse cache with one
+  `changeMark` read and the other 10 read the health block (5 reads each): 70 reads a minute for the polls, measured. The
+  heavy documents are read as often as before (every 10 seconds). The price of seeing a change in 2 seconds instead of
+  10 is 70 more store reads a minute while nothing changes (61% more on Home, 38% on a pull request page). When
+  something does change, the heavy read happens at once instead of up to 10 seconds later.
 
 ## Home
 
@@ -486,6 +498,13 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
 | Pull page, a head that moved during a review | Why it needs you keeps the item left at the earlier commit (a backlog job for the new commit replaces nothing; a queued or running one does) and names its commit, "(an earlier commit)" when it is not the newest; the review opens with its outcome line ("Not approved: 1 blocker", "Approved", "Posted a Comment with N findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing" (only when the stored reason is the head-moved one; any other reason is given as it is), "Kept as a private draft"), the commit read and "The pull request has a newer commit"; counts by severity, findings worst first, nits behind "N nits"; the header says what the state means and what to do. The sentences come from the server (`story` in `/api/pull`, built by `pullStory.ts` and `stateWords.ts`, the words `prowlet queue` shares); the page adds none of its own | `tests/window/pull.test.ts` (`a pull request whose head moved during the review`); `tests/core/pullStory.test.ts`; the flow `head moved during a review` |
+| Pull page, a merged or closed pull request | the header says "Merged (seen 30 minutes ago)" or "Closed (seen ...)" in place of the newest job's state ("Finished", "Dropped") when the head-move pass read it that way (`story.ended`, `story.endedAt`); a review whose outcome row was forgotten says what it did and that the pull request was then merged or closed | `tests/window/pull.test.ts` (`a merged or closed pull request, and a status card`); `tests/core/pullStory.test.ts` (`a review whose outcome row is gone`) |
+| Pull page, a review's numbers | the counts, the outcome line ("Posted a Comment with N findings") and the cards come from one write-up: linked findings are one card with "Also found at ...", an unsure finding is a question card, folded ones are not drawn; GitHub's escaping in a title or explanation is undone and shown as text | `tests/core/postedFindings.test.ts`; `tests/window/pull.test.ts` (`findings as the write-up counted them`); `tests/core/views.test.ts` |
+| Pull page, an approval older than a day | no review record is kept: "Approved with 7 findings; the review itself is no longer kept." (the job row's count), and "The approval still stands" only when the pass last read it open at the same commit | `tests/core/pullStory.test.ts` (`an approval whose review is no longer kept`) |
+| Pull page, the first card | headed "Why it needs you" while something waits, "Status" otherwise | `tests/window/pull.test.ts` |
+| Pull page, a backlog job | "In the backlog: open at the first start, ..." for a job the first-start search listed; "found after the first start, but the request was already open before it, ..." for one a notification found | `tests/core/pullStory.test.ts` (`a backlog job says how it entered the backlog`) |
+| List rows, the reference | "#number" is its own part and is never cut; the repository name is cut first | `tests/window/counts.test.ts` (`a pull request reference in a list`) |
+| Needs you, one repository chosen | "Showing acme/api · Show all" under the heading; the heading's count is what the filter leaves; the chips wrap at a narrow window | `tests/window/lists.test.ts` |
 | Pull page, readability | one summary line above the columns (`summaryLine`); findings by severity (blocker and major open, minor, question and nit folded with their count, refuted folded), a file heading inside each; a card shows severity, place, title and the first sentence, the rest behind "Show explanation" (in the page, so find-in-page reaches it); the card of a finding that holds the approval carries Dismiss or Undo (matched through `holdId` on the finding) and only holding findings the cards do not carry, and dismissals no longer in the review, get a block of their own; one Timeline of reviews, what PRowlet did, notices (dry runs labelled) and history, newest 5 and "Show all N"; the review panel and Files read are closed `details`; no review kept says why (`story.pending`): a failed review gives one reason, the sentence of its failed notice (the one the Failed list shows), else the one stored on the job; a commit left to the owner says "No review ran" when PRowlet stopped before reading it (a fork, a sensitive or too big change) and "The review ran, but PRowlet kept nothing from it" when it ended in a verdict it could not act on; a private draft with nothing in it says PRowlet found nothing, so post the empty review or dismiss it; a notice that only repeats what its job or outcome already says ("Approved on GitHub" and "Approved") is left out of the timeline; a waiting item and the review state are a chip and a sentence, not one line of three messages; below 1100 px the page is one column; the three side cards are headed alike | `tests/window/pull.test.ts` (`the page kept readable`); `tests/core/pullStory.test.ts` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |
 | Pull page, nothing waiting                                       | "Nothing is waiting on you here." and no Dismiss                                                                                                                                                                             | `says nothing waits on the owner here...`                               |

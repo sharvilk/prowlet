@@ -4,6 +4,7 @@
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
   againTag,
+  compact,
   mascot,
   absoluteTime,
   FINISHED_ROUTES,
@@ -433,7 +434,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     partPanel('draft', doc, rows, now, ui),
     partPanel('call', doc, rows, now, ui),
   ].filter((p) => p !== null)
-  return [
+  return compact([
     heading('Needs you', filteredTotal(doc, ui, rows), 'amber'),
     showingLine(ui),
     h(
@@ -485,7 +486,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
               : null,
           ],
     ),
-  ]
+  ])
 }
 
 function findingBlock(finding) {

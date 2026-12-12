@@ -2148,6 +2148,30 @@ describe('the pulse and the pull request cache', () => {
     assert.ok(times(r, 'listJobs') > after, 'the window ended: read again')
   })
 
+  it("over an idle minute at the window's cadence (a poll every 2 s, the heavy read every 10 s), 20 of 30 polls are served from the cache", async () => {
+    const r = rig()
+    await get(r, '/api/pulse')
+    await get(r, '/api/inbox')
+    r.reads.length = 0
+    let hits = 0
+    let polls = 0
+    let pollReads = 0
+    for (let at = 2000; at <= 60_000; at += 2000) {
+      r.clock.set(T0 + at)
+      const before = r.reads.length
+      await get(r, '/api/pulse')
+      polls++
+      const used = r.reads.length - before
+      pollReads += used
+      // a poll served from the cache reads only the store's change mark
+      if (used === 1) hits++
+      if (at % 10_000 === 0) await get(r, '/api/inbox')
+    }
+    assert.equal(polls, 30)
+    assert.equal(hits, 20)
+    assert.equal(pollReads, 70, '20 polls read the mark once, 10 read the whole health block')
+  })
+
   it('keeps no pulse for a failed read', async () => {
     const r = rig()
     store.getState = () => {

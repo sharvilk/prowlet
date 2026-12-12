@@ -197,7 +197,13 @@ flow('open', async ({ page }, step) => {
 flow('home', async ({ page }, step) => {
   await go(page, '#/', title('Home'))
   await step('every figure is there', async () => {
-    for (const label of ['Needs you', 'Queue', 'Reviewed in the last hour', 'Median wait', 'Today'])
+    for (const label of [
+      'Needs you',
+      'Queue',
+      'Reviews run in the last hour',
+      'Median wait',
+      'Today',
+    ])
       await has(page, label)
     await has(page, 'Reviewing now')
     await has(page, 'Arrived vs reviewed')

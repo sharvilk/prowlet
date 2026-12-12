@@ -29,9 +29,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sentence. "N failed" is now "N failed jobs", with a tooltip saying it counts jobs PRowlet is not retrying, which the
   Failed list's reviews of the last 24 hours do not.
 - A pull request's page is kept for a moment between reads, like the lists, so several windows cost one read.
+- When the service cannot be reached the status bar says "Not reachable" in amber instead of "Running".
+- On the pull request page a review has one set of numbers: the page, your notice and the Comment that was posted agree.
+  Findings the cross-examiner linked as one problem are shown once, with "Also found at ...", and one the verifier could
+  not disprove is a question. A merged or closed pull request says "Merged" or "Closed" in its header, and a review of
+  a pull request that was then merged says what it did instead of "has not reviewed it yet". An approval whose review
+  is no longer kept says how many findings it had and whether it still stands. Finding titles and explanations no longer
+  show GitHub's escaping (`release\_all.sh`, `&lt;stage&gt;`). The first card is headed "Status" when nothing waits.
+- A list row's "#number" is always shown in full, and the repository name gives way first. The repository view says
+  which repository is shown with a way back, and its heading counts what the filter leaves.
 - Every number on Home says one thing. A finished tab lists the rows it counts, so "Approved 37" no longer sits over
-  "Nothing here". Home's fifth number is "Started today" and its panel is "Finished today" (finished reviews only, with
-  what waits on you on its own line); Usage says "finished" and "started"; `prowlet queue` says "finished today" and the
+  "Nothing here". "Finished" means one thing: a review that ended commented, approved, with no findings or failed.
+  Home's fifth number is "Started today"; its panel is "Ended today" and adds a "Left to you" row (a draft or the call
+  left to you) so the rows add up to the reviews that ended today. Counts of reviews that ran say "run" ("Reviews run
+  in the last hour", Usage's "N reviews run · N attempts recorded", `prowlet queue`'s "reviews run today"), and the
   scheduler says "reviews started today". Tabs say what they count and over which window.
 - The sidebar lists every repository you named and every one with something waiting or finished, with both counts, and a
   repository opens what waits on you in it. A list row says when its pull request is queued again (with its place) or

@@ -1319,20 +1319,23 @@ main > .home {
 }
 .grp-row .repo,
 .now-row .repo {
-  display: flex;
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
 }
+/* The number is never cut: the name gives way first, leaving room for "#" and up to six digits. Inline parts, so the text of a row still reads in one line. */
 .repo .rname {
-  min-width: 0;
+  display: inline-block;
+  max-width: calc(100% - 7ch);
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 .repo .rnum {
-  flex: none;
+  white-space: nowrap;
 }
 .grp-row .repo:hover,
 .now-row .repo:hover {
@@ -1814,7 +1817,7 @@ h1.lh {
   grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .lrow .repo {
-  display: flex;
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

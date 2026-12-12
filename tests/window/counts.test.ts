@@ -172,10 +172,10 @@ describe('a pull request reference in a list', () => {
     assert.equal(textOf(link), 'acme/a-repository-with-a-very-long-name-indeed#412')
     assert.equal(link.attrs['title'], 'acme/a-repository-with-a-very-long-name-indeed#412')
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-    assert.match(css, /\.repo \.rnum \{\s*flex: none;/)
+    assert.match(css, /\.repo \.rnum \{\s*white-space: nowrap;/)
     assert.match(
       css,
-      /\.repo \.rname \{\s*min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/,
+      /\.repo \.rname \{\s*display: inline-block;\s*max-width: calc\(100% - 7ch\);\s*overflow: hidden;\s*text-overflow: ellipsis;/,
     )
   })
 

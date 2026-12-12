@@ -149,6 +149,18 @@ type Spec = {
   ageMin: number
 }
 
+/**
+ * The zone the harness runs the service in: a fixed-offset zone chosen so that it is about noon there when the store is
+ * seeded, so the seeded "today" (reviews 3 to 45 minutes old) never crosses the owner's midnight, whatever the hour the
+ * harness runs at. `Etc/GMT-N` is N hours EAST of UTC (the sign is inverted).
+ */
+export function harnessZone(now: number): string {
+  const utcHour = new Date(now).getUTCHours()
+  const east = 12 - utcHour
+  if (east === 0) return 'UTC'
+  return `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`
+}
+
 export async function seed(store: WatchStore, now: number): Promise<void> {
   const checkOf = (spec: Spec) => ({
     repo: spec.repo ?? 'acme/api',
@@ -534,8 +546,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
 
-  // The daily counter agrees with the one review the usage rows show today (the window's zone is UTC).
-  store.addReviews(localDay(now, 'UTC'), 1)
+  // The daily counter agrees with the one review the usage rows show today (in the harness's zone).
+  store.addReviews(localDay(now, harnessZone(now)), 1)
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')

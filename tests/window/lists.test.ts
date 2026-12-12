@@ -248,6 +248,11 @@ describe('Needs you', () => {
     // no repository chosen: the whole count and no line
     const all = lists.needsYouView(needsDoc(), NOW)
     assert.equal(byClass(all, 'showing').length, 0)
+    assert.ok(
+      all.every((n) => n !== null),
+      'the screen is a list of nodes with no hole in it',
+    )
+    assert.ok(view.every((n) => n !== null))
     // a group chosen: that group's true count
     const group = lists.needsYouView(needsDoc(), NOW, {
       ...lists.newListsUi(null),
