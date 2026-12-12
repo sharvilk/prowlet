@@ -1691,12 +1691,20 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
       async () => {
         await page.viewport(width, 800)
         await go(page, '#/backlog', title('Backlog'))
-        const grid = await page.eval<{ head: Cell[]; rows: Cell[][]; clipped: string[] }>(`(() => {
+        const grid = await page.eval<{
+          head: Cell[]
+          rows: Cell[][]
+          clipped: string[]
+          outside: string[]
+          barred: number
+        }>(`(() => {
         const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right } }
         const head = [...document.querySelector('#screen li.lhead.brow').children].map(box)
         const rows = [...document.querySelectorAll('#screen li.lrow.brow')].map((r) => [...r.children].map(box))
-        const clipped = [...document.querySelectorAll('#screen li.lrow.brow .why')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
-        return { head, rows, clipped }
+        const clipped = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
+        const outside = [...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.querySelector('summary').getBoundingClientRect().right > r.getBoundingClientRect().right - 8).map((r) => r.innerText)
+        const barred = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => parseFloat(getComputedStyle(w).borderLeftWidth) > 0).length
+        return { head, rows, clipped, outside, barred }
       })()`)
         assert.equal(grid.head.length, 6)
         for (const [i, cell] of grid.head.entries())
@@ -1706,6 +1714,8 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
               `heading ${i} is at ${cell.left} and its cell at ${row[i]?.left}`,
             )
         assert.deepEqual(grid.clipped, [], `a reason is cut at ${width}`)
+        assert.deepEqual(grid.outside, [], `the Actions button leaves its row at ${width}`)
+        assert.equal(grid.barred, 0, 'a reason carries the Needs you reason bar')
         await page.shot(`backlog-${width}`)
       },
     )
@@ -1743,7 +1753,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
     assert.ok(words.length > 0, 'the Backlog has rows')
     for (const w of words) assert.equal(w, 'Actions', `the button shows "${w}"`)
     const labelled = await page.eval<string>(
-      `document.querySelector('#screen li.lrow.brow .why').innerText`,
+      `document.querySelector('#screen li.lrow.brow .bwhy').innerText`,
     )
     assert.match(labelled, /^Why: /, 'the stacked row labels its cells')
   })
@@ -1806,6 +1816,32 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
       },
     )
   }
+  await step(
+    'in a repository view the kind chips count that repository, as the heading does',
+    async () => {
+      await page.viewport(1024, 900)
+      await go(page, '#/needs-you/repo/acme/api', title('Needs you'))
+      const read = await page.eval<{
+        heading: string
+        all: string
+        kinds: number
+        rows: number
+      }>(`(() => {
+      const chip = (k) => document.querySelector('button[data-key="chip-' + k + '"] .chip-n')?.innerText
+      const kinds = ['group:draft', 'group:call'].reduce((sum, k) => sum + Number(chip(k).replace('+', '')), 0)
+      return {
+        heading: document.getElementById('title').innerText.replace(/\\s+/g, ' '),
+        all: chip('group:all'),
+        kinds,
+        rows: document.querySelectorAll('#screen a.repo').length,
+      }
+    })()`)
+      assert.equal(read.heading, `Needs you ${read.all}`)
+      assert.equal(Number(read.all), read.rows, 'the All chip counts the rows shown')
+      assert.equal(read.kinds, read.rows, 'Drafts ready and Your call add up to the rows')
+      await page.shot('repository-view-1024')
+    },
+  )
 })
 
 flow(

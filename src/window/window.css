@@ -3250,9 +3250,9 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
 .lhead.brow {
   grid-template-columns:
     minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 110px)
-    56px 48px;
+    56px 76px;
 }
-.lrow.brow .why {
+.lrow.brow .bwhy {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -3271,7 +3271,7 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     grid-row: 2 / span 3;
     align-self: center;
   }
-  .lrow.brow .why .sr,
+  .lrow.brow .bwhy .sr,
   .lrow.brow .who .sr,
   .lrow.brow .when .sr {
     position: static;

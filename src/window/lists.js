@@ -943,7 +943,12 @@ function backlogRow(row, now, ui) {
     { class: 'lrow brow' },
     pullName(row.repo, row.number, `ref-${row.id}`),
     h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-    h('span', { class: 'why quiet', title: row.why }, h('span', { class: 'sr' }, 'Why: '), row.why),
+    h(
+      'span',
+      { class: 'bwhy quiet', title: row.why },
+      h('span', { class: 'sr' }, 'Why: '),
+      row.why,
+    ),
     h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? ''),
     h(
       'time',
