@@ -93,6 +93,11 @@ export function failureSentence(stored: string | null): string {
   return GENERIC
 }
 
+/** The history row for a review the owner asked for that was dropped: a label and the reason's fixed sentence. */
+export function droppedSentence(stored: string | null): string {
+  return `Dropped: ${failureSentence(stored)}`
+}
+
 const WATCH_FAILURE: Readonly<Record<FailureKind, string>> = {
   token_unavailable: 'the GitHub login is not available (is `gh` installed and signed in?)',
   account_unavailable:

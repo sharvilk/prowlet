@@ -92,6 +92,8 @@ export type SaveResult = {
   job: 'inserted' | 'duplicate' | 'none'
   /** Waiting jobs of the pull request that a refusal retired (see `saveCheck`). */
   dropped: number
+  /** Whether a history row was written for the drop (the owner had asked for a job that was retired). */
+  told: boolean
 }
 
 /** The repository id pinned the first time a repository was read: `repositoryId` is digits as text; null when what is stored is not 1 to 20 digits. */
@@ -430,8 +432,14 @@ export type WatchStore = NotificationStore & {
   holdForUsageLimit(id: number, pause: UsagePause, now: number, day: string): void
   /** Takes the ask for a review again off a job (its count back to 0), once the ask was carried to another head's job. */
   clearAsk(id: number): void
-  /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). */
-  retire(id: number, state: 'superseded' | 'dropped', reason: string | null, now: number): void
+  /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). `alreadyTold`: the same claim step's `saveCheck` already wrote the pull request's drop row, so none is written here. */
+  retire(
+    id: number,
+    state: 'superseded' | 'dropped',
+    reason: string | null,
+    now: number,
+    alreadyTold?: boolean,
+  ): void
   /** `findings` is how many the review kept; stored with `done`. `dry` records that the review was a dry run, so nothing may publish it. */
   finish(
     id: number,

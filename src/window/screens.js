@@ -2,8 +2,10 @@
 // does). Pure functions: data from the local API in, nodes out. The page's own wiring (the dialog, focus, the keys) is
 // in app.js. The shared helpers and the frame are in render.js.
 import {
+  absoluteTime,
   ATTEMPT_WORDS,
   clockWithZone,
+  clockWords,
   compact,
   dollars,
   githubUrl,
@@ -34,6 +36,7 @@ export const ACTIVITY_CHIPS = [
   ['approvals', 'Approvals'],
   ['holds', 'Holds'],
   ['failures', 'Failures'],
+  ['checks', 'Checks'],
   ['notices', 'Notices'],
 ]
 const CHIP_OF_KIND = {
@@ -57,6 +60,7 @@ const KIND_TAG = {
   review_requeued: 'Queued again',
   review_usage: 'Used Claude',
   requested: 'Requested',
+  dropped: 'Dropped',
   posted_draft: 'Posted',
   approvals: 'Approvals',
   usage_limit: 'Held',
@@ -73,17 +77,26 @@ const KIND_TAG = {
   config_unreadable: 'Notice',
 }
 
-/** The filter chip a history row belongs to. */
+/** The filter chip a history row belongs to, from its kind alone. */
 export const chipOf = (kind) => CHIP_OF_KIND[kind] ?? 'notices'
 
-/** What Activity remembers between refreshes: the kind chip (`all` or a chip name) and the repository chip (null for all). */
-export const newActivityUi = () => ({ kind: 'all', repo: null })
+/** A routine check: the line every pass writes with what it found (`found: 1 skipped`). */
+export const isCheck = (row) => row.kind === 'pass' && row.detail.startsWith('found: ')
+/** A check that found nothing new: it only skipped pull requests, queued none and held none back. */
+export const isQuietCheck = (row) => row.kind === 'pass' && /^found: \d+ skipped$/.test(row.detail)
+/** The filter chip a history row belongs to: the routine checks have their own. */
+export const chipOfRow = (row) => (isCheck(row) ? 'checks' : chipOf(row.kind))
 
-/** The state after a chip is pressed; `value` is `kind:<chip>` or `repo:<owner/name>`; one the page does not list changes nothing. */
+/** What Activity remembers between refreshes: the kind chip (`all` or a chip name), the repository chip (null for all), and whether the quiet checks are shown under All. */
+export const newActivityUi = () => ({ kind: 'all', repo: null, checks: false })
+
+/** The state after a chip or the checks link is pressed; `value` is `kind:<chip>`, `repo:<owner/name>` or `checks:show` / `checks:hide`; one the page does not list changes nothing. */
 export function chooseActivityChip(ui, value, doc) {
   if (typeof value !== 'string') return ui
   const [which, ...rest] = value.split(':')
   const name = rest.join(':')
+  if (which === 'checks' && (name === 'show' || name === 'hide'))
+    return ui.checks === (name === 'show') ? ui : { ...ui, checks: name === 'show' }
   if (which === 'kind' && (name === 'all' || ACTIVITY_CHIPS.some(([k]) => k === name)))
     return ui.kind === name ? ui : { ...ui, kind: name }
   if (which === 'repo') {
@@ -94,12 +107,59 @@ export function chooseActivityChip(ui, value, doc) {
   return ui
 }
 
+/** Whether the default view leaves the quiet checks out: under All with no repository chosen, until the owner asks for them. */
+const hidesQuietChecks = (ui) => ui.kind === 'all' && ui.repo === null && ui.checks !== true
+
 /** The rows the chips leave. */
 export const filterActivity = (rows, ui) =>
   rows.filter(
     (a) =>
-      (ui.kind === 'all' || chipOf(a.kind) === ui.kind) && (ui.repo === null || a.repo === ui.repo),
+      (ui.kind === 'all' || chipOfRow(a) === ui.kind) &&
+      (ui.repo === null || a.repo === ui.repo) &&
+      !(hidesQuietChecks(ui) && isQuietCheck(a)),
   )
+
+/** How many rows the default view is leaving out: the quiet checks. */
+export const hiddenChecks = (rows, ui) =>
+  hidesQuietChecks(ui) ? rows.filter(isQuietCheck).length : 0
+
+/**
+ * Rows that follow each other and say the same thing (same kind, pull request and sentence) as one row with a count,
+ * newest first like the rows: `{ row, count, oldest }` where `row` is the newest and `oldest` is the earliest `at`.
+ * Rows with different sentences never join.
+ */
+export function collapseRows(rows) {
+  const groups = []
+  for (const row of rows) {
+    const last = groups[groups.length - 1]
+    if (
+      last !== undefined &&
+      last.row.kind === row.kind &&
+      last.row.repo === row.repo &&
+      last.row.number === row.number &&
+      last.row.detail === row.detail
+    ) {
+      last.count += 1
+      last.oldest = row.at
+    } else {
+      groups.push({ row, count: 1, oldest: row.at })
+    }
+  }
+  return groups
+}
+
+/** "6 times, 14:02 to 14:08": how many rows joined and when; a span over midnight names both dates. */
+function repeatWords(group, zone) {
+  const day = (iso) =>
+    new Date(iso).toLocaleDateString('en-CA', zone === undefined ? {} : { timeZone: zone })
+  const from = group.oldest
+  const to = group.row.at
+  const at = (iso) =>
+    day(from) === day(to)
+      ? clockWords(Date.parse(iso), zone)
+      : absoluteTime(iso, zone === undefined ? {} : { zone })
+  return `${group.count} times, ${at(from)} to ${at(to)}`
+}
 
 function chip(label, count, value, on) {
   return h(
@@ -120,19 +180,19 @@ function chip(label, count, value, on) {
 export function activityView(doc, now, ui = newActivityUi()) {
   const all = doc.activity
   const shown = filterActivity(all, ui)
+  const hidden = hiddenChecks(all, ui)
+  const quiet = all.filter(isQuietCheck).length
+  const groups = collapseRows(shown)
   const repos = [...new Set(all.map((a) => a.repo).filter((r) => r !== null))].sort()
   const owners = new Set(repos.map((r) => r.split('/')[0]))
   const owner = owners.size === 1 ? [...owners][0] : null
-  const inKind = (name) => all.filter((a) => name === 'all' || chipOf(a.kind) === name).length
+  const inKind = (name) => all.filter((a) => name === 'all' || chipOfRow(a) === name).length
+  const counted = doc.truncated
+    ? `Only the newest ${number(all.length)} rows are read, and each chip counts its rows among those. A dropped review counts under Notices.`
+    : `Each chip counts its rows among the ${number(all.length)} read. A dropped review counts under Notices.`
   return compact([
     title('Activity'),
-    h(
-      'p',
-      { class: 'quiet' },
-      doc.truncated
-        ? `Everything PRowlet did, newest first. Only the newest ${number(all.length)} rows are read, and the chips count those.`
-        : 'Everything PRowlet did, newest first.',
-    ),
+    h('p', { class: 'quiet' }, `Everything PRowlet did, newest first. ${counted}`),
     all.length === 0
       ? null
       : h(
@@ -152,6 +212,25 @@ export function activityView(doc, now, ui = newActivityUi()) {
             ),
           ),
         ),
+    hidden > 0 || (ui.kind === 'all' && ui.repo === null && ui.checks && quiet > 0)
+      ? h(
+          'p',
+          { class: 'quiet act-hidden' },
+          hidden > 0
+            ? `${plural(hidden, 'routine check', 'routine checks')} that found nothing new ${hidden === 1 ? 'is' : 'are'} hidden. `
+            : `Showing the ${plural(quiet, 'routine check', 'routine checks')} that found nothing new. `,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'linkish',
+              'data-chip': hidden > 0 ? 'checks:show' : 'checks:hide',
+              'data-key': 'checks-toggle',
+            },
+            hidden > 0 ? 'Show them' : 'Hide them',
+          ),
+        )
+      : null,
     panel(
       'act-h',
       'History',
@@ -163,9 +242,15 @@ export function activityView(doc, now, ui = newActivityUi()) {
           : h(
               'ul',
               { class: 'list act' },
-              shown.map((a) => {
-                const chipName = chipOf(a.kind)
-                const tone = chipName === 'holds' ? ' hold' : chipName === 'failures' ? ' fail' : ''
+              groups.map((g) => {
+                const a = g.row
+                const chipName = chipOfRow(a)
+                const tone =
+                  chipName === 'holds' || a.kind === 'dropped'
+                    ? ' hold'
+                    : chipName === 'failures'
+                      ? ' fail'
+                      : ''
                 return h(
                   'li',
                   { class: `act-row${tone}` },
@@ -178,7 +263,8 @@ export function activityView(doc, now, ui = newActivityUi()) {
                       'span',
                       { class: 'act-text' },
                       a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-                      a.detail,
+                      a.kind === 'dropped' ? a.detail.replace(/^Dropped: /, '') : a.detail,
+                      g.count > 1 ? ` · ${repeatWords(g, doc.zone)}` : null,
                     ),
                   ),
                 )

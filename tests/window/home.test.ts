@@ -210,6 +210,10 @@ describe('the five numbers', () => {
     )
     const text = cells(backlog)[1]?.text ?? ''
     assert.match(text, /12 in the backlog/)
+    const link = flat([render.kpiStrip(backlog, NOW)]).find(
+      (n) => n.attrs['data-key'] === 'kpi-backlog',
+    )
+    assert.equal(link?.attrs['href'], '#/backlog', 'the backlog figure opens the Backlog list')
     assert.match(text, /nothing is waiting/)
   })
 
@@ -486,6 +490,50 @@ describe('the lists panel', () => {
     const text = words(render.homeView(data, NOW, { list: 'approved', open: null }))
     assert.match(text, /Queued again · place 3/)
     assert.match(text, /Reviewing again/)
+  })
+
+  it('gives the queued-again tag its own full-width line after the row, and shows a Comment row’s severities beside its tag', () => {
+    const queued = {
+      ...finished(1, 'posted'),
+      counts: { blocker: 1, major: 2 },
+      review: { state: 'queued', place: 1, held: 'paused' },
+    }
+    const data = inbox(
+      {},
+      {
+        outcomes24h: { commented: 1, approved: 0, noFindings: 0, failed: 0 },
+        finished: { commented: [queued], approved: [], noFindings: [], failed: [] },
+      },
+    )
+    const nodes = render.homeView(data, NOW, { list: 'changes', open: null })
+    const [rowNode] = byClass(nodes, 'recent-row')
+    const kids = (rowNode?.children ?? []).filter((k): k is Node => typeof k !== 'string')
+    const line = kids[kids.length - 1]
+    assert.equal(
+      line?.attrs['class'],
+      'again-line',
+      'the tag is the last part of the row, on its own line',
+    )
+    assert.match(textOf(line ?? null), /Queued again · place 1 \(reviews are paused\)/)
+    const cell = kids.find((k) => k.attrs['class'] === 'kind-cell')
+    assert.match(textOf(cell ?? null), /Comment posted1 blocker2 major/)
+    // a row with nothing queued has no such line
+    const quiet = inbox(
+      {},
+      {
+        outcomes24h: { commented: 1, approved: 0, noFindings: 0, failed: 0 },
+        finished: {
+          commented: [{ ...queued, review: null }],
+          approved: [],
+          noFindings: [],
+          failed: [],
+        },
+      },
+    )
+    assert.deepEqual(
+      byClass(render.homeView(quiet, NOW, { list: 'changes', open: null }), 'again-line'),
+      [],
+    )
   })
 
   it('keeps Open in GitHub and Review again, without Dismiss, in a finished row menu', () => {

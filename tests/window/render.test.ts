@@ -2114,6 +2114,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         drafts: 3,
         blockers: 2,
         yourCall: 1,
+        backlog: 0,
         approved: 42,
         commented: 17,
         noFindings: 8,
@@ -2132,7 +2133,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        ['Waiting on you', 'Finished, last 24 hours', 'Needs you, by author', 'Repositories'],
+        [
+          'Waiting on you',
+          'Not reviewed yet',
+          'Finished, last 24 hours',
+          'Needs you, by author',
+          'Repositories',
+        ],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
@@ -2142,7 +2149,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'side-row l1',
           'side-row l2',
           'side-row l1',
-          ...Array.from({ length: 4 }, () => 'side-row l0'),
+          ...Array.from({ length: 5 }, () => 'side-row l0'),
           'side-row l0',
           'side-row l0',
           ...Array.from({ length: 3 }, () => 'side-row l0'),
@@ -2151,7 +2158,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts.slice(0, 8), ['4', '3', '2', '1', '42', '17', '8', '3'])
+      assert.deepEqual(counts.slice(0, 9), ['4', '3', '2', '1', '0', '42', '17', '8', '3'])
       // a repository says what waits there now and what finished there in the last day, in words for a screen reader too
       for (const both of ['2 · 1', '2 · 0', '0 · 1']) assert.ok(texts.includes(both), both)
       assert.ok(texts.includes('2 waiting, 1 finished'))
@@ -2159,6 +2166,33 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         assert.ok(texts.includes(word), word)
       }
       assert.deepEqual(render.unkeyedFocusables(view), [])
+    })
+
+    it('says once, above the rows, what the two figures after a repository are, and cuts a long name in the middle', () => {
+      const long = 'acme/a-very-long-repository-name-api'
+      const view = render.sidebarView(
+        inbox({
+          needsYou: [item({ repo: long, number: 3 }), item({ id: 2, number: 4 })],
+          recent: [],
+        }),
+      )
+      const { elements, texts } = build(view)
+      const heads = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
+      assert.equal(heads[heads.length - 1], 'Repositories')
+      const nodes = flat(view)
+      const legendAt = nodes.findIndex((n) => n.attrs['class'] === 'side-legend')
+      const firstRepoAt = nodes.findIndex((n) =>
+        String(n.attrs['data-key']).startsWith('side-repo-'),
+      )
+      assert.ok(legendAt >= 0 && legendAt < firstRepoAt, 'the legend comes before the rows')
+      assert.equal(texts.filter((t) => t.includes('finished in the last 24 hours')).length, 1)
+      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow mono')
+      assert.equal(label.length, 2, 'both repository names are cut in two parts')
+      assert.equal(
+        label.find((n) => n.attrs['title'] === long)?.attrs['title'],
+        long,
+        'the full name is in the title',
+      )
     })
 
     it('links every list row to its own screen, the repositories to what waits in them and the author rows to the plain page, and gives the author rows no count', () => {
@@ -2240,7 +2274,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.ok(cut.includes('42') && !cut.includes('42+'), 'the last-day counts are true counts')
       const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
       assert.ok(empty.includes('No repository has anything yet.'))
-      assert.equal(empty.filter((t) => t === '0').length, 8)
+      assert.equal(empty.filter((t) => t === '0').length, 9)
     })
 
     it('lists at most the cap of repositories and names the rest in one line; a notice about PRowlet itself is no repository', () => {
@@ -3154,6 +3188,7 @@ describe('the frame as built', () => {
         'side-drafts',
         'side-blockers',
         'side-call',
+        'side-backlog',
         'side-approved',
         'side-changes',
         'side-none',
@@ -3161,7 +3196,19 @@ describe('the frame as built', () => {
         'side-people',
         'side-bots',
       ].map((key) => marker(byKey(key))?.split(' ')[1]?.split('|')[0]),
-      ['amber', 'green', 'coral', 'amber', 'green', 'blue', 'grey', 'coral', 'blue', 'grey'],
+      [
+        'amber',
+        'green',
+        'coral',
+        'amber',
+        'grey',
+        'green',
+        'blue',
+        'grey',
+        'coral',
+        'blue',
+        'grey',
+      ],
     )
     assert.equal(marker(byKey('side-needs')), 'mk amber|true')
     assert.equal(

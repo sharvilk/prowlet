@@ -4,6 +4,8 @@
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
   againTag,
+  BACKLOG_LATER_ORIGIN,
+  BACKLOG_ORIGIN,
   compact,
   mascot,
   absoluteTime,
@@ -23,17 +25,11 @@ import {
   pullHref,
   pullLabel,
   pullName,
+  SEVERITY_MARKER,
+  severityParts,
 } from './render.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
-const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'nit', 'question']
-const SEVERITY_MARKER = {
-  blocker: 'coral',
-  major: 'amber',
-  minor: 'blue',
-  nit: 'nit',
-  question: 'purple',
-}
 const SEVERITY_WORDS = {
   blocker: 'Blocker',
   major: 'Major',
@@ -54,6 +50,8 @@ const FINISHED_INTRO = {
 /** The words of the keys the group page answers to. */
 export const GROUP_KEYS_HINT =
   'Keys: j and k (or the arrows) move the selection, Enter opens the selected pull request.'
+
+export { severityParts }
 
 const severityMarker = (severity) =>
   Object.hasOwn(SEVERITY_MARKER, severity) ? SEVERITY_MARKER[severity] : 'grey'
@@ -258,19 +256,6 @@ function repoChips(doc, ui) {
   )
 }
 
-/** The severities of a review's counts as coloured squares and words: "1 blocker  2 major". */
-export function severityParts(counts) {
-  if (counts === null || typeof counts !== 'object') return []
-  return SEVERITY_ORDER.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map((s) =>
-    h(
-      'span',
-      { class: 'sev' },
-      marker(SEVERITY_MARKER[s]),
-      `${counts[s]} ${s === 'question' && counts[s] > 1 ? 'questions' : s}`,
-    ),
-  )
-}
-
 const where = (finding) =>
   finding.line === null ? finding.file : `${finding.file}:${finding.line}`
 
@@ -441,15 +426,48 @@ function showingLine(ui) {
   )
 }
 
+/**
+ * What each kind chip counts: every repository's items, or with a repository chosen that repository's, from the rows
+ * the page holds (a plus when the document holds fewer rows than items), as the group counts under it are.
+ */
+function groupChipCounts(doc, ui) {
+  if (ui.repo === null) {
+    return {
+      all: doc.total,
+      draft: doc.drafts,
+      call: doc.yourCall,
+      groups: Object.fromEntries(doc.groups.map((g) => [g.key, g.count])),
+    }
+  }
+  const own = doc.rows.filter((r) => r.repo === ui.repo)
+  const partOf = (name) =>
+    own.filter((r) => doc.groups.some((g) => g.key === r.group && g.part === name)).length
+  const repo = doc.repos.find((r) => r.repo === ui.repo)
+  // a count is exact when every row of this repository is on the page, however many other rows were cut
+  const cut = own.length < (repo?.count ?? 0) ? '+' : ''
+  return {
+    all: repo === undefined ? 0 : repo.count,
+    draft: `${number(partOf('draft'))}${cut}`,
+    call: `${number(partOf('call'))}${cut}`,
+    groups: Object.fromEntries(
+      doc.groups.map((g) => [
+        g.key,
+        `${number(own.filter((r) => r.group === g.key).length)}${cut}`,
+      ]),
+    ),
+  }
+}
+
 /** The Needs you screen from `/api/lists/needs-you`: chips, then Drafts ready and Your call, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
+  const counts = groupChipCounts(doc, ui)
   const chips = [
-    chip('All', doc.total, 'group:all', ui.group === 'all'),
-    chip('Drafts ready', doc.drafts, 'group:draft', ui.group === 'draft'),
-    chip('Your call', doc.yourCall, 'group:call', ui.group === 'call'),
+    chip('All', counts.all, 'group:all', ui.group === 'all'),
+    chip('Drafts ready', counts.draft, 'group:draft', ui.group === 'draft'),
+    chip('Your call', counts.call, 'group:call', ui.group === 'call'),
     ...doc.groups.map((g) =>
-      chip(GROUP_TITLES[g.key], g.count, `group:${g.key}`, ui.group === g.key),
+      chip(GROUP_TITLES[g.key], counts.groups[g.key], `group:${g.key}`, ui.group === g.key),
     ),
   ]
   const empty = doc.total === 0
@@ -900,6 +918,85 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
             : null,
         ),
         route.list === 'approved' ? heldPanel(doc.held) : null,
+      ),
+    ),
+  ]
+}
+
+const BACKLOG_INTRO =
+  'These pull requests were already waiting for your review when PRowlet first started. PRowlet does not review them on its own; Review now puts one in the queue.'
+
+function backlogHead() {
+  const cell = (text) => h('span', { class: 'cut' }, text)
+  return h(
+    'li',
+    { class: 'lhead brow', 'aria-hidden': 'true' },
+    cell('Pull request'),
+    cell('Title'),
+    cell('Why it is here'),
+    cell('Author'),
+    cell('Waiting'),
+    h('span', {}),
+  )
+}
+
+function backlogRow(row, now, ui) {
+  return h(
+    'li',
+    { class: 'lrow brow' },
+    pullName(row.repo, row.number, `ref-${row.id}`),
+    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
+    h(
+      'span',
+      { class: 'bwhy quiet', title: row.why },
+      h('span', { class: 'sr' }, 'Why: '),
+      row.why,
+    ),
+    h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? ''),
+    h(
+      'time',
+      { class: 'when', datetime: row.at, title: `Held back ${absoluteTime(row.at)}` },
+      h('span', { class: 'sr' }, 'Waiting '),
+      rowAge(now - Date.parse(row.at)),
+    ),
+    rowMenu(row.repo, row.number, row.id, {
+      dismiss: false,
+      menu: ui.menu,
+      backlog: row.why.startsWith('Found later') ? BACKLOG_LATER_ORIGIN : BACKLOG_ORIGIN,
+    }),
+  )
+}
+
+/** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
+export function backlogView(doc, now, ui = newListsUi(null)) {
+  return [
+    heading('Backlog', number(doc.total), 'grey'),
+    h(
+      'div',
+      { class: 'lists-screen' },
+      h('p', { class: 'lintro' }, BACKLOG_INTRO),
+      h(
+        'section',
+        { class: 'panel lpanel', 'aria-label': 'Backlog' },
+        doc.rows.length === 0
+          ? h(
+              'p',
+              { class: 'panel-text quiet' },
+              'Nothing is in the backlog. Nothing waits there: every pull request that was open at the first start has been reviewed, dealt with or is no longer open.',
+            )
+          : h(
+              'ul',
+              { class: 'lrows' },
+              backlogHead(),
+              doc.rows.map((r) => backlogRow(r, now, ui)),
+            ),
+        doc.truncated
+          ? h(
+              'p',
+              { class: 'panel-text quiet' },
+              `Showing the oldest ${number(doc.rows.length)} of ${number(doc.total)}. Review the oldest ones to see the rest.`,
+            )
+          : null,
       ),
     ),
   ]

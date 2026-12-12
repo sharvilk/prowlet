@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { FailureKind as EngineKind } from '../../src/core/engineTypes.js'
 import {
+  droppedSentence,
   engineReason,
   failureSentence,
   formatAge,
@@ -142,5 +143,17 @@ describe('the sentences PRowlet shows', () => {
         'it could not be prepared for review (see `prowlet log`)',
       )
     }
+  })
+})
+
+describe('the sentence of a dropped review', () => {
+  it('is a fixed label and the skip reason sentence, one per reason, and never stored text', () => {
+    for (const reason of SKIPS) {
+      assert.equal(droppedSentence(reason), `Dropped: ${failureSentence(reason)}`)
+    }
+    assert.equal(
+      droppedSentence('not a reason <script>'),
+      `Dropped: ${failureSentence('anything else')}`,
+    )
   })
 })

@@ -723,7 +723,7 @@ async function prepareClaimed(
           : null
     if (pull === null || refusal !== null) {
       const previous = store.getCheck(job.repo, job.number)
-      store.saveCheck(
+      const saved = store.saveCheck(
         {
           repo: job.repo,
           number: job.number,
@@ -738,7 +738,9 @@ async function prepareClaimed(
         undefined,
         pull?.repo,
       )
-      store.retire(job.id, 'dropped', refusal ?? 'not_found', clock.now())
+      // The waiting jobs of this pull request were retired by the save above; when that told the drop, the
+      // claimed job's own retirement does not tell it a second time.
+      store.retire(job.id, 'dropped', refusal ?? 'not_found', clock.now(), saved.told)
       answered()
       return null
     }

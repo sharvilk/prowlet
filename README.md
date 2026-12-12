@@ -104,7 +104,9 @@ version, and says what to do about anything that is not right. A warning is advi
 
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
-`prowlet review owner/repo#123` queues one of them. It also reviews a pull request again at the head PRowlet already
+`prowlet review owner/repo#123` queues one of them. A backlog pull request that listed you as a reviewer
+and that later closes, or stops asking for your review, is dropped, and the window's Activity says so with one
+"Dropped" row. `prowlet review` also reviews a pull request again at the head PRowlet already
 reviewed (after an upgrade, or for an item that needs you), unless PRowlet approved that head.
 
 ## Which GitHub account
@@ -1073,16 +1075,17 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
-- **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>` and `/api/lists/<changes|approved|no-findings|failed>`)
-  feed the window's list screens. They are new documents with their own `"version": 1`, added without changing
-  `/api/inbox`; their counts are the inbox's (the waiting items, and `home.outcomes24h`), their rows are bounded (300,
-  50 and 200) and a cut is said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
+- **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>`, `/api/lists/backlog` and
+  `/api/lists/<changes|approved|no-findings|failed>`) feed the window's list screens. They are new documents with their
+  own `"version": 1`, added without changing `/api/inbox`; their counts are the inbox's (the waiting items, and
+  `home.outcomes24h`), their rows are bounded (300, 50 and 200; the backlog's 200 are the oldest first) and a cut is
+  said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
 - **Read only, apart from seven actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
-  `review` and `dismiss`; the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
+  `review` and `dismiss` (`review-again` is also what the window's Review now does for a backlog row); the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
   Each needs the session, the page's own origin, the page's own request (`Sec-Fetch-Site: same-origin`) and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
   `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body

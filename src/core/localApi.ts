@@ -49,6 +49,7 @@ import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
 import {
+  backlogDocument,
   FINISHED_LISTS,
   FINISHED_ROWS,
   finishedDocument,
@@ -412,7 +413,7 @@ const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
-  /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed)(?:\/([a-z_]{1,20}))?$/
+  /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const FINDING_PATHS: ReadonlySet<string> = new Set([
   '/api/findings/dismiss',
@@ -811,6 +812,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           ? needsYouDocument(view.needsYou, view.truncated, listDeps, now)
           : groupPageDocument(group, view.needsYou, view.truncated, listDeps, now),
       )
+    }
+    if (name === 'backlog') {
+      if (group !== undefined) return answer(404, NOT_FOUND)
+      return json(backlogDocument(store.listJobs(['backlog']), now))
     }
     if (group !== undefined || !isFinishedName(name)) return answer(404, NOT_FOUND)
     const since = now - HOME_WINDOW_MS
