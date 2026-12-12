@@ -132,13 +132,13 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'dismiss',
-    synopsis: 'dismiss <owner/repo#N | id>',
+    synopsis: 'dismiss <owner/repo#N | link | id>',
     summary: 'take an item off "needs you" on this Mac only; nothing changes on GitHub',
     handler: dismissCommand,
   },
   {
     name: 'findings',
-    synopsis: 'findings <owner/repo#N>',
+    synopsis: 'findings <owner/repo#N | link>',
     summary:
       "the findings that hold a pull request's approval, with their ids, and the ones you dismissed",
     handler: findingsCommand,
@@ -146,14 +146,14 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'dismiss-finding',
     synopsis:
-      'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]',
+      'dismiss-finding <owner/repo#N | link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]',
     summary:
       "say one finding is not a problem: it stops holding that pull request's approval, on this Mac only, and a review of it is queued",
     handler: dismissFindingCommand,
   },
   {
     name: 'undismiss-finding',
-    synopsis: 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]',
+    synopsis: 'undismiss-finding <owner/repo#N | link> <id> [--head <sha> --ref <code>]',
     summary: 'undo a dismissal: the finding holds the approval again at the next review',
     handler: undismissFindingCommand,
   },
@@ -222,7 +222,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'review',
-    synopsis: 'review <owner/repo#N>',
+    synopsis: 'review <owner/repo#N | link>',
     summary: 'queue one pull request for review (a backlog, failed or dropped one too)',
     handler: reviewCommand,
   },
