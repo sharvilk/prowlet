@@ -1081,14 +1081,27 @@ describe('a chosen filter that the document no longer lists', () => {
       'Majors1',
       'Sensitive or workflow files1',
     ])
-    // a page that holds fewer rows than there are items says so with a plus
-    const cut = lists.needsYouView(needsDoc({ total: 9 }), NOW, web)
+    // a repository with more items than the page holds of it says so with a plus
+    const moreRepos = [
+      { repo: 'acme/api', count: 3 },
+      { repo: 'acme/web', count: 6 },
+    ]
+    const cut = lists.needsYouView(needsDoc({ total: 9, repos: moreRepos }), NOW, web)
     assert.deepEqual(kinds(cut).slice(1), [
       'Drafts ready1+',
       'Your call0+',
       'Blockers1+',
       'Majors0+',
       'Sensitive or workflow files0+',
+    ])
+    // the page is cut, but every row of the chosen repository is on it: the counts are exact
+    const whole = lists.needsYouView(needsDoc({ total: 9 }), NOW, web)
+    assert.deepEqual(kinds(whole).slice(1), [
+      'Drafts ready1',
+      'Your call0',
+      'Blockers1',
+      'Majors0',
+      'Sensitive or workflow files0',
     ])
   })
 

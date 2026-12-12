@@ -392,9 +392,11 @@ describe('Activity: checks and dropped reviews', () => {
   it('shows a dropped review as the reason on the pull request’s row, linking to its page', () => {
     const view = screens.activityView(doc(), NOW, screens.newActivityUi())
     const rows = byClass(view, 'act-row').map(textOf)
-    const dropped = rows.find((r) => r.includes('Dropped:'))
-    assert.match(dropped ?? '', /acme\/api#107 Dropped: the pull request is closed or merged/)
-    const row = byClass(view, 'act-row').find((n) => textOf(n).includes('Dropped:'))
+    const dropped = rows.find((r) => r.includes('the pull request is closed or merged'))
+    // the tag says Dropped once; the text after it is the reason alone
+    assert.match(dropped ?? '', /Droppedacme\/api#107 the pull request is closed or merged$/)
+    assert.equal((dropped ?? '').match(/Dropped/g)?.length, 1)
+    const row = byClass(view, 'act-row').find((n) => textOf(n).includes('closed or merged'))
     assert.match(String(row?.attrs['class']), /hold/, 'the amber bar of an attention row')
     const tag = byClass(view, 'act-tag').find((n) => textOf(n) === 'Dropped')
     assert.ok(tag, 'the tag says Dropped, not Review')

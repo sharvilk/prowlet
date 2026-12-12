@@ -365,7 +365,7 @@ a.tab:focus-visible,
   align-items: center;
   flex: 0 0 auto;
   min-width: 0;
-  max-width: 220px;
+  max-width: 270px;
   color: var(--text-2);
   text-decoration: none;
   border-right: 1px solid var(--line);
@@ -1336,6 +1336,13 @@ main > .home {
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
+/* A browser that rounds in CSS sizes the start to whole characters, so the ellipsis sits against the kept end instead of
+   leaving the part of a character the box has over as a blank. One that does not keeps the box as it was. */
+@supports (width: round(down, 10px, 1px)) {
+  .rhead {
+    max-width: round(down, calc(100% - var(--keep, 0ch)), 1ch);
+  }
+}
 .tw td .repo {
   max-width: 320px;
 }
@@ -1413,10 +1420,31 @@ main > .home {
   color: var(--text-3);
   font-size: 12px;
 }
+/* Home's panel is narrow at 1280: the title keeps its room on the first line, and the kind with its severities has the
+   line under it. */
 .home .recent-row {
-  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) auto 90px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) 90px auto;
+  grid-template-areas:
+    'ref ttl when menu'
+    '. kind kind kind';
+  row-gap: var(--space-2);
   border-top: 1px solid var(--line-row);
   padding: var(--space-8) var(--space-16);
+}
+.home .recent-row > :first-child {
+  grid-area: ref;
+}
+.home .recent-row > .ttl {
+  grid-area: ttl;
+}
+.home .recent-row > .kind-cell {
+  grid-area: kind;
+}
+.home .recent-row > .when {
+  grid-area: when;
+}
+.home .recent-row > .row-menu {
+  grid-area: menu;
 }
 .chart {
   display: grid;
@@ -1675,7 +1703,11 @@ main > .home {
   }
   .home .recent-row {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: none;
     gap: var(--space-2) var(--space-12);
+  }
+  .home .recent-row > :is(:first-child, .ttl, .kind-cell, .when, .row-menu) {
+    grid-area: auto;
   }
   .grp-meta {
     display: none;
@@ -3252,11 +3284,13 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 110px)
     56px 76px;
 }
-.lrow.brow .bwhy {
+.lrow.brow .bwhy,
+.lrow.brow .ttl {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: normal;
+  text-overflow: clip;
   overflow: hidden;
 }
 @media (max-width: 1199px) {

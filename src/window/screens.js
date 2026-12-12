@@ -188,8 +188,8 @@ export function activityView(doc, now, ui = newActivityUi()) {
   const owner = owners.size === 1 ? [...owners][0] : null
   const inKind = (name) => all.filter((a) => name === 'all' || chipOfRow(a) === name).length
   const counted = doc.truncated
-    ? `Only the newest ${number(all.length)} rows are read, and each chip counts its rows among those.`
-    : `Each chip counts its rows among the ${number(all.length)} read.`
+    ? `Only the newest ${number(all.length)} rows are read, and each chip counts its rows among those. A dropped review counts under Notices.`
+    : `Each chip counts its rows among the ${number(all.length)} read. A dropped review counts under Notices.`
   return compact([
     title('Activity'),
     h('p', { class: 'quiet' }, `Everything PRowlet did, newest first. ${counted}`),
@@ -263,7 +263,7 @@ export function activityView(doc, now, ui = newActivityUi()) {
                       'span',
                       { class: 'act-text' },
                       a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-                      a.detail,
+                      a.kind === 'dropped' ? a.detail.replace(/^Dropped: /, '') : a.detail,
                       g.count > 1 ? ` · ${repeatWords(g, doc.zone)}` : null,
                     ),
                   ),

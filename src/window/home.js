@@ -262,7 +262,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-export function rowMenu(repo, num, id, { dismiss, menu, backlog = false }) {
+export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(

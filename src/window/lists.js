@@ -4,6 +4,8 @@
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
   againTag,
+  BACKLOG_LATER_ORIGIN,
+  BACKLOG_ORIGIN,
   compact,
   mascot,
   absoluteTime,
@@ -437,11 +439,12 @@ function groupChipCounts(doc, ui) {
       groups: Object.fromEntries(doc.groups.map((g) => [g.key, g.count])),
     }
   }
-  const cut = doc.rows.length < doc.total ? '+' : ''
   const own = doc.rows.filter((r) => r.repo === ui.repo)
   const partOf = (name) =>
     own.filter((r) => doc.groups.some((g) => g.key === r.group && g.part === name)).length
   const repo = doc.repos.find((r) => r.repo === ui.repo)
+  // a count is exact when every row of this repository is on the page, however many other rows were cut
+  const cut = own.length < (repo?.count ?? 0) ? '+' : ''
   return {
     all: repo === undefined ? 0 : repo.count,
     draft: `${number(partOf('draft'))}${cut}`,
@@ -956,7 +959,11 @@ function backlogRow(row, now, ui) {
       h('span', { class: 'sr' }, 'Waiting '),
       rowAge(now - Date.parse(row.at)),
     ),
-    rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu, backlog: true }),
+    rowMenu(row.repo, row.number, row.id, {
+      dismiss: false,
+      menu: ui.menu,
+      backlog: row.why.startsWith('Found later') ? BACKLOG_LATER_ORIGIN : BACKLOG_ORIGIN,
+    }),
   )
 }
 

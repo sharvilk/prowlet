@@ -126,6 +126,16 @@ describe('the Backlog list', () => {
     )
   })
 
+  it('carries which way the row entered the backlog on its Review now button', () => {
+    const later = row(2, { why: 'Found later, but already open before the first start' })
+    const view = lists.backlogView(doc([row(1), later]), NOW)
+    const buttons = flat(view).filter((n) => n.attrs['data-action'] !== undefined)
+    assert.deepEqual(
+      buttons.map((b) => b.attrs['data-from']),
+      ['backlog', 'backlog-later'],
+    )
+  })
+
   it('says how many were cut, and says what the backlog is and that nothing waits when it is empty', () => {
     const cut = textOf({
       tag: 'x',
@@ -177,6 +187,13 @@ describe('Review now from the Backlog', () => {
     assert.equal(view.title, 'Review now?')
     assert.equal(view.confirm, 'Review now')
     assert.match(view.text, /held it back at the first start and has not reviewed it/)
+    const later = render.confirmView(
+      { ...fresh, from: 'backlog-later' } as Record<string, unknown>,
+      undefined,
+      NOW,
+    )
+    assert.match(later.text, /found it after the first start, when it was already open before it/)
+    assert.doesNotMatch(later.text, /at the first start and has not/)
     assert.equal(
       render.confirmView(plain as Record<string, unknown>, undefined, NOW).title,
       'Review again?',

@@ -77,7 +77,7 @@ export function toDom(doc, node) {
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && text !== 'link') continue
-    if (name === 'data-from' && text !== BACKLOG_ORIGIN) continue
+    if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -396,7 +396,10 @@ export const ACTION_KINDS = [
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
 /** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
-const BACKLOG_ORIGIN = 'backlog'
+export const BACKLOG_ORIGIN = 'backlog'
+/** The same, for a pull request a notification found after the first start that was already open before it. */
+export const BACKLOG_LATER_ORIGIN = 'backlog-later'
+const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
@@ -416,7 +419,7 @@ const BUTTON_WORDS = {
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-export function actionButton(kind, key, pull, fromBacklog = false) {
+export function actionButton(kind, key, pull, fromBacklog = null) {
   return h(
     'button',
     {
@@ -426,9 +429,9 @@ export function actionButton(kind, key, pull, fromBacklog = false) {
       'data-action': kind,
       'data-repo': pull === undefined ? null : pull.repo,
       'data-number': pull === undefined ? null : String(pull.number),
-      'data-from': fromBacklog ? BACKLOG_ORIGIN : null,
+      'data-from': fromBacklog,
     },
-    fromBacklog ? 'Review now' : BUTTON_WORDS[kind],
+    fromBacklog === null ? BUTTON_WORDS[kind] : 'Review now',
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
   )
 }
@@ -454,7 +457,7 @@ export function findingButton(kind, key, pull, finding) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss, review = true, backlog = false }) {
+export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
@@ -481,8 +484,8 @@ export function parseAction(data) {
       kind,
       repo,
       number: Number(text),
-      ...(kind === 'review-again' && data['from'] === BACKLOG_ORIGIN
-        ? { from: BACKLOG_ORIGIN }
+      ...(kind === 'review-again' && BACKLOG_ORIGINS.includes(data['from'])
+        ? { from: data['from'] }
         : {}),
     }
   const { finding, head, ref } = data
@@ -559,10 +562,14 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         confirm: 'Dismiss',
       }
     case 'review-again':
-      if (action.from === BACKLOG_ORIGIN)
+      if (BACKLOG_ORIGINS.includes(action.from))
         return {
           title: 'Review now?',
-          text: `Review ${name} now? PRowlet held it back at the first start and has not reviewed it. It costs one review and posts a review of the latest commit.`,
+          text: `Review ${name} now? ${
+            action.from === BACKLOG_LATER_ORIGIN
+              ? 'PRowlet found it after the first start, when it was already open before it, so it held it back and has not reviewed it.'
+              : 'PRowlet held it back at the first start and has not reviewed it.'
+          } It costs one review and posts a review of the latest commit.`,
           facts: facts([
             ['Starts', 'after the reviews ahead of it'],
             [

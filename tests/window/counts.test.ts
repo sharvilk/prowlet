@@ -115,6 +115,8 @@ describe('Activity', () => {
       screens.activityView({ zone: 'UTC', activity: [act(1)], truncated: false }, NOW),
     )
     assert.match(whole, /Each chip counts its rows among the 1 read\./)
+    assert.match(whole, /A dropped review counts under Notices\./)
+    assert.match(cut, /A dropped review counts under Notices\./)
     assert.doesNotMatch(whole, /Only the newest/)
   })
 })
@@ -232,6 +234,7 @@ describe('a pull request reference in a list', () => {
       return attrs['data-from']
     }
     assert.equal(kept('backlog'), 'backlog')
+    assert.equal(kept('backlog-later'), 'backlog-later')
     for (const value of ['javascript:1', 'Backlog', 'backlog ', 'home', '', '1'])
       assert.equal(kept(value), undefined, `data-from="${value}"`)
   })

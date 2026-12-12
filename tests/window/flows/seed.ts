@@ -429,7 +429,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     'posted',
     'posted',
     null,
-    [finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9)],
+    [
+      finding('c3', 'blocker', 'The timeout never fires on a retry', 'src/client.ts', 31),
+      finding('c4', 'major', 'The client keeps the socket after a timeout', 'src/client.ts', 17),
+      finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9),
+    ],
   )
   finished(
     { n: 125, repo: 'acme/web', title: 'Add the export button', author: 'ash-w', ageMin: 25 },
@@ -614,7 +618,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
   // Routine checks between them, as the service writes one every pass, and a review the owner asked for that was dropped.
-  event('dropped', 126, droppedSentence('not_requested'), 35 * MIN)
+  event('dropped', 127, droppedSentence('not_requested'), 35 * MIN)
   for (let i = 0; i < 6; i++) event('pass', null, 'found: 1 skipped', (50 + i) * MIN)
   event('pass', null, 'found: 1 queued, 1 skipped', 80 * MIN)
   for (let i = 0; i < 3; i++) event('pass', null, 'found: 1 skipped', (100 + i) * MIN)

@@ -1525,6 +1525,7 @@ flow('activity checks', async ({ page }, step) => {
     async () => {
       await go(page, '#/activity', title('Activity'))
       await has(page, '9 routine checks that found nothing new are hidden.')
+      await has(page, 'A dropped review counts under Notices.')
       shownByDefault = await actRows()
       assert.ok(!(await page.text('#screen')).includes('times,'))
       await has(page, 'found: 1 queued, 1 skipped')
@@ -1534,14 +1535,15 @@ flow('activity checks', async ({ page }, step) => {
     'the dropped review shows its reason on the pull request’s row, linking to its page',
     async () => {
       const dropped = await page.eval<string[]>(
-        `[...document.querySelectorAll('#screen .act-row')].filter((r) => r.innerText.includes('Dropped:')).map((r) => r.innerText.replace(/\\s+/g, ' ') + '|' + r.querySelector('a')?.getAttribute('href'))`,
+        `[...document.querySelectorAll('#screen .act-row')].filter((r) => r.innerText.includes('no longer requested')).map((r) => r.innerText.replace(/\\s+/g, ' ') + '|' + r.querySelector('a')?.getAttribute('href'))`,
       )
       assert.equal(dropped.length, 1)
+      assert.equal((dropped[0] ?? '').match(/Dropped/g)?.length, 1, 'Dropped is said once')
       assert.match(
         dropped[0] ?? '',
-        /acme\/api#126 Dropped: your review is no longer requested\|#\/pull\/acme\/api\/126/,
+        /Dropped\s*acme\/api#127 your review is no longer requested\|#\/pull\/acme\/api\/127/,
       )
-      await showRow(page, 'Dropped:')
+      await showRow(page, 'no longer requested')
     },
   )
   await step(
@@ -1606,7 +1608,7 @@ flow('window sizes', async ({ page }, step) => {
       )
       await go(page, '#/activity', title('Activity'))
       await page.shot(`size-${width}-activity-default`)
-      await showRow(page, 'Dropped:')
+      await showRow(page, 'no longer requested')
       await page.shot(`size-${width}-activity-dropped`)
       await page.click('button[data-key="checks-toggle"]')
       await page.waitFor(
@@ -1697,6 +1699,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
           clipped: string[]
           outside: string[]
           barred: number
+          titles: string[]
         }>(`(() => {
         const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right } }
         const head = [...document.querySelector('#screen li.lhead.brow').children].map(box)
@@ -1704,7 +1707,8 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         const clipped = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
         const outside = [...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.querySelector('summary').getBoundingClientRect().right > r.getBoundingClientRect().right - 8).map((r) => r.innerText)
         const barred = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => parseFloat(getComputedStyle(w).borderLeftWidth) > 0).length
-        return { head, rows, clipped, outside, barred }
+        const titles = [...document.querySelectorAll('#screen li.lrow.brow .ttl')].filter((w) => w.scrollHeight > w.clientHeight + 1 || w.scrollWidth > w.clientWidth + 1).map((w) => w.title)
+        return { head, rows, clipped, outside, barred, titles }
       })()`)
         assert.equal(grid.head.length, 6)
         for (const [i, cell] of grid.head.entries())
@@ -1714,6 +1718,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
               `heading ${i} is at ${cell.left} and its cell at ${row[i]?.left}`,
             )
         assert.deepEqual(grid.clipped, [], `a reason is cut at ${width}`)
+        assert.deepEqual(grid.titles, [], `a title is cut at ${width}`)
         assert.deepEqual(grid.outside, [], `the Actions button leaves its row at ${width}`)
         assert.equal(grid.barred, 0, 'a reason carries the Needs you reason bar')
         await page.shot(`backlog-${width}`)
@@ -1744,6 +1749,45 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
       await page.shot('sidebar-legend-1280x800')
     },
   )
+  for (const width of [1280, 1440]) {
+    await step(
+      `${width}: a Commented row with three severities keeps its title, and Queued again has its own line`,
+      async () => {
+        await page.viewport(width, 800)
+        await go(page, '#/', title('Home'))
+        await page.click('button[data-key="list-changes"]')
+        await page.waitFor(
+          `document.querySelector('#screen .recent-row .kind-cell') !== null`,
+          'the Commented rows',
+        )
+        const rows = await page.eval<{ pull: string; kinds: number; chars: number }[]>(`(() => {
+        const probe = document.createElement('span')
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+        probe.textContent = '0'.repeat(100)
+        const rows = [...document.querySelectorAll('#screen .recent-row')]
+        return rows.map((r) => {
+          const t = r.querySelector('.ttl')
+          t.appendChild(probe)
+          const ch = probe.getBoundingClientRect().width / 100
+          t.removeChild(probe)
+          return {
+            pull: r.querySelector('.label').title,
+            kinds: r.querySelectorAll('.kind-cell > *').length,
+            chars: Math.floor(t.getBoundingClientRect().width / ch),
+          }
+        })
+      })()`)
+        const three = rows.find((r) => r.pull.includes('#124'))
+        assert.ok(three && three.kinds >= 3, `the row of #124 has ${three?.kinds} kind parts`)
+        for (const r of rows)
+          assert.ok(
+            r.chars >= 24,
+            `${r.pull}: the title has room for ${r.chars} characters at ${width}`,
+          )
+        await page.shot(`round3-home-commented-${width}`)
+      },
+    )
+  }
   await step('at 1024 the row menu button says Actions and nothing else', async () => {
     await page.viewport(1024, 900)
     await go(page, '#/backlog', title('Backlog'))
@@ -1757,7 +1801,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
     )
     assert.match(labelled, /^Why: /, 'the stacked row labels its cells')
   })
-  for (const width of [1024, 1440, 1920]) {
+  for (const width of [1024, 1280, 1440, 1920]) {
     await step(
       `${width}: a long repository name is cut in the middle, with its end and the full name in the title`,
       async () => {
@@ -1815,9 +1859,70 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         await page.shotOf(`long-name-${width}-sidebar`, '#side')
         await page.eval(`document.getElementById('side').scrollTop = 0`)
         await go(page, '#/backlog', title('Backlog'))
+        // the ellipsis sits against the kept end: the start's box is a whole number of characters wide
+        const gaps = await page.eval<{ where: string; gap: number }[]>(`(() => {
+        const out = []
+        for (const e of document.querySelectorAll('#side .rlabel, #screen .repo')) {
+          if (!e.title.includes(${JSON.stringify(LONG_REPO)})) continue
+          const head = e.querySelector('.rhead')
+          if (head.scrollWidth <= head.clientWidth) continue
+          const probe = document.createElement('span')
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+          probe.textContent = '0'.repeat(100)
+          head.appendChild(probe)
+          const ch = probe.getBoundingClientRect().width / 100
+          head.removeChild(probe)
+          const chars = head.getBoundingClientRect().width / ch
+          out.push({ where: e.closest('#side') ? 'sidebar' : 'list', gap: chars - Math.floor(chars + 0.02) })
+        }
+        return out
+      })()`)
+        assert.ok(gaps.length > 0, 'a long name is cut on the Backlog or in the sidebar')
+        if (width === 1280 || width === 1440)
+          for (const g of gaps)
+            assert.ok(
+              g.gap < 0.5,
+              `${g.where}: a gap of ${g.gap.toFixed(2)} characters after the ellipsis at ${width}`,
+            )
+        if (width === 1280 || width === 1440)
+          await page.shotOf(`round3-ellipsis-${width}`, `#screen .repo[title*="${LONG_REPO}"]`, 4)
         await page.shot(`long-name-${width}-backlog`)
         await go(page, '#/', title('Home'))
         await page.shot(`long-name-${width}-home`)
+      },
+    )
+  }
+  for (const width of [1024, 1440]) {
+    await step(
+      `${width}: a tab of a long repository name keeps the pull number whole and cuts the name first`,
+      async () => {
+        await page.viewport(width, 800)
+        const repo = 'acme-payments-platform/settlement-reconciliation'
+        const number = 12345
+        await page.eval(`location.hash = ${JSON.stringify(`#/pull/${repo}/${number}`)}`)
+        await page.waitFor(
+          `document.querySelector('#tabbar a[data-key="tab-${repo}#${number}"]') !== null`,
+          'the tab of the long name',
+        )
+        const tab = await page.eval<{
+          found: boolean
+          cut: boolean
+          numberCut: boolean
+          tabWidth: number
+        }>(`(() => {
+        const a = document.querySelector('#tabbar a[data-key="tab-${repo}#${number}"]')
+        if (!a) return { found: false, cut: false, numberCut: true, tabWidth: 0 }
+        const label = a.querySelector('.label')
+        const head = a.querySelector('.rhead')
+        const num = a.querySelector('.rnum')
+        const room = label.getBoundingClientRect()
+        const n = num.getBoundingClientRect()
+        return { found: true, cut: head.scrollWidth > head.clientWidth, numberCut: n.right > room.right + 0.5 || label.scrollWidth > label.clientWidth + 1, tabWidth: a.parentElement.getBoundingClientRect().width }
+      })()`)
+        assert.ok(tab.found, 'the long-name pull request has a tab')
+        assert.equal(tab.numberCut, false, `the pull number is cut at ${width}`)
+        assert.equal(tab.cut, true, `the name is not cut first at ${width}`)
+        await page.shotOf(`round3-tab-${width}`, '#tabbar')
       },
     )
   }
