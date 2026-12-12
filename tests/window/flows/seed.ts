@@ -1,10 +1,12 @@
 // The synthetic store the flows run over: every kind of item the window draws, all of it made up (acme, invented
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
+import { engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
+import { localDay } from '../../../src/core/zonedTime.js'
 import type { PassUsage } from '../../../src/core/usage.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../../src/core/watch-ports.js'
 import { sha } from '../../fixtures/github.js'
@@ -29,6 +31,7 @@ export type Seeded = {
   disagreed: number
   fork: number
   other: number
+  headMoved: number
   approved: number
   noFindings: number
   commented: number
@@ -56,6 +59,7 @@ export const NUMBERS: Seeded = {
   disagreed: 113,
   fork: 114,
   other: 115,
+  headMoved: 116,
   approved: 121,
   noFindings: 123,
   commented: 124,
@@ -115,6 +119,24 @@ const FINDINGS: Record<number, KeptFinding[]> = {
       ...finding('d4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 58),
       text: 'A log line prints the whole object\nThe second call site does the same with the request.',
     },
+  ],
+  // the review read the commit before the author pushed again, so nothing was posted
+  116: [
+    finding('h1', 'blocker', 'The batch size is never checked', 'src/batch/run.ts', 64),
+    finding('h2', 'minor', 'A log line prints the whole request', 'src/batch/log.ts', 12),
+    finding('h3', 'nit', 'A name that says the opposite', 'src/batch/names.ts', 3),
+    finding('h4', 'minor', 'The timeout is not configurable', 'src/batch/client.ts', 40),
+    finding('h5', 'nit', 'A trailing comma is missing', 'src/batch/list.ts', 5),
+  ],
+  // the verdict said pass while the findings include a blocker
+  113: [
+    finding(
+      'v1',
+      'blocker',
+      'The migration drops a column that is still read',
+      'src/billing/migrate.ts',
+      31,
+    ),
   ],
   143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
 }
@@ -248,7 +270,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     )
     store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(spec.n), 0.37))
   }
-  const needsYou = (spec: Spec, summary: string): void => {
+  const needsYou = (spec: Spec, summary: string, findings: KeptFinding[] = []): void => {
     enqueue(spec)
     const id = claim(spec)
     store.finish(
@@ -260,6 +282,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       notice(spec, id, { kind: 'needs_you', summary }),
       { kind: 'needs_you', reviewId: null, postedHead: headOf(spec.n), repositoryId: '5001' },
     )
+    if (findings.length > 0)
+      store.saveReviewRecord(record(spec, id, findings, 'nothing', null, 0.3))
   }
   const finished = (
     spec: Spec,
@@ -327,6 +351,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   needsYou(
     { n: 113, title: 'Split the billing module', author: 'kai-m', ageMin: 150 },
     NEEDS_YOU_SUMMARIES.inconsistent_verdict,
+    FINDINGS[113],
   )
   needsYou(
     { n: 114, repo: 'acme/infra', title: 'Fix a typo in the guide', author: 'out-s', ageMin: 120 },
@@ -334,8 +359,29 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   )
   needsYou(
     { n: 115, repo: 'acme/infra', title: 'Bump a pinned image', author: 'out-s', ageMin: 60 },
-    'something PRowlet does not know',
+    NEEDS_YOU_SUMMARIES.unknown_gate,
   )
+  // The head moved while the review ran: nothing was posted, the owner was told, the new commit waits in the backlog.
+  {
+    const spec: Spec = { n: 116, title: 'Add the batch endpoint', author: 'ash-w', ageMin: 50 }
+    enqueue(spec)
+    const id = claim(spec)
+    const findings = FINDINGS[116] ?? []
+    store.finish(
+      id,
+      'done',
+      now - spec.ageMin * MIN,
+      findings.length,
+      false,
+      notice(spec, id, { kind: 'needs_you', summary: NEEDS_YOU_SUMMARIES.head_moved }),
+      { kind: 'needs_you', reviewId: null, postedHead: headOf(spec.n), repositoryId: '5001' },
+    )
+    store.saveReviewRecord(record(spec, id, findings, 'nothing', null, 0.4))
+    store.saveCheck(checkOf({ ...spec, ageMin: 5 }), {
+      ...jobOf(spec, 'backlog'),
+      headSha: headOf(1116),
+    })
+  }
   // Outcomes of the last day.
   finished(
     { n: 121, title: 'Fix the date parser', author: 'sam-r', ageMin: 45 },
@@ -381,8 +427,10 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     false,
     notice(failedSpec, failedId, {
       kind: 'failed',
-      summary: 'The review failed: the engine stopped before it finished.',
+      summary: failureSentence(engineReason('exit-code')),
     }),
+    undefined,
+    engineReason('exit-code'),
   )
   // The dismiss flows' own pull requests: a finished review and a private draft, in no list and no count.
   for (const n of Object.values(OWN_PULLS)) {
@@ -485,6 +533,9 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+
+  // The daily counter agrees with the one review the usage rows show today (the window's zone is UTC).
+  store.addReviews(localDay(now, 'UTC'), 1)
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')

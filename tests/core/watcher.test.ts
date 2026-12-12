@@ -16,7 +16,8 @@ import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
 import { readInbox } from '../../src/core/views.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchConfig } from '../../src/core/watch-scope.js'
-import type { WatchStore } from '../../src/core/watch-ports.js'
+import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import type { StoredCheck } from '../../src/core/watch-types.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
 import { FakeGithub, json } from '../fake-github.js'
@@ -230,6 +231,104 @@ describe('the first start', () => {
       store.listJobs().map((j) => `${j.headSha.slice(-2)} ${j.state}`),
       ['a1 superseded', 'a2 backlog'],
     )
+  })
+
+  it('does not put a pull request back in the backlog once the owner asked for it and it was reviewed', async () => {
+    const e = env()
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa1) })))
+    await watchOnce(e.deps)
+    assert.equal(store.promoteBacklog('acme/api', 1, T0 + MIN), true)
+    const job = store.claimNext(T0 + MIN)
+    assert.ok(job)
+    store.finish(job.id, 'done', T0 + 2 * MIN)
+
+    e.hits.length = 0
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    const report = await watchOnce(e.deps)
+    assert.deepEqual(outcomes(report), ['acme/api#1 queued'])
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.headSha.slice(-2)} ${j.state}`),
+      ['a1 done', 'a2 queued'],
+    )
+  })
+
+  it('does not put a pull request back in the backlog once the owner asked for it, though no review has run', async () => {
+    const e = env()
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa1) })))
+    await watchOnce(e.deps)
+    assert.equal(store.promoteBacklog('acme/api', 1, T0 + MIN), true)
+
+    e.hits.length = 0
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    assert.deepEqual(outcomes(await watchOnce(e.deps)), ['acme/api#1 queued'])
+  })
+
+  // A pull request whose check says it entered the first start's backlog, with one job of the owner's that finished
+  // the way a test needs; a second head then arrives.
+  const listedThenFinished = async (finish: (jobId: number) => void): Promise<string[]> => {
+    const e = env()
+    await watchOnce(e.deps)
+    const checked: StoredCheck = {
+      repo: 'acme/api',
+      number: 1,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: true,
+      checkedAt: T0,
+      fingerprint: null,
+      detail: null,
+    }
+    const first: NewJob = {
+      repo: 'acme/api',
+      number: 1,
+      headSha: sha(0xa1),
+      baseSha: sha(0xb1),
+      baseRef: 'main',
+      title: 'Add retry',
+      author: 'sam',
+      via: 'user',
+      state: 'queued',
+      source: 'search',
+    }
+    store.saveCheck(checked, first)
+    const claimed = store.claimNext(T0 + MIN)
+    assert.ok(claimed)
+    finish(claimed.id)
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    return outcomes(await watchOnce(e.deps))
+  }
+
+  it('does not put a pull request back in the backlog once PRowlet reviewed it, though the owner never asked', async () => {
+    const result = await listedThenFinished((id) => store.finish(id, 'done', T0 + 2 * MIN))
+    assert.deepEqual(result, ['acme/api#1 queued'])
+  })
+
+  it('keeps a pull request in the backlog when its only review was a dry run', async () => {
+    const result = await listedThenFinished((id) =>
+      store.finish(id, 'done', T0 + 2 * MIN, undefined, true),
+    )
+    assert.deepEqual(result, ['acme/api#1 backlog'])
+  })
+
+  it('keeps a listed pull request nobody asked for or reviewed in the backlog on a new head', async () => {
+    const e = env()
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa1) })))
+    await watchOnce(e.deps)
+    e.hits.length = 0
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T09:10:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1, head: sha(0xa2) })))
+    e.clock.set(T0 + 10 * MIN)
+    assert.deepEqual(outcomes(await watchOnce(e.deps)), ['acme/api#1 backlog'])
   })
 
   it('confirms every pending pull request in one pass when confirmations_per_pass is not set', async () => {

@@ -403,6 +403,27 @@ async function confirmAll(
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
 }
 
+/**
+ * How many of a pull request's newest jobs are read to learn whether it was asked for or reviewed. There is one job
+ * per head, so a pull request with more newer jobs than this after its asked-for or reviewed one is rare; the read
+ * stays short however long a pull request lives.
+ */
+const JOBS_LOOKED_AT = 20
+
+/**
+ * Whether the owner asked for this pull request (`prowlet review`, or the window's Review) or PRowlet reviewed it,
+ * judged from its newest jobs whenever they ran (no time is compared). Such a pull request is no longer waiting for
+ * the owner's say-so, so its next head is not put back in the first-start backlog. After `prowlet reset` the jobs
+ * carried over for a standing approval count as reviewed.
+ */
+function askedOrReviewed(store: WatchStore, repos: readonly string[], number: number): boolean {
+  return repos.some((repo) =>
+    store
+      .listPullJobs(repo, number, JOBS_LOOKED_AT)
+      .some((j) => !j.dry && (j.promoted || j.state === 'reviewing' || j.state === 'done')),
+  )
+}
+
 /** Reads one pending pull request and decides it. True means stop the pass (a global failure). */
 async function confirmOne(
   deps: WatchDeps,
@@ -497,17 +518,20 @@ async function confirmOne(
     return false
   }
   const scope = scopeOf(config, pull.repo)
-  const baseline = isBaseline({
-    previouslyBaseline: previous?.baseline === true,
-    listed: p.listed,
-    requestAt: p.requestAt,
-    pullCreatedAt: pull.createdAt,
-    firstStartAt: state.firstStartAt ?? clock.now(),
-    listingDelayed:
-      state.baselineAt !== null && state.baselineAt > (state.firstStartAt ?? state.baselineAt),
-    listingCoversRepo:
-      state.baselineComplete && scope !== null && state.baselineScopes.includes(scope),
-  })
+  // The first start's backlog is for what the owner has not said anything about yet.
+  const baseline =
+    !askedOrReviewed(store, [...new Set([p.repo, pull.repo])], p.number) &&
+    isBaseline({
+      previouslyBaseline: previous?.baseline === true,
+      listed: p.listed,
+      requestAt: p.requestAt,
+      pullCreatedAt: pull.createdAt,
+      firstStartAt: state.firstStartAt ?? clock.now(),
+      listingDelayed:
+        state.baselineAt !== null && state.baselineAt > (state.firstStartAt ?? state.baselineAt),
+      listingCoversRepo:
+        state.baselineComplete && scope !== null && state.baselineScopes.includes(scope),
+    })
   const saved = store.saveCheck(
     {
       repo: p.repo,

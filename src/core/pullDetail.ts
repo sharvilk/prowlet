@@ -11,6 +11,7 @@
 // own; why a pass other than a lens did not run; the number of lines each file changed; the attempt limit.
 
 import type { PassName } from './budget.js'
+import { keyOfKept } from './earlierFindings.js'
 import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
@@ -51,6 +52,8 @@ export type DetailFinding = {
   foundBy: string[]
   verdict: string
   tiebreak: { severity: string; reason: string } | null
+  /** The id (`F1`...) it has among the findings that hold the approval, when it is one; the first of findings that merge into one. */
+  holdId: string | null
 }
 
 export type DetailPass = {
@@ -77,6 +80,8 @@ export type PullDetail = {
   /** The attempt the passes belong to, counting every attempt of the job; null when no pass was recorded. */
   attempt: number | null
   findings: DetailFinding[]
+  /** How many findings that stood (not refuted) each severity has, over every finding kept, not only those shown. */
+  counts: Record<string, number>
   findingsCut: boolean
   passes: DetailPass[]
   /** The sum of the passes' own durations; null when none was recorded. */
@@ -90,6 +95,8 @@ export type DetailInput = {
   record: StoredReviewRecord | null
   /** Pass rows that may belong to the record's job; others are ignored. */
   usage: readonly StoredPassUsage[]
+  /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
+  holding?: readonly { id: string; key: string }[]
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -97,31 +104,71 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 const cut = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max).trimEnd()}...` : text
 
-function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
+/** The severities from the worst down; one the list does not know comes last. */
+const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'question', 'nit']
+const severityRank = (severity: string): number => {
+  const at = SEVERITY_ORDER.indexOf(severity)
+  return at < 0 ? SEVERITY_ORDER.length : at
+}
+
+/** Findings from the worst down, then by file and line; a finding without a line comes before the lines of its file. */
+export function bySeverity<T extends { severity: string; file: string; line: number | null }>(
+  all: readonly T[],
+): T[] {
+  return [...all].sort(
+    (a, b) =>
+      severityRank(a.severity) - severityRank(b.severity) ||
+      (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+      (a.line ?? 0) - (b.line ?? 0),
+  )
+}
+
+function findingsOf(
+  all: readonly KeptFinding[],
+  holding: readonly { id: string; key: string }[],
+): DetailFinding[] {
+  const claimed = new Set<string>()
   const byId = new Map(all.map((f) => [f.id, f]))
-  return all.slice(0, DETAIL_FINDINGS).map((f) => {
-    const lenses = [f.lens]
-    const partners = [
-      ...(f.sameAs === undefined ? [] : [byId.get(f.sameAs)]),
-      ...all.filter((g) => g.sameAs === f.id),
-    ]
-    for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
-    const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
-    return {
-      id: f.id,
-      severity: f.severity,
-      category: f.category,
-      file: f.file,
-      line: f.line,
-      endLine: f.endLine,
-      title,
-      body: cut(body, DETAIL_BODY_CHARS),
-      kept: f.kept,
-      foundBy: lenses,
-      verdict: f.verdict,
-      tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
-    }
-  })
+  return bySeverity(all)
+    .slice(0, DETAIL_FINDINGS)
+    .map((f) => {
+      const lenses = [f.lens]
+      const partners = [
+        ...(f.sameAs === undefined ? [] : [byId.get(f.sameAs)]),
+        ...all.filter((g) => g.sameAs === f.id),
+      ]
+      for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
+      const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      // Matched by fingerprint (file, category, title). Findings that share one (the same title in one file) pair with
+      // the holding findings in order, so two siblings can swap cards; they carry the same fingerprint and the same
+      // dismissal reach, so a dismissal of either covers both. Only a finding that stood can hold the approval, so a
+      // refuted one never takes the id of its kept sibling.
+      const hold = f.kept
+        ? holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
+        : undefined
+      if (hold !== undefined) claimed.add(hold.id)
+      return {
+        holdId: hold?.id ?? null,
+        id: f.id,
+        severity: f.severity,
+        category: f.category,
+        file: f.file,
+        line: f.line,
+        endLine: f.endLine,
+        title,
+        body: cut(body, DETAIL_BODY_CHARS),
+        kept: f.kept,
+        foundBy: lenses,
+        verdict: f.verdict,
+        tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
+      }
+    })
+}
+
+function countsOf(all: readonly KeptFinding[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const f of all) if (f.kept) counts[f.severity] = (counts[f.severity] ?? 0) + 1
+  return counts
 }
 
 const sum = (values: readonly (number | null)[]): number | null => {
@@ -202,7 +249,8 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: findingsOf(record.findings),
+    findings: findingsOf(record.findings, input.holding ?? []),
+    counts: countsOf(record.findings),
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
     totalMs: sum(passes.map((p) => p.durationMs)),

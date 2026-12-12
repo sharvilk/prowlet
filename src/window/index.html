@@ -17,16 +17,52 @@
           id="owl"
           class="owl"
           data-state="unknown"
-          viewBox="10 12 44 42"
+          viewBox="0 -2 26 26"
           aria-hidden="true"
           focusable="false"
         >
+          <defs>
+            <mask id="owl-bite" maskUnits="userSpaceOnUse" x="-6" y="-9" width="40" height="40">
+              <rect x="-6" y="-9" width="40" height="40" fill="#fff" />
+              <circle cx="24" cy="-0.3" r="8.6" fill="#000" />
+            </mask>
+          </defs>
           <path
-            class="owl-body"
-            d="m 12 14 l 12 8 h 16 l 12 -8 v 22 c 0 10 -8 16 -20 16 s -20 -6 -20 -16 z"
+            class="owl-head"
+            d="M 0.8 13.8L 0.8 14.2L 0.819 14.789L 0.877 15.375L 0.973 15.956L 1.107 16.529L 1.278 17.093L 1.485 17.644L 1.728 18.181L 2.006 18.7L 2.317 19.2L 2.66 19.679L 3.033 20.134L 3.436 20.564L 3.866 20.967L 4.321 21.34L 4.8 21.683L 5.3 21.994L 5.819 22.272L 6.356 22.515L 6.907 22.722L 7.471 22.893L 8.044 23.027L 8.625 23.123L 9.211 23.181L 9.8 23.2L 14.2 23.2L 14.789 23.181L 15.375 23.123L 15.956 23.027L 16.529 22.893L 17.093 22.722L 17.644 22.515L 18.181 22.272L 18.7 21.994L 19.2 21.683L 19.679 21.34L 20.134 20.967L 20.564 20.564L 20.967 20.134L 21.34 19.679L 21.683 19.2L 21.994 18.7L 22.272 18.181L 22.515 17.644L 22.722 17.093L 22.893 16.529L 23.027 15.956L 23.123 15.375L 23.181 14.789L 23.2 14.2L 23.2 13.8L 23.181 13.211L 23.123 12.625L 23.027 12.044L 23.017 12L 23.2 12L 23.2 2.2L 17.662 5.493L 17.644 5.485L 17.093 5.278L 16.529 5.107L 15.956 4.973L 15.8 4.947L 15.8 5.2L 12 8.4L 8.2 5.2L 8.2 4.947L 8.044 4.973L 7.471 5.107L 6.907 5.278L 6.356 5.485L 6.338 5.493L 0.8 2.2L 0.8 12L 0.983 12L 0.973 12.044L 0.877 12.625L 0.819 13.211Z"
           />
-          <circle class="eye" cx="25" cy="34" r="5" />
-          <circle class="eye" cx="39" cy="34" r="5" />
+          <path class="owl-beak" d="M 14.3 16.6L 12 21.6L 9.7 16.6Z" />
+          <g class="owl-eye owl-eye-left">
+            <g class="owl-open">
+              <circle class="owl-socket" cx="7" cy="13.4" r="3.9" />
+              <circle class="owl-pupil" cx="7" cy="13.4" r="1.5" />
+            </g>
+            <g class="owl-narrow">
+              <path class="owl-socket" d="M 3.19 12.7H 10.81A 3.9 3.9 0 1 1 3.19 12.7Z" />
+              <circle class="owl-pupil" cx="7" cy="14.5" r="1.35" />
+            </g>
+            <path class="owl-closed" d="M 3.5 12.6Q 7 17.2 10.5 12.6" />
+            <path
+              class="owl-x"
+              d="M 4.56 9.19L 7.00 11.63L 9.44 9.19L 11.21 10.96L 8.77 13.40L 11.21 15.84L 9.44 17.61L 7.00 15.17L 4.56 17.61L 2.79 15.84L 5.23 13.40L 2.79 10.96Z"
+            />
+          </g>
+          <g class="owl-eye owl-eye-right">
+            <g class="owl-open">
+              <circle class="owl-socket" cx="17" cy="13.4" r="3.9" />
+              <circle class="owl-pupil" cx="17" cy="13.4" r="1.5" />
+            </g>
+            <g class="owl-narrow">
+              <path class="owl-socket" d="M 13.19 12.7H 20.81A 3.9 3.9 0 1 1 13.19 12.7Z" />
+              <circle class="owl-pupil" cx="17" cy="14.5" r="1.35" />
+            </g>
+            <path class="owl-closed" d="M 13.5 12.6Q 17 17.2 20.5 12.6" />
+            <path
+              class="owl-x"
+              d="M 14.56 9.19L 17.00 11.63L 19.44 9.19L 21.21 10.96L 18.77 13.40L 21.21 15.84L 19.44 17.61L 17.00 15.17L 14.56 17.61L 12.79 15.84L 15.23 13.40L 12.79 10.96Z"
+            />
+          </g>
+          <circle class="owl-dot" cx="24" cy="-0.3" r="4.7" />
         </svg>
         <span class="brand-name">PRowlet</span>
         <span id="owl-word" class="owl-word"></span>

@@ -133,8 +133,28 @@ export function agoWords(iso, now) {
   return ms < 60000 ? 'just now' : `${durationWords(ms)} ago`
 }
 
-/** A date and time for people, in the zone given (the browser's own when absent). */
-export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
+// The zone every time on the page is shown in: the one PRowlet counts its days in (`schedule.time_zone`), so a time and
+// "today" never disagree. Until the service has told the page its zone, the computer's own zone is used.
+let shownZone
+
+/** Sets the zone times are shown in; false when it is not a zone the browser knows (the old one stays). */
+export function setShownZone(zone) {
+  if (zone === shownZone) return false
+  if (typeof zone !== 'string' || zone === '') return false
+  try {
+    new Date(0).toLocaleString('en-US', { timeZone: zone })
+  } catch {
+    return false
+  }
+  shownZone = zone
+  return true
+}
+
+/** The zone times are shown in, once the service has named it; undefined before. */
+export const getShownZone = () => shownZone
+
+/** A date and time for people, in the zone given (the page's own zone when absent). */
+export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {}) {
   if (typeof iso !== 'string' || !ISO.test(iso)) return ''
   // `dateStyle` cannot be combined with a zone name, so the same look is spelled out when the zone is named.
   const look = withZoneName
@@ -152,11 +172,15 @@ export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
 }
 
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
-export function timeNode(iso, now, zone, withDate) {
+export function timeNode(iso, now, _zone, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
-  const text = withDate ? `${words} (${absoluteTime(iso, { zone })})` : words
-  return h('time', { datetime: iso }, text)
+  return h(
+    'time',
+    { datetime: iso },
+    words,
+    withDate ? h('span', { class: 'abs' }, absoluteTime(iso)) : null,
+  )
 }
 
 export const number = (n) => new Intl.NumberFormat('en-US').format(n)
@@ -195,6 +219,9 @@ export function findingWords(counts) {
   if (total === 0) return null
   return `${plural(total, 'finding', 'findings')} (${parts.join(', ')})`
 }
+
+/** A notification's kind in words, as plain text. */
+export const kindWords = (kind) => KIND_WORDS[kind] ?? 'Update'
 
 /** The tag of a notification: its words, and for a draft how many findings it holds. */
 export function kindTag(kind, counts) {
@@ -325,11 +352,11 @@ export function findingButton(kind, key, pull, finding) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss }) {
+export function pullActions(repo, num, keys, { dismiss, review = true }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
-    actionButton('review-again', keys.review, pull),
+    review ? actionButton('review-again', keys.review, pull) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
   ]
 }
@@ -742,6 +769,31 @@ export function closeTab(tabs, ref, activeRef) {
   }
 }
 
+/**
+ * Which tabs of the strip show whole when it is `room` pixels wide and the "more" button takes `moreRoom`: all of them
+ * when they fit, else Home, the selected tab and then the others in order while they fit. `widths` has one entry per
+ * tab, Home first; `active` is the selected tab's place (or -1). Returns one boolean per tab.
+ */
+export function fitTabs(widths, room, active, moreRoom) {
+  const total = widths.reduce((sum, w) => sum + w, 0)
+  if (total <= room) return widths.map(() => true)
+  const shown = widths.map(() => false)
+  let used = moreRoom
+  for (const i of [0, active]) {
+    if (i >= 0 && i < widths.length && !shown[i]) {
+      shown[i] = true
+      used += widths[i]
+    }
+  }
+  for (let i = 1; i < widths.length; i += 1) {
+    if (shown[i]) continue
+    if (used + widths[i] > room) break
+    shown[i] = true
+    used += widths[i]
+  }
+  return shown
+}
+
 /** The top bar's tabs: Home, then one closable tab for each pull request opened, the one on screen marked. */
 export function tabBarView(hash, tabs = []) {
   const route = parseRoute(hash)
@@ -863,9 +915,13 @@ export function owlState(inbox) {
   return inbox.needsYou.length > 0 ? 'needs' : 'idle'
 }
 
-/** The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause; empty otherwise. */
-export function owlWords(inbox) {
+/**
+ * The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause,
+ * "Checking" before the first answer, "PRowlet cannot be reached" when a read that was tried failed; empty otherwise.
+ */
+export function owlWords(inbox, unreachable = false) {
   const state = owlState(inbox)
+  if (state === 'unknown') return unreachable ? 'PRowlet cannot be reached' : 'Checking'
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 
@@ -1016,13 +1072,14 @@ export function comesNextView(route) {
   ]
 }
 
-/** A time of day with its zone's short name, in the browser's own zone: "15:05 PST". */
+/** A time of day with its zone's short name, in the page's zone: "15:05 PST". */
 export function clockWithZone(ms) {
   return new Date(ms).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
     timeZoneName: 'short',
+    ...(shownZone === undefined ? {} : { timeZone: shownZone }),
   })
 }
 
@@ -1065,6 +1122,7 @@ export function statusBarView(health) {
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
+    shownZone === undefined ? null : seg(`Times in ${shownZone}`),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
@@ -1172,9 +1230,18 @@ export async function copyLink(url, writeText) {
   return { copied: false, say: COPY_FAILED }
 }
 
-/** A one-paragraph screen: a title and a sentence. */
+/** The mascot's illustrations the window ships, by the word the stylesheet names them with. */
+export const MASCOTS = ['watching', 'problem']
+
+/** A small decorative illustration (the stylesheet draws it); the words beside it say everything it does. */
+export function mascot(name) {
+  return h('div', { class: `mascot mascot-${name}`, 'aria-hidden': 'true' })
+}
+
+/** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
 export function messageView(title, text) {
   return [
+    mascot('problem'),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, title),
     h('p', { class: 'big' }, text),
   ]
@@ -1296,8 +1363,8 @@ export function signatureOf(data, now) {
   )
 }
 
-/** A time of day for the banner and the live region: "15:05" in the zone given (the browser's own when absent). */
-export function clockWords(ms, zone) {
+/** A time of day for the banner and the live region: "15:05" in the zone given (the page's zone when absent). */
+export function clockWords(ms, zone = shownZone) {
   return new Date(ms).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',

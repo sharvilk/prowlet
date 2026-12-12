@@ -58,6 +58,11 @@
   --text-sidebar: #cad2cd; /* Sidebar items, secondary rows */
   --text-2: #a4afa9; /* Secondary text, refs */
   --text-3: #86918b; /* Meta, labels, counts */
+  --brand-black: #0b0e14; /* The owl's ink and the favicon tile */
+  --brand-green: #5cf25c; /* The owl: phosphor green */
+  --brand-mid: #2fb84a;
+  --brand-deep: #17702f;
+  --brand-pale: #d8ffd8; /* The wordmark */
   --accent: #62e08f; /* Running, reviewed, approved, progress, active tab */
   --accent-tonal-bg: #123020; /* Primary button, green tag */
   --accent-tonal-text: #9deab9; /* Text on accent-tonal-bg, additions */
@@ -192,7 +197,6 @@ select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 main:focus-visible,
-h1:focus-visible,
 dialog:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
@@ -248,7 +252,11 @@ dialog:focus-visible,
 }
 .brand-name {
   flex: none;
-  letter-spacing: 0.01em;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0;
+  color: var(--brand-pale);
 }
 .owl-word {
   font-weight: 500;
@@ -264,17 +272,83 @@ dialog:focus-visible,
 }
 .owl {
   flex: none;
-  width: 20px;
-  height: 19px;
-  fill: var(--accent);
+  width: 24px;
+  height: 24px;
 }
-.owl .eye {
+.owl .owl-head {
+  fill: var(--brand-green);
+  fill-rule: evenodd;
+}
+.owl {
+  overflow: visible;
+}
+.owl .owl-dot {
+  fill: var(--brand-green);
+  stroke: var(--chrome);
+  stroke-width: 1.1;
+}
+.owl .owl-beak,
+.owl .owl-socket,
+.owl .owl-x {
   fill: var(--chrome);
+}
+.owl .owl-pupil {
+  fill: var(--brand-green);
+}
+.owl .owl-closed {
+  fill: none;
+  stroke: var(--chrome);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.owl .owl-open,
+.owl .owl-pupil,
+.owl .owl-dot {
   transform-box: fill-box;
   transform-origin: center;
 }
-.owl[data-state='problem'] .owl-body,
-.owl[data-state='unknown'] .owl-body {
+
+/* The face has one shape per state, so a state never rests on colour or movement alone: plain eyes (idle), plain eyes
+   and a dot (needs you), narrowed eyes (reviewing), closed eyes (paused), X eyes (problem). Idle eyes are the default;
+   a state shows its own parts and hides the rest. */
+.owl .owl-narrow {
+  display: none;
+}
+.owl .owl-closed {
+  display: none;
+}
+.owl .owl-x {
+  display: none;
+}
+.owl .owl-dot {
+  display: none;
+}
+.owl[data-state='needs'] .owl-dot {
+  display: inline;
+}
+.owl[data-state='needs'] .owl-head {
+  mask: url(#owl-bite);
+}
+.owl[data-state='reviewing'] .owl-open {
+  display: none;
+}
+.owl[data-state='reviewing'] .owl-narrow {
+  display: inline;
+}
+.owl[data-state='paused'] .owl-open {
+  display: none;
+}
+.owl[data-state='paused'] .owl-closed {
+  display: inline;
+}
+.owl[data-state='problem'] .owl-open {
+  display: none;
+}
+.owl[data-state='problem'] .owl-x {
+  display: inline;
+}
+.owl[data-state='unknown'] .owl-head,
+.owl[data-state='unknown'] .owl-pupil {
   fill: var(--text-3);
 }
 .tabbar {
@@ -533,7 +607,7 @@ main {
   padding: 14px 20px 24px;
 }
 main > * {
-  max-width: 980px;
+  max-width: 1320px;
 }
 main > .home {
   max-width: none;
@@ -1001,7 +1075,7 @@ main > .home {
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1764,18 +1838,18 @@ h1.lh {
   color: var(--text-strong);
 }
 .lrow.frow {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
 }
 .lrow.frow.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lrow.frow.with-now {
   grid-template-columns:
     minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
-    48px auto;
+    48px 72px;
 }
 .lrow.frow.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
 }
 .now {
   font-size: 12px;
@@ -1931,7 +2005,7 @@ h1.lh {
     position: static;
   }
 }
-@media (max-width: 899px) {
+@media (max-width: 1199px) {
   .lrow,
   .lrow.grow-row,
   .lrow.frow,
@@ -1950,47 +2024,62 @@ h1.lh {
   }
 }
 
-/* The owl: a blink every few seconds when idle, eyes that scan while reviewing, closed eyes when paused, a gentle pulse
-   when something needs you, and nothing at all for a problem (the status bar says what it is). */
+/* The owl's motion lives on named parts of the face: a blink now and then at idle (the open eyes), the pupils scanning
+   while a review runs, a soft pulse of the dot when something needs you, nothing for a pause or a problem. Each
+   animation is one rule, so a livelier owl is a change here and nowhere else. */
 @keyframes owl-blink {
   0%,
-  92%,
+  93%,
   100% {
     transform: scaleY(1);
   }
-  95% {
+  96% {
     transform: scaleY(0.1);
   }
 }
 @keyframes owl-scan {
   0%,
   100% {
-    transform: translateX(-1.5px);
+    transform: translateX(-1.1px);
   }
   50% {
-    transform: translateX(1.5px);
+    transform: translateX(1.1px);
   }
 }
 @keyframes owl-pulse {
   0%,
   100% {
     opacity: 1;
+    transform: scale(1);
   }
   50% {
     opacity: 0.55;
+    transform: scale(0.85);
   }
 }
-.owl[data-state='idle'] .eye {
+.owl[data-state='idle'] .owl-open {
   animation: owl-blink 6s ease-in-out infinite;
 }
-.owl[data-state='reviewing'] .eye {
+.owl[data-state='reviewing'] .owl-narrow .owl-pupil {
   animation: owl-scan 1.8s ease-in-out infinite;
 }
-.owl[data-state='paused'] .eye {
-  transform: scaleY(0.12);
-}
-.owl[data-state='needs'] .owl-body {
+.owl[data-state='needs'] .owl-dot {
   animation: owl-pulse 2.4s ease-in-out infinite;
+}
+
+/* The mascot: the illustration of a full-page message or an empty list, small and quiet. */
+.mascot {
+  width: 96px;
+  height: 96px;
+  margin: 0 0 var(--space-12);
+  background: center / contain no-repeat;
+  opacity: 0.9;
+}
+.mascot-watching {
+  background-image: url('/mascot-watching.svg');
+}
+.mascot-problem {
+  background-image: url('/mascot-problem.svg');
 }
 /* The pull request screen */
 main > .pull-screen {
@@ -2080,6 +2169,23 @@ main > .pull-screen {
   margin: 0;
   font: 600 15px var(--font-sans);
   color: var(--text);
+}
+.outcome-line,
+.counts-line,
+.moved-note {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-8);
+  overflow-wrap: anywhere;
+}
+.counts-line {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pull-screen .moved-note {
+  padding-top: 0;
+}
+.pull-screen .meta .state-next {
+  font-size: 13px;
 }
 .review-title .note {
   flex: 1 1 auto;
@@ -2328,10 +2434,12 @@ dialog h2 {
   color: var(--coral);
 }
 .act-row.hold {
-  border-left: 3px solid var(--amber);
+  border-left: 0;
+  box-shadow: inset 3px 0 0 var(--amber);
 }
 .act-row.fail {
-  border-left: 3px solid var(--coral);
+  border-left: 0;
+  box-shadow: inset 3px 0 0 var(--coral);
 }
 
 /* Usage: three-period strip, the cost chart, tokens by pass and the limits */
@@ -2352,7 +2460,7 @@ dialog h2 {
 .usage-grid .panel {
   margin: 0;
 }
-.bars {
+.usage-grid .bars {
   display: flex;
   align-items: flex-end;
   gap: 3px;
@@ -2361,20 +2469,20 @@ dialog h2 {
   padding: 0;
   list-style: none;
 }
-.bars .day {
+.usage-grid .bars .day {
   flex: 1;
   height: 100%;
   display: flex;
   align-items: flex-end;
 }
-.bars .bar {
+.usage-grid .bars .bar {
   display: block;
   width: 100%;
   min-height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--accent);
 }
-.bars .bar.partial {
+.usage-grid .bars .bar.partial {
   background: var(--accent-tonal-text);
   opacity: 0.55;
 }
@@ -2440,20 +2548,19 @@ dialog h2 {
 .kpis + .usage-grid {
   margin-top: var(--space-16);
 }
-h1.page + p.quiet + .kpis {
+h1.lh + p.quiet + .kpis {
   margin-top: var(--space-12);
 }
 
 /* Settings: grouped as config.toml is */
 .set-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: var(--space-16);
+  columns: 2 440px;
+  column-gap: var(--space-16);
   margin-top: var(--space-16);
-  align-items: start;
 }
 .set-grid .panel {
-  margin: 0;
+  margin: 0 0 var(--space-16);
+  break-inside: avoid;
 }
 .set-section {
   margin: 0 var(--space-16) var(--space-4);
@@ -2481,12 +2588,16 @@ h1.page + p.quiet + .kpis {
   font-size: 12px;
 }
 .set-val {
+  flex: none;
+  max-width: 60%;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   text-align: right;
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+.set-val .set-key {
+  white-space: nowrap;
 }
 .set-status {
   font-size: 12px;
@@ -2593,67 +2704,67 @@ dialog.palette .palette-keys {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.bars .bar.pct-0 {
+.usage-grid .bars .bar.pct-0 {
   height: 0%;
 }
-.bars .bar.pct-1 {
+.usage-grid .bars .bar.pct-1 {
   height: 5%;
 }
-.bars .bar.pct-2 {
+.usage-grid .bars .bar.pct-2 {
   height: 10%;
 }
-.bars .bar.pct-3 {
+.usage-grid .bars .bar.pct-3 {
   height: 15%;
 }
-.bars .bar.pct-4 {
+.usage-grid .bars .bar.pct-4 {
   height: 20%;
 }
-.bars .bar.pct-5 {
+.usage-grid .bars .bar.pct-5 {
   height: 25%;
 }
-.bars .bar.pct-6 {
+.usage-grid .bars .bar.pct-6 {
   height: 30%;
 }
-.bars .bar.pct-7 {
+.usage-grid .bars .bar.pct-7 {
   height: 35%;
 }
-.bars .bar.pct-8 {
+.usage-grid .bars .bar.pct-8 {
   height: 40%;
 }
-.bars .bar.pct-9 {
+.usage-grid .bars .bar.pct-9 {
   height: 45%;
 }
-.bars .bar.pct-10 {
+.usage-grid .bars .bar.pct-10 {
   height: 50%;
 }
-.bars .bar.pct-11 {
+.usage-grid .bars .bar.pct-11 {
   height: 55%;
 }
-.bars .bar.pct-12 {
+.usage-grid .bars .bar.pct-12 {
   height: 60%;
 }
-.bars .bar.pct-13 {
+.usage-grid .bars .bar.pct-13 {
   height: 65%;
 }
-.bars .bar.pct-14 {
+.usage-grid .bars .bar.pct-14 {
   height: 70%;
 }
-.bars .bar.pct-15 {
+.usage-grid .bars .bar.pct-15 {
   height: 75%;
 }
-.bars .bar.pct-16 {
+.usage-grid .bars .bar.pct-16 {
   height: 80%;
 }
-.bars .bar.pct-17 {
+.usage-grid .bars .bar.pct-17 {
   height: 85%;
 }
-.bars .bar.pct-18 {
+.usage-grid .bars .bar.pct-18 {
   height: 90%;
 }
-.bars .bar.pct-19 {
+.usage-grid .bars .bar.pct-19 {
   height: 95%;
 }
-.bars .bar.pct-20 {
+.usage-grid .bars .bar.pct-20 {
   height: 100%;
 }
 .fill.pct-0 {
@@ -2759,6 +2870,345 @@ dialog.palette .palette-keys {
   margin: var(--space-10) 0 0;
   color: var(--text-strong);
   font-weight: 600;
+}
+
+/* The pull request page, kept readable: one summary line, findings grouped by severity with their explanation folded,
+   the panels folded to one line, one timeline. */
+.pull-screen .summary-line {
+  margin: 0 0 var(--space-12);
+  color: var(--text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pull-screen .sev-group > .group-head {
+  margin: 0;
+  padding: var(--space-10) var(--space-16) 0;
+  line-height: 1.2;
+  font: 600 12.5px var(--font-sans);
+  color: var(--text-2);
+}
+.pull-screen .sev-group > summary {
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--line-row);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.pull-screen .file-head {
+  margin: 0;
+  padding: var(--space-4) var(--space-16) 0;
+  line-height: 1.2;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.pull-screen .file-head code {
+  overflow-wrap: anywhere;
+}
+.explain > summary {
+  margin-top: var(--space-6);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.explain .finding-body.full {
+  margin-top: var(--space-6);
+}
+.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  cursor: pointer;
+}
+.fold .fold-title {
+  font: 600 15px var(--font-sans);
+  color: var(--text);
+}
+.fold .count {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+.fold[open] > summary {
+  border-bottom: 1px solid var(--line-row);
+}
+.fold > .files {
+  padding: var(--space-8) var(--space-16);
+}
+.timeline .tl-kind {
+  color: var(--text-3);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.timeline-more > summary {
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--line-row);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* The heading takes focus after a move so a screen reader says where it is; a ring around it helps nobody. */
+h1[tabindex='-1']:focus-visible {
+  outline: none;
+}
+.time .abs,
+time .abs {
+  display: block;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.timeline .tl-row {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: var(--space-12);
+  align-items: baseline;
+}
+.timeline .tl-text {
+  overflow-wrap: anywhere;
+}
+.pull-grid.no-side {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tw {
+  overflow-x: auto;
+}
+.tw td:first-child {
+  white-space: nowrap;
+}
+.act-row .when .abs {
+  white-space: nowrap;
+}
+.tabbar {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+@media (max-width: 1199px) {
+  .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: var(--space-4);
+  }
+  .chips > * {
+    flex: none;
+  }
+}
+
+/* A fold opens with the same small chevron everywhere. */
+.sev-group > summary,
+.refuted-list > summary,
+.timeline-more > summary,
+.explain > summary {
+  list-style: none;
+}
+.sev-group > summary::-webkit-details-marker,
+.refuted-list > summary::-webkit-details-marker,
+.timeline-more > summary::-webkit-details-marker,
+.explain > summary::-webkit-details-marker {
+  display: none;
+}
+.sev-group > summary::before,
+.refuted-list > summary::before,
+.timeline-more > summary::before,
+.explain > summary::before {
+  content: '\203A';
+  display: inline-block;
+  width: 1em;
+  color: var(--text-3);
+  transition: transform 0.12s;
+}
+details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+/* The tab strip shows whole tabs only; the ones that do not fit are counted in a button that opens the palette. */
+.tabbar {
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.tab[hidden] {
+  display: none;
+}
+.tab-more {
+  flex: none;
+  align-self: center;
+  margin: 0 var(--space-8);
+  padding: var(--space-2) var(--space-10);
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: 12px var(--font-sans);
+  cursor: pointer;
+}
+.tab-more:hover {
+  color: var(--text);
+}
+
+/* Narrower than 1100 px the two-column pages stack, and a table scrolls inside its card. */
+@media (max-width: 1099px) {
+  .usage-grid,
+  .pull-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.usage-grid .panel,
+.usage-main,
+.usage-side {
+  min-width: 0;
+}
+.usage-grid .tw {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Activity, Usage and Settings are as wide as the lists. */
+main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
+  max-width: none;
+}
+
+/* The cost chart has a scale line; Home's chart is shorter so its right rail fits a 900 px window. */
+.y-axis {
+  margin-top: var(--space-12);
+  margin-bottom: 0;
+}
+.home .bars {
+  height: 60px;
+}
+
+/* Settings: two columns of about the same length. */
+.set-grid {
+  columns: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  gap: var(--space-16);
+  align-items: start;
+}
+.set-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.set-grid .panel {
+  margin: 0;
+}
+
+/* Activity: the tag has its own column, so a long sentence wraps under the sentence, not under the tag. */
+.act-row .rr {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  align-items: baseline;
+}
+.act-row .act-tag {
+  justify-self: start;
+  margin-right: 0;
+}
+.act-row .act-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.act-row.hold,
+.act-row.fail {
+  padding-left: 12px;
+}
+
+/* Finished lists: column headings above the rows; the reason of a row wraps instead of being cut. */
+.lhead {
+  display: grid;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-6) var(--space-16);
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+}
+.lhead.plain {
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+}
+.lhead.with-now {
+  grid-template-columns:
+    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    48px 72px;
+}
+.lhead.plain.with-now {
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+}
+.frow .sub.cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+}
+@media (max-width: 1199px) {
+  .lhead {
+    display: none;
+  }
+  .frow .now .sr,
+  .frow .who .sr {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-4);
+    overflow: visible;
+    clip: auto;
+  }
+  .chips {
+    padding-right: calc(var(--space-24) + var(--space-8));
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+}
+
+/* Blockers and every group page: the row menu is the last column, as in the other lists. */
+.lrow.grow-row {
+  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px) 40px auto;
+  gap: var(--space-10);
+}
+@media (max-width: 1199px) {
+  .lrow.grow-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* The pull request page: the header's second message is a sentence; the three side cards are headed alike. */
+.pull-screen .meta.state-line {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pull-side .panel.side-card > h2,
+.pull-side .fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-12) var(--space-16);
+}
+.pull-side .side-card .fold-title {
+  font: 600 15px var(--font-sans);
+  color: var(--text);
+}
+.pull-side .side-card .count {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+
+.limit .track {
+  background: var(--line-control);
+}
+
+/* A palette longer than its box fades at the bottom instead of cutting a row. */
+.palette-list {
+  padding-bottom: var(--space-24);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

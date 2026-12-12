@@ -2,6 +2,7 @@
 // comes from `inbox.home` and `inbox.health`; a number the service could not compute honestly is not drawn. The shared
 // helpers and the frame around the screen are in render.js.
 import {
+  mascot,
   absoluteTime,
   actionButton,
   compact,
@@ -45,13 +46,8 @@ const LIST_MARKER = {
 }
 /** The kind of finished review each list shows from the newest finished reviews. */
 const LIST_KIND = { changes: 'posted', approved: 'approved', none: 'no_findings', failed: 'failed' }
-/** A group's name on Home: its page's title, except for the three groups Home says come from drafts. */
-const GROUP_WORDS = {
-  ...GROUP_TITLES,
-  blockers: 'Blockers in drafts',
-  majors: 'Majors in drafts',
-  minors: 'Minor, nits and questions only',
-}
+/** A group's name on Home: its page's title, the same words the sidebar and the list use. */
+const GROUP_WORDS = GROUP_TITLES
 export const GROUP_MARKER = {
   blockers: 'coral',
   majors: 'amber',
@@ -369,7 +365,7 @@ function needsBody(inbox, now, ui) {
   const owner = sharedOwner(groups)
   return [
     groups.length === 0
-      ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
+      ? [mascot('watching'), h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')]
       : h(
           'ul',
           { class: 'groups' },

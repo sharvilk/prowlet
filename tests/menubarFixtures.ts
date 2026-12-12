@@ -27,6 +27,7 @@ type Health = InboxDocument['health']
 export function health(overrides: Partial<Health> = {}): Health {
   return {
     service: { running: true, pid: 4242 },
+    zone: 'UTC',
     lastCheckAt: '2026-12-09T10:00:00.000Z',
     paused: null,
     adminSwitchedOff: false,

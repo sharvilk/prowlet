@@ -22,7 +22,7 @@ import {
 } from './render.js'
 
 const title = (text) =>
-  h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, text)
+  h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, text)
 
 // ---------------------------------------------------------------------------------------------
 // Activity
@@ -133,8 +133,8 @@ export function activityView(doc, now, ui = newActivityUi()) {
           'div',
           { class: 'chips', role: 'group', 'aria-label': 'Filter by kind and repository' },
           chip('All', all.length, 'kind:all', ui.kind === 'all'),
-          ACTIVITY_CHIPS.map(([name, label]) =>
-            chip(label, inKind(name), `kind:${name}`, ui.kind === name),
+          ACTIVITY_CHIPS.filter(([name]) => inKind(name) > 0 || ui.kind === name).map(
+            ([name, label]) => chip(label, inKind(name), `kind:${name}`, ui.kind === name),
           ),
           repos.length === 0 ? null : h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
           repos.map((r) =>
@@ -168,9 +168,12 @@ export function activityView(doc, now, ui = newActivityUi()) {
                     'span',
                     { class: 'rr' },
                     h('span', { class: `act-tag${tone}` }, KIND_TAG[a.kind] ?? 'Notice'),
-                    ' ',
-                    a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-                    a.detail,
+                    h(
+                      'span',
+                      { class: 'act-text' },
+                      a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
+                      a.detail,
+                    ),
                   ),
                 )
               }),
@@ -256,6 +259,12 @@ function costChart(doc) {
     return h('p', { class: 'panel-text quiet' }, 'No review has run in this period.')
   const middle = days[Math.floor(days.length / 2)]
   return [
+    h(
+      'p',
+      { class: 'axis mono y-axis', 'aria-hidden': 'true' },
+      h('span', {}, `${dollars(top)} a day, the tallest bar`),
+      h('span', {}, 'bars start at $0'),
+    ),
     h(
       'ul',
       { class: 'bars', 'aria-label': `Cost per day, last ${days.length} days, at API prices` },
@@ -358,12 +367,14 @@ function limitsPanel(doc, inbox) {
           ? limitRow(
               'Reviews per day',
               'No limit',
-              `${plural(today.reviews, 'review', 'reviews')} started today. Set max_reviews_per_day to cap it.`,
+              `${plural(today.reviews, 'review', 'reviews')} started today. Set a daily cap in the terminal if you want one.`,
             )
           : limitRow(
               'Reviews per day',
               `${today.reviews} of ${today.dailyCap}`,
-              'max_reviews_per_day, counted from the start of your day.',
+              today.reviews === 0
+                ? `None started yet today; ${plural(today.dailyCap, 'review is', 'reviews are')} left. Counted from the start of your day.`
+                : `${plural(Math.max(0, today.dailyCap - today.reviews), 'review is', 'reviews are')} left today. Counted from the start of your day.`,
               Math.min(1, today.reviews / today.dailyCap),
             ),
       limitRow(
@@ -371,7 +382,7 @@ function limitsPanel(doc, inbox) {
         doc.reviewBudgetUsd === null || doc.reviewBudgetUsd === undefined
           ? 'None'
           : dollars(doc.reviewBudgetUsd),
-        'review_budget_usd, at API prices.',
+        'What one review may spend across all its passes, at API prices.',
       ),
       health === null
         ? limitRow('Claude usage limit', NOT_REPORTED, 'The lists could not be read just now.')
@@ -570,6 +581,41 @@ function alsoSet(lines, shown) {
     : group('s-changed', 'Also set in the file', 'the other tables', rest.map(otherRow))
 }
 
+/**
+ * The setting groups in two columns of about the same length: the first group starts the left column, then the longest
+ * group left goes to the shorter column, and each column keeps the groups in the order the file has them. A group is as
+ * long as its rows plus a heading.
+ */
+export function twoColumns(groups) {
+  const present = groups.filter((g) => g !== null)
+  const weight = (g) =>
+    2 + (g.children?.find((c) => c.attrs?.class === 'set-rows')?.children?.length ?? 3)
+  const columns = [
+    { at: [], length: 0 },
+    { at: [], length: 0 },
+  ]
+  const byLength = present
+    .map((g, at) => ({ g, at, w: weight(g) }))
+    .slice(1)
+    .sort((a, b) => b.w - a.w)
+  if (present.length > 0) {
+    columns[0].at.push(0)
+    columns[0].length = weight(present[0])
+  }
+  for (const { at, w } of byLength) {
+    const shorter = columns[0].length <= columns[1].length ? columns[0] : columns[1]
+    shorter.at.push(at)
+    shorter.length += w
+  }
+  return columns.map((c) =>
+    h(
+      'div',
+      { class: 'set-col' },
+      c.at.sort((a, b) => a - b).map((at) => present[at]),
+    ),
+  )
+}
+
 /** The Settings screen from `/api/settings`: shown, never changed. A webhook's address is never in the document, and never drawn. */
 export function settingsView(doc) {
   const changed = Array.isArray(doc.changed) ? new Set(doc.changed) : null
@@ -593,82 +639,84 @@ export function settingsView(doc) {
     h(
       'div',
       { class: 'set-grid' },
-      group('s-acct', 'Account', '[github]', [
-        setting(null, 'github.account', 'GitHub account', doc.account),
-      ]),
-      group('s-watch', 'What PRowlet watches', '[watch] and [skip]', [
-        row(
-          'watch.allow',
+      ...twoColumns([
+        group('s-acct', 'Account', '[github]', [
+          setting(null, 'github.account', 'GitHub account', doc.account),
+        ]),
+        group('s-watch', 'What PRowlet watches', '[watch] and [skip]', [
+          row(
+            'watch.allow',
+            'Repositories',
+            doc.watch.allow === 'all'
+              ? 'Every repository where your review is requested'
+              : 'Only the ones listed below',
+          ),
+          row(
+            'watch.safety_net_search_minutes',
+            'Safety-net search',
+            `every ${doc.watch.safetyNetMinutes} minutes`,
+          ),
+          row('skip.labels', 'Skipped labels', orNone(doc.watch.skipLabels.join(', '), 'None')),
+          row('skip.authors', 'Skipped authors', orNone(doc.watch.skipAuthors.join(', '), 'None')),
+        ]),
+        group('s-sched', 'Schedule', '[schedule]', [
+          row('schedule.time_zone', 'Time zone', doc.schedule.timeZone),
+          row(
+            'schedule.max_reviews_per_day',
+            'Reviews per day',
+            orNone(doc.schedule.dailyCap, 'No limit'),
+          ),
+          row('schedule.quiet_hours', 'Quiet hours', orNone(doc.schedule.quietHours, 'None')),
+          row(
+            'schedule.wait_for_interactive',
+            'Wait while a Claude Code session is open',
+            yesNo(doc.schedule.waitForInteractive),
+          ),
+          row(
+            'schedule.interactive_unknown',
+            'When open sessions cannot be detected',
+            doc.schedule.whenInteractiveUnknown === 'wait' ? 'Wait' : 'Run',
+          ),
+          row(
+            'schedule.review_budget_usd',
+            'Spend limit per review',
+            doc.schedule.reviewBudgetUsd === null ? 'None' : dollars(doc.schedule.reviewBudgetUsd),
+          ),
+          row(
+            'schedule.review_model',
+            'Model',
+            orNone(doc.schedule.reviewModel, 'Your Claude default'),
+          ),
+        ]),
+        group('s-notify', 'Notifications', '[notify]', [
+          row('notify.macos', 'Desktop notifications', yesNo(doc.notify.macos)),
+          row('notify.webhook', 'Webhook', doc.notify.webhook ? 'Set' : 'Not set'),
+        ]),
+        group('s-other', 'Other', '[clones] and [window]', [
+          row(
+            'clones.max_gib',
+            'Clone store size limit',
+            doc.clonesMaxGib === null ? 'No limit' : `${doc.clonesMaxGib} GiB`,
+          ),
+          row('window.port', 'Window port', String(doc.windowPort)),
+        ]),
+        group(
+          's-repos',
           'Repositories',
-          doc.watch.allow === 'all'
-            ? 'Every repository where your review is requested'
-            : 'Only the ones listed below',
-        ),
-        row(
-          'watch.safety_net_search_minutes',
-          'Safety-net search',
-          `every ${doc.watch.safetyNetMinutes} minutes`,
-        ),
-        row('skip.labels', 'Skipped labels', orNone(doc.watch.skipLabels.join(', '), 'None')),
-        row('skip.authors', 'Skipped authors', orNone(doc.watch.skipAuthors.join(', '), 'None')),
-      ]),
-      group('s-sched', 'Schedule', '[schedule]', [
-        row('schedule.time_zone', 'Time zone', doc.schedule.timeZone),
-        row(
-          'schedule.max_reviews_per_day',
-          'Reviews per day',
-          orNone(doc.schedule.dailyCap, 'No limit'),
-        ),
-        row('schedule.quiet_hours', 'Quiet hours', orNone(doc.schedule.quietHours, 'None')),
-        row(
-          'schedule.wait_for_interactive',
-          'Wait while a Claude Code session is open',
-          yesNo(doc.schedule.waitForInteractive),
-        ),
-        row(
-          'schedule.interactive_unknown',
-          'When open sessions cannot be detected',
-          doc.schedule.whenInteractiveUnknown === 'wait' ? 'Wait' : 'Run',
-        ),
-        row(
-          'schedule.review_budget_usd',
-          'Spend limit per review',
-          doc.schedule.reviewBudgetUsd === null ? 'None' : dollars(doc.schedule.reviewBudgetUsd),
-        ),
-        row(
-          'schedule.review_model',
-          'Model',
-          orNone(doc.schedule.reviewModel, 'Your Claude default'),
-        ),
-      ]),
-      group('s-notify', 'Notifications', '[notify]', [
-        row('notify.macos', 'Desktop notifications', yesNo(doc.notify.macos)),
-        row('notify.webhook', 'Webhook', doc.notify.webhook ? 'Set' : 'Not set'),
-      ]),
-      group('s-other', 'Other', '[clones] and [window]', [
-        row(
-          'clones.max_gib',
-          'Clone store size limit',
-          doc.clonesMaxGib === null ? 'No limit' : `${doc.clonesMaxGib} GiB`,
-        ),
-        row('window.port', 'Window port', String(doc.windowPort)),
-      ]),
-      group(
-        's-repos',
-        'Repositories',
-        '[repos."owner/name"]',
-        repos.length === 0
-          ? [h('li', { class: 'set-row' }, h('div', { class: 'set-name' }, 'None listed'))]
-          : repos.map(([pattern, words]) =>
-              h(
-                'li',
-                { class: 'set-row' },
-                h('div', { class: 'set-name mono' }, pattern),
-                h('div', { class: 'set-val' }, h('span', { class: 'set-value' }, words)),
+          '[repos."owner/name"]',
+          repos.length === 0
+            ? [h('li', { class: 'set-row' }, h('div', { class: 'set-name' }, 'None listed'))]
+            : repos.map(([pattern, words]) =>
+                h(
+                  'li',
+                  { class: 'set-row' },
+                  h('div', { class: 'set-name mono' }, pattern),
+                  h('div', { class: 'set-val' }, h('span', { class: 'set-value' }, words)),
+                ),
               ),
-            ),
-      ),
-      alsoSet(doc.other, shown),
+        ),
+        alsoSet(doc.other, shown),
+      ]),
     ),
   ]
 }
@@ -717,8 +765,8 @@ export function matchScore(query, text) {
 
 const refOf = (repo, num) => `${repo}#${num}`
 
-/** The pull requests the palette knows: what waits on you, what finished recently, then the open tabs; each once. */
-export function palettePulls(inbox, tabs) {
+/** The pull requests the palette knows: what waits on you, what finished recently, then the open tabs (first, when the tab strip's "more" button opened it); each once. */
+export function palettePulls(inbox, tabs, tabsFirst = false) {
   const seen = new Map()
   const add = (repo, num, titleText, item) => {
     if (typeof repo !== 'string' || githubUrl(repo, num) === null) return
@@ -734,10 +782,15 @@ export function palettePulls(inbox, tabs) {
   }
   for (const i of inbox?.recent ?? []) add(i.repo, i.number, i.title, i)
   for (const t of tabs) add(t.repo, t.number, null, null)
-  return [...seen.values()].map((p) => ({
+  const all = [...seen.values()].map((p) => ({
     ...p,
     waiting: waitingKeys.has(refOf(p.repo, p.number)),
   }))
+  if (!tabsFirst) return all
+  // opened from the tab strip's "more" button: the open tabs lead, in the strip's order
+  const place = (p) => tabs.findIndex((t) => t.repo === p.repo && t.number === p.number)
+  const open = all.filter((p) => place(p) >= 0).sort((a, b) => place(a) - place(b))
+  return [...open, ...all.filter((p) => place(p) < 0)]
 }
 
 /** The palette's item for the finding that has focus on the pull request page: dismiss it, or undo its dismissal. Null when none has focus there. */
@@ -770,7 +823,7 @@ function findingItem(finding, target) {
  * Each item says what choosing it does (`run`); an action's run is only ever a request to confirm it.
  */
 export function paletteResults(context, query) {
-  const pulls = palettePulls(context.inbox, context.tabs)
+  const pulls = palettePulls(context.inbox, context.tabs, context.tabsFirst === true)
   const q = String(query).trim()
   const ranked = pulls
     .map((p, order) => ({

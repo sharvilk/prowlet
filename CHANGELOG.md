@@ -21,10 +21,64 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The pull request page is easier to read. It opens with one summary line (findings by severity, files read, the gate
+  in words, what was posted, passes and time). Findings are grouped by severity with blockers and majors open and
+  minors, nits and questions folded with their count; each card shows its place, title and first sentence, with the full
+  explanation behind "Show explanation". Dismiss and Undo sit on the finding's own card instead of a second list. The
+  four record lists became one Timeline showing the newest five ("Show all N" for the rest), and the review panel and
+  the files read fold to one line each. A pull request with no review yet says why: queued, reviewing, failed (with the
+  reason and how many times it was tried), a dry run, or never reviewed.
+- On the pull request page, a failed review gives its reason once (without the backticks), a review PRowlet did not run
+  says so instead of "not kept a review", a held approval shows why on the review card, an item that waits says what to
+  do next, and the timeline merges the rows of one event with the time in its own column. Finding labels use plain words
+  ("checked and confirmed", "not double-checked"). Every time in the window is shown in the time zone set in
+  Settings (the one "today" and Home's hourly chart are counted in), named once in the status bar, and the list rows and the Usage table no longer squeeze their titles and dates at a narrow window.
+- Home's "Arrived vs reviewed" chart draws its bars at full width again on wide windows, with Arrived in grey and
+  Reviewed in green as the legend says. The pull request timeline keeps a history line that says something no other
+  row does (for example that an approval was dismissed) and drops only the lines that repeat a review's own rows.
+- Smaller fixes on the pull request page. A dropped review gives its reason; a page with nothing waiting says what
+  PRowlet last did instead of only "Nothing is waiting on you here", and a held approval's reason is given once; Dismiss
+  on a finding card goes to the finding that holds the approval, never to a refuted one with the same title; a draft is
+  called empty by the counts of findings that stood; and the empty-draft sentence no longer offers a Dismiss the page
+  has hidden. The owl says "PRowlet cannot be reached" when a read fails, and "Checking" only before the first answer.
+- A last polish of the window. The tab strip shows whole tabs and a "N more" button for the rest, and Usage, the pull
+  request page and Settings read well at 1024 pixels (Usage and the pull request page stack in one column below 1100
+  pixels, Settings has two columns of about the same length). A failed review gives the same reason on the Failed list
+  and on its page; a commit PRowlet left to you says whether a review ran; a private draft with nothing in it says why
+  it needs you; the timeline no longer says "Approved on GitHub · Approved"; Blockers rows have an Actions menu like
+  the other lists; the finished lists have column headings; Usage words its limits and draws a scale; Activity hides a
+  filter with nothing behind it and wraps long rows under the sentence.
+- The pull request page now agrees with the Approved and Commented lists. When the pull request was merged or closed, or
+  gained a commit PRowlet queued no review for, the page says so ("The pull request is merged, so nothing more
+  happens"; "A new commit arrived after the last review. PRowlet reviews it as a follow-up once the quiet period
+  passes", or that it does not review it on its own when follow-up reviews are off), shows the newer commit as the head
+  and hides Review again on a merged or closed pull request and while a review is queued or running.
+- The owl's needs-you state is now a round bite out of the face with the green dot inside it, and the owl says
+  "Checking" before PRowlet has answered, so no state rests on colour alone.
+- The pull request page now says what happened and what to do. Each item under "Why it needs you" names its commit
+  (and says when that is an earlier one); when nothing waits, the page says what PRowlet did last and what comes next.
+  The review opens with its outcome in one line ("Not approved: 1 blocker", "Approved", "Posted a Comment with 3
+  findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing" when that is the reason PRowlet stored, "Kept as a private draft"),
+  names the commit it read and says when the pull request has a newer one. Findings are listed worst first, with the
+  counts above them and the nits folded behind "N nits". The state under the title says what it means and what to do
+  (for example "The new commit abc1234 is waiting for you" and "PRowlet reviews it when you ask"), in the same words
+  `prowlet queue` uses.
+- The window now shows PRowlet's own owl: the owl's face beside the name in the top bar, and the same face on a black
+  tile as the browser tab's icon, instead of a placeholder. The owl's eyes show what PRowlet is doing (plain, narrowed
+  while a review runs, closed while paused, crossed on a problem, and a dot when something needs you), it blinks now and
+  then and keeps still for anyone who asks for less motion, and a small owl illustration sits on the empty "Nothing
+  needs you" lists and the "Open PRowlet again" page.
 - A pull request that changes a file named `settings.py` can be approved again after a full review, like any other
   Python file. Django loads it on every start, but it loads the rest of the application the same way, and the name also
   matched other projects' own settings modules. Django's `manage.py` is still never approved, because every Django
   command, tests included, runs it.
+
+### Fixed
+
+- A pull request you asked PRowlet to review, or that PRowlet has reviewed, is no longer put back in the first-start
+  backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
+- A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
+  backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
 
 ## [0.1.0-beta.12] - 2026-12-11
 

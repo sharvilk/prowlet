@@ -317,7 +317,7 @@ export type FinishedDocument = {
     cut: boolean
     /** How many distinct reasons there are; `reasons` lists at most `HELD_REASONS` of them, the commonest first. */
     reasonCount: number
-    reasons: { sentence: string; count: number }[]
+    reasons: { sentence: string; count: number; pulls: string[] }[]
   }
 }
 
@@ -328,26 +328,33 @@ export function heldReason(row: Pick<StoredNotification, 'kind' | 'summary'>): s
     : null
 }
 
+const HELD_PULLS = 3
+
 /** What was held back from approval: how many of the newest Comment rows say so, and the distinct reasons. */
 export function heldFrom(
   postedRows: readonly StoredNotification[],
   postedTotal: number,
 ): NonNullable<FinishedDocument['held']> {
-  const reasons = new Map<string, number>()
+  const reasons = new Map<string, { count: number; pulls: string[] }>()
   let count = 0
   for (const row of postedRows) {
     const reason = heldReason(row)
     if (reason === null) continue
     count += 1
     const sentence = cleanText(reason, 400)
-    reasons.set(sentence, (reasons.get(sentence) ?? 0) + 1)
+    const entry = reasons.get(sentence) ?? { count: 0, pulls: [] }
+    entry.count += 1
+    // the first few pull requests behind a reason, so the owner can open them
+    if (row.repo !== null && row.number !== null && entry.pulls.length < HELD_PULLS)
+      entry.pulls.push(`${row.repo}#${row.number}`)
+    reasons.set(sentence, entry)
   }
   return {
     count,
     cut: postedTotal > postedRows.length,
     reasonCount: reasons.size,
     reasons: [...reasons.entries()]
-      .map(([sentence, n]) => ({ sentence, count: n }))
+      .map(([sentence, entry]) => ({ sentence, count: entry.count, pulls: entry.pulls }))
       .sort((a, b) => b.count - a.count || (a.sentence < b.sentence ? -1 : 1))
       .slice(0, HELD_REASONS),
   }

@@ -90,6 +90,7 @@ const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => 
     finding({ id: 'f3', kept: false, verdict: 'refuted', title: 'A refuted one' }),
   ],
   findingsCut: false,
+  counts: { major: 1, blocker: 1 },
   passes: [
     { pass: 'trace', ran: true, result: null, durationMs: 37_000, costUsd: 0.2 },
     { pass: 'correctness', ran: true, result: '1 found', durationMs: 48_000, costUsd: null },
@@ -124,6 +125,7 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       repo: 'acme/api',
       number: 412,
       title: 'Add retry to the uploader',
+      commit: HEAD,
       counts: { major: 1 },
       why: 'A blocker was found, so the review was left as a private draft.',
       at: '2026-11-25T20:36:00.000Z',
@@ -131,7 +133,14 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       waiting: true,
     },
   ],
-  activity: [{ id: 1, at: '2026-11-25T20:36:00.000Z', detail: 'review done, 1 finding' }],
+  activity: [
+    {
+      id: 1,
+      at: '2026-11-25T20:36:00.000Z',
+      kind: 'review_done',
+      detail: 'review done, 1 finding',
+    },
+  ],
   detail: detail(),
   draft: { reviewId: 5150, headSha: HEAD, jobId: 1 },
   truncated: false,
@@ -148,16 +157,14 @@ describe('the page from a stored review', () => {
     assert.ok(text.includes('Add retry to the uploader'))
     assert.ok(text.includes('sam · head b7d4e90 · Finished'))
     const headings = nodesOf(nodes, (n) => n.tag === 'h2').map(textOf)
-    assert.deepEqual(headings, [
-      'Why it needs you',
-      'The draft review',
-      'Reviews',
-      'What PRowlet did',
-      'Notices',
-      'History',
-      'The review panel3 passes · 1 m 25 s',
-      'This review',
-      'Files read',
+    assert.deepEqual(headings.slice(0, 3), ['Why it needs you', 'The draft review', 'Timeline'])
+    assert.ok((headings[3] ?? '').startsWith('This review'))
+    const folds = nodesOf(nodes, (n) => n.tag === 'summary' && n.attrs['id'] !== undefined).map(
+      textOf,
+    )
+    assert.deepEqual(folds, [
+      'The review panel3 passes · 1 m 25 ssomething needs fixing',
+      'Files read1 in full, 1 from the diff alone',
     ])
   })
 
@@ -264,7 +271,7 @@ describe('a finding card', () => {
     const text = textOf(card)
     assert.ok(text.includes('Major'))
     assert.ok(text.includes('src/uploader.ts:57'))
-    assert.ok(text.includes('Correctness, Security · kept by the verifier'))
+    assert.ok(text.includes('Correctness, Security · checked and confirmed'))
     assert.ok(text.includes('The retry runs after the upload'))
     assert.ok(text.includes('A failed upload is retried once the file is gone.'))
     assert.ok(String(card.attrs['class']).includes('sev-major'))
@@ -277,12 +284,9 @@ describe('a finding card', () => {
       ),
     )
     assert.ok(!textOf(pull.findingCard(finding({ line: null }))).includes('uploader.ts:'))
-    assert.equal(pull.verdictWords({ kept: false, verdict: 'refuted' }), 'refuted by the verifier')
-    assert.equal(pull.verdictWords({ kept: true, verdict: 'unsure' }), 'the verifier was unsure')
-    assert.equal(
-      pull.verdictWords({ kept: true, verdict: 'unverified' }),
-      'not put to the verifier',
-    )
+    assert.equal(pull.verdictWords({ kept: false, verdict: 'refuted' }), 'checked and ruled out')
+    assert.equal(pull.verdictWords({ kept: true, verdict: 'unsure' }), 'checked, not sure')
+    assert.equal(pull.verdictWords({ kept: true, verdict: 'unverified' }), 'not double-checked')
   })
 
   it('draws no code excerpt: the record holds none', () => {
@@ -345,7 +349,7 @@ describe('the pass-by-pass panel', () => {
     assert.ok(textOf(gate).includes('A finding above a nit stood after the verifier'))
     assert.ok(textOf(gate).includes('Left a private draft for you.'))
     assert.ok(
-      nodesOf([panel], (n) => n.tag === 'h2')
+      nodesOf([panel], (n) => n.tag === 'summary')
         .map(textOf)[0]
         ?.includes('3 passes · 1 m 25 s'),
     )
@@ -510,5 +514,636 @@ describe('the one confirmation dialog', () => {
       app.includes("dialog.addEventListener('close'"),
       'focus goes back to the opening button',
     )
+  })
+})
+
+describe('a pull request whose head moved during the review', () => {
+  const EARLIER = 'a1c2e3f'.padEnd(40, '0')
+  const story = {
+    head: HEAD,
+    state: {
+      label: 'The new commit b7d4e90 is waiting for you',
+      next: 'PRowlet reviews it when you ask.',
+      review: true,
+    },
+    review: {
+      line: 'Posted nothing: the author pushed a new commit while PRowlet was reviewing. Not approved: 1 blocker',
+      commit: EARLIER,
+      moved: true,
+    },
+    happened: 'PRowlet left it for you on commit a1c2e3f.',
+    next: 'PRowlet reviews it when you ask.',
+  }
+  const movedView = (over: Record<string, unknown> = {}): Node[] =>
+    view({
+      story,
+      jobs: [
+        { id: 2, state: 'backlog', headSha: HEAD, at: '2026-11-25T20:50:00.000Z', failure: null },
+      ],
+      draft: null,
+      detail: detail({
+        headSha: EARLIER,
+        postedKind: 'nothing',
+        counts: { blocker: 1, minor: 1, nit: 2 },
+        findings: [
+          finding({ id: 'b', severity: 'blocker', title: 'Blocker first' }),
+          finding({ id: 'm', severity: 'minor', title: 'A minor' }),
+          finding({ id: 'n1', severity: 'nit', title: 'Nit one' }),
+          finding({ id: 'n2', severity: 'nit', title: 'Nit two' }),
+        ],
+      }),
+      notifications: [
+        {
+          id: 9,
+          kind: 'needs_you',
+          repo: 'acme/api',
+          number: 412,
+          title: 'Add retry to the uploader',
+          counts: null,
+          why: 'The pull request changed after the review read it, so it needs a fresh look.',
+          commit: EARLIER,
+          at: '2026-11-25T20:36:00.000Z',
+          ageMs: 24 * 60_000,
+          waiting: true,
+        },
+      ],
+      ...over,
+    })
+
+  it('shows the item from the earlier commit with its reason and that commit', () => {
+    const why = textOf(nodesOf(movedView(), (n) => n.attrs['class'] === 'why')[0] as Node)
+    assert.ok(why.includes('needs a fresh look'))
+    assert.ok(why.includes('On commit a1c2e3f (an earlier commit).'))
+  })
+
+  it('opens the review with the outcome, the commit read, and that the pull request moved on', () => {
+    const nodes = movedView()
+    const line = textOf(nodesOf(nodes, (n) => n.attrs['class'] === 'outcome-line')[0] as Node)
+    assert.ok(line.startsWith('Posted nothing: the author pushed a new commit'))
+    assert.ok(line.includes('reviewed commit a1c2e3f'))
+    assert.ok(allText(nodes).includes('newer commit, b7d4e90'))
+  })
+
+  it('counts by severity above the list, worst first, with the nits folded', () => {
+    const nodes = movedView()
+    const summary = textOf(nodesOf(nodes, (n) => n.attrs['class'] === 'summary-line')[0] as Node)
+    assert.ok(
+      summary.startsWith('1 blocker · 1 minor · 2 nits · 2 files read · something needs fixing'),
+    )
+    const titles = nodesOf(nodes, (n) => n.tag === 'h3').map(textOf)
+    assert.deepEqual(
+      titles.filter((t) => t.includes('Blocker') || t.includes('minor') || t.includes('Nit')),
+      ['Blocker first', 'A minor', 'Nit one', 'Nit two'],
+    )
+    const folded = nodesOf(
+      nodes,
+      (n) => n.tag === 'details' && String(n.attrs['class']).includes('sev-nit'),
+    )
+    assert.equal(folded.length, 1)
+    assert.ok(textOf(folded[0] as Node).startsWith('2 nits'))
+  })
+
+  it('says in the header what the state means and what to do', () => {
+    const text = allText(movedView())
+    assert.ok(text.includes('The new commit b7d4e90 is waiting for you'))
+    assert.ok(text.includes('PRowlet reviews it when you ask.'))
+    assert.ok(nodesOf(movedView(), (n) => n.attrs['data-key'] === 'review-pull').length > 0)
+  })
+
+  it('says what happened and what comes next when nothing waits', () => {
+    const text = allText(movedView({ notifications: [] }))
+    assert.ok(
+      text.includes('Nothing is waiting on you here. PRowlet left it for you on commit a1c2e3f.'),
+    )
+  })
+})
+
+describe('the page kept readable', () => {
+  it('shows the first sentence of a finding and keeps the whole explanation behind "Show explanation"', () => {
+    const card = pull.findingCard(
+      finding({ body: 'The retry runs after the upload. A second sentence with more.' }),
+    )
+    const preview = nodesOf([card], (n) => n.attrs['class'] === 'finding-body')[0]
+    assert.equal(textOf(preview as Node), 'The retry runs after the upload.')
+    const folded = nodesOf([card], (n) => n.tag === 'details' && n.attrs['class'] === 'explain')[0]
+    assert.ok(textOf(folded as Node).startsWith('Show explanation'))
+    assert.ok(textOf(folded as Node).includes('A second sentence with more.'))
+    const short = pull.findingCard(finding({ body: 'One sentence only.' }))
+    assert.equal(nodesOf([short], (n) => n.tag === 'details').length, 0)
+  })
+
+  it('groups the findings by severity: blockers and majors open, minors and nits folded with their count', () => {
+    const nodes = view({
+      detail: detail({
+        findings: [
+          finding({ id: 'a', severity: 'blocker', title: 'B' }),
+          finding({ id: 'b', severity: 'major', title: 'M' }),
+          finding({ id: 'c', severity: 'minor', title: 'm1' }),
+          finding({ id: 'd', severity: 'minor', title: 'm2' }),
+          finding({ id: 'e', severity: 'nit', title: 'n1' }),
+        ],
+      }),
+    })
+    const open = nodesOf(
+      nodes,
+      (n) => n.tag === 'section' && String(n.attrs['class']).startsWith('sev-group'),
+    )
+    assert.deepEqual(
+      open.map((n) => textOf((n.children[0] ?? '') as Node)),
+      ['1 blocker', '1 major'],
+    )
+    const folded = nodesOf(
+      nodes,
+      (n) => n.tag === 'details' && String(n.attrs['class']).includes('folded'),
+    )
+    assert.deepEqual(
+      folded.map((n) => textOf((n.children[0] ?? '') as Node)),
+      ['2 minors', '1 nit'],
+    )
+    const files = nodesOf(nodes, (n) => n.attrs['class'] === 'file-head')
+    assert.equal(files.length, 0, 'one file: no file heading')
+  })
+
+  it('puts Dismiss on the card of the finding itself, once, and keeps no second list for it', () => {
+    const nodes = view({
+      detail: detail({ findings: [finding({ id: 'rec-1', severity: 'major', holdId: 'F1' })] }),
+      findings: {
+        head: HEAD,
+        gone: [],
+        holding: [
+          {
+            id: 'F1',
+            ref: 'r1',
+            severity: 'major',
+            path: 'src/uploader.ts',
+            title: 'The retry runs after the upload',
+            security: false,
+            dismissed: null,
+            raised: null,
+          },
+        ],
+      },
+    })
+    const buttons = nodesOf(nodes, (n) => n.attrs['data-action'] === 'dismiss-finding')
+    assert.equal(buttons.length, 1)
+    const cards = nodesOf(nodes, (n) => n.attrs['data-finding-card'] === 'F1')
+    assert.equal(cards.length, 1)
+    assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'panel holding-block').length, 0)
+  })
+
+  it('folds the review panel and the files to one line each', () => {
+    const nodes = view()
+    const folds = nodesOf(
+      nodes,
+      (n) => n.tag === 'details' && String(n.attrs['class']).includes('fold'),
+    )
+    assert.equal(folds.length, 2)
+    for (const f of folds) assert.equal(f.attrs['open'], undefined)
+  })
+
+  it('opens with one summary line', () => {
+    const line = textOf(nodesOf(view(), (n) => n.attrs['class'] === 'summary-line')[0] as Node)
+    assert.ok(line.includes('something needs fixing'))
+    assert.ok(line.includes('3 passes in 1 m 25 s'))
+  })
+
+  it('shows the newest five records in one timeline and the rest behind "Show all N"', () => {
+    const activity = Array.from({ length: 9 }, (_, i) => ({
+      id: i + 1,
+      at: new Date(NOW - (i + 1) * 60_000).toISOString(),
+      detail: `history ${i + 1}`,
+    }))
+    const nodes = view({ activity })
+    const timeline = nodesOf(nodes, (n) => n.tag === 'ul' && n.attrs['class'] === 'rows timeline')
+    assert.equal(timeline[0]?.children.length, 5)
+    const more = nodesOf(
+      nodes,
+      (n) => n.tag === 'details' && n.attrs['class'] === 'timeline-more',
+    )[0]
+    assert.ok(textOf(more as Node).startsWith('Show all 10'))
+    assert.ok(allText(nodes).includes('history 9'), 'every record stays in the page')
+  })
+
+  it('labels a dry-run notice and a dry-run review', () => {
+    const nodes = view({
+      jobs: [
+        {
+          id: 1,
+          state: 'done',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          failure: null,
+          attempts: 1,
+          dry: true,
+        },
+      ],
+    })
+    assert.ok(allText(nodes).includes('dry run, nothing posted'))
+  })
+
+  const pending = (story: Record<string, unknown>, jobs: unknown[]): string =>
+    allText(view({ detail: null, draft: null, notifications: [], story, jobs }))
+  it('says why there is no review yet: reviewing, queued, failed, never reviewed', () => {
+    const base = { head: HEAD, state: null, review: null, happened: 'h.', next: 'n.' }
+    const job = {
+      id: 1,
+      headSha: HEAD,
+      at: '2026-11-25T20:36:00.000Z',
+      failure: null,
+      attempts: 0,
+      dry: false,
+    }
+    assert.ok(
+      pending(
+        { ...base, pending: 'Reviewing now. The result appears here when the review finishes.' },
+        [{ ...job, state: 'reviewing' }],
+      ).includes('The result appears here when the review finishes.'),
+    )
+    assert.ok(
+      pending(
+        {
+          ...base,
+          pending: 'It ran out of time. It was tried 2 times.',
+        },
+        [{ ...job, state: 'failed', failure: 'it ran out of time', attempts: 2 }],
+      ).includes('It was tried 2 times.'),
+    )
+    assert.ok(
+      pending({ ...base, pending: 'PRowlet has not reviewed this pull request yet.' }, [
+        { ...job, state: 'queued' },
+      ]).includes('has not reviewed this pull request yet'),
+    )
+  })
+
+  it('merges the rows of one event into one timeline row, with the time in its own column', () => {
+    const nodes = view()
+    const rows = nodesOf(nodes, (n) => n.attrs['class'] === 'tl-row')
+    assert.equal(rows.length, 1)
+    const text = textOf(rows[0] as Node)
+    assert.ok(text.includes('Finished'))
+    assert.ok(text.includes('Left a private draft'))
+    // the "Draft ready" notice only repeats the outcome of the same event
+    assert.equal(text.includes('Draft ready'), false)
+    assert.equal(nodesOf(rows, (n) => n.tag === 'time').length, 1)
+  })
+
+  it('names why a review failed once, on the review card, and leaves the timeline to name only the event', () => {
+    const reason = 'It could not be prepared for review (see prowlet log). It was tried 2 times.'
+    const nodes = view({
+      detail: null,
+      draft: null,
+      notifications: [],
+      activity: [],
+      outcomes: [],
+      jobs: [
+        {
+          id: 1,
+          state: 'failed',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          failure: 'could not be prepared for review (see `prowlet log`)',
+          attempts: 2,
+          dry: false,
+        },
+      ],
+      story: {
+        head: HEAD,
+        state: {
+          label: 'The review of b7d4e90 failed',
+          next: 'Review again tries it again.',
+          review: true,
+        },
+        review: null,
+        pending: reason,
+        happened: 'h.',
+        next: 'n.',
+      },
+    })
+    const text = allText(nodes)
+    assert.equal(text.split('could not be prepared').length - 1, 1)
+    assert.equal(text.includes('`'), false)
+    assert.ok(text.includes('tried 2 times'))
+  })
+
+  it('says a private draft still waits when nothing else does, and gives the next step of a waiting item', () => {
+    const quiet = allText(view({ notifications: [] }))
+    assert.ok(quiet.includes('a private draft on commit'))
+    assert.ok(quiet.includes('Post it here'))
+    assert.ok(allText(view()).includes('Open the draft on GitHub to edit and send it'))
+  })
+})
+
+describe('a private draft with nothing in it', () => {
+  const emptyDoc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    detail: detail({ findings: [finding({ kept: false, verdict: 'refuted' })], counts: {} }),
+    notifications: [
+      {
+        id: 9,
+        kind: 'draft_ready',
+        repo: 'acme/api',
+        number: 412,
+        title: 'Add retry to the uploader',
+        commit: HEAD,
+        counts: null,
+        why: null,
+        at: '2026-11-25T20:36:00.000Z',
+        ageMs: 24 * 60_000,
+        waiting: true,
+      },
+    ],
+    ...over,
+  })
+
+  it('says why it needs the owner: PRowlet found nothing, so post the empty review or dismiss it', () => {
+    const text = allText(view(emptyDoc()))
+    assert.ok(text.includes('PRowlet found nothing to flag, so its private draft is empty.'))
+    assert.ok(text.includes('Post the empty review here, or dismiss it.'))
+    assert.equal(text.includes('left a private draft for you'), false)
+    assert.equal(text.includes('to edit and send it'), false)
+  })
+
+  it('says the same when the draft is the only thing that waits', () => {
+    const text = allText(view(emptyDoc({ notifications: [] })))
+    assert.ok(text.includes('PRowlet found nothing to flag, so its private draft is empty.'))
+  })
+
+  it('reads the counts of findings that stood, not the list the page was sent, which can be cut', () => {
+    const text = allText(
+      view(emptyDoc({ detail: detail({ findings: [], findingsCut: true, counts: { major: 3 } }) })),
+    )
+    assert.equal(text.includes('found nothing to flag'), false)
+  })
+
+  it('offers no Dismiss in the sentence when nothing waits, because the page has none', () => {
+    const text = allText(view(emptyDoc({ notifications: [] })))
+    assert.ok(text.includes('Post the empty review here.'))
+    assert.equal(text.includes('dismiss it'), false)
+  })
+
+  it('keeps the usual sentences for a draft that has findings', () => {
+    const text = allText(view())
+    assert.equal(text.includes('found nothing to flag'), false)
+  })
+})
+
+describe('Review again on the page', () => {
+  const reviewButtons = (over: Record<string, unknown>): number =>
+    nodesOf(view(over), (n) => n.attrs['data-key'] === 'review-pull').length
+
+  it('is offered by default and hidden when the story says it cannot run', () => {
+    assert.equal(reviewButtons({ story: { head: HEAD, canReview: true } }), 1)
+    assert.equal(reviewButtons({ story: { head: HEAD, canReview: false, ended: 'merged' } }), 0)
+  })
+})
+
+describe('the timeline says each event once', () => {
+  const rowsOf = (over: Record<string, unknown>): string[] =>
+    nodesOf(view(over), (n) => n.attrs['class'] === 'tl-row').map((n) =>
+      textOf(n).replace(/^.*?ago/, ''),
+    )
+  const base = {
+    detail: null,
+    draft: null,
+    activity: [],
+    story: null,
+  }
+  const notice = (kind: string): Record<string, unknown> => ({
+    id: 3,
+    kind,
+    commit: HEAD,
+    dry: false,
+    waiting: false,
+    why: null,
+    counts: null,
+    at: '2026-11-25T20:36:00.000Z',
+  })
+
+  it('does not follow "Approved on GitHub" with "Approved"', () => {
+    const [row] = rowsOf({
+      ...base,
+      outcomes: [{ kind: 'approved', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [notice('approved')],
+    })
+    assert.ok((row ?? '').includes('Approved on GitHub'))
+    assert.equal((row ?? '').match(/Approved/g)?.length, 1)
+  })
+
+  it('does not follow "Posted a comment review" with "Comment posted"', () => {
+    const [row] = rowsOf({
+      ...base,
+      outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [notice('posted')],
+    })
+    assert.ok((row ?? '').includes('Posted a comment review'))
+    assert.equal((row ?? '').includes('Comment posted'), false)
+  })
+
+  it('does not follow a failed job with "Review failed"', () => {
+    const [row] = rowsOf({
+      ...base,
+      outcomes: [],
+      jobs: [
+        {
+          id: 1,
+          state: 'failed',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          failure: null,
+          attempts: 2,
+          dry: false,
+        },
+      ],
+      notifications: [notice('failed')],
+    })
+    assert.ok((row ?? '').includes('Failed'))
+    assert.equal((row ?? '').includes('Review failed'), false)
+  })
+
+  it('keeps a history line that says something no other row of the event does', () => {
+    const line = 'the head moved after PRowlet approved: its approval was dismissed'
+    const rows = rowsOf({
+      ...base,
+      outcomes: [],
+      notifications: [],
+      jobs: [
+        {
+          id: 1,
+          state: 'done',
+          headSha: HEAD,
+          at: '2026-11-25T20:36:00.000Z',
+          dry: false,
+          attempts: 0,
+        },
+      ],
+      activity: [
+        { id: 2, at: '2026-11-25T20:36:30.000Z', kind: 'head_move', detail: line },
+        { id: 3, at: '2026-11-25T20:36:20.000Z', kind: 'review_done', detail: 'review done' },
+      ],
+    })
+    assert.equal(rows.length, 2)
+    assert.ok(rows.some((r) => r.includes(line)))
+    assert.equal(
+      rows.some((r) => r.includes('review done')),
+      false,
+    )
+  })
+
+  it('keeps a notice that says something the rest of the event does not', () => {
+    const [row] = rowsOf({
+      ...base,
+      outcomes: [{ kind: 'approved', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [notice('reminder')],
+    })
+    assert.ok((row ?? '').includes('Reminder'))
+  })
+})
+
+describe('the header of a page that has a waiting item and a review state', () => {
+  const state = {
+    label: 'The new commit c0ffee1 is waiting for you',
+    next: 'PRowlet reviews it when you ask.',
+    review: true,
+  }
+  it('shows one chip for what waits and the state as its own sentence', () => {
+    const nodes = view({
+      story: {
+        head: HEAD,
+        state,
+        review: null,
+        pending: null,
+        held: null,
+        notRun: false,
+        happened: 'h.',
+        next: 'n.',
+      },
+    })
+    const chips = nodesOf(nodes, (n) => String(n.attrs['class'] ?? '').startsWith('tag ')).map(
+      textOf,
+    )
+    assert.equal(chips.length, 1)
+    assert.ok(chips[0]?.startsWith('Draft ready'))
+    const line = nodesOf(nodes, (n) => String(n.attrs['class'] ?? '').includes('state-line')).map(
+      textOf,
+    )
+    assert.deepEqual(line, [
+      'The new commit c0ffee1 is waiting for you. PRowlet reviews it when you ask.',
+    ])
+  })
+})
+
+describe('a page where nothing waits and a review is pending, held or dropped', () => {
+  const quiet = (story: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    allText(
+      view({
+        detail: null,
+        draft: null,
+        notifications: [],
+        activity: [],
+        outcomes: [],
+        story: {
+          head: HEAD,
+          state: null,
+          review: null,
+          pending: null,
+          held: null,
+          notRun: false,
+          happened: 'PRowlet has not reviewed it yet.',
+          next: 'n.',
+          ...story,
+        },
+        ...over,
+      }),
+    )
+
+  it('says what PRowlet last did, not only that nothing waits', () => {
+    const text = quiet({
+      state: { label: 'Queued for review', next: 'PRowlet starts it on its turn.', review: false },
+      pending: 'No review has been kept for this commit yet.',
+    })
+    assert.ok(text.includes('Nothing is waiting on you here. PRowlet has not reviewed it yet.'))
+  })
+
+  it('shows a held approval once, on the review card, not again under "Why it needs you"', () => {
+    const reason = 'The approval was held back because a file was not read in full.'
+    const text = allText(
+      view({
+        notifications: [],
+        draft: null,
+        outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+        story: {
+          head: HEAD,
+          state: null,
+          review: { line: 'Posted a Comment', commit: HEAD, moved: false },
+          pending: null,
+          held: reason,
+          notRun: false,
+          happened: 'PRowlet posted a Comment on commit a1c2e3f.',
+          next: 'n.',
+        },
+      }),
+    )
+    assert.equal(text.split(reason).length - 1, 1)
+  })
+
+  it('still says a merged pull request is merged when a held approval or a pending review is shown', () => {
+    const text = quiet({
+      held: 'The approval was held back.',
+      ended: 'merged',
+      next: 'The pull request is merged, so nothing more happens.',
+    })
+    assert.ok(text.includes('The pull request is merged, so nothing more happens.'))
+  })
+
+  it('gives a dropped job its reason in the timeline', () => {
+    const text = allText(
+      view({
+        detail: null,
+        draft: null,
+        notifications: [],
+        activity: [],
+        outcomes: [],
+        jobs: [
+          {
+            id: 1,
+            state: 'dropped',
+            headSha: HEAD,
+            at: '2026-11-25T20:36:00.000Z',
+            failure: 'The pull request was closed',
+            attempts: 0,
+            dry: false,
+          },
+        ],
+        story: null,
+      }),
+    )
+    assert.ok(text.includes('Dropped · commit'))
+    assert.ok(text.includes('The pull request was closed'))
+  })
+})
+
+describe('a commit no review ran for', () => {
+  it('says "No review ran" in the timeline and the facts line, not "Finished"', () => {
+    const nodes = view({
+      detail: null,
+      draft: null,
+      outcomes: [{ kind: 'needs_you', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [],
+      activity: [],
+      story: {
+        head: HEAD,
+        state: null,
+        review: null,
+        pending:
+          'No review ran for this commit: PRowlet stopped before reading it. The reason is above.',
+        held: null,
+        notRun: true,
+        happened: 'h.',
+        next: 'n.',
+      },
+    })
+    const text = allText(nodes)
+    assert.ok(text.includes('No review ran · commit'))
+    assert.ok(text.includes('· No review ran'))
+    assert.equal(text.includes('Finished'), false)
   })
 })
