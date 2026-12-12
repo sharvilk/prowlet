@@ -29,6 +29,8 @@ export function health(overrides: Partial<Health> = {}): Health {
     service: { running: true, pid: 4242 },
     zone: 'UTC',
     lastCheckAt: '2026-12-09T10:00:00.000Z',
+    lastFailure: null,
+    reviewingSince: null,
     paused: null,
     adminSwitchedOff: false,
     breaker: null,

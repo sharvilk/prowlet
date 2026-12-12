@@ -151,6 +151,8 @@ describe('prowlet inbox', () => {
       service: { running: true, pid: 4 },
       zone: 'UTC',
       lastCheckAt: null,
+      lastFailure: null,
+      reviewingSince: null,
       paused: null,
       adminSwitchedOff: false,
       breaker: null,

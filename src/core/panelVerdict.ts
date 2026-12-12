@@ -42,7 +42,7 @@
 // gives no verdict. So does a finding whose text would change under the cleaning again. The findings
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
-import { foldDuplicates } from './foldDuplicates.js'
+import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
 import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
@@ -92,7 +92,7 @@ function plain(finding: PanelFinding): Finding {
 }
 
 /** The verifier could not disprove it; the cross-examination's stance and the finding's group do not matter. */
-const isQuestion = (finding: PanelFinding): boolean => finding.verdict === 'unsure'
+const isQuestion = (finding: PanelFinding): boolean => isQuestionVerdict(finding.verdict)
 
 function cleaned(list: readonly PanelFinding[]): CleanedFinding[] | null {
   const out: CleanedFinding[] = []

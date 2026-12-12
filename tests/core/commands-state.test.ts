@@ -749,7 +749,7 @@ describe('prowlet status', () => {
     store.addReviews('2026-11-25', 20)
     assert.match(
       (await h.run('status')).out,
-      /next {9}waiting until 2026-11-26 00:00: 20 of 20 reviews done today/,
+      /next {9}waiting until 2026-11-26 00:00: 20 of 20 reviews started today/,
     )
     assert.match(
       (await h.run('status')).out,
@@ -792,7 +792,7 @@ describe('prowlet queue', () => {
         row(2, '5 min'),
         'failed (1)  `prowlet review <owner/repo#N>` tries again',
         row(1, '2 h', '  the review ran out of time'),
-        'done today (1)',
+        'reviews run today (1)',
         row(4, '10 min', '  2 findings'),
         'dropped today (1)',
         row(3, '30 min', '  it is a draft'),
@@ -1653,7 +1653,10 @@ describe('prowlet run --once', () => {
     store.addReviews('2026-11-25', 1)
     const capped = await h.run('run', '--once')
     assert.equal(capped.code, 0)
-    assert.match(capped.out, /no review: waiting until 2026-11-26 00:00: 1 of 1 reviews done today/)
+    assert.match(
+      capped.out,
+      /no review: waiting until 2026-11-26 00:00: 1 of 1 reviews started today/,
+    )
     store.addReviews('2026-11-25', -1)
     h.setSessions('open')
     h.setConfig({

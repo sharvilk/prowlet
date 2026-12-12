@@ -12,7 +12,14 @@
 
 import type { PassName } from './budget.js'
 import { keyOfKept } from './earlierFindings.js'
-import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
+import type {
+  KeptFinding,
+  StoredDismissal,
+  StoredOutcome,
+  StoredReviewRecord,
+} from './watch-ports.js'
+import { postedView, withDismissals } from './postedFindings.js'
+import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
 
@@ -54,6 +61,14 @@ export type DetailFinding = {
   tiebreak: { severity: string; reason: string } | null
   /** The id (`F1`...) it has among the findings that hold the approval, when it is one; the first of findings that merge into one. */
   holdId: string | null
+  /** What the write-up did with it: listed, listed as a question, folded into another finding, or refuted. */
+  posted: PostedRole
+  /** The severity it was written up with (a question, or the set's highest when it absorbed another). */
+  postedSeverity: string
+  /** For a folded finding: the id of the one that was listed in its place. */
+  foldedInto: string | null
+  /** For a listed finding: where the findings folded into it point. */
+  alsoAt: { file: string; line: number | null }[]
 }
 
 export type DetailPass = {
@@ -80,7 +95,7 @@ export type PullDetail = {
   /** The attempt the passes belong to, counting every attempt of the job; null when no pass was recorded. */
   attempt: number | null
   findings: DetailFinding[]
-  /** How many findings that stood (not refuted) each severity has, over every finding kept, not only those shown. */
+  /** The severity counts of the write-up: what the owner's notice and the posted Comment say, over every finding kept, not only those shown. */
   counts: Record<string, number>
   findingsCut: boolean
   passes: DetailPass[]
@@ -97,6 +112,10 @@ export type DetailInput = {
   usage: readonly StoredPassUsage[]
   /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
   holding?: readonly { id: string; key: string }[]
+  /** The `fold_duplicates` setting as it is now (on unless it says otherwise); used only for a record that did not keep the one it was written with. */
+  foldDuplicates?: boolean
+  /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
+  dismissals?: readonly StoredDismissal[]
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -123,9 +142,12 @@ export function bySeverity<T extends { severity: string; file: string; line: num
   )
 }
 
+const UNPOSTED: PostedFinding = { role: 'listed', severity: '', foldedInto: null, alsoAt: [] }
+
 function findingsOf(
   all: readonly KeptFinding[],
   holding: readonly { id: string; key: string }[],
+  posted: PostedView,
 ): DetailFinding[] {
   const claimed = new Set<string>()
   const byId = new Map(all.map((f) => [f.id, f]))
@@ -138,7 +160,13 @@ function findingsOf(
         ...all.filter((g) => g.sameAs === f.id),
       ]
       for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
-      const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
+      // The diagram is drawn as it was kept: it was never escaped, so no backslash in it is undone.
+      const diagram =
+        f.diagram !== undefined && f.text.endsWith(`\n${f.diagram}`) ? f.diagram : null
+      const prose = diagram === null ? f.text : f.text.slice(0, f.text.length - diagram.length - 1)
+      const { first: title, rest: explanation } = splitFirstLine(prose, DETAIL_TITLE_CHARS)
+      const body =
+        diagram === null ? explanation : `${explanation}${explanation === '' ? '' : '\n'}${diagram}`
       // Matched by fingerprint (file, category, title). Findings that share one (the same title in one file) pair with
       // the holding findings in order, so two siblings can swap cards; they carry the same fingerprint and the same
       // dismissal reach, so a dismissal of either covers both. Only a finding that stood can hold the approval, so a
@@ -147,8 +175,13 @@ function findingsOf(
         ? holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
         : undefined
       if (hold !== undefined) claimed.add(hold.id)
+      const wrote = posted.byId.get(f.id) ?? UNPOSTED
       return {
         holdId: hold?.id ?? null,
+        posted: wrote.role,
+        postedSeverity: wrote.severity === '' ? f.severity : wrote.severity,
+        foldedInto: wrote.foldedInto,
+        alsoAt: wrote.alsoAt,
         id: f.id,
         severity: f.severity,
         category: f.category,
@@ -163,12 +196,6 @@ function findingsOf(
         tiebreak: f.tiebreak === undefined ? null : { ...f.tiebreak },
       }
     })
-}
-
-function countsOf(all: readonly KeptFinding[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const f of all) if (f.kept) counts[f.severity] = (counts[f.severity] ?? 0) + 1
-  return counts
 }
 
 const sum = (values: readonly (number | null)[]): number | null => {
@@ -235,6 +262,12 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const { record } = input
   if (record === null) return null
   const { attempt, passes } = passesOf(record, input.usage)
+  const all = withDismissals(record.findings, input.dismissals ?? [], record.createdAt)
+  const posted = postedView(
+    all,
+    record.postedKind,
+    record.coverage.foldDuplicates ?? input.foldDuplicates ?? true,
+  )
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
   return {
@@ -249,8 +282,8 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: findingsOf(record.findings, input.holding ?? []),
-    counts: countsOf(record.findings),
+    findings: findingsOf(all, input.holding ?? [], posted),
+    counts: posted.counts,
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
     totalMs: sum(passes.map((p) => p.durationMs)),

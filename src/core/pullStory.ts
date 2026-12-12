@@ -40,6 +40,8 @@ export type PullStory = {
   next: string
   /** The head-move pass last read the pull request as merged or closed; null while it is open or unread. */
   ended: 'merged' | 'closed' | null
+  /** When that read was made (ISO 8601), when it is known. */
+  endedAt: string | null
   /** The window offers Review here: not while one is queued or running, and not on a merged or closed pull request. */
   canReview: boolean
 }
@@ -61,18 +63,21 @@ export function seenOf(
   outcome: StoredOutcome | undefined,
   onNewCommits: boolean,
 ): PullSeen {
-  const since =
-    outcome === undefined
-      ? null
-      : sinceOf(
-          {
-            kind: outcome.kind === 'approved' ? 'approved' : 'posted',
-            jobId: outcome.jobId,
-            headSha: outcome.postedHead,
-            at: outcome.outcomeAt,
-          },
-          facts,
-        )
+  // With no outcome row (one that was forgotten once the pull request ended) the newest job stands in for it, so a
+  // merged or closed pull request is still seen as one.
+  const newest = view.jobs[0]
+  const row =
+    outcome !== undefined
+      ? {
+          kind: outcome.kind === 'approved' ? ('approved' as const) : ('posted' as const),
+          jobId: outcome.jobId,
+          headSha: outcome.postedHead,
+          at: outcome.outcomeAt,
+        }
+      : newest === undefined
+        ? null
+        : { kind: 'posted' as const, jobId: newest.id, headSha: newest.headSha, at: newest.at }
+  const since = row === null ? null : sinceOf(row, facts)
   // a read made before the newest job or outcome says nothing about a head that came after it
   const after = Math.max(view.jobs[0]?.at ?? 0, outcome?.outcomeAt ?? 0)
   const seen = facts.seen
@@ -89,12 +94,20 @@ export function reviewLine(
   whyNothing: string | null,
   reasonShownAbove = false,
 ): string {
-  const kept = detail.findings.filter((f) => f.kept).length
+  // the counts are those of the write-up (folded findings once, unsure ones as questions): the owner's notice and
+  // the posted Comment say the same numbers
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
-  const blockers = detail.counts['blocker'] ?? 0
+  // only a blocker that stands holds the approval; a refuted one a draft lists does not
+  const blockers = detail.findings.filter(
+    (f) =>
+      f.posted !== 'refuted' &&
+      f.posted !== 'folded' &&
+      f.posted !== 'dismissed' &&
+      f.postedSeverity === 'blocker',
+  ).length
   const notApproved =
     blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
-  const findings = count(Math.max(kept, keptAll), 'finding', 'findings')
+  const findings = count(keptAll, 'finding', 'findings')
   switch (detail.postedKind) {
     case 'approval':
       return 'Approved'
@@ -145,6 +158,22 @@ const RAN_REASONS: readonly NeedsYouReason[] = [
 ]
 const RAN_SENTENCES: ReadonlySet<string> = new Set(RAN_REASONS.map((r) => NEEDS_YOU_SUMMARIES[r]))
 
+/** What a review did, by what the record says it became. */
+const DID_OF_KIND: Record<string, string> = {
+  approval: 'approved it',
+  comment: 'posted a Comment',
+  draft: 'left a private draft',
+  nothing: 'left it for you to review',
+}
+
+/** The same, by the kind of notice the review wrote. */
+const DID_OF_NOTICE: Record<string, string> = {
+  approved: 'approved it',
+  posted: 'posted a Comment',
+  draft_ready: 'left a private draft',
+  needs_you: 'left it for you to review',
+}
+
 const OUTCOME_HAPPENED: Record<string, string> = {
   approved: 'PRowlet approved',
   posted: 'PRowlet posted a Comment on',
@@ -166,6 +195,39 @@ function nextOf(
       : 'A new commit arrived after the last review. PRowlet does not review it on its own: ask for a review when you want one.'
   }
   return 'Nothing more happens unless the author pushes a new commit or you ask for a review.'
+}
+
+/**
+ * What a finished review with no record kept says: what the job row recorded (its finding count) and, when the notice
+ * is still there, what the review did. An approval is said to stand only when the head-move pass read the pull request
+ * open at the same commit.
+ */
+function keptNoMore(
+  job: PullView['jobs'][number],
+  notice: { kind: string } | undefined,
+  seen: PullSeen | null,
+): string {
+  const n = job.findings
+  const word = n === null || n === 0 ? 'no findings' : count(n, 'finding', 'findings')
+  if (notice === undefined) {
+    return n === null || n === 0
+      ? 'The review finished and kept no findings.'
+      : `The review finished with ${word}; the review itself is no longer kept.`
+  }
+  const did =
+    notice.kind === 'approved'
+      ? 'Approved'
+      : notice.kind === 'posted'
+        ? 'Posted a Comment'
+        : notice.kind === 'draft_ready'
+          ? 'Left a private draft'
+          : 'Left it for you to review'
+  const stands =
+    notice.kind === 'approved' &&
+    (seen?.since?.word === 'no change' || seen?.since?.word === 'approved after the fix')
+      ? ' The approval still stands: the pull request was last read open at the same commit.'
+      : ''
+  return `${did} with ${word}; the review itself is no longer kept.${stands}`
 }
 
 export function pullStory(
@@ -190,6 +252,7 @@ export function pullStory(
           failure: newest.failure,
           commit: shortSha(newest.headSha),
           hasEarlier,
+          source: newest.source,
         })
   const moved =
     detail !== null && head !== null && head.toLowerCase() !== detail.headSha.toLowerCase()
@@ -204,11 +267,38 @@ export function pullStory(
         )
   const whyNothing = stopNotice?.why ?? null
   const last = view.outcomes[0]
+  // what the newest finished review left on the pull request, from its notice when the outcome row is gone
+  const finishedNotice =
+    newest === undefined
+      ? undefined
+      : view.notifications.find(
+          (n) =>
+            !n.dry &&
+            n.commit === newest.headSha &&
+            (n.kind === 'approved' ||
+              n.kind === 'posted' ||
+              n.kind === 'draft_ready' ||
+              n.kind === 'needs_you'),
+        )
+  const thenEnded = ended === null ? '' : ` The pull request was then ${ended}.`
+  const happenedWithoutOutcome = (): string => {
+    if (detail !== null) {
+      return `PRowlet reviewed commit ${shortSha(detail.headSha)} and ${DID_OF_KIND[detail.postedKind]}.${thenEnded}`
+    }
+    if (newest !== undefined && newest.state === 'done' && !newest.dry) {
+      const did =
+        finishedNotice === undefined
+          ? ''
+          : ` and ${DID_OF_NOTICE[finishedNotice.kind] ?? 'finished'}`
+      return `PRowlet reviewed commit ${shortSha(newest.headSha)}${did}.${thenEnded}`
+    }
+    return newest === undefined
+      ? 'PRowlet has not looked at it yet.'
+      : 'PRowlet has not reviewed it yet.'
+  }
   const happened =
     last === undefined
-      ? newest === undefined
-        ? 'PRowlet has not looked at it yet.'
-        : 'PRowlet has not reviewed it yet.'
+      ? happenedWithoutOutcome()
       : `${OUTCOME_HAPPENED[last.kind] ?? 'PRowlet did something on'} commit ${shortSha(last.headSha)}.`
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
   // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
@@ -256,7 +346,7 @@ export function pullStory(
                     : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
                       ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
                       : 'PRowlet kept no review of this commit. The reason is above.'
-                  : 'The review finished and kept no findings.'
+                  : keptNoMore(newest, finishedNotice, seen)
                 : 'No review has been kept for this commit yet.'
   const held =
     detail === null
@@ -280,6 +370,7 @@ export function pullStory(
           },
     happened,
     ended,
+    endedAt: ended === null ? null : (seen?.since?.asOf ?? null),
     canReview: ended === null && (state === null || state.review),
     next: nextOf(state, ended, newHead, seen?.onNewCommits === true),
   }

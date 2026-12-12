@@ -18,6 +18,7 @@ type Doc = {
   createTextNode(text: string): string
 }
 type FakeElement = Fake & {
+  style: { setProperty(name: string, value: string): void }
   setAttribute(name: string, value: string): void
   appendChild(child: Fake | string): void
 }
@@ -162,6 +163,7 @@ const doc: Doc = {
       name,
       attrs: {},
       kids: [],
+      style: { setProperty: () => undefined },
       setAttribute(attr, value) {
         element.attrs[attr] = value
       },
@@ -269,14 +271,17 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
     },
     growing: null,
     outcomes24h: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
-    doneToday: {
-      commented: 0,
-      approved: 0,
-      draftsLeft: 0,
-      noFindings: 0,
-      yourCall: 0,
-      failed: 0,
-    },
+    finished: { commented: [], approved: [], noFindings: [], failed: [] },
+    doneToday: { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 },
+    endedToday: { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 },
+    repos: [...new Set(needsYou.flatMap((i) => (i.repo === null ? [] : [i.repo])))]
+      .map((repo) => ({
+        repo,
+        waiting: needsYou.filter((i) => i.repo === repo).length,
+        finished: 0,
+      }))
+      .sort((a, b) => b.waiting - a.waiting || (a.repo < b.repo ? -1 : 1)),
+    reposMore: 0,
     groups,
     reviewing: [],
     next: [],
@@ -597,12 +602,15 @@ describe('words, not glyphs', () => {
       build(
         render.homeView(
           inbox({
-            recent: [
-              item({ id: 2, kind: 'approved', counts: null }),
-              item({ id: 3, kind: 'failed' }),
-              item({ id: 4, kind: 'no_findings' }),
-              item({ id: 5, kind: 'posted' }),
-            ],
+            home: {
+              outcomes24h: { commented: 1, approved: 1, noFindings: 1, failed: 1 },
+              finished: {
+                approved: [item({ id: 2, kind: 'approved', counts: null })],
+                failed: [item({ id: 3, kind: 'failed' })],
+                noFindings: [item({ id: 4, kind: 'no_findings' })],
+                commented: [item({ id: 5, kind: 'posted' })],
+              },
+            },
           }),
           NOW,
           { list, open: null },
@@ -672,7 +680,7 @@ describe('the screens', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Done today · 0'],
+      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Ended today · 0'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
@@ -915,7 +923,8 @@ describe('the page file', () => {
     assert.match(app, /form\.action = '\/open'/)
     assert.equal(/api\/session/.test(app), false)
     assert.match(app, /visibilityState/)
-    assert.match(app, /REFRESH_MS = 10000/)
+    assert.match(app, /PULSE_MS/)
+    assert.doesNotMatch(app, /REFRESH_MS/)
   })
 
   it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
@@ -2075,6 +2084,11 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   const mixed = inbox({
     home: {
       outcomes24h: { commented: 17, approved: 42, noFindings: 8, failed: 3 },
+      repos: [
+        { repo: 'acme/api', waiting: 2, finished: 1 },
+        { repo: 'acme/web', waiting: 2, finished: 0 },
+        { repo: 'acme/docs', waiting: 0, finished: 1 },
+      ],
     },
     recentTruncated: false,
     needsYou: [
@@ -2105,10 +2119,11 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         noFindings: 8,
         failed: 3,
         repos: [
-          { repo: 'acme/api', count: 2 },
-          { repo: 'acme/web', count: 2 },
-          { repo: 'acme/docs', count: 0 },
+          { repo: 'acme/api', waiting: 2, finished: 1 },
+          { repo: 'acme/web', waiting: 2, finished: 0 },
+          { repo: 'acme/docs', waiting: 0, finished: 1 },
         ],
+        reposMore: 0,
       })
     })
 
@@ -2136,14 +2151,17 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts, ['4', '3', '2', '1', '42', '17', '8', '3', '2', '2', '0'])
+      assert.deepEqual(counts.slice(0, 8), ['4', '3', '2', '1', '42', '17', '8', '3'])
+      // a repository says what waits there now and what finished there in the last day, in words for a screen reader too
+      for (const both of ['2 · 1', '2 · 0', '0 · 1']) assert.ok(texts.includes(both), both)
+      assert.ok(texts.includes('2 waiting, 1 finished'))
       for (const word of ['Needs you', 'Drafts ready', 'Blockers', 'Your call', 'Approved']) {
         assert.ok(texts.includes(word), word)
       }
       assert.deepEqual(render.unkeyedFocusables(view), [])
     })
 
-    it('links every list row to its own screen, the repositories to Home and the author rows to the plain page, and gives the author rows no count', () => {
+    it('links every list row to its own screen, the repositories to what waits in them and the author rows to the plain page, and gives the author rows no count', () => {
       const links = build(render.sidebarView(mixed)).elements.filter((e) => e.name === 'a')
       const byKey = Object.fromEntries(links.map((e) => [e.attrs['data-key'], e.attrs['href']]))
       assert.deepEqual(
@@ -2172,8 +2190,12 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           bots: '#/next/bots',
         },
       )
-      for (const e of links.filter((l) => String(l.attrs['data-key']).startsWith('side-repo-')))
-        assert.equal(e.attrs['href'], '#/')
+      assert.deepEqual(
+        links
+          .filter((l) => String(l.attrs['data-key']).startsWith('side-repo-'))
+          .map((e) => e.attrs['href']),
+        ['#/needs-you/repo/acme/api', '#/needs-you/repo/acme/web', '#/needs-you/repo/acme/docs'],
+      )
       const people = links.find((e) => e.attrs['href'] === '#/next/people')
       assert.equal(
         people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n'),
@@ -2245,8 +2267,9 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
         false,
       )
+      // a link that is not one of the page's own addresses is dropped, never kept
       for (const e of elements.filter((x) => x.name === 'a'))
-        assert.ok(e.attrs['href']?.startsWith('#/'))
+        assert.ok(e.attrs['href'] === undefined || e.attrs['href'].startsWith('#/'))
     })
   })
 
@@ -2386,7 +2409,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const text = words({})
       assert.equal(
         text,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit: clear|$1.50 today',
       )
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
@@ -2435,7 +2458,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
       assert.equal(
         held,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
       )
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
@@ -2533,7 +2556,6 @@ describe('empty titles and the wiring of app.js', () => {
       render.homeView(
         inbox({
           needsYou: [item({ title: '' })],
-          recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })],
         }),
         NOW,
       ),
@@ -2545,7 +2567,17 @@ describe('empty titles and the wiring of app.js', () => {
     )
     const finished = build(
       render.homeView(
-        inbox({ recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })] }),
+        inbox({
+          home: {
+            outcomes24h: { commented: 0, approved: 1, noFindings: 0, failed: 0 },
+            finished: {
+              approved: [item({ id: 2, kind: 'approved', number: 9, title: '' })],
+              commented: [],
+              noFindings: [],
+              failed: [],
+            },
+          },
+        }),
         NOW,
         { list: 'approved', open: null },
       ),
@@ -2688,7 +2720,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
         NOW,
       ),
     )
-    assert.match(one, /· 1 attempt ·/)
+    assert.match(one, /· 1 attempt recorded ·/)
     assert.doesNotMatch(one, /1 attempts/)
     for (const [n, words] of [
       [0, '0 attempts'],
@@ -2713,7 +2745,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('says older entries are not shown when a cap cut Activity, Usage or Recent, and only then', () => {
+  it('says older entries are not shown when a cap cut Activity or Usage, and only then', () => {
     const attempt = {
       at: ago(1000),
       repo: 'acme/api',
@@ -2737,23 +2769,6 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     assert.ok(usage.includes('Older entries are not shown. The totals above count all of them.'))
     assert.ok(
       !said(render.usageView(usageDoc({ attempts: [attempt] }), NOW)).includes('Older entries'),
-    )
-    const recent = [item({ id: 5, kind: 'approved' })]
-    assert.ok(
-      said(
-        render.homeView(inbox({ recent, recentTruncated: true }), NOW, {
-          list: 'approved',
-          open: null,
-        }),
-      ).includes(render.OLDER_NOT_SHOWN),
-    )
-    assert.ok(
-      !said(
-        render.homeView(inbox({ recent, recentTruncated: false }), NOW, {
-          list: 'approved',
-          open: null,
-        }),
-      ).includes('Older entries'),
     )
   })
 
@@ -3094,16 +3109,19 @@ describe('the frame as built', () => {
     build(render.sidebarView({ ...inbox({ recentTruncated: false }), ...over }))
 
   it('puts a plus on every waiting count and every repository count when the waiting list was cut', () => {
+    const waiting = [
+      item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
+      item({ id: 2, number: 8, kind: 'needs_you', counts: null }),
+    ]
     const texts = sidebar({
       truncated: true,
-      needsYou: [
-        item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
-        item({ id: 2, number: 8, kind: 'needs_you', counts: null }),
-      ],
+      needsYou: waiting,
       recent: [],
+      home: homeFor(waiting),
     }).texts
     for (const count of ['2+', '1+']) assert.ok(texts.includes(count), count)
-    assert.equal(texts.filter((t) => t === '2+').length, 2, 'Needs you and the repository')
+    assert.equal(texts.filter((t) => t === '2+').length, 1, 'Needs you')
+    assert.ok(texts.includes('2+ · 0'), 'the repository: waiting (cut) and finished (a true count)')
     assert.equal(texts.filter((t) => t === '1+').length, 3, 'Drafts ready, Blockers, Your call')
     assert.equal(
       texts.some((t) => t === '2' || t === '1'),
@@ -3155,7 +3173,7 @@ describe('the frame as built', () => {
       ?.kids.find(
         (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
       )
-    assert.equal(repoWords?.attrs['class'], 'cut grow mono', 'repository names are in mono')
+    assert.equal(repoWords?.attrs['class'], 'rlabel grow mono', 'repository names are in mono')
   })
 
   describe('the stylesheet', () => {
@@ -3224,7 +3242,7 @@ describe('the frame as built', () => {
           ['1 reviewing', 'sb-seg q'],
           ['2 queued', 'sb-seg q'],
           ['0 backlog', 'sb-seg q'],
-          ['0 failed', 'sb-seg q'],
+          ['0 failed jobs', 'sb-seg q'],
           ['Usage limit: clear', 'sb-seg'],
         ],
       )

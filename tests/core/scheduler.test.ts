@@ -447,7 +447,7 @@ describe('what the person is told', () => {
     )
     assert.equal(
       text({ config: config({ dailyCap: 2 }), reviewsToday: 2 }),
-      'waiting until 2026-11-26 00:00: 2 of 2 reviews done today',
+      'waiting until 2026-11-26 00:00: 2 of 2 reviews started today',
     )
     assert.equal(
       text({

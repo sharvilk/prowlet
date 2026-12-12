@@ -125,7 +125,11 @@ export type KeptFinding = {
   endLine: number | null
   /** The finding's title and explanation, cleaned. */
   text: string
+  /** The finding's diagram as kept, when it had one; `text` ends with it. It was never escaped for Markdown, so the page does not undo any escaping in it. A record made before this field has the diagram inside `text` only. */
+  diagram?: string
   kept: boolean
+  /** Set when the owner had dismissed this finding when the review was kept: the review does not list it, count it or hold anything for it. A record made before the mark is matched against the pull request's dismissals by fingerprint. */
+  dismissed?: true
   lens: string
   verdict: string
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent. */
@@ -145,6 +149,8 @@ export type KeptFinding = {
  * that no column is needed for the second.
  */
 export type KeptCoverage = {
+  /** The `fold_duplicates` setting the review was written up with, so its counts do not change when the setting does. Absent on a record made before it was kept: today's setting is used. */
+  foldDuplicates?: boolean
   /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */
   redactionKinds?: Record<string, number>
   /** Files a Read opened with every changed hunk inside the lines read. */
@@ -701,6 +707,10 @@ export type WatchStore = NotificationStore & {
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */
   countNotificationsSince(since: number): NotificationCounts
+  /** How many reviews ended at or after `since`, by what they left (one notice per review: the one its own end raised, not the ones raised later about it), dry runs and notices about PRowlet itself left out. */
+  countReviewsEndedSince(since: number): NotificationCounts
+  /** How many finished-review notifications (approved, commented, no findings, failed) about each repository were written at or after `since`, dry runs left out: the rows `countNotificationsSince` counts, by repository. */
+  countFinishedByRepoSince(since: number): { repo: string; n: number }[]
   /**
    * The newest `limit` notifications of one kind about a pull request written at or after `since`, newest first, dry
    * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the

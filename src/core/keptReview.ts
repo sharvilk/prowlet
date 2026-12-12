@@ -29,7 +29,7 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
 }
 
-function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
+function keptFinding(finding: PanelFinding, kept: boolean, dismissed = false): KeptFinding {
   return {
     id: cleanForRecord(finding.id),
     severity: finding.severity,
@@ -40,7 +40,9 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     text: cleanForRecord(
       `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
     ),
+    ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
+    ...(dismissed ? { dismissed: true as const } : {}),
     lens: finding.lens,
     verdict: finding.verdict,
     ...(finding.claim === true ? { claim: true as const } : {}),
@@ -66,7 +68,7 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
     ...panel.nits.map((f) => keptFinding(f, true)),
     ...panel.dropped.map((f) => keptFinding(f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
-    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped')),
+    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
   ]
 }
 
@@ -84,10 +86,11 @@ function textOf(findings: readonly KeptFinding[]): string {
     .join('\n\n')
 }
 
-function coverageOf(panel: PanelResult): KeptCoverage {
+function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): KeptCoverage {
   const { coverage } = panel
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
   return {
+    ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered),
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),
     deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
@@ -127,6 +130,8 @@ export type BuildRecordInput = {
   passUsage: readonly { usage: RunUsage }[]
   /** What the publish step did: its outcome row and the review body it wrote, if any. */
   step: { outcome?: NewOutcome; draftText?: string }
+  /** The `fold_duplicates` setting the review was written up with; kept in the record. */
+  foldDuplicates?: boolean
   now: number
 }
 
@@ -145,7 +150,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel),
+    coverage: coverageOf(panel, input.foldDuplicates),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
     reviewId: step.outcome?.reviewId ?? null,

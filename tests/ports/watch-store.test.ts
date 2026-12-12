@@ -20,6 +20,7 @@ import { stateFolder } from '../../src/ports/app.js'
 import {
   COUNT_NOTIFICATIONS_SQL,
   LATEST_RECORD_FINDINGS_SQL,
+  COUNT_FINISHED_BY_REPO_SQL,
   LIST_KIND_SINCE_SQL,
   FORGET_OUTCOMES_SQL,
   LIST_ARRIVALS_SQL,
@@ -162,6 +163,18 @@ describe('the database file', () => {
     )
     raw.close()
     await (await openWatchStore(path)).close() // a second open runs nothing and does not fail
+  })
+
+  it('refuses at open a database without the index the inbox reads by', async () => {
+    const path = join(dir, 'noindex.db')
+    await (await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP INDEX notifications_by_time')
+    raw.close()
+    await assert.rejects(openWatchStore(path), (error: Error) =>
+      /no index named notifications_by_time/.test(error.message),
+    )
   })
 
   it('upgrades a version 1 database in place and keeps its rows', async () => {
@@ -4102,6 +4115,11 @@ describe('what Home reads of the last day (migration 20)', () => {
     const listed = plan(LIST_KIND_SINCE_SQL, 0, 'posted', 10)
     assert.match(listed, /SEARCH notifications USING INDEX notifications_by_time/)
     assert.doesNotMatch(listed, /SCAN|TEMP B-TREE/)
+    // Finished rows by repository: the rows are found by the time index; the GROUP BY's own tree is the only one.
+    const byRepo = plan(COUNT_FINISHED_BY_REPO_SQL, 0)
+    assert.match(byRepo, /SEARCH notifications USING INDEX notifications_by_time/)
+    assert.doesNotMatch(byRepo, /SCAN/)
+    assert.equal((byRepo.match(/TEMP B-TREE/g) ?? []).length, 1)
     raw.close()
     store.close()
   })

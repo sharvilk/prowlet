@@ -67,7 +67,11 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   arrivedAt: [],
   reviewed: [],
   outcomes24h: NO_NOTIFICATIONS,
+  finished: { commented: [], approved: [], noFindings: [], failed: [] },
+  finishedByRepo: [],
+  watched: [],
   today: NO_NOTIFICATIONS,
+  endedToday: NO_NOTIFICATIONS,
   cost: { reviews: 0, costUsd: null, partial: false },
   dailyCap: null,
   authorOf: () => null,
@@ -447,6 +451,34 @@ describe('the chart', () => {
     assert.equal(home.chart.at(-1)?.start, Date.parse('2026-11-25T20:30:00Z'))
     assert.equal(hourStart(NOW, 'Asia/Kolkata'), Date.parse('2026-11-25T20:30:00Z'))
     assert.equal(hourStart(NOW, 'UTC'), Date.parse('2026-11-25T21:00:00Z'))
+  })
+})
+
+describe('the repositories of the sidebar', () => {
+  it('lists a repository once whatever case the settings, a notice and a finished row spell it in', () => {
+    const home = homeView(
+      input({
+        needsYou: [item({ id: 1, repo: 'Acme/API' }), item({ id: 2, repo: 'Acme/API', number: 9 })],
+        finishedByRepo: [
+          { repo: 'acme/api', n: 3 },
+          { repo: 'ACME/Api', n: 1 },
+        ],
+        watched: ['acme/api', 'acme/web'],
+      }),
+    )
+    assert.deepEqual(
+      home.repos.map((r) => [r.repo.toLowerCase(), r.waiting, r.finished]),
+      [
+        ['acme/api', 2, 4],
+        ['acme/web', 0, 0],
+      ],
+    )
+    assert.equal(home.repos.length, 2)
+    assert.equal(
+      home.repos[0]?.repo,
+      'Acme/API',
+      "the stored spelling wins over the settings' lower case",
+    )
   })
 })
 

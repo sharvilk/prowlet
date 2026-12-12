@@ -43,6 +43,8 @@
 }
 :root {
   color-scheme: dark;
+  --repo-col: clamp(190px, 20vw, 340px); /* Repository column of a list row */
+  --repo-col-home: clamp(190px, 14vw, 300px); /* The same in Home's narrower panel */
   --bg: #060707; /* Page background */
   --chrome: #030404; /* Top bar */
   --sidebar: #040505; /* Sidebar */
@@ -747,7 +749,7 @@ a.ttl:hover {
 }
 .recent-row {
   display: grid;
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) auto 120px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) auto 120px;
   gap: 12px;
   align-items: center;
   padding: 5px 12px;
@@ -923,6 +925,16 @@ tbody tr:last-child td {
 .sb-state.stopped,
 .sb-state.problem {
   color: var(--amber);
+}
+.sb-warn {
+  color: var(--amber);
+}
+.sb-cost,
+.statusbar > .sb-seg:not(.q) {
+  flex: none;
+}
+.statusbar > .sb-seg[hidden] {
+  display: none;
 }
 .sb-cost {
   font: 12px var(--font-mono);
@@ -1303,16 +1315,43 @@ main > .home {
   border-top: 1px solid var(--line-row);
 }
 .grp-row {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .grp-row .repo,
 .now-row .repo {
   display: block;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
+}
+/* A repository name is cut in the middle only when its row has no room: the start gives way first, with an ellipsis; the
+   end of the repository's name and the "#number" keep their room. `--keep` (set from `data-keep`) is the width in
+   characters of what is kept, in the monospace font, so the number is as wide as its own text, never a fixed width.
+   The parts are inline, so the text of a row still reads in one line. */
+.repo,
+.rlabel {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rhead {
+  display: inline-block;
+  max-width: calc(100% - var(--keep, 0ch));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.tw td .repo {
+  max-width: 320px;
+}
+/* An underline is not drawn through an inline-block, so the start of a name gets its own. */
+.tw a.repo .rhead,
+.grp-row .repo:hover .rhead,
+.now-row .repo:hover .rhead,
+.lrow .repo:hover .rhead {
+  text-decoration: underline;
 }
 .grp-row .repo:hover,
 .now-row .repo:hover {
@@ -1382,7 +1421,7 @@ main > .home {
   font-size: 12px;
 }
 .home .recent-row {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) auto 90px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) auto 90px auto;
   border-top: 1px solid var(--line-row);
   padding: var(--space-8) var(--space-16);
 }
@@ -1690,6 +1729,10 @@ h1.lh {
   margin: 0 0 var(--space-14);
   color: var(--text-2);
 }
+.showing {
+  margin: 0 0 var(--space-12);
+  color: var(--text-2);
+}
 .crumb-line {
   margin: 0 0 var(--space-12);
   color: var(--text-3);
@@ -1787,12 +1830,11 @@ h1.lh {
   gap: var(--space-12);
   padding: var(--space-10) var(--space-16);
   border-top: 1px solid var(--line-row);
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .lrow .repo {
   display: block;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
@@ -1828,7 +1870,9 @@ h1.lh {
   gap: 0 var(--space-4);
 }
 .lrow.grow-row {
-  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) minmax(0, 130px) minmax(0, 110px) 48px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 130px) minmax(0, 110px)
+    48px;
   cursor: default;
 }
 .lrow.sel {
@@ -1838,18 +1882,22 @@ h1.lh {
   color: var(--text-strong);
 }
 .lrow.frow {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px)
+    48px 72px;
 }
 .lrow.frow.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lrow.frow.with-now {
   grid-template-columns:
-    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
     48px 72px;
 }
 .lrow.frow.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px)
+    48px 72px;
 }
 .now {
   font-size: 12px;
@@ -2511,14 +2559,16 @@ dialog h2 {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.track {
+.passbar .track,
+.limit .track {
   display: block;
   height: 6px;
   border-radius: 3px;
   background: var(--line);
   overflow: hidden;
 }
-.track .fill {
+.passbar .track .fill,
+.limit .track .fill {
   display: block;
   height: 100%;
   background: var(--accent);
@@ -2983,17 +3033,6 @@ time .abs {
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 
-@media (max-width: 1199px) {
-  .chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: var(--space-4);
-  }
-  .chips > * {
-    flex: none;
-  }
-}
-
 /* A fold opens with the same small chevron everywhere. */
 .sev-group > summary,
 .refuted-list > summary,
@@ -3125,18 +3164,22 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px)
+    48px 72px;
 }
 .lhead.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lhead.with-now {
   grid-template-columns:
-    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
     48px 72px;
 }
 .lhead.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px)
+    48px 72px;
 }
 .frow .sub.cut {
   display: -webkit-box;
@@ -3159,16 +3202,13 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     overflow: visible;
     clip: auto;
   }
-  .chips {
-    padding-right: calc(var(--space-24) + var(--space-8));
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-  }
 }
 
 /* Blockers and every group page: the row menu is the last column, as in the other lists. */
 .lrow.grow-row {
-  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px) 40px auto;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px)
+    40px auto;
   gap: var(--space-10);
 }
 @media (max-width: 1199px) {

@@ -21,6 +21,32 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window is live. It asks the service every 2 seconds whether anything changed and reads again at once when it did,
+  so a finished review, a new request or something you did in the terminal shows within a couple of seconds instead of
+  up to ten. If the service stops answering, the status bar says "Stale: last read N s ago" instead of going quiet.
+- The status bar shows when GitHub was last checked and when the window last heard from the service, how long a running
+  review has been running, an interrupted review, and a failed GitHub check (a rate limit, a refused sign-in) with its
+  sentence. "N failed" is now "N failed jobs", with a tooltip saying it counts jobs PRowlet is not retrying, which the
+  Failed list's reviews of the last 24 hours do not.
+- A pull request's page is kept for a moment between reads, like the lists, so several windows cost one read.
+- When the service cannot be reached the status bar says "Not reachable" in amber instead of "Running".
+- On the pull request page a review has one set of numbers: the page, your notice and the Comment that was posted agree.
+  Findings the cross-examiner linked as one problem are shown once, with "Also found at ...", and one the verifier could
+  not disprove is a question. A merged or closed pull request says "Merged" or "Closed" in its header, and a review of
+  a pull request that was then merged says what it did instead of "has not reviewed it yet". An approval whose review
+  is no longer kept says how many findings it had and whether it still stands. Finding titles and explanations no longer
+  show GitHub's escaping (`release\_all.sh`, `&lt;stage&gt;`). The first card is headed "Status" when nothing waits.
+- A list row's "#number" is always shown in full, and the repository name gives way first. The repository view says
+  which repository is shown with a way back, and its heading counts what the filter leaves.
+- Every number on Home says one thing. A finished tab lists the rows it counts, so "Approved 37" no longer sits over
+  "Nothing here". "Finished" means one thing: a review that ended commented, approved, with no findings or failed.
+  Home's fifth number is "Started today"; its panel is "Ended today" and adds a "Left to you" row (a draft or the call
+  left to you) so the rows add up to the reviews that ended today. Counts of reviews that ran say "run" ("Reviews run
+  in the last hour", Usage's "N reviews run · N attempts recorded", `prowlet queue`'s "reviews run today"), and the
+  scheduler says "reviews started today". Tabs say what they count and over which window.
+- The sidebar lists every repository you named and every one with something waiting or finished, with both counts, and a
+  repository opens what waits on you in it. A list row says when its pull request is queued again (with its place) or
+  being reviewed again. Usage says why a cost is missing, and Activity says its chips count only the newest rows.
 - The pull request page is easier to read. It opens with one summary line (findings by severity, files read, the gate
   in words, what was posted, passes and time). Findings are grouped by severity with blockers and majors open and
   minors, nits and questions folded with their count; each card shows its place, title and first sentence, with the full

@@ -235,6 +235,32 @@ describe('Needs you', () => {
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
+  it('follows the chosen repository in its heading, says which one is shown, and offers the way back', () => {
+    const ui = { ...lists.newListsUi(null), repo: 'acme/web' }
+    const view = lists.needsYouView(needsDoc(), NOW, ui)
+    const h1 = flat(view).find((n) => n.tag === 'h1')
+    assert.equal(textOf(h1 ?? null), 'Needs you 1')
+    const line = byClass(view, 'showing').map(textOf)
+    assert.deepEqual(line, ['Showing acme/web · Show all'])
+    const back = flat(view).find((n) => n.attrs['data-key'] === 'show-all')
+    assert.equal(back?.attrs['data-chip'], 'repo:')
+    assert.equal(lists.chooseChip(ui, 'repo:', needsDoc()).repo, null)
+    // no repository chosen: the whole count and no line
+    const all = lists.needsYouView(needsDoc(), NOW)
+    assert.equal(byClass(all, 'showing').length, 0)
+    assert.ok(
+      all.every((n) => n !== null),
+      'the screen is a list of nodes with no hole in it',
+    )
+    assert.ok(view.every((n) => n !== null))
+    // a group chosen: that group's true count
+    const group = lists.needsYouView(needsDoc(), NOW, {
+      ...lists.newListsUi(null),
+      group: 'blockers',
+    })
+    assert.equal(textOf(flat(group).find((n) => n.tag === 'h1') ?? null), 'Needs you 2')
+  })
+
   it('lists Drafts ready and Your call, each by group, with the reference, title, top finding or reason, author, age and menu', () => {
     const view = lists.needsYouView(needsDoc(), NOW)
     const text = words(view)
@@ -260,6 +286,28 @@ describe('Needs you', () => {
   it('falls back to the counts of a draft that has no recorded finding', () => {
     const view = lists.needsYouView(needsDoc(), NOW)
     assert.match(textOf(byClass(view, 'lrow')[2] ?? null), /1 finding \(1 major\)/)
+  })
+
+  it('with a repository chosen the group counts and the sentence come from its rows, not the whole list', () => {
+    const doc = needsDoc()
+    const ui = { ...lists.newListsUi(null), repo: 'acme/api' }
+    const view = lists.needsYouView(doc, NOW, ui)
+    // acme/api holds waiting(1), (3) and (4): two drafts in two groups and one of the call
+    assert.deepEqual(byClass(view, 'grp-n').map(textOf), ['1', '1', '1'])
+    assert.match(words(view), /a private draft for 2 and left 1 for you/)
+    const web = lists.needsYouView(doc, NOW, { ...lists.newListsUi(null), repo: 'acme/web' })
+    assert.deepEqual(byClass(web, 'grp-n').map(textOf), ['1'])
+    assert.match(
+      words(web),
+      /Everything waiting on you in acme\/web\. .* a private draft for 1 and left 0/,
+    )
+    // no repository: the whole list's numbers
+    const all = lists.needsYouView(doc, NOW)
+    assert.deepEqual(byClass(all, 'grp-n').map(textOf), ['2', '1', '1'])
+    assert.match(words(all), /a private draft for 3 and left 1 for you/)
+    // a page that holds fewer rows than items says so with a plus
+    const cut = lists.needsYouView({ ...doc, total: 9 }, NOW, ui)
+    assert.deepEqual(byClass(cut, 'grp-n').map(textOf), ['1+', '1+', '1+'])
   })
 
   it('draws chips with the true counts, the chosen one pressed, and a repository chip per repository', () => {

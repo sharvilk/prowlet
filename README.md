@@ -633,8 +633,10 @@ An item of `needsYou` or `recent`:
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |
+| `lastFailure` | object or null | `sentence` and `at` of what went wrong in the last GitHub check (a rate limit, a refused sign-in, no network); null when it worked |
+| `reviewingSince` | string or null | when the oldest review now running was claimed; null when none runs |
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
-| `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
+| `today` | object | `reviews` started today (a review counts when it is claimed, so one in progress is already in it), `attempts` (passes written when a pass ends), `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
 
 `home` (every time is ISO 8601 text; every figure is made from PRowlet's own records, and one that cannot be made is null):
 
@@ -647,7 +649,10 @@ An item of `needsYou` or `recent`:
 | `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
 | `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
 | `outcomes24h` | object | true counts of what ended in the last 24 hours: `commented` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
-| `doneToday` | object | what ended each way since your calendar day began: `commented`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
+| `doneToday` | object | the reviews that ended each way since your calendar day began: `commented`, `approved`, `draftsLeft` (ended leaving you a private draft), `noFindings`, `yourCall` (ended leaving the call to you) and `failed`; the counts are of notices raised today (the contract of version 1) |
+| `endedToday` | object | additive: the same six keys, counted per review: one for each review that ended today, by what it left. A notice raised later about a review that already ended (an approval held, a push) is not counted again. The window's "Ended today" and "Left to you" read this |
+| `finished` | object | the newest ten finished reviews of each kind in the last 24 hours (`commented`, `approved`, `noFindings`, `failed`), the rows behind `outcomes24h` |
+| `repos`, `reposMore` | array, number | per repository: `waiting` now and `finished` in the last 24 hours, for every repository named in the settings and every one with either; at most 50, the rest counted in `reposMore` |
 | `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
 | `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
 | `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
