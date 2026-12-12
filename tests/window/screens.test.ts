@@ -352,16 +352,31 @@ describe('Activity: checks and dropped reviews', () => {
         [4, 1, ago(4 * MIN)],
       ],
     )
-    // the same sentence for another pull request, or separated by another row, does not join
-    const other = [
-      event(1, 'review_done', 'acme/api', { detail: 'same' }),
-      event(2, 'review_done', 'acme/web', { detail: 'same' }),
-      event(3, 'review_started', 'acme/web', { detail: 'same' }),
-      event(4, 'review_done', 'acme/web', { detail: 'same' }),
-    ]
+    // each of kind, repository and number alone keeps two rows apart: the other fields are equal
+    const same = { detail: 'same', number: 7 }
+    const base = event(1, 'review_done', 'acme/api', same)
+    const apartBy = (field: Row): Row[] => [base, { ...base, id: 2, ...field }]
+    for (const [name, field] of [
+      ['kind', { kind: 'review_started' }],
+      ['repository', { repo: 'acme/web' }],
+      ['number', { number: 8 }],
+    ] as [string, Row][]) {
+      assert.deepEqual(
+        screens.collapseRows(apartBy(field)).map((g) => g.count),
+        [1, 1],
+        `a different ${name} does not join`,
+      )
+    }
     assert.deepEqual(
-      screens.collapseRows(other).map((g) => g.count),
-      [1, 1, 1, 1],
+      screens.collapseRows(apartBy({})).map((g) => g.count),
+      [2],
+      'the control: rows equal in every field do join',
+    )
+    // separated by another row, the same sentence does not join
+    const between = [base, { ...base, id: 2, kind: 'review_started' }, { ...base, id: 3 }]
+    assert.deepEqual(
+      screens.collapseRows(between).map((g) => g.count),
+      [1, 1, 1],
     )
     const apart = [
       check(1, 'found: 1 skipped'),
