@@ -175,7 +175,7 @@ describe('a pull request reference in a list', () => {
     assert.match(css, /\.repo \.rnum \{\s*white-space: nowrap;/)
     assert.match(
       css,
-      /\.repo \.rname \{\s*display: inline-block;\s*max-width: calc\(100% - 7ch\);\s*overflow: hidden;\s*text-overflow: ellipsis;/,
+      /\.repo \.rname \{\s*display: inline-block;\s*max-width: calc\(100% - 6ch\);\s*overflow: hidden;\s*text-overflow: ellipsis;/,
     )
   })
 
