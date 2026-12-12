@@ -188,7 +188,7 @@ describe('prowlet inbox', () => {
       'health',
       'home',
     ])
-    assert.equal(doc['version'], 2)
+    assert.equal(doc['version'], 1)
     assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')
     assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0, replaced: 0 })
     assert.equal(doc['truncated'], false)

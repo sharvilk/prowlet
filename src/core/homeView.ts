@@ -298,11 +298,16 @@ export type HomeView = {
   }
   /** The newest finished reviews of each kind in the last 24 hours (its count is in `outcomes24h`). */
   finished: FinishedLists
-  /** Reviews that finished in each way since the owner's day began. Waiting items are not in it: they are `kpis.needsYou`. */
+  /**
+   * What ended in each way since the owner's day began. `draftsLeft` and `yourCall` are reviews that ended today
+   * leaving the owner a draft or the call (not posted, not approved); the window shows them as "Left to you".
+   */
   doneToday: {
     commented: number
     approved: number
+    draftsLeft: number
     noFindings: number
+    yourCall: number
     failed: number
   }
   /** Every repository with something waiting or finished in the last day, and every repository the settings name: busiest first, at most `HOME_REPOS`. */
@@ -413,7 +418,9 @@ export function homeView(input: HomeInput): HomeView {
     doneToday: {
       commented: d.posted,
       approved: d.approved,
+      draftsLeft: d.draft_ready,
       noFindings: d.no_findings,
+      yourCall: d.needs_you,
       failed: d.failed,
     },
     ...reposOf(items, input.finishedByRepo, input.watched),

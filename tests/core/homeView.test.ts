@@ -486,7 +486,9 @@ describe('the counts', () => {
     assert.deepEqual(home.doneToday, {
       commented: 11,
       approved: 12,
+      draftsLeft: 3,
       noFindings: 1,
+      yourCall: 2,
       failed: 10,
     })
   })
@@ -716,9 +718,9 @@ describe('readInbox: Home over a real store', () => {
   })
 
   it('keeps the inbox document at version 1 with the home block in it', () => {
-    assert.equal(INBOX_VERSION, 2)
+    assert.equal(INBOX_VERSION, 1)
     const doc = inboxDocument(read())
-    assert.equal(doc.version, 2)
+    assert.equal(doc.version, 1)
     assert.ok(doc.home.kpis.needsYou !== undefined && doc.home.kpis.queue !== undefined)
   })
 

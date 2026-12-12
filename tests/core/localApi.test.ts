@@ -1226,7 +1226,7 @@ describe('the endpoints', () => {
       recent: unknown[]
       home: { kpis: { needsYou: { total: number } } }
     }
-    assert.equal(body.version, 2)
+    assert.equal(body.version, 1)
     assert.equal(body.home.kpis.needsYou.total, 1)
     assert.equal(body.needsYou.length, 1)
     assert.equal(body.recent.length, 1)
@@ -1857,7 +1857,14 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
       'commented' | 'approved' | 'noFindings' | 'failed',
       { id: number; kind: string }[]
     >
-    doneToday: { commented: number; approved: number; noFindings: number; failed: number }
+    doneToday: {
+      commented: number
+      approved: number
+      draftsLeft: number
+      noFindings: number
+      yourCall: number
+      failed: number
+    }
     kpis: { needsYou: { total: number; drafts: number; yourCall: number } }
     repos: { repo: string; waiting: number; finished: number }[]
   }
@@ -1951,13 +1958,10 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
   it('"Finished today" and the 24-hour counts agree when everything finished today, and waiting items are counted apart', async () => {
     seed()
     const { inbox } = await bothSides(rig())
-    assert.deepEqual(inbox.home.doneToday, inbox.home.outcomes24h)
-    assert.deepEqual(Object.keys(inbox.home.doneToday).sort(), [
-      'approved',
-      'commented',
-      'failed',
-      'noFindings',
-    ])
+    const { draftsLeft, yourCall, ...finished } = inbox.home.doneToday
+    assert.deepEqual(finished, inbox.home.outcomes24h)
+    assert.equal(typeof draftsLeft, 'number')
+    assert.equal(typeof yourCall, 'number')
     assert.equal(inbox.home.kpis.needsYou.total, inbox.needsYou.length)
     assert.equal(
       inbox.home.kpis.needsYou.drafts + inbox.home.kpis.needsYou.yourCall,

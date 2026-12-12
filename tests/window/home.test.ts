@@ -121,7 +121,7 @@ const baseHome = () => ({
     noFindings: [] as unknown[],
     failed: [] as unknown[],
   },
-  doneToday: { commented: 4, approved: 3, noFindings: 1, failed: 0 },
+  doneToday: { commented: 4, approved: 3, draftsLeft: 0, noFindings: 1, yourCall: 0, failed: 0 },
   repos: [] as unknown[],
   reposMore: 0,
   groups: [group('blockers', 3, [row(1), row(2)])],
@@ -879,7 +879,7 @@ describe('done today', () => {
   })
 
   it('says nothing finished today when every count is zero', () => {
-    const zero = { commented: 0, approved: 0, noFindings: 0, failed: 0 }
+    const zero = { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 }
     const view = render.homeView(inbox({}, { doneToday: zero }), NOW)
     assert.equal(byClass(view, 'done-row').length, 0)
     assert.match(words(view), /Finished today · 0/)

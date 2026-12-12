@@ -270,7 +270,7 @@ const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
     growing: null,
     outcomes24h: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
     finished: { commented: [], approved: [], noFindings: [], failed: [] },
-    doneToday: { commented: 0, approved: 0, noFindings: 0, failed: 0 },
+    doneToday: { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 },
     repos: [...new Set(needsYou.flatMap((i) => (i.repo === null ? [] : [i.repo])))]
       .map((repo) => ({
         repo,
