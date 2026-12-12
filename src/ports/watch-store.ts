@@ -1315,6 +1315,24 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     }
   }
 
+  /**
+   * Tells once in the history that a review the owner asked for was dropped. The pull request's newest history row
+   * already being a drop means it was told (a waiting job and a claimed job of one pull request both end this way,
+   * or the pull request is known under two names), so nothing is added.
+   */
+  const tellDrop = (repo: string, number: number, reason: string | null, now: number): void => {
+    const last = get(
+      'SELECT kind FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT 1',
+      repo,
+      number,
+    )
+    if (last?.['kind'] === 'dropped') return
+    insertEvent(
+      { kind: 'dropped', repo, number, headSha: null, detail: droppedSentence(reason) },
+      now,
+    )
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
@@ -1380,14 +1398,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.reason,
             ...REREVIEW_PASSES,
           ]
-          // The pull requests whose owner-requested jobs are about to be dropped, told once each in the history.
+          // Whether an owner-requested job is about to be dropped: the pull request is then told once in the history.
           const asked =
             decided && check.reason !== null
-              ? all(
-                  `SELECT DISTINCT repo FROM jobs WHERE ${waitingWhere} AND owner_requested = 1`,
+              ? get(
+                  `SELECT 1 AS found FROM jobs WHERE ${waitingWhere} AND owner_requested = 1 LIMIT 1`,
                   ...(waitingParams as (string | number)[]),
-                )
-              : []
+                ) !== undefined
+              : false
           const dropped = decided
             ? run(
                 `UPDATE jobs SET state = 'dropped', failure = ?, updated_at = ?
@@ -1397,20 +1415,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                 ...(waitingParams as (string | number)[]),
               )
             : 0
-          if (dropped > 0) {
-            for (const row of asked) {
-              insertEvent(
-                {
-                  kind: 'dropped',
-                  repo: row['repo'] as string,
-                  number: check.number,
-                  headSha: null,
-                  detail: droppedSentence(check.reason),
-                },
-                check.checkedAt,
-              )
-            }
-          }
+          if (dropped > 0 && asked)
+            tellDrop(check.repo, check.number, check.reason, check.checkedAt)
           return { job: 'none', dropped }
         }
         const now = check.checkedAt
@@ -1671,16 +1677,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (changed === 0 || state !== 'dropped') return
         const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
         if (job === undefined || job['owner_requested'] !== 1) return
-        insertEvent(
-          {
-            kind: 'dropped',
-            repo: job['repo'] as string,
-            number: job['number'] as number,
-            headSha: null,
-            detail: droppedSentence(reason),
-          },
-          now,
-        )
+        tellDrop(job['repo'] as string, job['number'] as number, reason, now)
       })
     },
 

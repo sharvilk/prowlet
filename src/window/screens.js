@@ -45,7 +45,6 @@ const CHIP_OF_KIND = {
   review_requeued: 'reviews',
   review_usage: 'reviews',
   requested: 'reviews',
-  dropped: 'reviews',
   posted_draft: 'posts',
   approvals: 'approvals',
   usage_limit: 'holds',
@@ -61,7 +60,7 @@ const KIND_TAG = {
   review_requeued: 'Queued again',
   review_usage: 'Used Claude',
   requested: 'Requested',
-  dropped: 'Review',
+  dropped: 'Dropped',
   posted_draft: 'Posted',
   approvals: 'Approvals',
   usage_limit: 'Held',
@@ -246,7 +245,12 @@ export function activityView(doc, now, ui = newActivityUi()) {
               groups.map((g) => {
                 const a = g.row
                 const chipName = chipOfRow(a)
-                const tone = chipName === 'holds' ? ' hold' : chipName === 'failures' ? ' fail' : ''
+                const tone =
+                  chipName === 'holds' || a.kind === 'dropped'
+                    ? ' hold'
+                    : chipName === 'failures'
+                      ? ' fail'
+                      : ''
                 return h(
                   'li',
                   { class: `act-row${tone}` },

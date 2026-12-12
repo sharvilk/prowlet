@@ -807,13 +807,18 @@ export function panel(id, title, count, ...body) {
 export const pullLabel = (repo, num) =>
   repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
 
-/** The name of a pull request as it is drawn in lists: the repository is cut when it is long, the number never is. */
+/** The name of a pull request as it is drawn in lists: a long repository name is cut in the middle (`repoName`), the number never is. */
 export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
   const attrs = { class: `mono label ${extra}`.trim(), title: full }
   return repo === null || repo === undefined
     ? h('span', attrs, full)
-    : h('span', attrs, h('span', { class: 'cut' }, repo), `#${num}`)
+    : h(
+        'span',
+        { ...attrs, 'data-keep': keepOf(repo, num) },
+        repoName(repo),
+        h('span', { class: 'rnum' }, `#${num}`),
+      )
 }
 
 /** What a list says when its cap cut older entries off. */
@@ -863,8 +868,9 @@ export function liveSummary(inbox) {
 export const MAX_TABS = 8
 /** The most repositories the sidebar lists; the rest are named in one line. */
 export const MAX_SIDE_REPOS = 12
-/** What the two figures after a repository name are; shown once, above the rows. */
-const REPO_LEGEND = 'Each repository: waiting on you now · finished in the last 24 hours'
+/** What the two figures after a repository name are; shown once, at the top of the sidebar, where the sidebar's own fold never cuts it. */
+const REPO_LEGEND =
+  'Repositories, further down, show: waiting on you now · finished in the last 24 hours'
 
 /** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
 export function tabRef(route) {
@@ -1148,6 +1154,7 @@ export function sidebarView(inbox, hash = '') {
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
   const more = c.repos.length - shown.length + c.reposMore
   return [
+    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     ...group(
       'side-wait-h',
       'Waiting on you',
@@ -1188,7 +1195,6 @@ export function sidebarView(inbox, hash = '') {
       row('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
     ),
     h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
-    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     shown.length === 0
       ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
       : h(

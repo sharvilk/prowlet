@@ -23,6 +23,7 @@ type Render = {
     today?: unknown,
   ): { title: string; text: string; confirm: string }
   LIST_HREF: Record<string, string>
+  setShownZone(zone: unknown): boolean
 }
 let lists: Lists
 let render: Render
@@ -102,6 +103,18 @@ describe('the Backlog list', () => {
     assert.match(first, /Waiting 5 h/)
     assert.match(textOf(rows[1] ?? null), /Found later, but already open before the first start/)
     assert.match(textOf(view[0] ?? null), /Backlog\s*2/)
+  })
+
+  it('words the Held back time in the page’s zone, not the computer’s', () => {
+    const at = '2026-12-07T07:00:00.000Z'
+    const held = (): string => {
+      const time = flat(lists.backlogView(doc([row(1, { at })]), NOW)).find((n) => n.tag === 'time')
+      return String(time?.attrs['title'])
+    }
+    assert.equal(render.setShownZone('Asia/Kolkata'), true)
+    assert.match(held(), /^Held back Dec 7, 2026, 12:30.PM$/)
+    assert.equal(render.setShownZone('America/Los_Angeles'), true)
+    assert.match(held(), /^Held back Dec 6, 2026, 11:00.PM$/)
   })
 
   it('offers Review now in each row’s menu, as the existing review-again action, and no Dismiss', () => {

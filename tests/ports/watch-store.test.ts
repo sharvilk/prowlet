@@ -689,6 +689,105 @@ describe('the queue', () => {
     store.close()
   })
 
+  it('writes one history row when a job in the backlog that the owner asked for is dropped', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 7 }), job({ number: 7, state: 'backlog', source: 'search' }))
+    assert.equal(store.listJobs(['backlog']).length, 1)
+    store.saveCheck(check({ number: 7, verdict: 'skipped', reason: 'not_open', checkedAt: 20 }))
+    assert.equal(store.listJobs(['backlog']).length, 0)
+    assert.deepEqual(
+      store.listEvents(10).map((e) => [e.kind, e.repo, e.number, e.at]),
+      [['dropped', 'acme/api', 7, 20]],
+    )
+    store.close()
+  })
+
+  it('writes one history row for a pull request known under two names, under the name it has now', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 8, repo: 'acme/old' }), job({ number: 8, repo: 'acme/old' }))
+    store.saveCheck(check({ number: 8 }), job({ number: 8, headSha: 'c'.repeat(40) }))
+    store.saveCheck(
+      check({ number: 8, verdict: 'skipped', reason: 'not_open', checkedAt: 30 }),
+      undefined,
+      'acme/old',
+    )
+    assert.equal(store.listJobs(['dropped']).length, 2, 'both names are dropped')
+    assert.deepEqual(
+      store.listEvents(10).map((e) => [e.kind, e.repo, e.number]),
+      [['dropped', 'acme/api', 8]],
+    )
+    // the pull request known only under its old name is told under the name it has now
+    store.saveCheck(check({ number: 9, repo: 'acme/old' }), job({ number: 9, repo: 'acme/old' }))
+    store.saveCheck(
+      check({ number: 9, verdict: 'skipped', reason: 'not_open', checkedAt: 31 }),
+      undefined,
+      'acme/old',
+    )
+    assert.deepEqual(
+      store.listEvents(10).map((e) => [e.repo, e.number]),
+      [
+        ['acme/api', 8],
+        ['acme/api', 9],
+      ],
+    )
+    store.close()
+  })
+
+  it('rolls the drop back when its history row cannot be written, so the job still waits and the check is unchanged', async () => {
+    const path = join(dir, 'rollback.db')
+    const store = await openWatchStore(path)
+    store.saveCheck(check({ number: 5 }), job({ number: 5 }))
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      `CREATE TRIGGER refuse_drop BEFORE INSERT ON events WHEN NEW.kind = 'dropped'
+       BEGIN SELECT RAISE(ABORT, 'no room'); END`,
+    )
+    assert.throws(() =>
+      store.saveCheck(check({ number: 5, verdict: 'skipped', reason: 'not_open', checkedAt: 40 })),
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.number, j.state]),
+      [[5, 'queued']],
+      'the job was not dropped',
+    )
+    assert.equal(store.listEvents(10).length, 0)
+    raw.exec('DROP TRIGGER refuse_drop')
+    raw.close()
+    store.saveCheck(check({ number: 5, verdict: 'skipped', reason: 'not_open', checkedAt: 41 }))
+    assert.equal(store.listEvents(10).length, 1, 'with room again the drop is written, once')
+    store.close()
+  })
+
+  it('writes one history row when a waiting job and a claimed job of one pull request are both dropped', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 6 }), job({ number: 6 }))
+    const claimed = store.claimNext(50)
+    assert.ok(claimed)
+    // a newer head waits while the older one is being reviewed
+    store.saveCheck(check({ number: 6 }), job({ number: 6, headSha: 'c'.repeat(40) }))
+    store.saveCheck(check({ number: 6, verdict: 'skipped', reason: 'not_open', checkedAt: 60 }))
+    store.retire(claimed.id, 'dropped', 'not_open', 61)
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['dropped', 'dropped'],
+    )
+    assert.equal(
+      store.listEvents(10).filter((e) => e.kind === 'dropped').length,
+      1,
+      'one row for the pull request, not one for each path',
+    )
+    // asked for again and dropped again, it is told again
+    store.saveCheck(check({ number: 6 }), job({ number: 6, headSha: 'd'.repeat(40) }))
+    store.addEvent(
+      { kind: 'review_started', repo: 'acme/api', number: 6, headSha: null, detail: 'x' },
+      70,
+    )
+    store.saveCheck(check({ number: 6, verdict: 'skipped', reason: 'not_open', checkedAt: 80 }))
+    assert.equal(store.listEvents(10).filter((e) => e.kind === 'dropped').length, 2)
+    store.close()
+  })
+
   it('drops the waiting jobs of a pull request a skip refused, under both names, and keeps one being reviewed', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 1 }), job({ number: 1, repo: 'acme/old' }))

@@ -1049,6 +1049,49 @@ describe('a chosen filter that the document no longer lists', () => {
     assert.deepEqual(pressed(lists.needsYouView(doc, NOW, ui)), ['true'])
   })
 
+  it('counts every kind chip from the chosen repository, and from every repository when none is chosen', () => {
+    const doc = needsDoc()
+    const kinds = (view: Node[]) =>
+      byClass(view, 'chip')
+        .filter((c) => String(c.attrs['data-chip']).startsWith('group:'))
+        .map(textOf)
+    assert.deepEqual(kinds(lists.needsYouView(doc, NOW, ui)), [
+      'All4',
+      'Drafts ready3',
+      'Your call1',
+      'Blockers2',
+      'Majors1',
+      'Sensitive or workflow files1',
+    ])
+    const web = lists.chooseChip(ui, 'repo:acme/web', doc)
+    assert.deepEqual(kinds(lists.needsYouView(doc, NOW, web)), [
+      'All1',
+      'Drafts ready1',
+      'Your call0',
+      'Blockers1',
+      'Majors0',
+      'Sensitive or workflow files0',
+    ])
+    const api = lists.chooseChip(ui, 'repo:acme/api', doc)
+    assert.deepEqual(kinds(lists.needsYouView(doc, NOW, api)), [
+      'All3',
+      'Drafts ready2',
+      'Your call1',
+      'Blockers1',
+      'Majors1',
+      'Sensitive or workflow files1',
+    ])
+    // a page that holds fewer rows than there are items says so with a plus
+    const cut = lists.needsYouView(needsDoc({ total: 9 }), NOW, web)
+    assert.deepEqual(kinds(cut).slice(1), [
+      'Drafts ready1+',
+      'Your call0+',
+      'Blockers1+',
+      'Majors0+',
+      'Sensitive or workflow files0+',
+    ])
+  })
+
   it('draws no repository chips on Needs you when no repository is listed', () => {
     const view = lists.needsYouView(needsDoc({ repos: [] }), NOW)
     assert.equal(byClass(view, 'chip').filter((c) => c.attrs['data-chip'] === 'repo:').length, 0)

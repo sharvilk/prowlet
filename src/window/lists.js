@@ -424,15 +424,47 @@ function showingLine(ui) {
   )
 }
 
+/**
+ * What each kind chip counts: every repository's items, or with a repository chosen that repository's, from the rows
+ * the page holds (a plus when the document holds fewer rows than items), as the group counts under it are.
+ */
+function groupChipCounts(doc, ui) {
+  if (ui.repo === null) {
+    return {
+      all: doc.total,
+      draft: doc.drafts,
+      call: doc.yourCall,
+      groups: Object.fromEntries(doc.groups.map((g) => [g.key, g.count])),
+    }
+  }
+  const cut = doc.rows.length < doc.total ? '+' : ''
+  const own = doc.rows.filter((r) => r.repo === ui.repo)
+  const partOf = (name) =>
+    own.filter((r) => doc.groups.some((g) => g.key === r.group && g.part === name)).length
+  const repo = doc.repos.find((r) => r.repo === ui.repo)
+  return {
+    all: repo === undefined ? 0 : repo.count,
+    draft: `${number(partOf('draft'))}${cut}`,
+    call: `${number(partOf('call'))}${cut}`,
+    groups: Object.fromEntries(
+      doc.groups.map((g) => [
+        g.key,
+        `${number(own.filter((r) => r.group === g.key).length)}${cut}`,
+      ]),
+    ),
+  }
+}
+
 /** The Needs you screen from `/api/lists/needs-you`: chips, then Drafts ready and Your call, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
+  const counts = groupChipCounts(doc, ui)
   const chips = [
-    chip('All', doc.total, 'group:all', ui.group === 'all'),
-    chip('Drafts ready', doc.drafts, 'group:draft', ui.group === 'draft'),
-    chip('Your call', doc.yourCall, 'group:call', ui.group === 'call'),
+    chip('All', counts.all, 'group:all', ui.group === 'all'),
+    chip('Drafts ready', counts.draft, 'group:draft', ui.group === 'draft'),
+    chip('Your call', counts.call, 'group:call', ui.group === 'call'),
     ...doc.groups.map((g) =>
-      chip(GROUP_TITLES[g.key], g.count, `group:${g.key}`, ui.group === g.key),
+      chip(GROUP_TITLES[g.key], counts.groups[g.key], `group:${g.key}`, ui.group === g.key),
     ),
   ]
   const empty = doc.total === 0
@@ -911,7 +943,7 @@ function backlogRow(row, now, ui) {
     { class: 'lrow brow' },
     pullName(row.repo, row.number, `ref-${row.id}`),
     h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-    h('span', { class: 'cut quiet', title: row.why }, h('span', { class: 'sr' }, 'Why: '), row.why),
+    h('span', { class: 'why quiet', title: row.why }, h('span', { class: 'sr' }, 'Why: '), row.why),
     h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? ''),
     h(
       'time',

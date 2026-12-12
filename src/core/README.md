@@ -256,8 +256,15 @@ reviewed:
  a job is claimed ─► the claim re-reads the pull request, see "Handing a job to the engine".
 ```
 
-`dropped` means the pull request is no longer to be reviewed (the reason is kept; when the owner asked for the review, the store also writes one `dropped` history row, "Dropped: <reason sentence>", in the same transaction, from `saveCheck` for waiting jobs and from `retire` for a claimed one); `superseded` means the pull request
+`dropped` means the pull request is no longer to be reviewed (the reason is kept); `superseded` means the pull request
 has a newer head. Neither is final for the pull request: a later read that accepts it queues it again.
+
+When the owner asked for the review, a drop also writes one `dropped` history row, "Dropped: <reason sentence>", in the
+same transaction as the drop: from `saveCheck` for waiting jobs (a job in state `backlog` that the owner asked for is one
+of them, so a backlog pull request that closes or stops asking for the owner's review is told once) and from `retire` for
+a claimed one. A pull request is told once: when its newest history row is already a drop, nothing more is written (a
+waiting job and a claimed job of one pull request, or a pull request known under two names, write one row, under the
+name it has now). A job the owner did not ask for writes nothing.
 
 ## When a decided pull request is read again (`recheck.ts`)
 

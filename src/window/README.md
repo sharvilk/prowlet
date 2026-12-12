@@ -85,6 +85,10 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
 | Each repository | "waiting · finished": its items waiting now and its reviews finished in the last 24 hours; a repository with only finished items shows 0 waiting; at most 12 are listed, the rest in one line | the repository's Needs you list (`#/needs-you/repo/<owner>/<name>`) |
 
+The sidebar's repository legend ("Repositories, further down, show: waiting on you now · finished in the last 24 hours") is one line at the
+top of the sidebar, above the groups, so the sidebar's own fold never cuts it in half. A repository name is one name drawn in two parts
+by `repoName` (the start with an ellipsis, the end of the repository's name and its slash kept), with the full name in the row's title.
+
 The row of the list on screen is the current page (`aria-current`). No count is ever
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
@@ -217,7 +221,7 @@ still reads their licences.
 
 ## Home
 
-A finished row's kind tag is followed by its severities; the "Queued again" tag is the last part of the row, spanning its full width under the title. The sidebar's repository legend is one visible line above the rows; a name longer than 20 characters is two spans (the start with an ellipsis, the last 10 characters fixed) with the full name in the row's title.
+A finished row's kind tag is followed by its severities; the "Queued again" tag is the last part of the row, spanning its full width under the title.
 
 ```
 +------------------------------------------------------------------------------------------+
@@ -390,7 +394,7 @@ not drawn.
 - **What the page remembers** while it is open: the chosen chips, the groups folded to their heading, the selected row and
   the open Actions menu (`newListsUi`); a new address starts again (Needs you opens with the chip its address names).
   A chosen repository or group that the next read no longer lists (its last item left) is dropped (`settleUi`), so the
-  list is never stranded behind a chip that has gone; Needs you has an "All repositories" chip, as a group's page does.
+  list is never stranded behind a chip that has gone; Needs you has an "All repositories" chip, as a group's page does. With a repository chosen, every kind chip (All, Drafts ready, Your call and each group) counts that repository's items, from the rows the page holds (a plus when it holds fewer rows than there are items); the "All repositories" chip and the repository chips keep their own counts.
   The state and the guards are pure functions in `lists.js` (`chooseChip`, `filterRows`, `toggleFold`, `settleUi`,
   `selectRow`, `pressKey`, `keyAction`, `clickedRowId`, `selectionWords`), each tested from node; `app.js` only wires them
   to the page's events.
@@ -437,7 +441,7 @@ and combine; the counts on the chips count the rows the page holds (not the whol
 
 | Chip | Kinds |
 | --- | --- |
-| Reviews | `review_started`, `review_done`, `review_requeued`, `review_usage`, `requested`, `dropped` |
+| Reviews | `review_started`, `review_done`, `review_requeued`, `review_usage`, `requested` |
 | Posts | `posted_draft` |
 | Approvals | `approvals` |
 | Holds | `usage_limit`, `circuit_breaker`, `paused`, `request_reserve` |
@@ -447,7 +451,8 @@ and combine; the counts on the chips count the rows the page holds (not the whol
 
 A `dropped` row is written when a review the owner asked for is dropped (the pull request is no longer open, or the owner's
 review is no longer requested, or any other refusal at claim or at a later read); it reads "Dropped: <reason>" on the pull
-request's row and links to its page. A job the owner did not ask for writes nothing.
+request's row under a "Dropped" tag with the amber bar of a hold, links to its page, and counts under the Notices chip (it is
+not a review that ran). A job the owner did not ask for writes nothing.
 
 The routine checks (one `found: ...` row per pass) are the Checks chip. Under All with no repository chosen, the ones that
 found nothing new (`found: N skipped` only) are hidden, with one line saying how many and a "Show them" link (and "Hide

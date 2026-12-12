@@ -303,7 +303,7 @@ describe('Activity: checks and dropped reviews', () => {
   it('gives the routine check rows their own Checks chip, and leaves other pass rows under Notices', () => {
     assert.deepEqual(
       mixed.map((r) => screens.chipOfRow(r)),
-      ['checks', 'checks', 'checks', 'checks', 'checks', 'notices', 'reviews'],
+      ['checks', 'checks', 'checks', 'checks', 'checks', 'notices', 'notices'],
     )
   })
 
@@ -339,8 +339,8 @@ describe('Activity: checks and dropped reviews', () => {
     )
     assert.ok(chips.includes('All7'))
     assert.ok(chips.includes('Checks5'))
-    assert.ok(chips.includes('Notices1'))
-    assert.ok(chips.includes('Reviews1'))
+    assert.ok(chips.includes('Notices2'), 'the dropped row counts under Notices')
+    assert.ok(!chips.includes('Reviews1'), 'it is not a review that ran')
   })
 
   it('collapses rows that follow each other with the same sentence, and never two different sentences', () => {
@@ -394,6 +394,10 @@ describe('Activity: checks and dropped reviews', () => {
     const rows = byClass(view, 'act-row').map(textOf)
     const dropped = rows.find((r) => r.includes('Dropped:'))
     assert.match(dropped ?? '', /acme\/api#107 Dropped: the pull request is closed or merged/)
+    const row = byClass(view, 'act-row').find((n) => textOf(n).includes('Dropped:'))
+    assert.match(String(row?.attrs['class']), /hold/, 'the amber bar of an attention row')
+    const tag = byClass(view, 'act-tag').find((n) => textOf(n) === 'Dropped')
+    assert.ok(tag, 'the tag says Dropped, not Review')
     const link = flat(view).find((n) => n.tag === 'a' && textOf(n).includes('acme/api#107'))
     assert.equal(link?.attrs['href'], '#/pull/acme/api/107')
   })

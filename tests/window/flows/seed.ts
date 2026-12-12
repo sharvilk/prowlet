@@ -45,6 +45,9 @@ export type Seeded = {
   drafts: number[]
 }
 
+/** A repository with a long name (invented): it has a waiting item, a finished review and a backlog job. */
+export const LONG_REPO = 'acme-payments-platform/settlement-api'
+
 /** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
 export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143, dismissedOut: 144 }
 
@@ -483,6 +486,30 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       })
     }
   }
+  // One repository whose name is long (invented): a waiting item, a finished review and a backlog job, so the middle cut
+  // of a long name is on screen in the sidebar, the lists and Home.
+  const longRepo = LONG_REPO
+  needsYou(
+    { n: 151, repo: longRepo, title: 'Settle the day’s payments', author: 'ola-p', ageMin: 55 },
+    NEEDS_YOU_SUMMARIES.too_big,
+  )
+  finished(
+    { n: 152, repo: longRepo, title: 'Round the fees the same way', author: 'ola-p', ageMin: 42 },
+    'approved',
+    'approved',
+    null,
+  )
+  enqueue(
+    {
+      n: 153,
+      repo: longRepo,
+      title: 'Retry a settlement that timed out',
+      author: 'ola-p',
+      ageMin: 1500,
+      source: 'search',
+    },
+    'backlog',
+  )
   // Running now, queued, and in the backlog.
   const runningSpec: Spec = {
     n: 131,
@@ -495,7 +522,12 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   claim(runningSpec)
   enqueue({ n: 132, title: 'Group the settings screen', author: 'lee-t', ageMin: 8 })
   enqueue(
-    { n: 133, title: 'An old pull request found at the first start', author: 'sam-r', ageMin: 600 },
+    {
+      n: 133,
+      title: 'An old pull request a notification found later',
+      author: 'sam-r',
+      ageMin: 600,
+    },
     'backlog',
   )
   enqueue(
@@ -600,6 +632,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')
   store.noteHeadSeen('acme/web', 122, headOf(122), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/api', 124, headOf(1124), now - 5 * MIN, 'open')
+  store.noteHeadSeen(LONG_REPO, 152, headOf(152), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/web', 125, headOf(125), now - 5 * MIN, 'closed')
 
   // What the notifications still to send do not matter here: mark every row sent.

@@ -218,6 +218,24 @@ describe('a pull request reference in a list', () => {
     assert.deepEqual(set, [])
   })
 
+  it('keeps data-from only when it names the Backlog, and drops any other value', () => {
+    const kept = (value: string): string | undefined => {
+      const attrs: Record<string, string> = {}
+      const fake = {
+        createElement: () => ({
+          style: { setProperty: () => undefined },
+          setAttribute: (name: string, text: string) => void (attrs[name] = text),
+          appendChild: () => undefined,
+        }),
+      }
+      render.toDom(fake, render.h('button', { 'data-from': value }))
+      return attrs['data-from']
+    }
+    assert.equal(kept('backlog'), 'backlog')
+    for (const value of ['javascript:1', 'Backlog', 'backlog ', 'home', '', '1'])
+      assert.equal(kept(value), undefined, `data-from="${value}"`)
+  })
+
   it('draws a reference with no repository as plain text', () => {
     assert.equal(textOf(render.pullName(null, 0, 'ref-2')), 'PRowlet')
   })

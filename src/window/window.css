@@ -219,14 +219,6 @@ dialog:focus-visible,
   font: 12px var(--mono);
   color: var(--hd);
 }
-.label {
-  display: flex;
-  min-width: 0;
-  white-space: nowrap;
-}
-.label .cut {
-  flex: 0 1 auto;
-}
 
 /* Top bar */
 .topbar {
@@ -1330,7 +1322,8 @@ main > .home {
    characters of what is kept, in the monospace font, so the number is as wide as its own text, never a fixed width.
    The parts are inline, so the text of a row still reads in one line. */
 .repo,
-.rlabel {
+.rlabel,
+.label {
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -3251,12 +3244,20 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
-/* The Backlog list: pull request, title, why, author, wait, menu. */
-.lrow.brow {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 110px) 56px auto;
-}
+/* The Backlog list: pull request, title, why, author, wait, menu. The heading and the rows share one track list with a
+   fixed last track, so each heading sits over its cells; the reason wraps to two lines instead of being cut. */
+.lrow.brow,
 .lhead.brow {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 110px) 56px auto;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 110px)
+    56px 48px;
+}
+.lrow.brow .why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
 }
 @media (max-width: 1199px) {
   .lrow.brow {
@@ -3270,7 +3271,9 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     grid-row: 2 / span 3;
     align-self: center;
   }
-  .lrow.brow .sr {
+  .lrow.brow .why .sr,
+  .lrow.brow .who .sr,
+  .lrow.brow .when .sr {
     position: static;
     width: auto;
     height: auto;
