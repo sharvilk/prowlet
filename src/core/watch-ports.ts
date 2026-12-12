@@ -126,6 +126,8 @@ export type KeptFinding = {
   /** The finding's title and explanation, cleaned. */
   text: string
   kept: boolean
+  /** Set when the owner had dismissed this finding when the review was kept: the review does not list it, count it or hold anything for it. A record made before the mark is matched against the pull request's dismissals by fingerprint. */
+  dismissed?: true
   lens: string
   verdict: string
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent. */

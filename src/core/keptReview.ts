@@ -29,7 +29,7 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
 }
 
-function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
+function keptFinding(finding: PanelFinding, kept: boolean, dismissed = false): KeptFinding {
   return {
     id: cleanForRecord(finding.id),
     severity: finding.severity,
@@ -41,6 +41,7 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
       `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
     ),
     kept,
+    ...(dismissed ? { dismissed: true as const } : {}),
     lens: finding.lens,
     verdict: finding.verdict,
     ...(finding.claim === true ? { claim: true as const } : {}),
@@ -66,7 +67,7 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
     ...panel.nits.map((f) => keptFinding(f, true)),
     ...panel.dropped.map((f) => keptFinding(f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
-    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped')),
+    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
   ]
 }
 

@@ -12,8 +12,13 @@
 
 import type { PassName } from './budget.js'
 import { keyOfKept } from './earlierFindings.js'
-import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
-import { postedView } from './postedFindings.js'
+import type {
+  KeptFinding,
+  StoredDismissal,
+  StoredOutcome,
+  StoredReviewRecord,
+} from './watch-ports.js'
+import { postedView, withDismissals } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
@@ -109,6 +114,8 @@ export type DetailInput = {
   holding?: readonly { id: string; key: string }[]
   /** The repository's `fold_duplicates` setting (on unless it says otherwise). */
   foldDuplicates?: boolean
+  /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
+  dismissals?: readonly StoredDismissal[]
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -249,7 +256,8 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const { record } = input
   if (record === null) return null
   const { attempt, passes } = passesOf(record, input.usage)
-  const posted = postedView(record.findings, record.postedKind, input.foldDuplicates ?? true)
+  const all = withDismissals(record.findings, input.dismissals ?? [], record.createdAt)
+  const posted = postedView(all, record.postedKind, input.foldDuplicates ?? true)
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
   return {
@@ -264,7 +272,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: findingsOf(record.findings, input.holding ?? [], posted),
+    findings: findingsOf(all, input.holding ?? [], posted),
     counts: posted.counts,
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
