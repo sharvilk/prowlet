@@ -608,7 +608,7 @@ answers on disk are the same). Cleaning `~/.claude` is the owner's, and PRowlet 
 Errors and what a person sees: a bad setting is a `ConfigIssue` (`max_reviews_per_day: must be a whole number, or 0
 for no cap`) that `init` and `doctor` will show; the waits are shown by `describeNextAction`, one line each:
 "a review is already running", "paused until 2026-11-26 15:46: the Claude session limit was reached", "waiting until
-2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews done today" (only when `max_reviews_per_day` is set), "waiting until ...: a
+2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews started today" (only when `max_reviews_per_day` is set), "waiting until ...: a
 Claude Code session is open (checked again soon)". A `review_model` that is not a plain model name is the issue `'schedule.review_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"`. No alerts exist.
 
 ## The loop behind `prowlet start` (`loop.ts`)
@@ -3120,12 +3120,14 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
  readInbox ─ store.listArrivals(since) ─────────────► when each job was found (jobs_by_created)
            ├ store.listFinishedReviews(since) ──────► when each job finished done, and its wait (jobs_by_finish)
            ├ store.countNotificationsSince(24 h ago) ► true counts for the tabs and the sidebar (notifications_by_time)
-           ├ store.countNotificationsSince(midnight) ► "Done today"
+           ├ store.countNotificationsSince(midnight) ► "Finished today"
+           ├ store.listNotificationsOfKindSince ×4 ─► the newest ten finished reviews of each kind (`home.finished`)
+           ├ store.countFinishedByRepoSince ────────► finished reviews by repository (`home.repos`, with the named ones)
            ├ store.listPullJobs(repo, number, 1) ───► the author of a listed row only (at most 4 rows a group)
            └ the jobs and needs-you items it already reads
                          │
                          ▼
-        homeView ──► kpis, growing, outcomes24h, doneToday, groups, reviewing, next, chart
+        homeView ──► kpis, growing, outcomes24h, finished, doneToday, repos, groups, reviewing, next, chart
 ```
 
 - The reads are bounded by the window (24 hours) through three indexes added in migration 20 (`jobs (created_at, id)`,

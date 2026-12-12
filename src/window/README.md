@@ -200,7 +200,7 @@ still reads their licences.
 
 ```
 +------------------------------------------------------------------------------------------+
-| Needs you | Queue | Reviewed in the last hour | Median wait | Today        five numbers    |
+| Needs you | Queue | Reviewed in the last hour | Median wait | Started today five numbers   |
 | [ the one alert, only when something is off                    [action] [action] ]       |
 | +- lists: Needs you . Commented . Approved . No findings . Failed   View all -+ +----+ |
 | | v Blockers  7  repos . oldest        [Open first]                      | |Rev.| |
@@ -223,7 +223,7 @@ data: a figure the records cannot give is not drawn.
 | Queue | queued jobs, the backlog as a note, and the age of the oldest queued job; the age counts from when a job was found, or for a job you asked for or promoted from the backlog, from when it was last asked for (its last update), not from its original creation | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them (and their age) would drown the real queue |
 | Reviewed in the last hour | jobs finished `done` in the last 60 minutes (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one review at a time" (the service reviews one job at a time) | `listFinishedReviews`, `listArrivals` | |
 | Median wait | the median from a request being found to its review ending, over the last 24 hours (rolling, said in the cell) | `updated_at - created_at` of the jobs finished `done`, dry runs left out | the whole cell when no finished review has a wait: none finished, or each was asked for again or promoted from the backlog (those are left out of the median, because their creation is not the request) |
-| Today | today's cost at API prices with "(some figures missing)" when partial, and the reviews started against the daily cap | `health.today`, `schedule.daily_cap` | the dollar figure when no pass reported a cost (the cell then shows the reviews started, against the cap when there is one, and says the cost was not reported); the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
+| Started today | the reviews started today against the daily cap, with today's cost at API prices under it ("some figures missing" when partial); with no cost it says why: no pass has recorded a cost yet today, or Claude Code did not report a cost for the passes that ran | `health.today`, `schedule.daily_cap` | the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
 
 **The one alert.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
@@ -267,8 +267,32 @@ its Actions button, and a click anywhere outside it closes it. Home has no bread
 screen reader and is not drawn. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
 two never share a class.
 
-**Done today.** Commented, Approved, Drafts left, No findings, Your call and Failed with the counts of what ended each
-way since the owner's day began (not what waits now), and the total in the heading.
+**Finished today.** Commented, Approved, No findings and Failed: the reviews that finished since the owner's day began,
+and their total in the heading. What waits on the owner is not in it; it is said on its own line under it ("Waiting on
+you now: N drafts, N your call", from the live Needs you figures).
+
+**One meaning per count.** A finished tab's rows (`home.finished`) are the newest ten notifications of that kind, the
+very rows its count counts, so a tab that says 37 never lists "nothing here"; when more exist it says "Showing the newest
+10 of 37". A tab's tooltip says what it counts: Needs you counts the pull requests or notices waiting now, the others
+count reviews finished in the last 24 hours (a pull request reviewed twice counts twice). The words are fixed:
+
+| Words | Means | Window | Where |
+| --- | --- | --- | --- |
+| Started today | reviews begun, the number the daily cap limits | the owner's day | Home's fifth number, Settings |
+| Finished today | reviews that ended (approved, commented, no findings, failed) | the owner's day | Home's panel |
+| finished today (terminal) | jobs that finished | the owner's day | `prowlet queue` |
+| reviews started today (terminal) | the cap's counter | the owner's day | `prowlet next`, the scheduler's line |
+| Approved, Commented, No findings, Failed | review results | the last 24 hours, rolling | tabs, sidebar, list screens |
+| N failed jobs | jobs in the failed state that are not retried | now, no window | status bar |
+| Needs you, Drafts ready, Your call | items waiting | now | Home, sidebar, list screens |
+| reviews finished, attempts started | finished attempts, all attempts | today, the last 7 × 24 hours, today plus 29 days | Usage |
+| Activity chips | rows among the newest 200 | the newest 200 rows | Activity |
+| repository row "a · b" | items waiting there now, reviews finished there in the last 24 hours | now, 24 hours | sidebar |
+
+A repository row in the sidebar opens `#/needs-you/repo/<owner>/<name>`: Needs you with that repository chosen (it stays
+chosen when nothing waits there). Every repository the settings name one by one is listed, and so is every repository with
+something waiting or finished in the last day. The finished lists have no repository filter yet. A list row whose pull
+request is queued again or being reviewed again carries a small tag ("Queued again · place 3", "Reviewing again").
 
 ## The list screens
 
@@ -589,7 +613,7 @@ Where the window differs from the design it was built from, each a decision chec
   once, and until the first answer arrives the computer's own zone is used. When the computer's zone differs, "5 minutes
   ago" is still right but a clock reading is the owner's, not the computer's.
 - Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
-- Home's Today figure shows the cost; the terminal's health line does not show today's cost.
+- Home's Started today figure shows the cost under it; the terminal's health line does not show today's cost.
 - The unit tests do not run `app.js` or `render.js` against a DOM (the views are tested as node trees); focus, the
   dialog and real fetches are covered by the flow harness above, not by `pnpm check`.
 - Opening the page at `localhost` instead of `127.0.0.1` is refused with a bare JSON error, not a page.

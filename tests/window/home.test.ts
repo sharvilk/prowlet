@@ -256,7 +256,7 @@ describe('the five numbers', () => {
     )
     // Without a cost the reviews started still show against the cap, with no dollar figure, and nothing has run.
     const text2 = cells(none)[4]?.text ?? ''
-    assert.match(text2, /Started today.*0.*no review has run yet today/)
+    assert.match(text2, /Started today.*0.*no cost recorded yet today/)
     assert.doesNotMatch(text2, /\$/)
     // passes ran but Claude Code gave no cost: that is what is said
     const silent = inbox(

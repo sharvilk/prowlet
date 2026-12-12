@@ -29,6 +29,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sentence. "N failed" is now "N failed jobs", with a tooltip saying it counts jobs PRowlet is not retrying, which the
   Failed list's reviews of the last 24 hours do not.
 - A pull request's page is kept for a moment between reads, like the lists, so several windows cost one read.
+- Every number on Home says one thing. A finished tab lists the rows it counts, so "Approved 37" no longer sits over
+  "Nothing here". Home's fifth number is "Started today" and its panel is "Finished today" (finished reviews only, with
+  what waits on you on its own line); Usage says "finished" and "started"; `prowlet queue` says "finished today" and the
+  scheduler says "reviews started today". Tabs say what they count and over which window.
+- The sidebar lists every repository you named and every one with something waiting or finished, with both counts, and a
+  repository opens what waits on you in it. A list row says when its pull request is queued again (with its place) or
+  being reviewed again. Usage says why a cost is missing, and Activity says its chips count only the newest rows.
 - The pull request page is easier to read. It opens with one summary line (findings by severity, files read, the gate
   in words, what was posted, passes and time). Findings are grouped by severity with blockers and majors open and
   minors, nits and questions folded with their count; each card shows its place, title and first sentence, with the full

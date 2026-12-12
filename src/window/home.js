@@ -138,7 +138,7 @@ function costLine(inbox, today) {
   if (today.costUsd !== null)
     return `${dollars(today.costUsd)} at API prices${today.partial ? ' (some figures missing)' : ''}`
   return inbox.health.today.attempts === 0
-    ? 'no review has run yet today'
+    ? 'no cost recorded yet today'
     : 'cost not reported: Claude Code did not say what today’s passes cost'
 }
 

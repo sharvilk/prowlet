@@ -927,6 +927,15 @@ tbody tr:last-child td {
 .sb-warn {
   color: var(--amber);
 }
+.sb-fresh {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-cost,
+.statusbar > .sb-seg:not(.q):not(.sb-fresh) {
+  flex: none;
+}
 .sb-cost {
   font: 12px var(--font-mono);
   color: var(--status-text);

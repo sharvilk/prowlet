@@ -586,14 +586,14 @@ prowlet inbox   2 need you
 ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for every absolute time (`generatedAt`, `at`,
 `lastCheckAt`, `until`, `since`), and durations are whole milliseconds (`ageMs`).
 
-- `"version": 1` changes only when a field is removed or its meaning changes.
+- `"version": 2` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
   top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | number | `1`: the shape of this document |
+| `version` | number | `2`: the shape of this document (2 dropped `doneToday.draftsLeft` and `doneToday.yourCall`) |
 | `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
 | `counts.superseded` | number | waiting items hidden because their pull request moved on or a newer notice for the same condition stands |
@@ -633,6 +633,8 @@ An item of `needsYou` or `recent`:
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |
+| `lastFailure` | object or null | `sentence` and `at` of what went wrong in the last GitHub check (a rate limit, a refused sign-in, no network); null when it worked |
+| `reviewingSince` | string or null | when the oldest review now running was claimed; null when none runs |
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
 | `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
 
@@ -647,7 +649,9 @@ An item of `needsYou` or `recent`:
 | `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
 | `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
 | `outcomes24h` | object | true counts of what ended in the last 24 hours: `commented` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
-| `doneToday` | object | what ended each way since your calendar day began: `commented`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
+| `doneToday` | object | the reviews that finished each way since your calendar day began: `commented`, `approved`, `noFindings`, `failed` |
+| `finished` | object | the newest ten finished reviews of each kind in the last 24 hours (`commented`, `approved`, `noFindings`, `failed`), the rows behind `outcomes24h` |
+| `repos`, `reposMore` | array, number | per repository: `waiting` now and `finished` in the last 24 hours, for every repository named in the settings and every one with either; at most 50, the rest counted in `reposMore` |
 | `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
 | `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
 | `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
@@ -656,7 +660,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories (`home` left out for length):
 
 ```json
-{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":2,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Dismissing an item
