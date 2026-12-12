@@ -1,0 +1,134 @@
+// One review, one set of numbers: the pull request page, the owner's notice and the posted Comment are made from the same
+// fold, so a finding the examiner linked to another is counted once and an unsure one is a question.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { pullDetail } from '../../src/core/pullDetail.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { postedView } from '../../src/core/postedFindings.js'
+import type { PanelResult } from '../../src/core/panelResult.js'
+import { reviewLine } from '../../src/core/pullStory.js'
+import type { KeptFinding } from '../../src/core/watch-ports.js'
+import { finding } from '../findingFixtures.js'
+import { build, outcomeOf } from '../publishStepRig.js'
+
+const withLens = (f: ReturnType<typeof finding>, lens: 'trace' | 'security' | 'correctness') => ({
+  ...f,
+  source: { pass: 'reviewer' as const, lens },
+})
+
+/** Two majors the examiner called one problem, a minor, a nit, and a major the verifier was unsure about. */
+function panel(): PanelResult {
+  const made = outcomeOf({
+    kept: [
+      withLens(finding('F1', { severity: 'major', line: 11 }), 'trace'),
+      withLens(finding('F2', { severity: 'major', line: 40, path: 'src/b.ts' }), 'security'),
+      finding('F3', { severity: 'minor', line: 50 }),
+      finding('F4', { severity: 'nit', line: 60 }),
+    ],
+    agreed: [finding('F5', { severity: 'major', line: 70 })],
+  }).panel
+  const two = [...made.blocking, ...made.nits].find((f) => f.id === 'F2')
+  assert.ok(two)
+  two.examiner = { stance: 'agree', severity: 'major', reason: '', sameAs: 'F1' }
+  return made
+}
+
+const recordOf = (made: PanelResult, kind: 'comment' | 'draft') =>
+  buildReviewRecord({
+    job: {
+      jobId: 1,
+      repo: { owner: 'acme', name: 'api' },
+      number: 7,
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+      baseRef: 'main',
+      title: 't',
+      author: 's',
+      via: 'user',
+      asked: 0,
+      defaultBranch: 'main',
+    },
+    panel: made,
+    passUsage: [],
+    step: {
+      outcome: {
+        kind: kind === 'comment' ? 'posted' : 'draft',
+        reviewId: 1,
+        postedHead: 'a'.repeat(40),
+        repositoryId: '1',
+      },
+      draftText: 'x',
+    },
+    now: 1,
+  })
+
+describe('the write-up of a review', () => {
+  it("gives the page, the owner's notice and the posted Comment the same numbers", async () => {
+    const made = panel()
+    const t = build({ outcome: { ...outcomeOf(), panel: made } })
+    const step = await t.step()
+    const call = t.w.created()[0] ?? t.w.commented()[0]
+    assert.ok(call)
+    const comment = [call.body, ...call.comments.map((c) => c.body)].join('\n')
+    const said = /PRowlet found ([^;\n]+);/.exec(comment)?.[1] ?? ''
+
+    const notified = step.notification?.counts ?? {}
+    const detail = pullDetail({ record: recordOf(made, 'comment'), usage: [] })
+    assert.ok(detail)
+
+    // the notice: one major (the linked pair), one minor, one nit, one question
+    assert.deepEqual(notified, { major: 1, minor: 1, nit: 1, question: 1 })
+    assert.deepEqual(detail.counts, notified)
+    assert.equal(said, '1 major finding, 1 minor finding, 1 question and 1 nit')
+    assert.equal(reviewLine(detail, false, null).includes('Posted a Comment with 4 findings'), true)
+  })
+
+  it('lists the linked pair once, with where the other points, and the unsure one as a question', () => {
+    const detail = pullDetail({ record: recordOf(panel(), 'comment'), usage: [] })
+    assert.ok(detail)
+    const by = Object.fromEntries(detail.findings.map((f) => [f.id, f]))
+    assert.equal(by['F1']?.posted, 'listed')
+    assert.deepEqual(by['F1']?.alsoAt, [{ file: 'src/b.ts', line: 40 }])
+    assert.equal(by['F2']?.posted, 'folded')
+    assert.equal(by['F2']?.foldedInto, 'F1')
+    assert.equal(by['F5']?.posted, 'question')
+    assert.equal(by['F5']?.postedSeverity, 'question')
+    assert.equal(
+      detail.findings.filter((f) => f.posted === 'listed' || f.posted === 'question').length,
+      4,
+    )
+  })
+
+  it('lists the highest severity of a linked set and folds the lower one into it', () => {
+    const f = (id: string, severity: string, sameAs?: string): KeptFinding =>
+      ({
+        id,
+        severity,
+        category: 'correctness',
+        file: 'a.ts',
+        line: 1,
+        endLine: null,
+        text: `${id}\nbody`,
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+        ...(sameAs === undefined ? {} : { sameAs }),
+      }) as KeptFinding
+    const view = postedView([f('F1', 'minor'), f('F2', 'blocker', 'F1')], 'comment')
+    assert.deepEqual(view.counts, { blocker: 1 })
+    assert.equal(view.byId.get('F2')?.role, 'listed')
+    assert.equal(view.byId.get('F1')?.foldedInto, 'F2')
+  })
+
+  it('counts every kept finding apart when the repository turns folding off', () => {
+    const detail = pullDetail({
+      record: recordOf(panel(), 'comment'),
+      usage: [],
+      foldDuplicates: false,
+    })
+    assert.ok(detail)
+    assert.equal(detail.counts['major'], 2)
+  })
+})

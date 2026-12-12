@@ -86,12 +86,26 @@ export function cleanText(text: unknown, max: number): string {
   return cleanLine(redactHomePaths(redactSecrets(first).text).text, max)
 }
 
-/** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. */
+const ENTITIES: Readonly<Record<string, string>> = { lt: '<', gt: '>', amp: '&', quot: '"' }
+
+/**
+ * Stored finding text carries the escaping GitHub's Markdown needs (a backslash before punctuation, `&lt;`, `&gt;`,
+ * `&amp;`, `&quot;`). The window shows text, not Markdown, so the escaping is undone once for display; the result is
+ * only ever drawn as a text node.
+ */
+export function unescapeMarkdown(text: string): string {
+  return text
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    .replace(/&(lt|gt|amp|quot);/g, (_all, name: string) => ENTITIES[name] ?? '')
+}
+
+/** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. The Markdown escaping in it is undone for display. */
 export function splitFirstLine(text: string, max: number): { first: string; rest: string } {
-  const at = text.indexOf('\n')
+  const plain = unescapeMarkdown(text)
+  const at = plain.indexOf('\n')
   return at < 0
-    ? { first: cleanText(text, max), rest: '' }
-    : { first: cleanText(text.slice(0, at), max), rest: text.slice(at + 1).trim() }
+    ? { first: cleanText(plain, max), rest: '' }
+    : { first: cleanText(plain.slice(0, at), max), rest: plain.slice(at + 1).trim() }
 }
 
 /**
@@ -795,6 +809,10 @@ export type PullView = {
     attempts: number
     /** The review that finished it was a dry run: nothing was posted. */
     dry: boolean
+    /** How many findings the review that finished it kept, as the job row records it; null until one finished. */
+    findings: number | null
+    /** How the job was found: by the first-start search or by a notification. */
+    source: QueuedJob['source']
   }[]
   /** What the finished reviews did, newest first. */
   outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
@@ -835,6 +853,8 @@ export function pullView(input: PullInput): PullView {
       failure: j.state === 'failed' || j.state === 'dropped' ? failureSentence(j.failure) : null,
       attempts: j.attempts,
       dry: j.dry,
+      findings: j.findings,
+      source: j.source,
     })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)

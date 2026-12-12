@@ -235,6 +235,27 @@ describe('Needs you', () => {
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
+  it('follows the chosen repository in its heading, says which one is shown, and offers the way back', () => {
+    const ui = { ...lists.newListsUi(null), repo: 'acme/web' }
+    const view = lists.needsYouView(needsDoc(), NOW, ui)
+    const h1 = flat(view).find((n) => n.tag === 'h1')
+    assert.equal(textOf(h1 ?? null), 'Needs you 1')
+    const line = byClass(view, 'showing').map(textOf)
+    assert.deepEqual(line, ['Showing acme/web · Show all'])
+    const back = flat(view).find((n) => n.attrs['data-key'] === 'show-all')
+    assert.equal(back?.attrs['data-chip'], 'repo:')
+    assert.equal(lists.chooseChip(ui, 'repo:', needsDoc()).repo, null)
+    // no repository chosen: the whole count and no line
+    const all = lists.needsYouView(needsDoc(), NOW)
+    assert.equal(byClass(all, 'showing').length, 0)
+    // a group chosen: that group's true count
+    const group = lists.needsYouView(needsDoc(), NOW, {
+      ...lists.newListsUi(null),
+      group: 'blockers',
+    })
+    assert.equal(textOf(flat(group).find((n) => n.tag === 'h1') ?? null), 'Needs you 2')
+  })
+
   it('lists Drafts ready and Your call, each by group, with the reference, title, top finding or reason, author, age and menu', () => {
     const view = lists.needsYouView(needsDoc(), NOW)
     const text = words(view)

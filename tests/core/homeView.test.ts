@@ -453,6 +453,34 @@ describe('the chart', () => {
   })
 })
 
+describe('the repositories of the sidebar', () => {
+  it('lists a repository once whatever case the settings, a notice and a finished row spell it in', () => {
+    const home = homeView(
+      input({
+        needsYou: [item({ id: 1, repo: 'Acme/API' }), item({ id: 2, repo: 'Acme/API', number: 9 })],
+        finishedByRepo: [
+          { repo: 'acme/api', n: 3 },
+          { repo: 'ACME/Api', n: 1 },
+        ],
+        watched: ['acme/api', 'acme/web'],
+      }),
+    )
+    assert.deepEqual(
+      home.repos.map((r) => [r.repo.toLowerCase(), r.waiting, r.finished]),
+      [
+        ['acme/api', 2, 4],
+        ['acme/web', 0, 0],
+      ],
+    )
+    assert.equal(home.repos.length, 2)
+    assert.equal(
+      home.repos[0]?.repo,
+      'Acme/API',
+      "the stored spelling wins over the settings' lower case",
+    )
+  })
+})
+
 describe('the counts', () => {
   it('gives the last day by list and what ended each way today', () => {
     const home = homeView(

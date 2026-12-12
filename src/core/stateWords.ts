@@ -8,6 +8,9 @@ import type { QueueState } from './watch-types.js'
 
 /** What a backlog entry is, in the terminal's and the window's shared words. */
 export const BACKLOG_MEANING = 'open at the first start, not reviewed unless asked'
+/** A backlog job found by a notification after the first start: the request was already open before it. */
+export const BACKLOG_FROM_NOTIFICATION =
+  'found after the first start, but the request was already open before it, so it is not reviewed unless asked'
 
 export const QUEUE_SECTIONS: readonly {
   state: QueueState
@@ -45,6 +48,8 @@ export type StateWordsInput = {
   commit: string
   /** The pull request was reviewed or answered at an earlier commit. */
   hasEarlier: boolean
+  /** How the job was found: the first-start search, or a notification that arrived after it (for a request that was already open). */
+  source?: 'notification' | 'search'
 }
 
 export function stateWords(i: StateWordsInput): StateWords | null {
@@ -79,7 +84,9 @@ export function stateWords(i: StateWordsInput): StateWords | null {
       return {
         label: i.hasEarlier
           ? `The new commit ${i.commit} is waiting for you`
-          : `In the backlog: ${BACKLOG_MEANING}`,
+          : i.source === 'notification'
+            ? `In the backlog: ${BACKLOG_FROM_NOTIFICATION}`
+            : `In the backlog: ${BACKLOG_MEANING}`,
         next: 'PRowlet reviews it when you ask.',
         review: true,
       }

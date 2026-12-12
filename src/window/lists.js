@@ -382,10 +382,44 @@ function partPanel(part, doc, rows, now, ui) {
   )
 }
 
+/**
+ * The number in the heading: what the chosen chips leave. The count of a chosen repository or group is the true one;
+ * both together are counted from the rows the page holds (a plus when the document holds fewer rows than items).
+ */
+function filteredTotal(doc, ui, rows) {
+  const cut = doc.truncated ? '+' : ''
+  if (ui.repo === null && ui.group === 'all') return `${number(doc.total)}${cut}`
+  if (ui.repo !== null && ui.group === 'all') {
+    const own = doc.repos.find((r) => r.repo === ui.repo)
+    return number(own === undefined ? 0 : own.count)
+  }
+  if (ui.repo === null) {
+    if (ui.group === 'draft') return number(doc.drafts)
+    if (ui.group === 'call') return number(doc.yourCall)
+    const own = doc.groups.find((g) => g.key === ui.group)
+    return number(own === undefined ? 0 : own.count)
+  }
+  return `${number(rows.length)}${doc.rows.length < doc.total ? '+' : ''}`
+}
+
+/** "Showing acme/api · Show all": said under the heading while one repository is chosen, with the way back. */
+function showingLine(ui) {
+  if (ui.repo === null) return null
+  return h(
+    'p',
+    { class: 'showing' },
+    `Showing ${ui.repo} · `,
+    h(
+      'button',
+      { type: 'button', class: 'btn small', 'data-chip': 'repo:', 'data-key': 'show-all' },
+      'Show all',
+    ),
+  )
+}
+
 /** The Needs you screen from `/api/lists/needs-you`: chips, then Drafts ready and Your call, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
-  const cut = doc.truncated ? '+' : ''
   const chips = [
     chip('All', doc.total, 'group:all', ui.group === 'all'),
     chip('Drafts ready', doc.drafts, 'group:draft', ui.group === 'draft'),
@@ -400,7 +434,8 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     partPanel('call', doc, rows, now, ui),
   ].filter((p) => p !== null)
   return [
-    heading('Needs you', `${number(doc.total)}${cut}`, 'amber'),
+    heading('Needs you', filteredTotal(doc, ui, rows), 'amber'),
+    showingLine(ui),
     h(
       'div',
       { class: 'lists-screen' },

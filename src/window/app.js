@@ -361,13 +361,27 @@ function stop(message) {
   live.textContent = message
 }
 
+/** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
+async function markBefore() {
+  try {
+    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    return body === null ? null : body.mark
+  } catch (error) {
+    if (error instanceof NeedsOpen) throw error
+    return null
+  }
+}
+
 /** Loads the screen the address names and draws it; `manual` is the Refresh button. */
-async function render({ moveFocus, manual, quiet = false }) {
+async function render({ moveFocus, manual, quiet = false, mark }) {
   if (!signedIn) return
   const hash = location.hash
   const route = parseRoute(hash)
   const id = requests.next()
   try {
+    // the change mark just before the read: the first read after load and a manual Refresh take one themselves, a
+    // read the poll asked for passes the mark it just saw
+    const before = mark === undefined ? await markBefore() : mark
     const [data, inbox] = await load(route)
     if (!requests.isCurrent(id)) return
     const now = Date.now()
@@ -392,7 +406,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     drawFrame(inbox, now)
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
-    poll = readSucceeded(poll, now)
+    poll = readSucceeded(poll, now, before)
     drawStatus(now)
     if (!quiet) say(result.say)
     showBanner()
@@ -438,7 +452,7 @@ async function tick() {
     reread = poll.fullAt === null || Date.now() - poll.fullAt >= FULL_READ_MS
   }
   drawStatus(Date.now())
-  if (reread) await render({ moveFocus: false, manual: false })
+  if (reread) await render({ moveFocus: false, manual: false, mark: poll.mark })
 }
 
 /** Polls every 2 seconds while the window is visible (it starts again when it is shown); a tick that throws never ends the chain. */

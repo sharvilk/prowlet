@@ -22,7 +22,7 @@ type Render = {
   newPoll(): Poll
   pulseSucceeded(poll: Poll, mark: string, now: number): { poll: Poll; reread: boolean }
   pulseFailed(poll: Poll, now: number): Poll
-  readSucceeded(poll: Poll, now: number): Poll
+  readSucceeded(poll: Poll, now: number, mark?: string | null): Poll
   readFailed(poll: Poll, now: number): Poll
   readPulse(body: unknown): { mark: string; health: unknown } | null
   ageWords(ms: number): string
@@ -104,6 +104,23 @@ describe('the poll', () => {
     )
     const read = render.readSucceeded(render.newPoll(), NOW)
     assert.equal(render.pulseSucceeded(read, 'm1', NOW + 2000).reread, false)
+  })
+
+  it('takes the mark from the first read, so a change before the first poll is read at once, not after the fallback', () => {
+    const first = render.readSucceeded(render.newPoll(), NOW, 'm1')
+    assert.equal(first.mark, 'm1')
+    assert.equal(render.pulseSucceeded(first, 'm2', NOW + 2000).reread, true)
+    assert.equal(render.pulseSucceeded(first, 'm1', NOW + 2000).reread, false)
+  })
+
+  it('a manual refresh updates the mark, so the next poll does not read the same thing again', () => {
+    let poll = render.readSucceeded(render.newPoll(), NOW, 'm1')
+    // the store changed; the owner pressed Refresh before the poll saw it
+    poll = render.readSucceeded(poll, NOW + 1000, 'm2')
+    assert.equal(poll.mark, 'm2')
+    assert.equal(render.pulseSucceeded(poll, 'm2', NOW + 2000).reread, false)
+    // a read that could not take a mark keeps the one the poll last saw
+    assert.equal(render.readSucceeded(poll, NOW + 3000, null).mark, 'm2')
   })
 
   it('reads again after a failed poll even when the mark is the same, and clears the failure', () => {
@@ -209,6 +226,20 @@ describe('the status bar says how fresh it is', () => {
       'sb-fresh',
     )
     assert.match(String(node?.attrs['class']), /sb-warn/)
+  })
+
+  it('says "Not reachable" in amber instead of "Running" while the last poll failed, and keeps the stale age', () => {
+    const stale = { now: NOW, readAt: NOW - 24_000, stale: true }
+    const view = render.statusBarView(health, stale)
+    const state = find(view, 'sb-state')
+    assert.match(String(state?.attrs['class']), /problem/)
+    const words = bar({}, stale)
+    assert.match(words, /^Not reachable\|/)
+    assert.doesNotMatch(words, /Running/)
+    assert.match(words, /Stale: last read 24 s ago/)
+    // a fresh read, or no freshness at all, still says what the health block says
+    assert.match(bar({}, { now: NOW, readAt: NOW - 1000, stale: false }), /^Running\|/)
+    assert.match(bar({}, null), /^Running\|/)
   })
 
   it('says so when no check has happened, and says nothing about a check while the service is off', () => {

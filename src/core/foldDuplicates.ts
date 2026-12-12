@@ -22,6 +22,7 @@
 // problem weighs once against an approval mode's cap on minors.
 
 import { SEVERITIES } from './findings.js'
+import type { Severity } from './findings.js'
 import { asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
@@ -29,10 +30,29 @@ const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
 type Section = (typeof SECTIONS)[number]
 const REFUTED = SECTIONS.indexOf('dropped')
 
-type Member = { finding: CleanedFinding; section: number }
+/** A finding the verifier could not disprove (verdict `unsure`) is posted as a question, whatever else is said of it. */
+export const isQuestionVerdict = (verdict: string): boolean => verdict === 'unsure'
+
+/** What the fold reads of a finding: enough to rank it and to raise its severity. */
+export type Foldable = {
+  readonly id: string
+  readonly severity: Severity
+  readonly anchor: 'inline' | 'general'
+  readonly line: number | null
+}
+
+type Member<T extends Foldable = CleanedFinding> = { finding: T; section: number }
 
 /** The examiner's claim that finding `from` reports the same problem as finding `to`. */
 export type SamePair = readonly [from: string, to: string]
+
+/** The four lists a review is posted from, in the section order the fold ranks by. */
+export type FoldLists<T> = {
+  blocking: readonly T[]
+  questions: readonly T[]
+  dropped: readonly T[]
+  nits: readonly T[]
+}
 
 export type FoldResult = {
   lists: PublishFindings
@@ -40,8 +60,8 @@ export type FoldResult = {
   folded: Record<string, CleanedFinding[]>
 }
 
-const highestOf = (members: readonly Member[]): CleanedFinding['severity'] =>
-  members.reduce<CleanedFinding['severity']>(
+const highestOf = <T extends Foldable>(members: readonly Member<T>[]): Severity =>
+  members.reduce<Severity>(
     (top, m) =>
       m.section !== REFUTED && SEVERITIES.indexOf(m.finding.severity) > SEVERITIES.indexOf(top)
         ? m.finding.severity
@@ -49,12 +69,11 @@ const highestOf = (members: readonly Member[]): CleanedFinding['severity'] =>
     'nit',
   )
 
-const idNumber = (finding: CleanedFinding): number => Number(finding.id.slice(1))
-const hasLine = (finding: CleanedFinding): boolean =>
-  finding.anchor === 'inline' && finding.line !== null
+const idNumber = (finding: Foldable): number => Number(finding.id.slice(1))
+const hasLine = (finding: Foldable): boolean => finding.anchor === 'inline' && finding.line !== null
 
 /** Negative when `a` is the one to keep. */
-function rank(a: Member, b: Member): number {
+function rank<T extends Foldable>(a: Member<T>, b: Member<T>): number {
   return (
     a.section - b.section ||
     SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity) ||
@@ -70,7 +89,10 @@ function rank(a: Member, b: Member): number {
  * several, to the set of its first link by F-number, and the sets stay apart); refuted members linked only to each
  * other form a set of their own.
  */
-function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Member[][] {
+function linkedSets<T extends Foldable>(
+  present: readonly Member<T>[],
+  pairs: readonly SamePair[],
+): Member<T>[][] {
   const byId = new Map(present.map((m) => [m.finding.id, m]))
   const live = (id: string): boolean => {
     const member = byId.get(id)
@@ -94,16 +116,16 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
     confirmed.map((m) => m.finding.id),
     pairs.filter(([from, to]) => live(from) && live(to)),
   )
-  const sets = new Map<string, Member[]>()
+  const sets = new Map<string, Member<T>[]>()
   for (const member of confirmed) {
     const key = rootOf(member.finding.id)
     sets.set(key, [...(sets.get(key) ?? []), member])
   }
   // A refuted member joins the set of its first link (lowest F-number); one linked only to a refuted member that
   // already joined follows that one, so repeat until nothing more attaches.
-  const home = new Map<string, Member[]>()
+  const home = new Map<string, Member<T>[]>()
   for (const member of confirmed)
-    home.set(member.finding.id, sets.get(rootOf(member.finding.id)) as Member[])
+    home.set(member.finding.id, sets.get(rootOf(member.finding.id)) as Member<T>[])
   let loose = [...refuted].sort((a, b) => idNumber(a.finding) - idNumber(b.finding))
   for (let moved = true; moved;) {
     moved = false
@@ -114,7 +136,7 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
         .filter((other) => home.has(other))
         .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))[0]
       if (target === undefined) continue
-      const set = home.get(target) as Member[]
+      const set = home.get(target) as Member<T>[]
       set.push(member)
       home.set(id, set)
       moved = true
@@ -125,7 +147,7 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
     loose.map((m) => m.finding.id),
     pairs,
   )
-  const refutedSets = new Map<string, Member[]>()
+  const refutedSets = new Map<string, Member<T>[]>()
   for (const member of loose) {
     const key = refutedRoot(member.finding.id)
     refutedSets.set(key, [...(refutedSets.get(key) ?? []), member])
@@ -133,23 +155,31 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
   return [...sets.values(), ...refutedSets.values()]
 }
 
-export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePair[]): FoldResult {
-  const members = new Map<string, Member>()
+/**
+ * The fold over any findings that can be ranked: the lists that are left and, for each kept id, the absorbed findings
+ * that are not refuted. `raise` makes the kept entry's copy at a higher severity (null leaves it as it is).
+ */
+export function foldLists<T extends Foldable>(
+  findings: FoldLists<T>,
+  pairs: readonly SamePair[],
+  raise: (finding: T, severity: Severity) => T | null,
+): { lists: FoldLists<T>; folded: Record<string, T[]> } {
+  const members = new Map<string, Member<T>>()
   SECTIONS.forEach((name: Section, section) => {
     for (const finding of findings[name]) members.set(finding.id, { finding, section })
   })
   const gone = new Set<string>()
-  const shown = new Map<string, CleanedFinding>()
-  const folded: Record<string, CleanedFinding[]> = {}
+  const shown = new Map<string, T>()
+  const folded: Record<string, T[]> = {}
   for (const set of linkedSets([...members.values()], pairs)) {
     if (set.length < 2) continue
-    const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
+    const [keep, ...rest] = [...set].sort(rank) as [Member<T>, ...Member<T>[]]
     for (const member of rest) gone.add(member.finding.id)
     const named = rest.filter((member) => member.section !== REFUTED)
     if (keep.section < SECTIONS.indexOf('nits')) {
       const top = highestOf([keep, ...rest])
       if (SEVERITIES.indexOf(top) > SEVERITIES.indexOf(keep.finding.severity)) {
-        const raised = asCleanedFinding({ ...keep.finding, severity: top })
+        const raised = raise(keep.finding, top)
         if (raised !== null) shown.set(keep.finding.id, raised)
       }
     }
@@ -157,7 +187,7 @@ export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePa
       folded[keep.finding.id] = named.map((member) => member.finding)
     }
   }
-  const keepOnly = (list: readonly CleanedFinding[]): CleanedFinding[] =>
+  const keepOnly = (list: readonly T[]): T[] =>
     list
       .filter((finding) => !gone.has(finding.id))
       .map((finding) => shown.get(finding.id) ?? finding)
@@ -170,4 +200,10 @@ export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePa
     },
     folded,
   }
+}
+
+export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePair[]): FoldResult {
+  return foldLists(findings, pairs, (finding, severity) =>
+    asCleanedFinding({ ...finding, severity }),
+  )
 }

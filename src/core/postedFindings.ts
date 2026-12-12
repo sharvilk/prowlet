@@ -1,0 +1,119 @@
+// What a review's findings came to when it was written up: the same fold and the same sections the publisher uses, run
+// over the findings the review record kept, so the page, the owner's notice and the posted Comment give one count.
+//
+//   record findings ─► sections: standing (blocking, or a nit), not disproved (a question), refuted
+//                  └─► examiner's "same problem" links ─► foldLists (the publisher's fold)
+//                                   └─► per finding: listed, question, folded into another, or refuted
+//
+// A finding the examiner linked to another is not listed twice: the one that ranks first is listed, with where the others
+// point ("also found at ..."), and the highest severity of the set. An unsure finding is a question. A refuted finding
+// is counted only when the review was written as a private draft, the way the owner's notice counts it.
+
+import { foldLists, isQuestionVerdict } from './foldDuplicates.js'
+import type { Foldable, SamePair } from './foldDuplicates.js'
+import { SEVERITIES } from './findings.js'
+import type { Severity } from './findings.js'
+import type { KeptFinding, PostedKind } from './watch-ports.js'
+
+export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted'
+
+export type PostedFinding = {
+  role: PostedRole
+  /** The severity it was written up with: a question is `question`, an entry that absorbed another takes the set's highest. */
+  severity: string
+  /** For a folded finding: the id of the one that was listed. */
+  foldedInto: string | null
+  /** For a listed finding: where the findings folded into it point. */
+  alsoAt: { file: string; line: number | null }[]
+}
+
+export type PostedView = {
+  /** The severity counts the owner's notice shows: the listed entries, and `question` for the unsure ones. */
+  counts: Record<string, number>
+  /** The number of entries listed (the sum of `counts`). */
+  total: number
+  byId: ReadonlyMap<string, PostedFinding>
+}
+
+type Item = Foldable & { readonly kept: KeptFinding }
+
+const isSeverity = (value: string): value is Severity =>
+  (SEVERITIES as readonly string[]).includes(value)
+
+const itemOf = (finding: KeptFinding): Item => ({
+  id: finding.id,
+  severity: isSeverity(finding.severity) ? finding.severity : 'nit',
+  anchor: finding.line === null ? 'general' : 'inline',
+  line: finding.line,
+  kept: finding,
+})
+
+/**
+ * The record's findings as the publisher would have listed them. `fold` is the repository's `fold_duplicates` setting;
+ * `kind` is what the review became (a Comment or approval never lists a refuted finding; a draft does).
+ */
+export function postedView(
+  findings: readonly KeptFinding[],
+  kind: PostedKind,
+  fold = true,
+): PostedView {
+  const standing = findings.filter((f) => f.kept).map(itemOf)
+  const lists = {
+    blocking: standing.filter((i) => i.severity !== 'nit'),
+    nits: standing.filter((i) => i.severity === 'nit'),
+    questions: findings.filter((f) => !f.kept && isQuestionVerdict(f.verdict)).map(itemOf),
+    dropped: findings.filter((f) => !f.kept && !isQuestionVerdict(f.verdict)).map(itemOf),
+  }
+  const pairs: SamePair[] = findings.flatMap((f) =>
+    f.sameAs === undefined ? [] : [[f.id, f.sameAs] as const],
+  )
+  const result = fold
+    ? foldLists(lists, pairs, (item, severity) => ({ ...item, severity }))
+    : { lists, folded: {} as Record<string, Item[]> }
+  const byId = new Map<string, PostedFinding>()
+  const note = (list: readonly Item[], role: PostedRole): void => {
+    for (const item of list) {
+      const absorbed = result.folded[item.id] ?? []
+      byId.set(item.id, {
+        role,
+        severity: role === 'question' ? 'question' : item.severity,
+        foldedInto: null,
+        alsoAt: absorbed.map((a) => ({ file: a.kept.file, line: a.kept.line })),
+      })
+    }
+  }
+  note(result.lists.blocking, 'listed')
+  note(result.lists.nits, 'listed')
+  note(result.lists.questions, 'question')
+  note(result.lists.dropped, 'refuted')
+  for (const [into, absorbed] of Object.entries(result.folded)) {
+    for (const a of absorbed) {
+      byId.set(a.id, { role: 'folded', severity: a.severity, foldedInto: into, alsoAt: [] })
+    }
+  }
+  // a refuted finding folded away silently is still a refuted one
+  for (const f of findings) {
+    if (!byId.has(f.id)) {
+      byId.set(f.id, {
+        role: f.kept ? 'folded' : 'refuted',
+        severity: f.severity,
+        foldedInto: null,
+        alsoAt: [],
+      })
+    }
+  }
+  const counts: Record<string, number> = {}
+  const count = (severity: string): void => {
+    counts[severity] = (counts[severity] ?? 0) + 1
+  }
+  for (const item of [...result.lists.blocking, ...result.lists.nits]) count(item.severity)
+  for (let i = 0; i < result.lists.questions.length; i++) count('question')
+  if (kind === 'draft' || kind === 'nothing') {
+    for (const item of result.lists.dropped) count(item.severity)
+  }
+  return {
+    counts,
+    total: Object.values(counts).reduce((a, b) => a + b, 0),
+    byId,
+  }
+}

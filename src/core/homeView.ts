@@ -349,12 +349,17 @@ function reposOf(
   finished: readonly { repo: string; n: number }[],
   watched: readonly string[],
 ): { repos: HomeRepo[]; reposMore: number } {
+  // One key for a repository whatever its case in the settings, a notice or a finished row; the name shown keeps the
+  // stored case when any source has one (the settings' patterns are lower case).
   const by = new Map<string, HomeRepo>()
   const entry = (repo: string): HomeRepo => {
-    let found = by.get(repo)
+    const key = repo.toLowerCase()
+    let found = by.get(key)
     if (found === undefined) {
       found = { repo, waiting: 0, finished: 0 }
-      by.set(repo, found)
+      by.set(key, found)
+    } else if (found.repo === key && repo !== key) {
+      found.repo = repo
     }
     return found
   }

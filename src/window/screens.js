@@ -169,7 +169,7 @@ export function activityView(doc, now, ui = newActivityUi()) {
                 return h(
                   'li',
                   { class: `act-row${tone}` },
-                  h('span', { class: 'when' }, timeNode(a.at, now, doc.zone, true)),
+                  h('span', { class: 'when' }, timeNode(a.at, now, true)),
                   h(
                     'span',
                     { class: 'rr' },
@@ -507,7 +507,7 @@ function attemptsPanel(doc, now, keys) {
                 h(
                   'tr',
                   {},
-                  h('td', {}, timeNode(a.at, now, doc.zone, true)),
+                  h('td', {}, timeNode(a.at, now, true)),
                   h('td', {}, pullName(a.repo, a.number, keys[row])),
                   h('td', {}, String(a.attempt)),
                   h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),

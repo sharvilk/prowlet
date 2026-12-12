@@ -114,6 +114,8 @@ const pull = (repo: string, number: number, title: string): PullView => ({
       failure: null,
       attempts: 1,
       dry: false,
+      findings: null,
+      source: 'notification',
     },
   ],
   outcomes: [

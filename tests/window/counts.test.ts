@@ -3,6 +3,7 @@
 // missing figure says why it is missing.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -15,6 +16,7 @@ type Render = {
   parseRoute(hash: string): Record<string, unknown>
   againWords(review: unknown): string | null
   againTag(review: unknown): Node | null
+  pullName(repo: string | null, num: number, key: string): Node
 }
 type Lists = {
   newListsUi(route: unknown): Ui
@@ -155,5 +157,29 @@ describe('a figure that is missing', () => {
       'The 7 × 24 hours up to now.',
       'Today and the 29 days before it, each from the start of your day.',
     ])
+  })
+})
+
+describe('a pull request reference in a list', () => {
+  const classes = (n: Node | string): string =>
+    typeof n === 'string' ? '' : String(n.attrs['class'])
+
+  it('keeps "#number" in a part of its own, so a long repository name gives way first and the number is always whole', () => {
+    const link = render.pullName('acme/a-repository-with-a-very-long-name-indeed', 412, 'ref-1')
+    const parts = link.children.filter((c): c is Node => typeof c !== 'string')
+    assert.deepEqual(parts.map(classes), ['rname', 'rnum'])
+    assert.equal(textOf(parts[1] ?? null), '#412')
+    assert.equal(textOf(link), 'acme/a-repository-with-a-very-long-name-indeed#412')
+    assert.equal(link.attrs['title'], 'acme/a-repository-with-a-very-long-name-indeed#412')
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.match(css, /\.repo \.rnum \{\s*flex: none;/)
+    assert.match(
+      css,
+      /\.repo \.rname \{\s*min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/,
+    )
+  })
+
+  it('draws a reference with no repository as plain text', () => {
+    assert.equal(textOf(render.pullName(null, 0, 'ref-2')), 'PRowlet')
   })
 })

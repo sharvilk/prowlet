@@ -172,7 +172,7 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
 }
 
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
-export function timeNode(iso, now, _zone, withDate) {
+export function timeNode(iso, now, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
   return h(
@@ -293,9 +293,14 @@ export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'St
 export function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
+  // the repository gives way first when the column is narrow; "#number" is its own part that never shrinks
+  const parts =
+    repo === null || repo === undefined
+      ? label
+      : [h('span', { class: 'rname' }, repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo' }, label)
-    : h('a', { class: 'repo', href, 'data-key': key }, label)
+    ? h('span', { class: 'repo', title: label }, parts)
+    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -1131,7 +1136,9 @@ export function clockWithZone(ms) {
 }
 
 /** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
-function barState(health) {
+function barState(health, stale = false) {
+  // the health block is the last one heard: while the service cannot be reached, "Running" would be a guess
+  if (stale) return { word: 'Not reachable', class: 'problem' }
   if (!health.service.running) return { word: 'Stopped', class: 'stopped' }
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
@@ -1152,7 +1159,7 @@ function barState(health) {
  * latest poll failed. Narrow windows drop the queue and the requests, never the freshness, the usage-limit state or the cost.
  */
 export function statusBarView(health, fresh = null) {
-  const state = barState(health)
+  const state = barState(health, fresh !== null && fresh.stale)
   const q = health.queue
   const cost = health.today.costUsd
   const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
@@ -1600,9 +1607,13 @@ export function pulseFailed(poll, now) {
   return { ...poll, pulseFailedSince: poll.pulseFailedSince ?? now }
 }
 
-/** The documents were read: that is a read of everything. */
-export function readSucceeded(poll, now) {
-  return { ...poll, fullAt: now, readAt: now }
+/**
+ * The documents were read: that is a read of everything. `mark` is the change mark taken just before the read (from
+ * the poll that asked for it, or one the read took itself), so a change made after the read began is seen by the next
+ * poll instead of waiting for the 10-second fallback; null keeps the mark the poll last saw.
+ */
+export function readSucceeded(poll, now, mark = null) {
+  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now }
 }
 
 /** The documents were tried and could not be read: the next try waits `FULL_READ_MS`, so a service that is down is not asked three times every 2 seconds. */
