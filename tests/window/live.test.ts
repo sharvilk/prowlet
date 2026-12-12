@@ -13,9 +13,16 @@ type Poll = {
   mark: string | null
   fullAt: number | null
   readAt: number | null
+  fullReadAt: number | null
   pulseFailedSince: number | null
 }
-type Fresh = { now: number; readAt: number | null; stale: boolean }
+type Fresh = {
+  now: number
+  readAt: number | null
+  fullReadAt?: number | null
+  stale: boolean
+  readFailed?: boolean
+}
 type Render = {
   PULSE_MS: number
   FULL_READ_MS: number
@@ -214,22 +221,67 @@ describe('the status bar says how fresh it is', () => {
 
   it('shows the last GitHub check and when the window last heard from the service', () => {
     const text = bar({}, { now: NOW, readAt: NOW - 3000, stale: false })
-    assert.match(text, /Last GitHub check 40 s ago · updated just now/)
+    assert.match(text, /Last GitHub check 40 s ago\|updated just now/)
     assert.doesNotMatch(text, /Stale/)
   })
 
   it('says stale, with the age of the last read, once a poll failed', () => {
-    const text = bar({}, { now: NOW, readAt: NOW - 24_000, stale: true })
-    assert.match(text, /Last GitHub check 40 s ago · Stale: last read 24 s ago/)
+    const text = bar({}, { now: NOW, readAt: NOW, fullReadAt: NOW - 24_000, stale: true })
+    assert.match(text, /Last GitHub check 40 s ago\|Stale: last read 24 s ago/)
     const node = find(
-      render.statusBarView(health, { now: NOW, readAt: NOW - 24_000, stale: true }),
+      render.statusBarView(health, {
+        now: NOW,
+        readAt: NOW,
+        fullReadAt: NOW - 24_000,
+        stale: true,
+      }),
       'sb-fresh',
     )
     assert.match(String(node?.attrs['class']), /sb-warn/)
   })
 
+  it('keeps the stale age of the last full read, whatever a poll since then moved', () => {
+    const view = { now: NOW, readAt: NOW - 1000, fullReadAt: NOW - 90_000, stale: true }
+    assert.match(bar({}, view), /Stale: last read 1 min ago/)
+    assert.match(bar({}, { ...view, fullReadAt: null }), /Stale: last read never/)
+    let poll = render.readSucceeded(render.newPoll(), NOW - 90_000)
+    poll = render.pulseSucceeded(poll, 'm1', NOW - 1000).poll
+    assert.equal(poll.fullReadAt, NOW - 90_000)
+    assert.equal(poll.readAt, NOW - 1000)
+  })
+
+  it('says the page could not be read, not "Not reachable", when the poll works and a read failed', () => {
+    const fresh = {
+      now: NOW,
+      readAt: NOW - 1000,
+      fullReadAt: NOW - 30_000,
+      stale: false,
+      readFailed: true,
+    }
+    const words = bar({}, fresh)
+    assert.match(words, /^Running\|/)
+    assert.doesNotMatch(words, /Not reachable|Stale/)
+    assert.match(words, /Could not read the page: retrying/)
+    const node = find(render.statusBarView(health, fresh), 'sb-fresh')
+    assert.match(String(node?.attrs['class']), /sb-warn/)
+    // the poll failing outranks it
+    assert.match(bar({}, { ...fresh, stale: true }), /^Not reachable\|/)
+  })
+
+  it('keeps the freshness in a segment of its own, apart from the ones a narrow window drops', () => {
+    const view = render.statusBarView(health, {
+      now: NOW,
+      readAt: NOW,
+      fullReadAt: NOW,
+      stale: false,
+    })
+    const classes = (node: Node | undefined) => String(node?.attrs['class'])
+    assert.equal(classes(find(view, 'sb-fresh')).includes('sb-checked'), false)
+    assert.match(classes(find(view, 'sb-checked')), /sb-checked/)
+  })
+
   it('says "Not reachable" in amber instead of "Running" while the last poll failed, and keeps the stale age', () => {
-    const stale = { now: NOW, readAt: NOW - 24_000, stale: true }
+    const stale = { now: NOW, readAt: NOW, fullReadAt: NOW - 24_000, stale: true }
     const view = render.statusBarView(health, stale)
     const state = find(view, 'sb-state')
     assert.match(String(state?.attrs['class']), /problem/)

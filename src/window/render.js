@@ -1136,9 +1136,9 @@ export function clockWithZone(ms) {
 }
 
 /** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
-function barState(health, stale = false) {
+function barState(health, unreachable = false) {
   // the health block is the last one heard: while the service cannot be reached, "Running" would be a guess
-  if (stale) return { word: 'Not reachable', class: 'problem' }
+  if (unreachable) return { word: 'Not reachable', class: 'problem' }
   if (!health.service.running) return { word: 'Stopped', class: 'stopped' }
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
@@ -1155,8 +1155,11 @@ function barState(health, stale = false) {
  * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
  * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
  * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
- * and today's cost. `fresh` is `{ now, readAt, stale }`: when the page last heard from the service and whether the
- * latest poll failed. Narrow windows drop the queue and the requests, never the freshness, the usage-limit state or the cost.
+ * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed }`: when the page last heard from the
+ * service, when it last read its documents for good, whether the latest poll failed (`stale`: the service cannot be
+ * reached) and whether the poll works but the documents could not be read (`readFailed`). A narrow window drops the
+ * queue and the requests, and the zone and the last GitHub check as far as the room needs (`fitStatusBar`), never the
+ * freshness, the usage-limit state or the cost.
  */
 export function statusBarView(health, fresh = null) {
   const state = barState(health, fresh !== null && fresh.stale)
@@ -1179,8 +1182,10 @@ export function statusBarView(health, fresh = null) {
     fresh === null
       ? null
       : fresh.stale
-        ? `Stale: last read ${fresh.readAt === null ? 'never' : ageWords(fresh.now - fresh.readAt)}`
-        : `updated ${ageWords(fresh.now - fresh.readAt)}`
+        ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
+        : fresh.readFailed === true
+          ? 'Could not read the page: retrying'
+          : `updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1211,17 +1216,24 @@ export function statusBarView(health, fresh = null) {
           `The last check of GitHub did not work (${agoWords(health.lastFailure.at, fresh === null ? Date.now() : fresh.now)}). It tries again on its own.`,
         ),
     h('span', { class: 'sp' }),
-    [checked, updated].filter((t) => t !== null).length === 0
+    checked === null
       ? null
       : seg(
-          [checked, updated].filter((t) => t !== null).join(' · '),
-          fresh !== null && fresh.stale ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
-          'When PRowlet last checked GitHub, and when this window last heard from the service. It asks every 2 seconds.',
+          checked,
+          'sb-seg sb-checked',
+          'When PRowlet last checked GitHub. A narrow window drops this first after the zone.',
+        ),
+    updated === null
+      ? null
+      : seg(
+          updated,
+          fresh.stale || fresh.readFailed === true ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
+          'When this window last heard from the service, and whether its pages could be read. It asks every 2 seconds.',
         ),
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
-    shownZone === undefined ? null : seg(`Times in ${shownZone}`),
+    shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
@@ -1586,9 +1598,9 @@ export const FULL_READ_MS = 10000
 /** How long the cheap poll may take. */
 export const PULSE_TIMEOUT_MS = 4000
 
-/** What the page remembers of its polling: the store's last change mark, when the documents were last read, when anything was last read, and since when the poll has failed. */
+/** What the page remembers of its polling: the store's last change mark, when the documents were last tried, when anything was last heard (a poll counts), when the documents were last read for good, and since when the poll has failed. */
 export function newPoll() {
-  return { mark: null, fullAt: null, readAt: null, pulseFailedSince: null }
+  return { mark: null, fullAt: null, readAt: null, fullReadAt: null, pulseFailedSince: null }
 }
 
 /**
@@ -1613,7 +1625,7 @@ export function pulseFailed(poll, now) {
  * poll instead of waiting for the 10-second fallback; null keeps the mark the poll last saw.
  */
 export function readSucceeded(poll, now, mark = null) {
-  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now }
+  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now, fullReadAt: now }
 }
 
 /** The documents were tried and could not be read: the next try waits `FULL_READ_MS`, so a service that is down is not asked three times every 2 seconds. */

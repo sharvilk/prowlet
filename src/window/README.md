@@ -179,7 +179,12 @@ still reads their licences.
 - A read that failed is not tried again for 10 s (`readFailed`), so a service that is down is asked once per tick, not
   three times.
 - A poll that cannot be answered also changes the state word: "Running" is replaced by an amber "Not reachable" (the
-  health block is the last one heard, so it would be a guess), and the stale age stays next to it.
+  health block is the last one heard, so it would be a guess), and the stale age stays next to it. That age is the
+  age of the last read of the documents that worked (`fullReadAt`), not of the last poll. When the poll works but the
+  documents could not be read, the state word stays and the bar says "Could not read the page: retrying" in amber.
+- The status bar's freshness ("updated N s ago", "Stale: last read N ago", "Could not read the page: retrying") is a
+  segment of its own that never shrinks or drops. When the bar is too narrow for everything, `fitStatusBar` hides
+  "Times in ..." first, then "Last GitHub check", only as far as the room needs; the queue segments go below 900 px.
 - The first read after the page loads and a manual Refresh each take the change mark just before they read, so a change
   made during the read is seen by the next poll and a Refresh is not followed by a read of the same thing.
 - The change mark moves on any write to the state database, by the service or by a command in a terminal, so a review

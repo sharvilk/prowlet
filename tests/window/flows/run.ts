@@ -1140,7 +1140,7 @@ flow('live', async ({ page, server }, step) => {
     'the status bar says when GitHub was last checked and when the window last heard',
     async () => {
       await page.waitFor(
-        "/Last GitHub check .+ · updated /.test(document.getElementById('statusbar').innerText)",
+        "/Last GitHub check [\\s\\S]+updated /.test(document.getElementById('statusbar').innerText)",
         'the freshness words',
       )
       assert.doesNotMatch(await bar(), /Stale/)
@@ -1221,6 +1221,34 @@ flow(
         await server.stopListening()
         await page.waitFor(stale, 'the stale words')
         assert.match(await page.text('#statusbar'), /Stale: last read (just now|\d+ s ago)/)
+      },
+    )
+    await step(
+      'at 1024 the stale age is whole and in view, and the bar does not scroll',
+      async () => {
+        const shot = async (name: string): Promise<void> => {
+          await page.shot(name)
+        }
+        for (const width of [1024, 900, 1440]) {
+          await page.viewport(width)
+          await sleep(300)
+          const r = await page.eval<{
+            right: number
+            barRight: number
+            clip: boolean
+            text: string
+          }>(
+            `(() => { const bar = document.getElementById('statusbar'); const f = bar.querySelector('.sb-fresh'); const b = bar.getBoundingClientRect(); const r = f.getBoundingClientRect(); return { right: r.right, barRight: b.right, clip: f.scrollWidth > f.clientWidth || bar.scrollWidth > bar.clientWidth + 1, text: f.innerText } })()`,
+          )
+          assert.match(r.text, /^Stale: last read /, `at ${width}: ${r.text}`)
+          assert.ok(
+            r.right <= r.barRight + 1,
+            `at ${width} the freshness ends at ${r.right}, the bar at ${r.barRight}`,
+          )
+          assert.equal(r.clip, false, `at ${width} the status bar is cut`)
+          if (width === 1024) await shot('status-bar-stale-1024')
+        }
+        await page.viewport(1280)
       },
     )
     await step('the words go once the service answers again', async () => {
