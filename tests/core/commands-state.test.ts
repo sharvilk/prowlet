@@ -31,6 +31,7 @@ import {
   scriptedRng,
   noAppletFiles,
   noHistory,
+  noProfile,
 } from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -129,6 +130,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     history: noHistory,
+    profile: noProfile,
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)

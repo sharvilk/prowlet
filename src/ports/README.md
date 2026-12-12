@@ -1104,7 +1104,7 @@ disk space, for `doctor`; it returns `null` when a folder cannot be read, never 
 folder as none.
 `makeCheckFolder` makes one fresh empty `check-*` folder under the same root, after the same ownership and permission checks, for the small `claude -p` check that ends a usage-limit wait; the app's `clearCheck` removes it in every outcome, and the check never runs in the state folder. The check is started with the same deny rules as a review pass (it is given `stateFolder`).
 
-`app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user.
+`app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user. `app.profile` is `nodeProfile(paths.folder, nodeFiles)` (see "profile.ts" below).
 
 `PROWLET_HOME` is the one way to point PRowlet at another state folder (tests and probes use it). The rule:
 
@@ -1128,6 +1128,40 @@ $ PROWLET_HOME=state prowlet status; echo $?
 prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
 2
 ```
+
+## profile.ts: the owner's notes folder
+
+`nodeProfile(stateFolder, files)` is the `ProfilePort` behind `app.profile`: four calls (`read`, `write`, `append`, `list`) on names
+relative to `<state folder>/profile/`, such as `repos/acme__api.md` or `log.md`. It is built over the same `files.ts`
+port as `init` and so inherits its whole-file writes.
+
+```text
+ core/memoryStore.ts ──► ProfilePort ──► profile.ts ──► files.ts (writeAtomic, append, inspect, readStrict, listStrict)
+                                             └─ <state folder>/profile/            mode 0700, made on the first write
+                                                  ├─ repos/<owner>__<name>.md      mode 0600
+                                                  └─ log.md                        mode 0600
+```
+
+- `write` goes to a temporary file beside the target, is flushed and renamed over it, so a crash leaves the old file or
+  none, never half of a new one; the folders it makes are readable by the owner only. A folder that already exists keeps
+  its permissions. `append` adds text to the end of a file (making it, mode 0600) without rewriting what is there; the
+  log uses it.
+- `read` answers `undefined` for a file that is not there, and only for that: any other failure (a permission error, say)
+  rejects with the system's code, so a folder the owner cannot read is never "no notes". The text must be valid UTF-8, else
+  the call rejects with `EBADUTF8` and nothing is replaced. Before every call the port looks, without following links, at
+  `profile/` and at each folder between it and the file: one that exists and is not a folder (a symbolic link, say)
+  rejects with code `ENOTDIR`. A file that exists and is not a plain file (a symbolic link, a folder) rejects with code
+  `ENOTFILE`, for `write` and `append` as much as for `read`. A file with more than one hard link rejects `write` and
+  `append` with `EMLINK`, so nothing is changed through a symbolic or a hard link. The state folder above `profile/` is not
+  checked. These checks use `files.ts`'s `inspect`, `readStrict` and `listStrict`, which differ from `stat`, `read` and
+  `list` only in not turning a failure into "nothing there".
+- Every name is checked first: any empty, `.` or `..` segment rejects with code `EINVAL` before the disk is touched, so a
+  name cannot leave the folder.
+- `list` gives the names of the plain files in a folder, sorted, and an empty list when there is no such folder; a
+  folder or a link in it is left out.
+
+`prowlet reset` moves the history files only and never touches `profile/`. What the files hold, and every refusal the
+commands print, is in [../core/README.md](../core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
 
 ## files.ts, terminal.ts and the service files
 

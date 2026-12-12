@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
+  repository's notes (with when each was written, where it came from and when it was last used), and `prowlet memory
+  remove <id>` removes one. The notes are plain files in `~/.prowlet/profile/` on your Mac, up to 500 characters each and
+  50 a repository, and you can edit them by hand. They are stored and listed but not yet used in reviews.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
