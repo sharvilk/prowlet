@@ -2720,11 +2720,12 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                ├ notify    ► the notifier's two switches  (`start` builds the notifier from them; NOTIFIER.md)
                                                                                └ clones    ► the clone store's size limit (ports/repoAccess.ts, ports/cloneStore.ts)
 
- command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
+ command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line; readPullRef: the one reading of a command's pull request argument
+ github-ref.ts      the pull request and repository references people paste (below)
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-reset.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
- command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
  command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's seven actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
@@ -2738,6 +2739,51 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  lockfile.ts         is a lock file still held? (from ps's program name and start time)
  ports.ts            also SignalSource (SIGINT, SIGTERM and SIGHUP; run --once and start turn one into an abort) and Sleeper (waiting a stop can end)
 ```
+
+### Naming a pull request or a repository (`github-ref.ts`, `readPullRef`)
+
+Every command that takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`, and
+the window's post-draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
+keeps a pattern of its own. Every place that takes a repository (`init --repos` and its question) reads each entry with
+`parseRepoReference`. Both are pure: no file, no network. Owner, repository and number follow one set of rules (owner 1
+to 39 letters, digits or hyphens, starting with a letter or digit; repository 1 to 100 of letters, digits, `.`, `_`, `-`,
+and not `.` or `..`; number 1 to 999,999,999), and the key comes back lower case.
+
+```text
+ text ─► trim ─► one pair of <...> ─► one pair of matching quotes ─► no space, control character, <, >, quote left
+      ─► owner/repo#N                                           (a pull request, or refused as one in a repository slot)
+      ─► [scheme://][www.]github.com/owner/repo/pull/N[/tab][?query][#fragment]     (scheme http or https, any case)
+      ─► owner/repo/pull/N
+      ─► https://api.github.com/repos/owner/repo/pulls/N
+      ─► anything with another host, or an issue link, or anything else ─► a refusal
+```
+
+A pull request is accepted as `owner/repo#N`; as a link on `github.com` or `www.github.com` with or without a scheme, in
+any letter case in the scheme and host, with a trailing slash, any tab after the number (`/files`, `/commits`,
+`/commits/<sha>`, `/checks`, `/changes`), a query and a fragment (`#discussion_r1`, `#issuecomment-2`,
+`#pullrequestreview-3`); as `owner/repo/pull/N`; and as the API address of a pull request. A bare `123` or `#123` never names a pull request, because PRowlet works independently of any checkout. A query and a fragment are
+dropped only from something that has a host. The repository is never guessed from the current folder.
+
+An issue link (`/issues/N`) in a repository slot is refused, and `init` prints its `--repos` sentence for it (the issue sentence is for a pull request slot only). The bare `/pulls` and `/issues` pages are accepted, and `/tree/...` and `/blob/...` may carry any path after them. A `.` or `..` segment, written literally or as `%2e`, is refused, and so is an empty host (`https:///...`). `.git` is dropped in the pull request forms too.
+
+A repository is accepted as `owner/repo`; as `https://github.com/owner/repo` (the same scheme, `www.`, case and trailing
+slash rules, `.git`, `/tree/...`, `/blob/...`, `/pulls`, `/issues`, a query and a fragment); as `github.com/owner/repo`;
+as `git@github.com:owner/repo.git`; as `ssh://git@github.com/owner/repo.git`; and as GitHub's SSH-over-443 address `ssh://git@ssh.github.com:443/owner/repo.git`. An SSH config alias such as `git@github.com-work:owner/repo.git` gets the usage line. `init --repos` also takes `owner/*`.
+`.git` is dropped in every form.
+
+| Cause | What the user sees | Exit |
+| --- | --- | --- |
+| a link to an issue (`/issues/N`) where a pull request is needed | `prowlet: that is a link to an issue, not a pull request` | 2 |
+| an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` or `git@host:` address of another host in a repository slot). An address that names github.com but is malformed (`ssh://git@github.com/o/r/tree/main`, a port on an SSH address, `git@github.com:o/r/`), a relative path (`./o/r`) and a Windows path get the usage line instead | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else: a bare number (for `dismiss` a bare number is the inbox item id that `prowlet inbox` prints, not a pull request number), `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a `.` or `..` segment anywhere in a link, a control character in the text, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
+| a github.com pull request link, a pull request page number (`/pull/N`, `/pulls/N`) or `owner/repo#N` in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
+| a repository on another host in `init --repos` or its question | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else in `init --repos` that is not a repository or `owner/*`, including an issue link and an API pull address | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes` | 2 |
+
+A refusal never repeats the text it was given. A pull request link given where a repository is expected is refused, not
+read for its repository: a pull request link names one change, and quietly putting its whole repository on the
+allow-list would watch far more than the person pasted. Tests: `tests/core/github-ref.test.ts` (every form and every
+refusal), and each command's own test file (a link end to end).
 
 ### `prowlet review`: asking again at the same head
 
@@ -3489,7 +3535,7 @@ reminder: `raiseReminder` marks an item reminded only while it is untouched sinc
 Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
 GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
 PRowlet itself and cannot be dismissed: it clears when the condition clears` (a condition row, by id). A missing,
-extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | id>` and exits 2; a bad
+extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | link | id>` and exits 2 (an issue link or an address on another host prints its own sentence, see "Naming a pull request or a repository"); a bad
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
@@ -3576,7 +3622,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N \| link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
@@ -3663,6 +3709,113 @@ endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed n
 against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
 carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
 same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
+
+## `prowlet remember` and `prowlet memory` (`command-memory.ts`, `memory.ts`, `memoryStore.ts`)
+
+Where this sits: the first step of a memory the owner writes. The owner keeps short notes about a repository ("acme/api:
+SQL migrations are applied by hand before the code deploys") as plain files on this Mac. This step only stores and lists
+them. **No review reads the notes yet**, and nothing sets a finding aside because of one. The notes are never uploaded or
+shared; no model touches their text.
+
+```text
+ prowlet remember acme/api "<fact>" ─┐
+ prowlet memory acme/api            ─┼─► command-memory.ts ─► memoryStore.ts ─► ProfilePort ─► <state folder>/profile/
+ prowlet memory remove m-3f9a1c20   ─┘        │                    │                              ├─ repos/acme__api.md   one file per repository
+                                              │                    └─ memory.ts (pure):           └─ log.md              what was added and removed
+                                              │                       the format, the checks,
+                                              │                       the fixed sentences
+                                              └─ config.toml: `remember` needs the repository on the allow-list
+```
+
+**Files.** `profile/` is made on the first note, mode 0700; every file in it is 0600 and written whole (a temporary file,
+then renamed over the old one). A symbolic link is refused wherever it sits: as a note file, as `profile/` itself or as `profile/repos/`
+(each of those is looked at without following a link; the state folder above `profile/` is not checked), and a file with
+more than one hard link is never written or appended to, so nothing is changed through a hard link either. A folder that
+already exists keeps the permissions it has, so a `profile/` made loose by hand stays loose until `chmod 700` is run on it.
+Only plain files are listed from `repos/`: a folder, a link or an editor's leftover with another name in it is skipped. A repository's file is named `<owner>__<name>.md`,
+lower case. An owner name cannot hold an underscore, so the first double underscore always ends it, and two repositories
+that run together never share a file (`a-b/c` is `a-b__c.md`, `a/b-c` is `a__b-c.md`). A file also names its repository on
+its first line; one copied or renamed by hand so that the two disagree is never read for the repository its name says.
+
+```text
+repo: acme/api
+
+## m-3f9a1c20
+fact: SQL migrations are applied by hand before the code deploys.
+from: remember
+added: 2026-12-11T18:02:11Z
+
+## m-8b21d4e7
+fact: The retry helper is allowed to sleep; do not ask for a timer.
+from: remember
+added: 2026-12-12T09:30:00Z
+```
+
+Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
+`fact`, `from` and `added`. `from` is the owner action the note came from (`remember` today); a note without it is
+refused when written and ignored when read. A note is only written with an origin this version knows (`remember`; the
+word `dismiss-finding` is reserved for a later step); a note found in a file with any other `from` text is kept and listed,
+marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
+characters (Unicode characters, so an emoji counts once), made plain first: a no-break, narrow no-break or ideographic space
+becomes a plain space. Then none of these may be left: control characters (a line break or tab included), zero-width and
+direction-changing characters, any other space, variation selectors, the combining grapheme joiner, the blank Hangul and
+braille fillers and tag characters. Three uses are let through: one variation selector straight after an emoji, a
+zero-width joiner between two emoji (as in a family or a heart on fire), and a zero-width non-joiner between two letters of
+a script other than Latin (Persian, and the Indic scripts). Accents and other scripts are fine. The refusal names the
+character and where it is (`U+202E at character 4`). A
+repository holds up to 50 notes; entries that are ignored do not count toward the 50. A file over 1,000,000 characters
+is unreadable; a leading byte-order mark before `repo:` is skipped. The id comes from the injected random source and the time from the injected clock.
+
+**Hand edits are safe.** The files can be edited, kept in git or copied between machines. A block that does not parse (an
+unknown line, a repeated field, a repeated id, a time that is not `YYYY-MM-DDTHH:MM:SSZ`, a note longer than the limit)
+or has no `from` line is *ignored*: `prowlet memory` lists it by line number and the reason, the rest of the file works,
+and the next write keeps its text (it is written after the notes, so it can move down the file). A file that does not start with `repo: owner/name`, or has text before
+its first note, is *unreadable*: it is reported with a fixed sentence, never rewritten, and never makes a command crash.
+
+**Usage.** "Last used" is `never` for every note, because nothing reads the notes yet. The counts will live in the state
+database when they are first needed; this step changes no table.
+
+**`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
+rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
+command with nothing stored and a retry never makes a second copy. A write that fails after the line was added leaves a
+line for a change that did not happen:
+
+```text
+- 2026-12-11T18:02:11Z added m-3f9a1c20 to acme/api (from remember): SQL migrations are applied by hand ...
+- 2026-12-12T09:00:00Z removed m-3f9a1c20 from acme/api (written 2026-12-11T18:02:11Z, from remember): SQL migrations ...
+```
+
+A removal takes the block out of the repository's file and nothing else; the log keeps the text, so putting it back is
+copying a line.
+
+**What the owner sees, every refusal** (standard error):
+
+| Cause | Line | Exit |
+| --- | --- | --- |
+| `remember` without two arguments, with extra ones, or with something that is not `owner/name` | `prowlet: usage: prowlet remember <owner/repo> "<fact>"` | 2 |
+| `memory` with no argument, an extra one, something that is not `owner/name`, or `remove` without exactly one well-formed id | `prowlet: usage: prowlet memory <owner/repo> \| memory remove <id>` (written without the backslash) | 2 |
+| `remember` for a repository that is not watched | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| an empty note | `prowlet: a note cannot be empty` | 1 |
+| a note over 500 characters | `prowlet: a note holds up to 500 characters` | 1 |
+| control, line-break or hidden characters in a note | `prowlet: a note cannot hold the control or hidden character U+<code> at character <n> (a line break included)` | 1 |
+| a note with no origin, or one this version does not write (the commands always give a good one) | `prowlet: a note needs to say where it came from` | 1 |
+| a repository that already has 50 notes | `prowlet: <repo> already has 50 notes; remove one first with prowlet memory remove <id>` | 1 |
+| a file that cannot be used as notes | `prowlet: profile/repos/<file> could not be read as notes (<reason>); fix or remove it by hand`, where the reason is one of `its first line must be "repo: owner/name"`, `there is text before the first note`, `it is over 1,000,000 characters`, `it is not valid UTF-8`, `it is not a plain file`, `it has more than one hard link` | 1 |
+| a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
+| `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read for any reason (a permission error included), held no usable `repo:` line, is not valid UTF-8, or names another repository than its own name does, or is named in another case than the lower-case form (the id may be in one of those; nothing is changed). One such file never stops `remember` or `memory remove` for the other repositories | 1 |
+| `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
+| a `profile/` or `profile/repos/` that is a link or not a folder, or `profile/log.md` that is a link, a folder or has several hard links | `prowlet: the notes could not be read or written (ENOTDIR)`, `(ENOTFILE)` or `(EMLINK)` | 1 |
+| `profile/repos/` that cannot be read (a permission error): never shown as "no notes" | `prowlet: the notes could not be read or written (EACCES)` | 1 |
+| no free id after twenty draws | `prowlet: a free note id could not be made; try again` | 1 |
+| a folder or file that cannot be read or written | `prowlet: the notes could not be read or written (<error code or unknown>)`; never the error's message, which can carry a path | 1 |
+| a bad `config.toml` (`remember` only) | the lines every stateful command prints | 1 |
+
+`memory <repo>` does not read `config.toml` and works for a repository that is not watched, so a note written before a
+repository left the allow-list can still be listed and removed. These commands do not open the state database, do not
+take the lock and call neither GitHub nor `claude`. Two commands run at the same moment can each read the file before the
+other writes it, and the later write wins, and two `remember` calls at the same moment can in theory draw the same id (`memory remove` then
+says the id is ambiguous). The notes are typed by one person, so there is no lock.
 
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 

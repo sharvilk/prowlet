@@ -264,10 +264,10 @@ so PRowlet cannot show it. Passes recorded before this existed are not there: re
 
 No alert watches it. The review log line and the `status` row are the same totals.
 
-### review `<owner/repo#N>`
+### review `<owner/repo#N | link>`
 
 Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
-from there, and no GitHub request is made.
+from there, and no GitHub request is made. Takes `owner/repo#N` or the link of the pull request as pasted from the browser (`https://github.com/acme/api/pull/7`, with a tab such as `/files` or a `#discussion_r1` fragment, in angle brackets or quotes, or without the scheme); the forms, and the sentence for an issue link or another host, are in "Naming a pull request or a repository" in [core/README.md](core/README.md).
 
 | The pull request's newest job (not superseded) is | Result | Exit |
 | --- | --- | --- |
@@ -280,6 +280,9 @@ from there, and no GitHub request is made.
 | `done` in a dry run | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; a dry run published nothing, so it is queued again like a `failed` job | 0 |
 | none | `prowlet: acme/api#7 has not been seen asking for your review, so there is nothing to queue` | 1 |
 | the repository is not on the allow-list | `prowlet: acme/api is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| a link to an issue | `prowlet: that is a link to an issue, not a pull request` | 2 |
+| a link on another host | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else that is not one pull request (a bare number, no argument, an extra argument) | `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
 
 A job asked for stays asked for: if the pull request's head moves before the job is claimed, the new head's job is
 queued, not left in the backlog. A dropped job that the gate would still refuse (a draft, a skip label) is queued but the
@@ -579,6 +582,26 @@ problem or a state database that cannot be opened print the lines in the table a
 | `...; no review: GitHub had an error; the job is now failed` | the same, and it was the job's third counted attempt, so it ends `failed` (`prowlet review` revives it) | none |
 | `prowlet: usage: prowlet start [--dry]` | an argument it does not take | 2 |
 
+### remember `<owner/repo> "<fact>"` and memory `<owner/repo> | remove <id>`
+
+The owner's own notes about a repository, kept as plain files in `<state folder>/profile/` on this Mac. `remember`
+adds one (the repository must be on the allow-list; one line, up to 500 characters), `memory acme/api` lists a
+repository's notes with their ids, when each was written, where it came from and when it was last used (`never`: no review
+reads the notes yet), and `memory remove <id>` takes one out, leaving a line with its text in `profile/log.md`. They read
+`config.toml` (`remember` only) and the notes folder; they open no database, take no lock and call neither GitHub nor
+`claude`. The file format, the limits and every refusal are in [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
+
+```text
+$ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
+noted m-3f9a1c20 for acme/api; notes are stored and listed, and reviews do not use them yet
+$ prowlet memory acme/api
+acme/api: 1 note
+m-3f9a1c20  SQL migrations are applied by hand before the code deploys
+    written 2026-12-11T18:02:11Z · from remember · last used never
+$ prowlet memory remove m-3f9a1c20
+removed m-3f9a1c20 from acme/api; profile/log.md keeps a line with its text
+```
+
 ### The circuit breaker
 
 A job that fails for an ordinary engine reason (a timeout, `claude` exiting with an error, an answer that is not a review)
@@ -689,7 +712,7 @@ that succeeded:
 Recent review requests came from:
   1. acme/api (7)
   2. acme/web (3)
-Repositories to review (comma-separated owner/name or owner/*; Enter = all of these): 
+Repositories to review (comma-separated owner/name, owner/* or links; Enter = all of these): 
 ```
 
 An empty answer (or only spaces) takes every listed repository; anything typed replaces them and is read exactly as
@@ -722,7 +745,7 @@ read at all.
 | a check failed, nothing written | 1 | one stderr line per failed check, then `prowlet: nothing was written`: ``GitHub: `gh` was not found; install it (https://cli.github.com), then run `gh auth login` ``, ``GitHub: not signed in; run `gh auth login` ``, ``GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo` ``, ``Claude: `claude` was not found; install Claude Code, then run `claude auth login` ``, ``Claude: not signed in; run `claude auth login` ``, ``git: `git` was not found; install it`` |
 | the existing config does not read | 1 | its problems, one per line, then `prowlet: fix the file, or move it aside, then run init again` |
 | the config could not be read, written, or edited safely | 1 | `prowlet: <path> could not be read` / `... could not be written (<code>)` / `... could not be edited safely; change it by hand` |
-| a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
+| a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes`; `prowlet: PRowlet reviews pull requests on github.com only` (a repository on another host); `prowlet: that is a pull request link; give the repository instead, as owner/repo`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
 | configured, but the background failed | 3 | ``configured ✔, background ✗: <reason>. Fix it, then run `prowlet service install`.`` then `The service's output goes to <log path>`. The reason is one of the service reasons below, `installed but not running yet (check <log path>)` when no sign of life showed within the wait, or `its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>` when the first watch pass failed (when the reason is the network, the machine may simply be offline at login: the service keeps retrying, so this is not broken setup, and a later `prowlet status` shows the check passing) |
 | configured, a PRowlet is running in the foreground | 0 | `Another PRowlet is running in the foreground (process <n>); the background service starts by itself when it stops.` The service is installed; it exits 75 while the foreground one holds the lock and is restarted every 30 s until the lock is free |
 
@@ -738,7 +761,7 @@ or `PROWLET_WEBHOOK`), never the address; standard input that ends with no line 
 `Webhook address (blank = none): ` after saying what is sent; a bad answer is asked again, three times, then exit 2.
 The address must be an `https://` address (`http://` only for 127.0.0.1 and `localhost`), never GitHub.
 
-`--repos` takes comma-separated `owner/name` or `owner/*` entries (lower-cased, repeats dropped). A new config is
+`--repos` takes comma-separated entries, each `owner/name`, `owner/*`, or a repository as pasted: `https://github.com/owner/name` (also `.git`, `/tree/...`, `/pulls`), `github.com/owner/name`, `git@github.com:owner/name.git` or `ssh://git@github.com/owner/name.git` (lower-cased, repeats dropped). A pull request link in the list is refused with `prowlet: that is a pull request link; give the repository instead, as owner/repo`, exit 2. A new config is
 written with `[watch] allow = "list"`, `[schedule] wait_for_interactive = false`, `[notify] macos = true` on a Mac
 (false elsewhere) and `webhook`, `[github] account = "<login>"` (always written: the account `gh` has active, from `gh auth status`, the
 block marked `Active account: true`, else the only one listed; when `gh` is signed in only through `GH_TOKEN` or
