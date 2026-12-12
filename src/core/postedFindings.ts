@@ -11,11 +11,12 @@
 
 import { foldLists, isQuestionVerdict } from './foldDuplicates.js'
 import type { Foldable, SamePair } from './foldDuplicates.js'
-import { SEVERITIES } from './findings.js'
+import { SEVERITIES, isSecurityFinding } from './findings.js'
 import type { Severity } from './findings.js'
-import type { KeptFinding, PostedKind } from './watch-ports.js'
+import { dismissalReach, keyOfKept } from './earlierFindings.js'
+import type { KeptFinding, PostedKind, StoredDismissal } from './watch-ports.js'
 
-export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted'
+export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted' | 'dismissed'
 
 export type PostedFinding = {
   role: PostedRole
@@ -57,6 +58,9 @@ export function postedView(
   kind: PostedKind,
   fold = true,
 ): PostedView {
+  // A finding the owner had dismissed is in the record but in no list the publisher wrote: it is not counted.
+  const gone = findings.filter((f) => f.dismissed === true)
+  findings = findings.filter((f) => f.dismissed !== true)
   const standing = findings.filter((f) => f.kept).map(itemOf)
   const lists = {
     blocking: standing.filter((i) => i.severity !== 'nit'),
@@ -102,6 +106,9 @@ export function postedView(
       })
     }
   }
+  for (const f of gone) {
+    byId.set(f.id, { role: 'dismissed', severity: f.severity, foldedInto: null, alsoAt: [] })
+  }
   const counts: Record<string, number> = {}
   const count = (severity: string): void => {
     counts[severity] = (counts[severity] ?? 0) + 1
@@ -116,4 +123,29 @@ export function postedView(
     total: Object.values(counts).reduce((a, b) => a + b, 0),
     byId,
   }
+}
+
+/**
+ * The record's findings with the dismissed ones marked. A record made since the mark carries it; an older one is
+ * matched against the pull request's dismissals by fingerprint: a finding the owner dismissed before the review was
+ * kept (and had not undone by then), and rated no higher than the dismissed one, was left out of that review.
+ */
+export function withDismissals(
+  findings: readonly KeptFinding[],
+  dismissals: readonly StoredDismissal[],
+  reviewedAt: number,
+): KeptFinding[] {
+  const standing = dismissals.filter(
+    (d) => d.dismissedAt <= reviewedAt && (d.revokedAt === null || d.revokedAt > reviewedAt),
+  )
+  return findings.map((f) => {
+    if (f.dismissed === true || standing.length === 0) return f
+    const key = keyOfKept(f)
+    const severity = isSeverity(f.severity) ? f.severity : 'nit'
+    const security = isSecurityFinding(f.category, f.lens)
+    const reached = standing.some(
+      (d) => d.fingerprint === key && dismissalReach(d, { severity, security }) === 'covers',
+    )
+    return reached ? { ...f, dismissed: true as const } : f
+  })
 }

@@ -992,6 +992,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       usage: record === null ? [] : store.listJobUsage(record.jobId),
       holding: (view.findings?.holding ?? []).map((f) => ({ id: f.id, key: f.key })),
       foldDuplicates: config.publishing.foldDuplicates,
+      dismissals: store.listDismissals(key, number),
     })
     return json({
       ...pullDocument(view),

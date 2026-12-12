@@ -81,6 +81,9 @@ const isRefuted = (finding) =>
 /** A finding the write-up folded into another is shown once, under that one. */
 const isFolded = (finding) => finding.posted === 'folded'
 
+/** A finding the owner dismissed: the review did not list it, so it is drawn only as its own dismissed card. */
+const isDismissed = (finding) => finding.posted === 'dismissed'
+
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
@@ -142,7 +145,7 @@ export function findingCard(finding, hold = null) {
     {
       class: `finding sev-${severity}${refuted ? ' refuted' : ''}${
         hold === null ? '' : ' hold'
-      }${dismissed ? ' dismissed' : ''}`,
+      }${dismissed || isDismissed(finding) ? ' dismissed' : ''}`,
       ...attrs,
     },
     h(
@@ -554,8 +557,9 @@ export function summaryLine(detail) {
 function reviewBlock(doc, detail, now, shown) {
   const draft = doc.draft ?? null
   const story = doc.story?.review ?? null
-  const kept = detail.findings.filter((f) => !isRefuted(f) && !isFolded(f))
+  const kept = detail.findings.filter((f) => !isRefuted(f) && !isFolded(f) && !isDismissed(f))
   const refuted = detail.findings.filter((f) => isRefuted(f))
+  const dismissed = detail.findings.filter((f) => isDismissed(f))
   const holds = new Map((doc.findings?.holding ?? []).map((f) => [f.id, f]))
   const head = doc.findings?.head
   const card = (f) => {
@@ -605,6 +609,18 @@ function reviewBlock(doc, detail, now, shown) {
     kept.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
       : severityGroups(kept, card),
+    dismissed.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'dismissed-list' },
+          h(
+            'p',
+            { class: 'panel-text quiet' },
+            `Dismissed by you, left out of the review: ${dismissed.length}`,
+          ),
+          fileGroups(dismissed, card),
+        ),
     refuted.length === 0
       ? null
       : h(

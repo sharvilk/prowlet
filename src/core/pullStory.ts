@@ -99,7 +99,11 @@ export function reviewLine(
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
   // only a blocker that stands holds the approval; a refuted one a draft lists does not
   const blockers = detail.findings.filter(
-    (f) => f.posted !== 'refuted' && f.posted !== 'folded' && f.postedSeverity === 'blocker',
+    (f) =>
+      f.posted !== 'refuted' &&
+      f.posted !== 'folded' &&
+      f.posted !== 'dismissed' &&
+      f.postedSeverity === 'blocker',
   ).length
   const notApproved =
     blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null

@@ -9,7 +9,8 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { postedView } from '../../src/core/postedFindings.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { reviewLine } from '../../src/core/pullStory.js'
-import type { KeptFinding } from '../../src/core/watch-ports.js'
+import { keyOfKept } from '../../src/core/earlierFindings.js'
+import type { KeptFinding, StoredDismissal } from '../../src/core/watch-ports.js'
 import { finding } from '../findingFixtures.js'
 import { build, outcomeOf } from '../publishStepRig.js'
 
@@ -130,5 +131,94 @@ describe('the write-up of a review', () => {
     })
     assert.ok(detail)
     assert.equal(detail.counts['major'], 2)
+  })
+
+  describe('a finding the owner dismissed', () => {
+    /** F1 major and F3 minor stand; F9 major was dismissed (it held the approval). */
+    function dismissedPanel(): PanelResult {
+      const made = outcomeOf({
+        kept: [
+          finding('F1', { severity: 'major', line: 11 }),
+          finding('F3', { severity: 'minor', line: 50 }),
+        ],
+      }).panel
+      const first = made.blocking[0]
+      assert.ok(first)
+      const gone = { ...first, id: 'F9', path: 'src/z.ts', line: 90, severity: 'major' as const }
+      made.dismissed = [{ finding: gone, held: 'blocking', at: 1_700_000_000_000 }]
+      return made
+    }
+
+    it('is in no count: the page, the notice and the written review all say 1 major and 1 minor', async () => {
+      const made = dismissedPanel()
+      const t = build({ outcome: { ...outcomeOf(), panel: made } })
+      const step = await t.step()
+      const call = t.w.created()[0] ?? t.w.commented()[0]
+      assert.ok(call)
+      const comment = [call.body, ...call.comments.map((c) => c.body)].join('\n')
+      assert.equal(
+        /PRowlet found ([^;\n]+);/.exec(comment)?.[1],
+        '1 major finding and 1 minor finding',
+      )
+      assert.deepEqual(step.notification?.counts, { major: 1, minor: 1 })
+
+      const detail = pullDetail({ record: recordOf(made, 'comment'), usage: [] })
+      assert.ok(detail)
+      assert.deepEqual(detail.counts, { major: 1, minor: 1 })
+      assert.equal(
+        reviewLine(detail, false, null).includes('Posted a Comment with 2 findings'),
+        true,
+      )
+      const card = detail.findings.find((f) => f.id === 'F9')
+      assert.equal(card?.posted, 'dismissed')
+    })
+
+    it('is not a blocker the page says the approval waits for', () => {
+      const made = dismissedPanel()
+      const gone = made.dismissed?.[0]
+      assert.ok(gone)
+      gone.finding.severity = 'blocker'
+      const detail = pullDetail({ record: recordOf(made, 'comment'), usage: [] })
+      assert.ok(detail)
+      assert.equal(reviewLine(detail, false, null).includes('blocker'), false)
+    })
+
+    it('is found in a record made before the mark, by the pull request dismissals', () => {
+      const record = recordOf(dismissedPanel(), 'comment')
+      // an older record: the finding is kept and carries no mark
+      record.findings = record.findings.map((f) => {
+        const old: Partial<KeptFinding> = { ...f }
+        delete old.dismissed
+        return old as KeptFinding
+      })
+      const nine = record.findings.find((f) => f.id === 'F9')
+      assert.ok(nine)
+      const dismissal = (over: Partial<StoredDismissal>): StoredDismissal => ({
+        fingerprint: keyOfKept(nine),
+        title: 'title F9',
+        reason: 'fine',
+        severity: 'major',
+        security: false,
+        headSha: 'a'.repeat(40),
+        dismissedAt: record.createdAt - 1,
+        revokedAt: null,
+        ...over,
+      })
+      const countsWith = (dismissals: StoredDismissal[]) =>
+        pullDetail({ record, usage: [], dismissals })?.counts
+      assert.deepEqual(countsWith([dismissal({})]), { major: 1, minor: 1 })
+      // no dismissal, one made after the review, and one undone before it: the finding was listed
+      assert.deepEqual(countsWith([]), { major: 2, minor: 1 })
+      assert.deepEqual(countsWith([dismissal({ dismissedAt: record.createdAt + 1 })]), {
+        major: 2,
+        minor: 1,
+      })
+      assert.deepEqual(countsWith([dismissal({ revokedAt: record.createdAt - 1 })]), {
+        major: 2,
+        minor: 1,
+      })
+      // a dismissal of a lower severity does not reach it
+      assert.deepEqual(countsWith([dismissal({ severity: 'minor' })]), { major: 2, minor: 1 })
+    })
   })
 })
