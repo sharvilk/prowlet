@@ -165,6 +165,18 @@ describe('the database file', () => {
     await (await openWatchStore(path)).close() // a second open runs nothing and does not fail
   })
 
+  it('refuses at open a database without the index the inbox reads by', async () => {
+    const path = join(dir, 'noindex.db')
+    await (await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP INDEX notifications_by_time')
+    raw.close()
+    await assert.rejects(openWatchStore(path), (error: Error) =>
+      /no index named notifications_by_time/.test(error.message),
+    )
+  })
+
   it('upgrades a version 1 database in place and keeps its rows', async () => {
     const path = join(dir, 'v1.db')
     const { DatabaseSync } = await loadSqlite()

@@ -1181,6 +1181,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
     )
     migrate(opened)
+    // The inbox's per-repository count names this index, and a statement is prepared when it is first read: a missing
+    // index is refused here, at start, not at the first read of the inbox.
+    try {
+      opened.prepare(COUNT_FINISHED_BY_REPO_SQL)
+    } catch (error) {
+      if (/no such index/i.test((error as Error).message)) {
+        throw new StoreError(
+          'the state database has no index named notifications_by_time, which the inbox reads by: restore the file or let PRowlet rebuild it',
+        )
+      }
+      throw error
+    }
   } catch (error) {
     // a handle left open would later close over another database's -wal and -shm at the same path
     try {

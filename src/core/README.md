@@ -3222,6 +3222,7 @@ reads (`localApi.ts`, `lists`):
   with a repository (so no notice about PRowlet itself), of one kind, newest first, `LIMIT`ed. It follows the `notifications_by_time` index in its own
   order, so there is no sort and no scan (a query-plan test in `tests/ports/watch-store.test.ts` pins that); the total
   is the same `countNotificationsSince` Home uses, with the same predicate.
+- **The forced index.** The per-repository count (`COUNT_FINISHED_BY_REPO_SQL`) names `notifications_by_time` itself (`INDEXED BY`). `openWatchStore` prepares that statement once at open, so a file without the index is refused at start with "the state database has no index named notifications_by_time", not at the first read of the inbox (`tests/ports/watch-store.test.ts`).
 - **Records.** A draft's `top` and a group page's `preview` come from the pull request's newest review record, read with
   `getLatestRecordFindings` (`LATEST_RECORD_FINDINGS_SQL`: the `review_records_by_pull` index, and only the `job_id` and
   `findings` columns, so the draft text, the reasons and the coverage of the record are never read): only findings the
