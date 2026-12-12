@@ -88,6 +88,7 @@ import {
   chooseChip,
   clickedRowId,
   finishedView,
+  backlogView,
   groupPageView,
   keyAction,
   needsYouView,
@@ -114,8 +115,9 @@ const VIEWS = {
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
+  backlog: (doc, now) => backlogView(doc, now, listsUi),
 }
-const LIST_SCREENS = ['needs', 'group', 'finished']
+const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog']
 
 const screen = document.getElementById('screen')
 const live = document.getElementById('live')

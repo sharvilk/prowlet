@@ -36,6 +36,7 @@ const ATTRIBUTES = new Set([
   'aria-controls',
   'data-tab',
   'data-copy',
+  'data-from',
   'data-list',
   'data-group',
   'data-fold',
@@ -75,6 +76,7 @@ export function toDom(doc, node) {
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'data-from' && text !== BACKLOG_ORIGIN) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -223,6 +225,28 @@ export function findingWords(counts) {
 /** A notification's kind in words, as plain text. */
 export const kindWords = (kind) => KIND_WORDS[kind] ?? 'Update'
 
+const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'nit', 'question']
+export const SEVERITY_MARKER = {
+  blocker: 'coral',
+  major: 'amber',
+  minor: 'blue',
+  nit: 'nit',
+  question: 'purple',
+}
+
+/** The severities of a review's counts as coloured squares and words: "1 blocker  2 major". */
+export function severityParts(counts) {
+  if (counts === null || typeof counts !== 'object') return []
+  return SEVERITY_ORDER.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map((s) =>
+    h(
+      'span',
+      { class: 'sev' },
+      marker(SEVERITY_MARKER[s]),
+      `${counts[s]} ${s === 'question' && counts[s] > 1 ? 'questions' : s}`,
+    ),
+  )
+}
+
 /** The tag of a notification: its words, and for a draft how many findings it holds. */
 export function kindTag(kind, counts) {
   const words = KIND_WORDS[kind] ?? 'Update'
@@ -331,6 +355,8 @@ export const ACTION_KINDS = [
   'undismiss-finding',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
+/** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
+const BACKLOG_ORIGIN = 'backlog'
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
@@ -350,7 +376,7 @@ const BUTTON_WORDS = {
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-export function actionButton(kind, key, pull) {
+export function actionButton(kind, key, pull, fromBacklog = false) {
   return h(
     'button',
     {
@@ -360,8 +386,9 @@ export function actionButton(kind, key, pull) {
       'data-action': kind,
       'data-repo': pull === undefined ? null : pull.repo,
       'data-number': pull === undefined ? null : String(pull.number),
+      'data-from': fromBacklog ? BACKLOG_ORIGIN : null,
     },
-    BUTTON_WORDS[kind],
+    fromBacklog ? 'Review now' : BUTTON_WORDS[kind],
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
   )
 }
@@ -387,11 +414,11 @@ export function findingButton(kind, key, pull, finding) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss, review = true }) {
+export function pullActions(repo, num, keys, { dismiss, review = true, backlog = false }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
-    review ? actionButton('review-again', keys.review, pull) : null,
+    review ? actionButton('review-again', keys.review, pull, backlog) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
   ]
 }
@@ -409,7 +436,15 @@ export function parseAction(data) {
   const text = data['number']
   if (typeof repo !== 'string' || githubUrl(repo, Number(text)) === null) return null
   if (typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
-  if (!FINDING_ACTIONS.includes(kind)) return { kind, repo, number: Number(text) }
+  if (!FINDING_ACTIONS.includes(kind))
+    return {
+      kind,
+      repo,
+      number: Number(text),
+      ...(kind === 'review-again' && data['from'] === BACKLOG_ORIGIN
+        ? { from: BACKLOG_ORIGIN }
+        : {}),
+    }
   const { finding, head, ref } = data
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
   if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return null
@@ -484,6 +519,21 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         confirm: 'Dismiss',
       }
     case 'review-again':
+      if (action.from === BACKLOG_ORIGIN)
+        return {
+          title: 'Review now?',
+          text: `Review ${name} now? PRowlet held it back at the first start and has not reviewed it. It costs one review and posts a review of the latest commit.`,
+          facts: facts([
+            ['Starts', 'after the reviews ahead of it'],
+            [
+              'Uses',
+              today === null || today.dailyCap === null
+                ? null
+                : `one review of today's ${today.dailyCap} (${today.reviews} started so far)`,
+            ],
+          ]),
+          confirm: 'Review now',
+        }
       return {
         title: 'Review again?',
         text: `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
@@ -773,6 +823,8 @@ export function liveSummary(inbox) {
 export const MAX_TABS = 8
 /** The most repositories the sidebar lists; the rest are named in one line. */
 export const MAX_SIDE_REPOS = 12
+/** What the two figures after a repository name are; shown once, above the rows. */
+const REPO_LEGEND = 'Each repository: waiting on you now · finished in the last 24 hours'
 
 /** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
 export function tabRef(route) {
@@ -970,6 +1022,7 @@ export function sideCounts(inbox) {
     blockers: waiting.filter((i) => i.kind === 'draft_ready' && (i.counts?.blocker ?? 0) > 0)
       .length,
     yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
+    backlog: inbox.home.kpis.queue.backlog,
     approved: day.approved,
     commented: day.commented,
     noFindings: day.noFindings,
@@ -977,6 +1030,18 @@ export function sideCounts(inbox) {
     repos: inbox.home.repos,
     reposMore: inbox.home.reposMore,
   }
+}
+
+/** The last characters of a long name that stay on screen when its middle is cut: enough to tell `-api` from `-web`. */
+const NAME_TAIL = 10
+
+/** A long name as two parts, so the room it lacks is taken from the middle and its end stays readable. */
+function middleCut(name) {
+  if (name.length <= NAME_TAIL * 2) return name
+  return [
+    h('span', { class: 'mid-a' }, name.slice(0, -NAME_TAIL)),
+    h('span', { class: 'mid-b' }, name.slice(-NAME_TAIL)),
+  ]
 }
 
 /**
@@ -989,7 +1054,7 @@ function sideRow(
   words,
   count,
   level,
-  { marker = null, mono = false, hash = '', title = null } = {},
+  { marker = null, mono = false, hash = '', title = null, middle = false } = {},
 ) {
   return h(
     'li',
@@ -1004,7 +1069,9 @@ function sideRow(
         title,
       },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
-      h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      middle
+        ? h('span', { class: 'grow mono mid' }, middleCut(words))
+        : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
   )
@@ -1020,6 +1087,7 @@ export const LIST_HREF = {
   changes: '#/posted/comments',
   none: '#/posted/no-findings',
   failed: '#/posted/failed',
+  backlog: '#/backlog',
 }
 
 /** The route of a list that has no screen yet; its page says so. */
@@ -1061,6 +1129,11 @@ export function sidebarView(inbox, hash = '') {
       }),
     ),
     ...group(
+      'side-held-h',
+      'Not reviewed yet',
+      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, { marker: 'grey' }),
+    ),
+    ...group(
       'side-posted-h',
       'Finished, last 24 hours',
       row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
@@ -1079,6 +1152,7 @@ export function sidebarView(inbox, hash = '') {
       row('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
     ),
     h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     shown.length === 0
       ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
       : h(
@@ -1098,14 +1172,12 @@ export function sidebarView(inbox, hash = '') {
               0,
               {
                 mono: true,
-                title: `${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
+                middle: true,
+                title: `${r.repo}: ${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
               },
             ),
           ),
         ),
-    shown.length > 0
-      ? h('p', { class: 'side-none' }, 'Waiting now · finished in the last 24 hours')
-      : null,
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
   ].filter((n) => n !== null)
 }
@@ -1392,6 +1464,7 @@ export const FINISHED_ROUTES = {
   failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }
 
+const BACKLOG_HASH = '#/backlog'
 const NEEDS_PRESETS = { drafts: 'draft', 'your-call': 'call' }
 const LIST_HASH = /^#\/(needs-you|posted)(?:\/([a-z_-]{1,20}))?$/
 const REPO_LIST_HASH = /^#\/needs-you\/repo\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})$/
@@ -1457,6 +1530,7 @@ export function parseRoute(hash) {
     }
   const list = listRoute(hash)
   if (list !== null) return list
+  if (hash === BACKLOG_HASH) return { name: 'backlog', title: 'Backlog', api: '/api/lists/backlog' }
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
   if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
   if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }

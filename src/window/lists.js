@@ -23,17 +23,11 @@ import {
   pullHref,
   pullLabel,
   pullName,
+  SEVERITY_MARKER,
+  severityParts,
 } from './render.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
-const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'nit', 'question']
-const SEVERITY_MARKER = {
-  blocker: 'coral',
-  major: 'amber',
-  minor: 'blue',
-  nit: 'nit',
-  question: 'purple',
-}
 const SEVERITY_WORDS = {
   blocker: 'Blocker',
   major: 'Major',
@@ -54,6 +48,8 @@ const FINISHED_INTRO = {
 /** The words of the keys the group page answers to. */
 export const GROUP_KEYS_HINT =
   'Keys: j and k (or the arrows) move the selection, Enter opens the selected pull request.'
+
+export { severityParts }
 
 const severityMarker = (severity) =>
   Object.hasOwn(SEVERITY_MARKER, severity) ? SEVERITY_MARKER[severity] : 'grey'
@@ -254,19 +250,6 @@ function repoChips(doc, ui) {
       r.count,
       `repo:${r.repo}`,
       ui.repo === r.repo,
-    ),
-  )
-}
-
-/** The severities of a review's counts as coloured squares and words: "1 blocker  2 major". */
-export function severityParts(counts) {
-  if (counts === null || typeof counts !== 'object') return []
-  return SEVERITY_ORDER.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map((s) =>
-    h(
-      'span',
-      { class: 'sev' },
-      marker(SEVERITY_MARKER[s]),
-      `${counts[s]} ${s === 'question' && counts[s] > 1 ? 'questions' : s}`,
     ),
   )
 }
@@ -881,6 +864,76 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
             : null,
         ),
         route.list === 'approved' ? heldPanel(doc.held) : null,
+      ),
+    ),
+  ]
+}
+
+const BACKLOG_INTRO =
+  'These pull requests were already waiting for your review when PRowlet first started. PRowlet does not review them on its own; Review now puts one in the queue.'
+
+function backlogHead() {
+  const cell = (text) => h('span', { class: 'cut' }, text)
+  return h(
+    'li',
+    { class: 'lhead brow', 'aria-hidden': 'true' },
+    cell('Pull request'),
+    cell('Title'),
+    cell('Why it is here'),
+    cell('Author'),
+    cell('Waiting'),
+    h('span', {}),
+  )
+}
+
+function backlogRow(row, now, ui) {
+  return h(
+    'li',
+    { class: 'lrow brow' },
+    pullName(row.repo, row.number, `ref-${row.id}`),
+    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
+    h('span', { class: 'cut quiet', title: row.why }, h('span', { class: 'sr' }, 'Why: '), row.why),
+    h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? ''),
+    h(
+      'time',
+      { class: 'when', datetime: row.at, title: `Held back ${absoluteTime(row.at)}` },
+      h('span', { class: 'sr' }, 'Waiting '),
+      rowAge(now - Date.parse(row.at)),
+    ),
+    rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu, backlog: true }),
+  )
+}
+
+/** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
+export function backlogView(doc, now, ui = newListsUi(null)) {
+  return [
+    heading('Backlog', number(doc.total), 'grey'),
+    h(
+      'div',
+      { class: 'lists-screen' },
+      h('p', { class: 'lintro' }, BACKLOG_INTRO),
+      h(
+        'section',
+        { class: 'panel lpanel', 'aria-label': 'Backlog' },
+        doc.rows.length === 0
+          ? h(
+              'p',
+              { class: 'panel-text quiet' },
+              'Nothing is in the backlog. Nothing waits there: every pull request that was open at the first start has been reviewed, dealt with or is no longer open.',
+            )
+          : h(
+              'ul',
+              { class: 'lrows' },
+              backlogHead(),
+              doc.rows.map((r) => backlogRow(r, now, ui)),
+            ),
+        doc.truncated
+          ? h(
+              'p',
+              { class: 'panel-text quiet' },
+              `Showing the oldest ${number(doc.rows.length)} of ${number(doc.total)}. Review the oldest ones to see the rest.`,
+            )
+          : null,
       ),
     ),
   ]

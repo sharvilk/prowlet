@@ -102,15 +102,19 @@ describe('Activity', () => {
     detail: 'x',
   })
 
-  it('says its chips count only the newest rows when older ones were left out, and only then', () => {
+  it('says what its chips count, and that only the newest rows were read when older ones were left out', () => {
     const cut = said(
       screens.activityView({ zone: 'UTC', activity: [act(1), act(2)], truncated: true }, NOW),
     )
-    assert.match(cut, /Only the newest 2 rows are read, and the chips count those\./)
+    assert.match(
+      cut,
+      /Only the newest 2 rows are read, and each chip counts its rows among those\./,
+    )
     const whole = said(
       screens.activityView({ zone: 'UTC', activity: [act(1)], truncated: false }, NOW),
     )
-    assert.doesNotMatch(whole, /chips count/)
+    assert.match(whole, /Each chip counts its rows among the 1 read\./)
+    assert.doesNotMatch(whole, /Only the newest/)
   })
 })
 

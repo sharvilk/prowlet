@@ -210,6 +210,8 @@ still reads their licences.
 
 ## Home
 
+A finished row's kind tag is followed by its severities; the "Queued again" tag is the last part of the row, spanning its full width under the title. The sidebar's repository legend is one visible line above the rows; a name longer than 20 characters is two spans (the start with an ellipsis, the last 10 characters fixed) with the full name in the row's title.
+
 ```
 +------------------------------------------------------------------------------------------+
 | Needs you | Queue | Reviews run, last hour | Median wait | Started today  five numbers   |
@@ -315,7 +317,7 @@ request is queued again or being reviewed again carries a small tag ("Queued aga
 
 ## The list screens
 
-Five screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
+Six screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
 screens"). They share a header (a focusable title with the true count, the one the frame moves focus to), a sentence
 under it and, where it helps, chips. Every figure is from PRowlet's own records; a column the records cannot fill is
 not drawn.
@@ -334,6 +336,7 @@ not drawn.
 | --- | --- | --- | --- | --- |
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
 | A group's page | the rows of one group with their severities and the same Actions menu as every other list, under a breadcrumb above the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
+| Backlog | the pull requests the first start held back, oldest first: reference (number always whole), title, **Why it is here** ("Open at the first start" when the first search listed it, "Found later, but already open before the first start" when a notification brought it), author, how long it has waited, and a menu whose action is **Review now**, which is the existing review-again action (`POST /api/review-again/...`, the same as `prowlet review`; its confirmation says the pull request was never reviewed). Below 1200 px a row stacks and the menu sits beside it. "Showing the oldest N of M" when cut at 200. Linked from the Queue figure on Home ("N in the backlog") and from the sidebar's "Not reviewed yet" group | `/api/lists/backlog` | none | what the backlog is and that nothing waits there |
 | Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Every list has column headings above its rows (hidden below 1200 px, where each cell names itself instead); a row's reason wraps to three lines instead of being cut. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 
 - **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
@@ -425,12 +428,23 @@ and combine; the counts on the chips count the rows the page holds (not the whol
 
 | Chip | Kinds |
 | --- | --- |
-| Reviews | `review_started`, `review_done`, `review_requeued`, `review_usage`, `requested` |
+| Reviews | `review_started`, `review_done`, `review_requeued`, `review_usage`, `requested`, `dropped` |
 | Posts | `posted_draft` |
 | Approvals | `approvals` |
 | Holds | `usage_limit`, `circuit_breaker`, `paused`, `request_reserve` |
 | Failures | `review_failed`, `unannounced_failures` |
-| Notices | everything else (a pass, a notification, a resume, a dismissal, a head move, an unreadable config, a kind this page does not know) |
+| Checks | a `pass` row that says what a check found (`found: ...`) |
+| Notices | everything else (a pass that is not a check, a notification, a resume, a dismissal, a head move, an unreadable config, a kind this page does not know) |
+
+A `dropped` row is written when a review the owner asked for is dropped (the pull request is no longer open, or the owner's
+review is no longer requested, or any other refusal at claim or at a later read); it reads "Dropped: <reason>" on the pull
+request's row and links to its page. A job the owner did not ask for writes nothing.
+
+The routine checks (one `found: ...` row per pass) are the Checks chip. Under All with no repository chosen, the ones that
+found nothing new (`found: N skipped` only) are hidden, with one line saying how many and a "Show them" link (and "Hide
+them" once shown). Rows that follow each other with the same kind, pull request and sentence collapse into one row with a
+count and its time span ("found: 1 skipped · 6 times, 14:02 to 14:08"); two different sentences never collapse. The chips
+count the rows read, hidden ones included, and a line under the title says so.
 
 Holds get an amber bar and tag, failures a coral one. Empty: "Nothing has happened yet."; a filter that leaves nothing:
 "Nothing here matches these filters."; cut at 200: "Older entries are not shown." The chips are kept in the page for
@@ -606,7 +620,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
 palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, a lost connection, an error
-reply, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
+reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 

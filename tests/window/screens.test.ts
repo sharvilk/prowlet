@@ -12,7 +12,7 @@ const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
 type Row = Record<string, unknown>
-type Ui = { kind: string; repo: string | null }
+type Ui = { kind: string; repo: string | null; checks?: boolean }
 type Item = { id: string; kind: string; label: string | null; run: Record<string, unknown> }
 type Results = { sections: { title: string; items: Item[] }[]; items: Item[] }
 type Screens = {
@@ -20,6 +20,9 @@ type Screens = {
   chooseActivityChip(ui: Ui, value: unknown, doc: unknown): Ui
   filterActivity(rows: Row[], ui: Ui): Row[]
   chipOf(kind: string): string
+  chipOfRow(row: Row): string
+  collapseRows(rows: Row[]): { row: Row; count: number; oldest: string }[]
+  hiddenChecks(rows: Row[], ui: Ui): number
   activityView(doc: unknown, now: number, ui?: Ui): Node[]
   usageView(doc: unknown, now: number, inbox?: unknown): Node[]
   settingsView(doc: unknown): Node[]
@@ -277,6 +280,108 @@ const inboxFor = (over: Row = {}) => ({
   health: { usageLimit: null },
   home: { kpis: { today: { reviews: 3, costUsd: 1, partial: false, dailyCap: 10 } } },
   ...over,
+})
+
+describe('Activity: checks and dropped reviews', () => {
+  const check = (id: number, detail: string, over: Row = {}): Row =>
+    event(id, 'pass', null, { detail, ...over })
+  const mixed = [
+    check(1, 'found: 1 skipped', { at: ago(1 * MIN) }),
+    check(2, 'found: 1 skipped', { at: ago(2 * MIN) }),
+    check(3, 'found: 1 skipped', { at: ago(3 * MIN) }),
+    check(4, 'found: 2 skipped', { at: ago(4 * MIN) }),
+    check(5, 'found: 1 queued, 1 skipped', { at: ago(5 * MIN) }),
+    check(6, 'GitHub notifications are unavailable: searching instead', { at: ago(6 * MIN) }),
+    event(7, 'dropped', 'acme/api', {
+      at: ago(7 * MIN),
+      detail: 'Dropped: the pull request is closed or merged',
+    }),
+  ]
+  const doc = (activity: Row[] = mixed) => ({ zone: 'UTC', activity, truncated: false })
+  const ids = (rows: Row[]) => rows.map((r) => r['id'])
+
+  it('gives the routine check rows their own Checks chip, and leaves other pass rows under Notices', () => {
+    assert.deepEqual(
+      mixed.map((r) => screens.chipOfRow(r)),
+      ['checks', 'checks', 'checks', 'checks', 'checks', 'notices', 'reviews'],
+    )
+  })
+
+  it('hides the checks that found nothing new from All, and counts them; a check that queued something stays', () => {
+    const ui = screens.newActivityUi()
+    assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [5, 6, 7])
+    assert.equal(screens.hiddenChecks(mixed, ui), 4)
+    const text = said(screens.activityView(doc(), NOW, ui))
+    assert.match(text, /4 routine checks that found nothing new are hidden\. Show them/)
+    const toggle = flat(screens.activityView(doc(), NOW, ui)).find(
+      (n) => n.attrs['data-key'] === 'checks-toggle',
+    )
+    assert.equal(toggle?.attrs['data-chip'], 'checks:show')
+  })
+
+  it('shows them when asked, collapsed, and says how to hide them again', () => {
+    const ui = screens.chooseActivityChip(screens.newActivityUi(), 'checks:show', doc())
+    assert.equal(ui.checks, true)
+    assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [1, 2, 3, 4, 5, 6, 7])
+    assert.equal(screens.hiddenChecks(mixed, ui), 0)
+    const text = said(screens.activityView(doc(), NOW, ui))
+    assert.match(text, /Showing the 4 routine checks that found nothing new\. Hide them/)
+    assert.match(text, /found: 1 skipped · 3 times, 11:57 to 11:59/)
+    assert.equal(screens.chooseActivityChip(ui, 'checks:hide', doc()).checks, false)
+    assert.equal(screens.chooseActivityChip(ui, 'checks:later', doc()), ui)
+  })
+
+  it('shows every check under the Checks chip without asking, and counts them in the chips', () => {
+    const ui = screens.chooseActivityChip(screens.newActivityUi(), 'kind:checks', doc())
+    assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [1, 2, 3, 4, 5])
+    const chips = byClass(screens.activityView(doc(), NOW, screens.newActivityUi()), 'chip').map(
+      textOf,
+    )
+    assert.ok(chips.includes('All7'))
+    assert.ok(chips.includes('Checks5'))
+    assert.ok(chips.includes('Notices1'))
+    assert.ok(chips.includes('Reviews1'))
+  })
+
+  it('collapses rows that follow each other with the same sentence, and never two different sentences', () => {
+    const groups = screens.collapseRows(mixed.slice(0, 4))
+    assert.deepEqual(
+      groups.map((g) => [g.row['id'], g.count, g.oldest]),
+      [
+        [1, 3, ago(3 * MIN)],
+        [4, 1, ago(4 * MIN)],
+      ],
+    )
+    // the same sentence for another pull request, or separated by another row, does not join
+    const other = [
+      event(1, 'review_done', 'acme/api', { detail: 'same' }),
+      event(2, 'review_done', 'acme/web', { detail: 'same' }),
+      event(3, 'review_started', 'acme/web', { detail: 'same' }),
+      event(4, 'review_done', 'acme/web', { detail: 'same' }),
+    ]
+    assert.deepEqual(
+      screens.collapseRows(other).map((g) => g.count),
+      [1, 1, 1, 1],
+    )
+    const apart = [
+      check(1, 'found: 1 skipped'),
+      check(2, 'found: 2 skipped'),
+      check(3, 'found: 1 skipped'),
+    ]
+    assert.deepEqual(
+      screens.collapseRows(apart).map((g) => g.count),
+      [1, 1, 1],
+    )
+  })
+
+  it('shows a dropped review as the reason on the pull request’s row, linking to its page', () => {
+    const view = screens.activityView(doc(), NOW, screens.newActivityUi())
+    const rows = byClass(view, 'act-row').map(textOf)
+    const dropped = rows.find((r) => r.includes('Dropped:'))
+    assert.match(dropped ?? '', /acme\/api#107 Dropped: the pull request is closed or merged/)
+    const link = flat(view).find((n) => n.tag === 'a' && textOf(n).includes('acme/api#107'))
+    assert.equal(link?.attrs['href'], '#/pull/acme/api/107')
+  })
 })
 
 describe('Usage', () => {

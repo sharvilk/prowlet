@@ -3222,6 +3222,91 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
+/* The Backlog list: pull request, title, why, author, wait, menu. */
+.lrow.brow {
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 110px) 56px auto;
+}
+.lhead.brow {
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 110px) 56px auto;
+}
+@media (max-width: 1199px) {
+  .lrow.brow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lrow.brow > :not(.repo):not(.when):not(.row-menu) {
+    grid-column: 1;
+  }
+  .lrow.brow > .row-menu {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    align-self: center;
+  }
+  .lrow.brow .sr {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-4);
+    overflow: visible;
+    clip: auto;
+  }
+}
+.kpi-link {
+  color: inherit;
+  text-decoration: underline;
+}
+.kpi-link:hover {
+  color: var(--text-strong);
+}
+
+/* The sidebar's repository names lose their middle, not their end; the legend above the rows is always shown. */
+.side-row .mid {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.side-row .mid-a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-row .mid-b {
+  flex: none;
+}
+.side-legend {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-4);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* Home's finished rows: the kind and its severities share a cell; the "queued again" tag has its own line under the row. */
+.kind-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-8);
+  min-width: 0;
+}
+.recent-row .again-line {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.act-hidden {
+  margin: 0 0 var(--space-8);
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.linkish:hover {
+  color: var(--text-strong);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

@@ -128,7 +128,7 @@ flow('open', async ({ page }, step) => {
       'Running',
       '1 reviewing',
       '1 queued',
-      '2 backlog',
+      '3 backlog',
       '1 failed',
       'Usage limit: clear',
       'today',
@@ -1193,6 +1193,238 @@ flow('live', async ({ page, server }, step) => {
     await page.waitFor(
       "document.getElementById('screen').innerText.includes('Live approved pull request')",
       'the new row',
+    )
+  })
+})
+
+flow('backlog', async ({ page, server }, step) => {
+  const rows = (): Promise<string[]> =>
+    page.eval<string[]>(
+      `[...document.querySelectorAll('#screen li.lrow.brow')].map((r) => r.innerText)`,
+    )
+  await step(
+    "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
+    async () => {
+      await go(page, '#/', title('Home'))
+      await page.click('a[data-key="kpi-backlog"]')
+      await page.waitFor(title('Backlog'), 'the Backlog to draw')
+      assert.equal(await hash(page), '#/backlog')
+      const listed = await rows()
+      assert.equal(listed.length, 3)
+      assert.match(listed[0] ?? '', /acme\/web#134/, 'the oldest is first')
+      assert.match(listed[0] ?? '', /Rework the invoice export/)
+      assert.match(listed[0] ?? '', /ana-k/)
+      assert.match(listed[0] ?? '', /Open at the first start/)
+      assert.match(listed[0] ?? '', /2 d/)
+      assert.match(listed.join('\n'), /Found later, but already open before the first start/)
+      await has(page, 'PRowlet does not review them on its own')
+      assert.equal(
+        await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
+        'Backlog 3',
+      )
+    },
+  )
+  await step('the sidebar opens it too, and marks it current', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'Backlog')
+    await page.waitFor(title('Backlog'), 'the Backlog to draw')
+    assert.equal(await hash(page), '#/backlog')
+    assert.equal(
+      await page.eval(
+        'document.querySelector("#side-lists a[aria-current=page]")?.innerText.includes("Backlog")',
+      ),
+      true,
+    )
+  })
+  await step(
+    'Review now asks first, then moves the pull request from the backlog to the queue',
+    async () => {
+      const job = server.store.listJobs(['backlog']).find((j) => j.number === NUMBERS.backlog)
+      assert.ok(job)
+      await page.click(`summary[data-key="menu-${job.id}"]`)
+      await page.click(`button[data-key="review-${job.id}"]`)
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      const dialog = await page.text('#confirm')
+      assert.ok(dialog.includes('Review now?'), dialog)
+      await page.click('#confirm-no')
+      assert.equal(
+        server.store.listJobs(['backlog']).filter((j) => j.number === NUMBERS.backlog).length,
+        1,
+        'cancel changes nothing',
+      )
+      await page.click(`summary[data-key="menu-${job.id}"]`)
+      await page.click(`button[data-key="review-${job.id}"]`)
+      await confirmAndWait(page)
+      await waitNotice(page, 'queued')
+      assert.equal(
+        server.store.listJobs(['backlog']).filter((j) => j.number === NUMBERS.backlog).length,
+        0,
+      )
+      assert.equal(
+        server.store.listJobs(['queued']).filter((j) => j.number === NUMBERS.backlog).length,
+        1,
+      )
+      await page.waitFor(
+        `document.querySelectorAll('#screen li.lrow.brow').length === 2`,
+        'the row to leave',
+      )
+      assert.ok(!(await rows()).join('\n').includes(`#${NUMBERS.backlog}`))
+    },
+  )
+})
+
+flow('activity checks', async ({ page }, step) => {
+  const actRows = (): Promise<number> => page.count('#screen .act-row')
+  let shownByDefault = 0
+  await step(
+    'the default view hides the checks that found nothing new, and says how many',
+    async () => {
+      await go(page, '#/activity', title('Activity'))
+      await has(page, '9 routine checks that found nothing new are hidden.')
+      shownByDefault = await actRows()
+      assert.ok(!(await page.text('#screen')).includes('times,'))
+      await has(page, 'found: 1 queued, 1 skipped')
+    },
+  )
+  await step(
+    'the dropped review shows its reason on the pull request’s row, linking to its page',
+    async () => {
+      const dropped = await page.eval<string[]>(
+        `[...document.querySelectorAll('#screen .act-row')].filter((r) => r.innerText.includes('Dropped:')).map((r) => r.innerText.replace(/\\s+/g, ' ') + '|' + r.querySelector('a')?.getAttribute('href'))`,
+      )
+      assert.equal(dropped.length, 1)
+      assert.match(
+        dropped[0] ?? '',
+        /acme\/api#126 Dropped: your review is no longer requested\|#\/pull\/acme\/api\/126/,
+      )
+    },
+  )
+  await step(
+    'Show them lists the checks, the same sentence in a row with a count and its times',
+    async () => {
+      await page.click('button[data-key="checks-toggle"]')
+      await page.waitFor(
+        "document.body.innerText.includes('Showing the 9 routine checks')",
+        'the checks',
+      )
+      assert.equal(await actRows(), shownByDefault + 2)
+      const text = await page.text('#screen')
+      assert.match(text, /found: 1 skipped · 6 times, \d\d:\d\d to \d\d:\d\d/)
+      assert.match(text, /found: 1 skipped · 3 times, \d\d:\d\d to \d\d:\d\d/)
+      await has(page, 'Hide them')
+      await page.click('button[data-key="checks-toggle"]')
+      await page.waitFor(
+        "document.body.innerText.includes('are hidden.')",
+        'the checks to hide again',
+      )
+      assert.equal(await actRows(), shownByDefault)
+    },
+  )
+  await step('the Checks chip lists every check and counts what it counts', async () => {
+    await page.click('button[data-key="chip-kind:checks"]')
+    assert.equal(await page.text('.chip[data-key="chip-kind:checks"]'), 'Checks\n10')
+    assert.equal(await actRows(), 3)
+    await page.click('button[data-key="chip-kind:all"]')
+  })
+})
+
+flow('window sizes', async ({ page }, step) => {
+  const widths = [1024, 1440, 1920]
+  await step('reviews are paused and a Commented pull request is queued again', async () => {
+    await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
+    if (!(await page.text('#screen')).includes('Queued')) {
+      await page.click('button[data-key="review-pull"]')
+      await confirmAndWait(page)
+      await waitNotice(page, 'queued')
+    }
+    await page.click('#top-actions button')
+    await confirmAndWait(page)
+    await page.waitFor('document.getElementById("owl").dataset.state === "paused"', 'the pause')
+  })
+  for (const width of widths) {
+    await step(`${width}: Backlog, Activity, Home and the sidebar`, async () => {
+      await page.viewport(width, 900)
+      await go(page, '#/backlog', title('Backlog'))
+      await page.shot(`size-${width}-backlog`)
+      assert.equal(
+        await page.eval<number>(
+          `[...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.scrollWidth > r.clientWidth + 1).length`,
+        ),
+        0,
+        'a Backlog row overflows',
+      )
+      await go(page, '#/activity', title('Activity'))
+      await page.shot(`size-${width}-activity-default`)
+      await page.click('button[data-key="checks-toggle"]')
+      await page.waitFor(
+        "document.body.innerText.includes('Showing the 9 routine checks')",
+        'the checks',
+      )
+      await page.shot(`size-${width}-activity-checks-shown`)
+      await page.click('button[data-key="checks-toggle"]')
+      await go(page, '#/', title('Home'))
+      await page.click('button[data-key="list-changes"]')
+      await page.waitFor(
+        'document.querySelector("#screen .recent-row .again-line") !== null',
+        'the queued-again row',
+      )
+      const geometry = await page.eval<{
+        again: { top: number; width: number }
+        title: { top: number; bottom: number }
+        actions: { top: number }
+        rowRight: number
+        againRight: number
+      }>(`(() => {
+        const row = document.querySelector('#screen .recent-row:has(.again-line)')
+        const box = (e) => e.getBoundingClientRect()
+        const again = box(row.querySelector('.again-line .tag'))
+        const ttl = box(row.querySelector('.ttl'))
+        return {
+          again: { top: again.top, width: again.width },
+          title: { top: ttl.top, bottom: ttl.bottom },
+          actions: { top: box(row.querySelector('summary')).top },
+          rowRight: box(row).right,
+          againRight: again.right,
+        }
+      })()`)
+      assert.ok(geometry.again.top >= geometry.title.bottom - 1, 'the tag sits under the title')
+      assert.ok(geometry.actions.top < geometry.again.top, 'Actions stays on the title line')
+      assert.ok(
+        geometry.again.width > 250,
+        `the tag is on one line (${geometry.again.width} px wide)`,
+      )
+      assert.ok(geometry.againRight <= geometry.rowRight, 'the tag stays inside the row')
+      await page.shot(`size-${width}-home-queued-again`)
+      const side = await page.eval<{
+        lastBottom: number
+        barTop: number
+        legend: number
+        firstRepo: number
+      }>(`(() => {
+        const side = document.getElementById('side')
+        side.scrollTop = side.scrollHeight
+        const lists = document.getElementById('side-lists')
+        const last = lists.lastElementChild.getBoundingClientRect()
+        const legend = lists.querySelector('.side-legend').getBoundingClientRect()
+        const repo = lists.querySelector('[data-key^="side-repo-"]').getBoundingClientRect()
+        return { lastBottom: last.bottom, barTop: document.getElementById('statusbar').getBoundingClientRect().top, legend: legend.top, firstRepo: repo.top }
+      })()`)
+      assert.ok(
+        side.lastBottom <= side.barTop + 0.5,
+        `the sidebar's last line is under the status bar (${side.lastBottom} > ${side.barTop})`,
+      )
+      assert.ok(side.legend < side.firstRepo, 'the legend is above the repository rows')
+      await page.shotOf(`size-${width}-sidebar`, '#side')
+    })
+  }
+  await step('reviews resume', async () => {
+    await page.viewport(1280)
+    await go(page, '#/', title('Home'))
+    await page.clickText('#top-actions button', 'Resume')
+    await confirmAndWait(page)
+    await page.waitFor(
+      'document.getElementById("owl").dataset.state !== "paused"',
+      'the owl to wake',
     )
   })
 })

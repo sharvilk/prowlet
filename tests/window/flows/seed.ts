@@ -1,7 +1,7 @@
 // The synthetic store the flows run over: every kind of item the window draws, all of it made up (acme, invented
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
-import { engineReason, failureSentence } from '../../../src/core/history.js'
+import { droppedSentence, engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
@@ -147,6 +147,8 @@ type Spec = {
   title: string
   author: string
   ageMin: number
+  /** How the job was found; a notification when absent. */
+  source?: 'notification' | 'search'
 }
 
 /**
@@ -183,7 +185,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     author: spec.author,
     via: 'user' as const,
     state,
-    source: 'notification' as const,
+    source: spec.source ?? ('notification' as const),
   })
   const enqueue = (spec: Spec, state: 'queued' | 'backlog' = 'queued'): void => {
     store.saveCheck(checkOf(spec), jobOf(spec, state))
@@ -473,6 +475,17 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     { n: 133, title: 'An old pull request found at the first start', author: 'sam-r', ageMin: 600 },
     'backlog',
   )
+  enqueue(
+    {
+      n: 134,
+      repo: 'acme/web',
+      title: 'Rework the invoice export',
+      author: 'ana-k',
+      ageMin: 2900,
+      source: 'search',
+    },
+    'backlog',
+  )
 
   // Usage over the last 20 days: a few attempts a day, some days none.
   let jobId = 9000
@@ -545,6 +558,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+  // Routine checks between them, as the service writes one every pass, and a review the owner asked for that was dropped.
+  event('dropped', 126, droppedSentence('not_requested'), 35 * MIN)
+  for (let i = 0; i < 6; i++) event('pass', null, 'found: 1 skipped', (50 + i) * MIN)
+  event('pass', null, 'found: 1 queued, 1 skipped', 80 * MIN)
+  for (let i = 0; i < 3; i++) event('pass', null, 'found: 1 skipped', (100 + i) * MIN)
 
   // The daily counter agrees with the one review the usage rows show today (in the harness's zone).
   store.addReviews(localDay(now, harnessZone(now)), 1)
