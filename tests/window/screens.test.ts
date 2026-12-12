@@ -34,8 +34,10 @@ type Screens = {
   paletteView(results: Results, index: number): Node[]
 }
 let screens: Screens
+let render: { setShownZone(zone: unknown): boolean }
 before(async () => {
   screens = (await import(pathToFileURL(join(FOLDER, 'screens.js')).href)) as Screens
+  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as typeof render
 })
 
 const NOW = Date.parse('2026-12-07T12:00:00.000Z')
@@ -180,6 +182,8 @@ describe('Activity', () => {
   })
 
   it("writes each time in the owner's zone", () => {
+    // The page shows every time in one zone, which the app sets from the service's zone before it draws.
+    assert.equal(render.setShownZone('America/Los_Angeles'), true)
     const nodes = screens.activityView(
       activityDoc({
         activity: [event(1, 'review_done', 'acme/api', { at: '2026-12-07T20:00:00.000Z' })],
