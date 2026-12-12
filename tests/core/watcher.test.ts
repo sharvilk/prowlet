@@ -1430,6 +1430,46 @@ describe('a refusal recorded after queueing', () => {
     )
   })
 
+  it('tells a drop once when a newer head waits while the claimed one is refused', async () => {
+    const e = env()
+    await queued(e, 90)
+    // while the claim reads the pull request, a newer head of it is queued
+    e.gh.on('/repos/acme/api/pulls/90', () => {
+      store.saveCheck(
+        {
+          repo: 'acme/api',
+          number: 90,
+          seenUpdatedAt: null,
+          verdict: 'accepted',
+          reason: null,
+          baseline: false,
+          checkedAt: e.clock.now(),
+          fingerprint: null,
+          detail: null,
+        },
+        {
+          repo: 'acme/api',
+          number: 90,
+          headSha: 'f'.repeat(40),
+          baseSha: 'b'.repeat(40),
+          baseRef: 'main',
+          title: 't',
+          author: 'sam',
+          via: 'user',
+          state: 'queued',
+          source: 'notification',
+        },
+      )
+      return json(200, pullJson({ number: 90, state: 'closed' }))
+    })
+    assert.equal(await claimReviewJob(e.deps), undefined)
+    assert.equal(
+      store.listEvents(50).filter((row) => row.kind === 'dropped').length,
+      1,
+      'the waiting newer head and the claimed one are one drop',
+    )
+  })
+
   it('does not read a repository that left the allow-list before the claim', async () => {
     const e = env()
     await queued(e, 90)

@@ -262,9 +262,11 @@ has a newer head. Neither is final for the pull request: a later read that accep
 When the owner asked for the review, a drop also writes one `dropped` history row, "Dropped: <reason sentence>", in the
 same transaction as the drop: from `saveCheck` for waiting jobs (a job in state `backlog` that the owner asked for is one
 of them, so a backlog pull request that closes or stops asking for the owner's review is told once) and from `retire` for
-a claimed one. A pull request is told once: when its newest history row is already a drop, nothing more is written (a
-waiting job and a claimed job of one pull request, or a pull request known under two names, write one row, under the
-name it has now). A job the owner did not ask for writes nothing.
+a claimed one. Every drop is its own row: the history is never read to decide whether to write. The one pair that would
+double is a waiting job and a claimed job of one pull request dropped in the same claim step; `saveCheck` returns whether
+it wrote the pull request's row (`told`) and the claim step hands that to `retire`, which then writes none. A pull
+request known under two names is one `saveCheck` call and writes one row, under the name it has now. A job the owner did
+not ask for writes nothing.
 
 ## When a decided pull request is read again (`recheck.ts`)
 

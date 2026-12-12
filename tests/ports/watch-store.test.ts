@@ -272,10 +272,11 @@ describe('the database file', () => {
 describe('the queue', () => {
   it('queues a pull request head once: the same head is a duplicate', async () => {
     const store = await openWatchStore(':memory:')
-    assert.deepEqual(store.saveCheck(check(), job()), { job: 'inserted', dropped: 0 })
+    assert.deepEqual(store.saveCheck(check(), job()), { job: 'inserted', dropped: 0, told: false })
     assert.deepEqual(store.saveCheck(check({ checkedAt: 200 }), job()), {
       job: 'duplicate',
       dropped: 0,
+      told: false,
     })
     assert.equal(store.listJobs().length, 1)
     store.close()
@@ -306,6 +307,7 @@ describe('the queue', () => {
     assert.deepEqual(store.saveCheck(check(), job({ headSha: '1'.repeat(40) })), {
       job: 'inserted',
       dropped: 0,
+      told: false,
     })
     assert.deepEqual(
       store.listJobs().map((j) => j.state),
@@ -766,8 +768,11 @@ describe('the queue', () => {
     assert.ok(claimed)
     // a newer head waits while the older one is being reviewed
     store.saveCheck(check({ number: 6 }), job({ number: 6, headSha: 'c'.repeat(40) }))
-    store.saveCheck(check({ number: 6, verdict: 'skipped', reason: 'not_open', checkedAt: 60 }))
-    store.retire(claimed.id, 'dropped', 'not_open', 61)
+    const saved = store.saveCheck(
+      check({ number: 6, verdict: 'skipped', reason: 'not_open', checkedAt: 60 }),
+    )
+    assert.equal(saved.told, true)
+    store.retire(claimed.id, 'dropped', 'not_open', 61, saved.told)
     assert.deepEqual(
       store.listJobs().map((j) => j.state),
       ['dropped', 'dropped'],
@@ -779,13 +784,74 @@ describe('the queue', () => {
     )
     // asked for again and dropped again, it is told again
     store.saveCheck(check({ number: 6 }), job({ number: 6, headSha: 'd'.repeat(40) }))
-    store.addEvent(
-      { kind: 'review_started', repo: 'acme/api', number: 6, headSha: null, detail: 'x' },
-      70,
-    )
     store.saveCheck(check({ number: 6, verdict: 'skipped', reason: 'not_open', checkedAt: 80 }))
     assert.equal(store.listEvents(10).filter((e) => e.kind === 'dropped').length, 2)
     store.close()
+  })
+
+  describe('each separate drop is told', () => {
+    const drops = (store: Awaited<ReturnType<typeof openWatchStore>>): [number, string][] =>
+      store
+        .listEvents(50)
+        .filter((e) => e.kind === 'dropped')
+        .map((e) => [e.at, e.detail])
+
+    it('a backlog pull request closed, reopened and closed again is told twice', async () => {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 7 }), job({ number: 7, state: 'backlog', source: 'search' }))
+      store.saveCheck(check({ number: 7, verdict: 'skipped', reason: 'not_open', checkedAt: 20 }))
+      // reopened: the watcher finds it again and the same head waits in the backlog again
+      store.saveCheck(
+        check({ number: 7, checkedAt: 30 }),
+        job({ number: 7, state: 'backlog', source: 'search' }),
+      )
+      assert.equal(store.listJobs(['backlog']).length, 1, 'the reopened pull request waits again')
+      store.saveCheck(check({ number: 7, verdict: 'skipped', reason: 'not_open', checkedAt: 40 }))
+      assert.equal(drops(store).length, 2, JSON.stringify(drops(store)))
+      store.close()
+    })
+
+    it('two drops on different heads with different reasons are both told', async () => {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 3 }), job({ number: 3 }))
+      store.saveCheck(
+        check({ number: 3, verdict: 'skipped', reason: 'not_requested', checkedAt: 20 }),
+      )
+      // asked for again on a new head, then closed
+      store.saveCheck(
+        check({ number: 3, checkedAt: 30 }),
+        job({ number: 3, headSha: 'c'.repeat(40) }),
+      )
+      assert.equal(store.listJobs(['queued']).length, 1)
+      store.saveCheck(check({ number: 3, verdict: 'skipped', reason: 'not_open', checkedAt: 40 }))
+      assert.deepEqual(
+        drops(store)
+          .map(([, d]) => d)
+          .sort(),
+        [
+          'Dropped: the pull request is closed or merged',
+          'Dropped: your review is no longer requested',
+        ],
+      )
+      store.close()
+    })
+
+    it('a claimed job retired as dropped after an earlier, separate drop is told', async () => {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 4 }), job({ number: 4 }))
+      store.saveCheck(
+        check({ number: 4, verdict: 'skipped', reason: 'not_requested', checkedAt: 20 }),
+      )
+      store.saveCheck(
+        check({ number: 4, checkedAt: 30 }),
+        job({ number: 4, headSha: 'c'.repeat(40) }),
+      )
+      const claimed = store.claimNext(35)
+      assert.ok(claimed)
+      store.retire(claimed.id, 'dropped', 'not_open', 40)
+      assert.equal(drops(store).length, 2, JSON.stringify(drops(store)))
+      store.close()
+    })
   })
 
   it('drops the waiting jobs of a pull request a skip refused, under both names, and keeps one being reviewed', async () => {
@@ -818,6 +884,7 @@ describe('the queue', () => {
       {
         job: 'inserted',
         dropped: 0,
+        told: false,
       },
     )
     store.close()
@@ -1450,6 +1517,7 @@ describe('asking for a review, the history and the pause switch', () => {
     assert.deepEqual(store.saveCheck(check({ number: 1, checkedAt: 2 }), asked('b')), {
       job: 'inserted',
       dropped: 0,
+      told: false,
     })
     // a job of the new head that is waiting takes the ask
     store.saveCheck(
@@ -1473,6 +1541,7 @@ describe('asking for a review, the history and the pause switch', () => {
     assert.deepEqual(store.saveCheck(check({ number: 1, checkedAt: 12 }), asked('b')), {
       job: 'duplicate',
       dropped: 0,
+      told: false,
     })
     assert.deepEqual(store.listAskedAgain(), [
       { repo: 'acme/api', number: 1, count: 1 },

@@ -1315,18 +1315,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     }
   }
 
-  /**
-   * Tells once in the history that a review the owner asked for was dropped. The pull request's newest history row
-   * already being a drop means it was told (a waiting job and a claimed job of one pull request both end this way,
-   * or the pull request is known under two names), so nothing is added.
-   */
+  /** Writes the history row for a review the owner asked for that was dropped: the label and the reason's sentence. */
   const tellDrop = (repo: string, number: number, reason: string | null, now: number): void => {
-    const last = get(
-      'SELECT kind FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT 1',
-      repo,
-      number,
-    )
-    if (last?.['kind'] === 'dropped') return
     insertEvent(
       { kind: 'dropped', repo, number, headSha: null, detail: droppedSentence(reason) },
       now,
@@ -1398,7 +1388,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.reason,
             ...REREVIEW_PASSES,
           ]
-          // Whether an owner-requested job is about to be dropped: the pull request is then told once in the history.
+          // Whether an owner-requested job is about to be dropped: the drop is then told in the history.
           const asked =
             decided && check.reason !== null
               ? get(
@@ -1415,9 +1405,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                 ...(waitingParams as (string | number)[]),
               )
             : 0
-          if (dropped > 0 && asked)
-            tellDrop(check.repo, check.number, check.reason, check.checkedAt)
-          return { job: 'none', dropped }
+          const told = dropped > 0 && asked
+          if (told) tellDrop(check.repo, check.number, check.reason, check.checkedAt)
+          return { job: 'none', dropped, told }
         }
         const now = check.checkedAt
         const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
@@ -1443,14 +1433,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             existing['id'] as number,
           )
-          return { job: 'inserted', dropped: 0 }
+          return { job: 'inserted', dropped: 0, told: false }
         }
         if (
           existing !== undefined &&
           existing['state'] !== 'superseded' &&
           existing['state'] !== 'dropped'
         )
-          return { job: 'duplicate', dropped: 0 }
+          return { job: 'duplicate', dropped: 0, told: false }
         // A pull request the owner asked for (`prowlet review`) stays asked-for when its head moves
         // before the review has run: the newest earlier job was asked for and never reviewed.
         const earlier = get(
@@ -1491,7 +1481,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             existing['id'] as number,
           )
-          return { job: 'inserted', dropped: 0 }
+          return { job: 'inserted', dropped: 0, told: false }
         }
         run(
           `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, entered_backlog, created_at, updated_at)
@@ -1515,7 +1505,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           now,
         )
-        return { job: 'inserted', dropped: 0 }
+        return { job: 'inserted', dropped: 0, told: false }
       })
     },
 
@@ -1665,7 +1655,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       })
     },
 
-    retire(id, state, reason, now) {
+    retire(id, state, reason, now, alreadyTold) {
       transaction(() => {
         const changed = run(
           `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
@@ -1676,7 +1666,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         )
         if (changed === 0 || state !== 'dropped') return
         const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
-        if (job === undefined || job['owner_requested'] !== 1) return
+        if (job === undefined || job['owner_requested'] !== 1 || alreadyTold === true) return
         tellDrop(job['repo'] as string, job['number'] as number, reason, now)
       })
     },
