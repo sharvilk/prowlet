@@ -124,7 +124,7 @@ export type HealthInput = {
   lock: { held: false } | { held: true; pid: number }
   /** The jobs in the states `reviewing`, `queued`, `backlog` and `failed` (others are ignored). */
   jobs: readonly QueuedJob[]
-  /** Reviews finished today, in the owner's time zone. */
+  /** Reviews started today (claimed), in the owner's time zone. */
   reviewsToday: number
   /** Pass rows that include today's (older ones are ignored). */
   usage: readonly StoredPassUsage[]

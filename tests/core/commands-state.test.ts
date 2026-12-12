@@ -792,7 +792,7 @@ describe('prowlet queue', () => {
         row(2, '5 min'),
         'failed (1)  `prowlet review <owner/repo#N>` tries again',
         row(1, '2 h', '  the review ran out of time'),
-        'finished today (1)',
+        'reviews run today (1)',
         row(4, '10 min', '  2 findings'),
         'dropped today (1)',
         row(3, '30 min', '  it is a draft'),

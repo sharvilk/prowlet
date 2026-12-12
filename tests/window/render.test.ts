@@ -677,7 +677,7 @@ describe('the screens', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Finished today · 0'],
+      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Ended today · 0'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
@@ -2717,7 +2717,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
         NOW,
       ),
     )
-    assert.match(one, /· 1 attempt started ·/)
+    assert.match(one, /· 1 attempt recorded ·/)
     assert.doesNotMatch(one, /1 attempts/)
     for (const [n, words] of [
       [0, '0 attempts'],

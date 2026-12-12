@@ -284,7 +284,7 @@ export function againTag(review) {
       )
 }
 
-export const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
+export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's

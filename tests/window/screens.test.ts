@@ -293,13 +293,37 @@ describe('Usage', () => {
     assert.equal(cells.length, 3)
     assert.match(
       cells[0] ?? '',
-      /Today\$1\.502 reviews finished · 3 attempts started · 1,200 output tokens/,
+      /Today\$1\.502 reviews run · 3 attempts recorded · 1,200 output tokens/,
     )
-    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews finished · 10 attempts started/)
+    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews run · 10 attempts recorded/)
     assert.match(
       cells[2] ?? '',
-      /Last 30 days\$99\.50\(some figures missing\)9 reviews finished · 40 attempts started/,
+      /Last 30 days\$99\.50\(some figures missing\)9 reviews run · 40 attempts recorded/,
     )
+  })
+
+  it('with a review in progress, Today says what it counts and shows "none yet" once, and the cap counts the review that started', () => {
+    const doc = usageDoc({
+      totals: {
+        today: totals({ attempts: 0, costUsd: null, outputTokens: null }),
+        last7Days: totals(),
+        last30Days: totals(),
+      },
+      reviews: { today: 0, last7Days: 0, last30Days: 0 },
+      attempts: [],
+    })
+    const view = screens.usageView(
+      doc,
+      NOW,
+      inboxFor({
+        home: { kpis: { today: { reviews: 1, costUsd: null, partial: false, dailyCap: 40 } } },
+      }),
+    )
+    const today = textOf(byClass(view, 'kpi')[0] as Node)
+    assert.match(today, /0 reviews run · 0 attempts recorded/)
+    assert.equal(today.split('none yet').length - 1, 1)
+    assert.equal(said(view).includes('attempts started'), false)
+    assert.ok(said(view).includes('1 of 40'))
   })
 
   it('says "not reported" for a cost nobody reported, never zero', () => {
@@ -467,7 +491,7 @@ describe('Usage', () => {
 
   it('lists the attempts, and says older ones are not shown only when cut', () => {
     const text = said(screens.usageView(usageDoc(), NOW))
-    assert.ok(text.includes('Finished'))
+    assert.ok(text.includes('Completed'))
     assert.ok(!text.includes('Older entries'))
     assert.ok(
       said(screens.usageView(usageDoc({ truncated: true }), NOW)).includes(

@@ -1969,6 +1969,27 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
     )
   })
 
+  it('every review that ended today is in one row of the day: a notice left to the owner counts even after its pull request was merged and it stopped waiting', async () => {
+    const approved = sent({ kind: 'approved', number: 1, counts: null }, T0 - 50 * MIN)
+    const left = sent({ kind: 'needs_you', number: 2, counts: null }, T0 - 40 * MIN)
+    sent({ kind: 'draft_ready', number: 3 }, T0 - 30 * MIN)
+    sent({ kind: 'posted', number: 4, counts: { minor: 1 } }, T0 - 20 * MIN)
+    assert.notEqual(approved, left)
+    store.markTouched(left, T0 - 10 * MIN)
+    const { inbox } = await bothSides(rig())
+    const day = inbox.home.doneToday
+    assert.deepEqual(
+      { ...day },
+      { commented: 1, approved: 1, draftsLeft: 1, noFindings: 0, yourCall: 1, failed: 0 },
+    )
+    assert.equal(inbox.home.kpis.needsYou.total, 1, 'the merged one no longer waits')
+    assert.equal(
+      Object.values(day).reduce((sum, n) => sum + n, 0),
+      4,
+      'the four reviews that ended',
+    )
+  })
+
   it('"Finished today" stops at the owner\'s midnight while the 24-hour counts do not', async () => {
     sent({ kind: 'approved', number: 1, counts: null, createdAt: T0 - 22 * HOUR }, T0 - 22 * HOUR)
     sent({ kind: 'approved', number: 2, counts: null, createdAt: T0 - 20 * MIN }, T0 - 20 * MIN)
@@ -2054,6 +2075,18 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
 
 describe('the pulse and the pull request cache', () => {
   const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  const act = (target: string): LocalApiRequest =>
+    request({
+      method: 'POST',
+      target,
+      origin: `http://127.0.0.1:${PORT}`,
+      secFetchSite: 'same-origin',
+      secFetchMode: 'cors',
+      secFetchDest: 'empty',
+      fetchMetadata: true,
+      contentType: 'application/json',
+      body: () => Promise.resolve('{}'),
+    })
   const times = (r: Rig, name: string): number => r.reads.filter((n) => n === name).length
   type Pulse = {
     mark: string
@@ -2142,6 +2175,30 @@ describe('the pulse and the pull request cache', () => {
     r.clock.set(T0 + 2 * INBOX_CACHE_MS)
     await get(r, target)
     assert.equal(times(r, 'listPullNotifications'), reads + 2, 'the window ended: read again')
+  })
+
+  it('reads the pulse and a pull request again after an action that changed nothing in the store, inside the window', async () => {
+    const r = rig()
+    enqueue(412)
+    const target = '/api/pull/acme/api/412'
+    await get(r, '/api/pulse')
+    await get(r, target)
+    const jobs = times(r, 'listJobs')
+    const pulls = times(r, 'listPullNotifications')
+    await get(r, '/api/pulse')
+    await get(r, target)
+    assert.equal(times(r, 'listJobs'), jobs, 'primed: both come from their caches')
+    assert.equal(times(r, 'listPullNotifications'), pulls)
+    assert.equal((await r.handle(act('/api/pause'))).status, 200)
+    const afterAction = times(r, 'listJobs')
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > afterAction, 'the pulse is read again after an action')
+    await get(r, target)
+    assert.equal(
+      times(r, 'listPullNotifications'),
+      pulls + 1,
+      'the pull request is read again after an action',
+    )
   })
 
   it('keeps each pull request apart, reads again for another zone and caches no 404', async () => {

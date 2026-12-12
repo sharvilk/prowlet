@@ -167,7 +167,7 @@ export function kpiStrip(inbox, now) {
         : `oldest waiting ${compactDuration(now - Date.parse(oldest))}`,
     ),
     kpi(
-      'Reviewed in the last hour',
+      'Reviews run in the last hour',
       number(k.reviewed.lastHour),
       null,
       `${number(k.reviewed.arrivedLastHour)} arrived`,
@@ -180,7 +180,7 @@ export function kpiStrip(inbox, now) {
           compactDuration(k.wait.medianMs),
           null,
           'last 24 hours',
-          `request to review, ${plural(k.wait.reviews, 'review', 'reviews')}`,
+          `request to review, ${plural(k.wait.reviews, 'review', 'reviews')} run`,
         ),
     kpi(
       'Started today',
@@ -241,8 +241,8 @@ export function homeAlert(inbox) {
     actions = [activity()]
   } else if (inbox.home.growing !== null) {
     const g = inbox.home.growing
-    title = 'Requests arrive faster than reviews finish.'
-    text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} finished in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
+    title = 'Requests arrive faster than reviews run.'
+    text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} ran in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
     actions = [usage(), activity()]
   }
   if (title === null) return null
@@ -615,22 +615,35 @@ const DONE_ROWS = [
   ['failed', 'Failed', 'coral'],
 ]
 
-/** What finished since the owner's day began (finished reviews only), and, apart from it, what waits on the owner now. */
+/**
+ * Every review that ended since the owner's day began: the four results (commented, approved, no findings, failed) and
+ * the ones that left the draft or the call to the owner, so the rows add up to the number in the title. Apart from it,
+ * what waits on the owner now.
+ */
 function donePanel(inbox) {
   const done = inbox.home.doneToday
   const waiting = inbox.home.kpis.needsYou
-  const total = DONE_ROWS.reduce((sum, [key]) => sum + done[key], 0)
-  const max = Math.max(...DONE_ROWS.map(([key]) => done[key]))
+  const rows = [
+    ...DONE_ROWS.map(([key, words, tone]) => [words, tone, done[key]]),
+    ['Left to you', 'amber', done.draftsLeft + done.yourCall],
+  ]
+  const total = rows.reduce((sum, [, , n]) => sum + n, 0)
+  const max = Math.max(...rows.map(([, , n]) => n))
   return h(
     'section',
-    { class: 'panel', 'aria-labelledby': 'done-h' },
-    h('h2', { id: 'done-h', class: 'ph' }, `Finished today · ${number(total)}`),
+    {
+      class: 'panel',
+      'aria-labelledby': 'done-h',
+      title:
+        'Every review that ended since your day began. Left to you: a private draft for you or the call left to you.',
+    },
+    h('h2', { id: 'done-h', class: 'ph' }, `Ended today · ${number(total)}`),
     total === 0
-      ? h('p', { class: 'panel-text quiet' }, 'No review has finished today.')
+      ? h('p', { class: 'panel-text quiet' }, 'No review has ended today.')
       : h(
           'ul',
           { class: 'done-rows' },
-          DONE_ROWS.map(([key, words, tone]) =>
+          rows.map(([words, tone, n]) =>
             h(
               'li',
               { class: 'done-row' },
@@ -638,9 +651,9 @@ function donePanel(inbox) {
               h(
                 'span',
                 { class: 'track', 'aria-hidden': 'true' },
-                h('span', { class: `fill ${tone} w${step(done[key], max)}` }),
+                h('span', { class: `fill ${tone} w${step(n, max)}` }),
               ),
-              h('span', { class: 'done-n' }, number(done[key])),
+              h('span', { class: 'done-n' }, number(n)),
             ),
           ),
         ),

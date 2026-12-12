@@ -20,7 +20,7 @@ export const QUEUE_SECTIONS: readonly {
   { state: 'queued', title: 'queued' },
   { state: 'backlog', title: 'backlog', note: `${BACKLOG_MEANING}: {ask}` },
   { state: 'failed', title: 'failed', note: '{ask} tries again' },
-  { state: 'done', title: 'finished today', today: true },
+  { state: 'done', title: 'reviews run today', today: true },
   { state: 'dropped', title: 'dropped today', today: true },
   { state: 'superseded', title: 'superseded today (a newer commit replaced them)', today: true },
 ]

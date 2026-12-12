@@ -226,7 +226,11 @@ const missingFigure = (t) => (t.attempts === 0 ? 'none yet' : NOT_REPORTED)
 function periodCell(label, t, reviews, window) {
   const cost = t.costUsd === null ? missingFigure(t) : dollars(t.costUsd)
   const tokens =
-    t.outputTokens === null ? missingFigure(t) : `${number(t.outputTokens)} output tokens`
+    t.outputTokens === null
+      ? t.attempts === 0
+        ? null
+        : NOT_REPORTED
+      : `${number(t.outputTokens)} output tokens`
   const silent = t.attempts > 0 && (t.costUsd === null || t.outputTokens === null)
   return h(
     'li',
@@ -245,7 +249,13 @@ function periodCell(label, t, reviews, window) {
     h(
       'p',
       { class: 'kpi-s' },
-      `${plural(reviews, 'review', 'reviews')} finished · ${plural(t.attempts, 'attempt', 'attempts')} started · ${tokens}`,
+      [
+        `${plural(reviews, 'review', 'reviews')} run`,
+        `${plural(t.attempts, 'attempt', 'attempts')} recorded`,
+        tokens,
+      ]
+        .filter((part) => part !== null)
+        .join(' · '),
     ),
   )
 }

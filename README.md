@@ -636,7 +636,7 @@ An item of `needsYou` or `recent`:
 | `lastFailure` | object or null | `sentence` and `at` of what went wrong in the last GitHub check (a rate limit, a refused sign-in, no network); null when it worked |
 | `reviewingSince` | string or null | when the oldest review now running was claimed; null when none runs |
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
-| `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
+| `today` | object | `reviews` started today (a review counts when it is claimed, so one in progress is already in it), `attempts` (passes written when a pass ends), `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
 
 `home` (every time is ISO 8601 text; every figure is made from PRowlet's own records, and one that cannot be made is null):
 

@@ -121,7 +121,7 @@ const baseHome = () => ({
     noFindings: [] as unknown[],
     failed: [] as unknown[],
   },
-  doneToday: { commented: 4, approved: 3, draftsLeft: 0, noFindings: 1, yourCall: 0, failed: 0 },
+  doneToday: { commented: 4, approved: 3, draftsLeft: 1, noFindings: 1, yourCall: 2, failed: 0 },
   repos: [] as unknown[],
   reposMore: 0,
   groups: [group('blockers', 3, [row(1), row(2)])],
@@ -212,9 +212,9 @@ describe('the five numbers', () => {
     assert.match(text, /nothing is waiting/)
   })
 
-  it('gives the reviews finished in the last hour with the requests that arrived, and that reviews run one at a time', () => {
+  it('gives the reviews run in the last hour with the requests that arrived, and that reviews run one at a time', () => {
     const text = cells(inbox())[2]?.text ?? ''
-    assert.match(text, /Reviewed in the last hour.*2.*3 arrived.*one review at a time/)
+    assert.match(text, /Reviews run in the last hour.*2.*3 arrived.*one review at a time/)
   })
 
   it('gives the median wait with the window it is over, and leaves it out when no review has a wait', () => {
@@ -306,10 +306,10 @@ describe('the one alert', () => {
   it('says the queue is growing, with the figures, when the service says so', () => {
     const node = alert({}, { growing: { arrived: 12, reviewed: 4, hours: 3 } })
     const text = textOf(node)
-    assert.match(text, /Requests arrive faster than reviews finish\./)
+    assert.match(text, /Requests arrive faster than reviews run\./)
     assert.match(
       text,
-      /12 requests arrived and 4 reviews finished in the last 3 hours; 4 wait in the queue\./,
+      /12 requests arrived and 4 reviews ran in the last 3 hours; 4 wait in the queue\./,
     )
   })
 
@@ -869,21 +869,28 @@ describe('done today', () => {
       ['Approved', '3'],
       ['No findings', '1'],
       ['Failed', '0'],
+      ['Left to you', '3'],
     ])
-    assert.match(words(view), /Finished today · 8/)
+    assert.match(words(view), /Ended today · 11/)
     assert.match(words(view), /Waiting on you now: 3 drafts, 2 your call\./)
     const fills = flat(view)
       .filter((n) => /^fill /.test(String(n.attrs['class'])))
       .map((n) => n.attrs['class'])
-    assert.deepEqual(fills, ['fill blue w20', 'fill green w15', 'fill grey w5', 'fill coral w0'])
+    assert.deepEqual(fills, [
+      'fill blue w20',
+      'fill green w15',
+      'fill grey w5',
+      'fill coral w0',
+      'fill amber w15',
+    ])
   })
 
-  it('says nothing finished today when every count is zero', () => {
+  it('says nothing ended today when every count is zero', () => {
     const zero = { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 }
     const view = render.homeView(inbox({}, { doneToday: zero }), NOW)
     assert.equal(byClass(view, 'done-row').length, 0)
-    assert.match(words(view), /Finished today · 0/)
-    assert.match(words(view), /No review has finished today\./)
+    assert.match(words(view), /Ended today · 0/)
+    assert.match(words(view), /No review has ended today\./)
   })
 })
 
