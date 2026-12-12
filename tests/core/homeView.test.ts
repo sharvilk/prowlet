@@ -71,6 +71,7 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   finishedByRepo: [],
   watched: [],
   today: NO_NOTIFICATIONS,
+  endedToday: NO_NOTIFICATIONS,
   cost: { reviews: 0, costUsd: null, partial: false },
   dailyCap: null,
   authorOf: () => null,

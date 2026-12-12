@@ -3148,7 +3148,8 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
  readInbox ─ store.listArrivals(since) ─────────────► when each job was found (jobs_by_created)
            ├ store.listFinishedReviews(since) ──────► when each job finished done, and its wait (jobs_by_finish)
            ├ store.countNotificationsSince(24 h ago) ► true counts for the tabs and the sidebar (notifications_by_time)
-           ├ store.countNotificationsSince(midnight) ► "Finished today"
+           ├ store.countNotificationsSince(midnight) ► `doneToday` (notices, the contract)
+           ├ store.countReviewsEndedSince(midnight) ─► `endedToday` (one per review: notices with no episode)
            ├ store.listNotificationsOfKindSince ×4 ─► the newest ten finished reviews of each kind (`home.finished`)
            ├ store.countFinishedByRepoSince ────────► finished reviews by repository (`home.repos`, with the named ones)
            ├ store.listPullJobs(repo, number, 1) ───► the author of a listed row only (at most 4 rows a group)

@@ -281,8 +281,10 @@ two never share a class.
 
 **Ended today.** Every review that ended since the owner's day began: Commented, Approved, No findings and Failed (the
 four results, the ones called "finished" everywhere) and Left to you (a private draft or the call left to the owner,
-`doneToday.draftsLeft` plus `yourCall`), so the rows add up to the number in the heading. A notice written today counts
-in the day it was written even after its pull request was merged and it stopped waiting. What waits on the owner now is
+`endedToday.draftsLeft` plus `yourCall`), so the rows add up to the number in the heading. The numbers are
+of reviews, one each (`home.endedToday`: the notices a review's own end raised, not a held approval's or a push's later
+notice about the same review), not of notices (`doneToday`, the inbox contract, still counts those). A review counts
+in the day it ended even after its pull request was merged and it stopped waiting. What waits on the owner now is
 a different number (it can include notices from earlier days) and is said on its own line under it ("Waiting on you
 now: N drafts, N your call", from the live Needs you figures).
 

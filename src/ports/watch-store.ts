@@ -36,6 +36,7 @@ import type {
   NewJob,
   NewOutcome,
   NewReviewRecord,
+  NotificationCounts,
   OutcomeKind,
   PostedKind,
   PullRetention,
@@ -667,6 +668,9 @@ export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revi
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
 export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
+/** The statement behind `countReviewsEndedSince`: the notices a review's own end raised (a notice raised later about the same review, such as a held approval or a push, carries an episode and is left out); exported so a test can read its query plan. */
+export const COUNT_REVIEWS_ENDED_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' GROUP BY kind`
 /** The statement behind `countFinishedByRepoSince`; exported so a test can read its query plan. The index is named because left alone the planner walks the whole repository index to avoid the GROUP BY's sort. */
 export const COUNT_FINISHED_BY_REPO_SQL = `SELECT repo, COUNT(*) AS n FROM notifications INDEXED BY notifications_by_time
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind IN ('approved', 'posted', 'no_findings', 'failed')
@@ -1165,6 +1169,22 @@ function recordedIds(
     all: distinct([...backed, ...jobs.map((r) => String(r['repository_id']))]),
     approvalBacked: distinct(backed),
   }
+}
+
+function countByKind(rows: readonly Row[]): NotificationCounts {
+  const counts: NotificationCounts = {
+    draft_ready: 0,
+    needs_you: 0,
+    no_findings: 0,
+    approved: 0,
+    posted: 0,
+    failed: 0,
+  }
+  for (const row of rows) {
+    const kind = row['kind'] as keyof NotificationCounts
+    if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
+  }
+  return counts
 }
 
 export async function openWatchStore(path: string): Promise<WatchStore> {
@@ -2859,19 +2879,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     countNotificationsSince(since) {
-      const counts = {
-        draft_ready: 0,
-        needs_you: 0,
-        no_findings: 0,
-        approved: 0,
-        posted: 0,
-        failed: 0,
-      }
-      for (const row of all(COUNT_NOTIFICATIONS_SQL, since)) {
-        const kind = row['kind'] as keyof typeof counts
-        if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
-      }
-      return counts
+      return countByKind(all(COUNT_NOTIFICATIONS_SQL, since))
+    },
+
+    countReviewsEndedSince(since) {
+      return countByKind(all(COUNT_REVIEWS_ENDED_SQL, since))
     },
 
     countFinishedByRepoSince(since) {
