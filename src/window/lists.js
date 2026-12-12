@@ -361,7 +361,13 @@ function partPanel(part, doc, rows, now, ui) {
   const sections = groups.flatMap((key) => {
     const mine = rows.filter((r) => r.group === key)
     if (mine.length === 0) return []
-    return [groupSection(key, mine, doc.groups.find((g) => g.key === key).count, now, ui)]
+    // With a repository chosen the count is of that repository's rows, so it agrees with the rows under it; a plus
+    // says the page holds fewer rows than there are items.
+    const count =
+      ui.repo === null
+        ? doc.groups.find((g) => g.key === key).count
+        : `${number(mine.length)}${doc.rows.length < doc.total ? '+' : ''}`
+    return [groupSection(key, mine, count, now, ui)]
   })
   if (sections.length === 0) return null
   const draft = part === 'draft'
@@ -401,6 +407,23 @@ function filteredTotal(doc, ui, rows) {
     return number(own === undefined ? 0 : own.count)
   }
   return `${number(rows.length)}${doc.rows.length < doc.total ? '+' : ''}`
+}
+
+/** The sentence under the heading; with a repository chosen its numbers are that repository's. */
+function introWords(doc, ui) {
+  const whose =
+    ui.repo === null ? 'Everything waiting on you' : `Everything waiting on you in ${ui.repo}`
+  let drafts = number(doc.drafts)
+  let call = number(doc.yourCall)
+  if (ui.repo !== null) {
+    const cut = doc.rows.length < doc.total ? '+' : ''
+    const own = doc.rows.filter((r) => r.repo === ui.repo)
+    const part = (name) =>
+      own.filter((r) => doc.groups.some((g) => g.key === r.group && g.part === name)).length
+    drafts = `${number(part('draft'))}${cut}`
+    call = `${number(part('call'))}${cut}`
+  }
+  return `${whose}. PRowlet wrote a private draft for ${drafts} and left ${call} for you to review yourself. Nothing here was posted or approved.`
 }
 
 /** "Showing acme/api · Show all": said under the heading while one repository is chosen, with the way back. */
@@ -452,11 +475,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
             ),
           ]
         : [
-            h(
-              'p',
-              { class: 'lintro' },
-              `Everything waiting on you. PRowlet wrote a private draft for ${number(doc.drafts)} and left ${number(doc.yourCall)} for you to review yourself. Nothing here was posted or approved.`,
-            ),
+            h('p', { class: 'lintro' }, introWords(doc, ui)),
             h(
               'div',
               { class: 'chips', role: 'group', 'aria-label': 'Filter by group and repository' },

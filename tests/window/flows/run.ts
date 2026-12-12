@@ -219,6 +219,19 @@ flow('home', async ({ page }, step) => {
     assert.ok(reviewed.w > 4, `a Reviewed bar is ${reviewed.w}px wide`)
     assert.notEqual(arrived.bg, reviewed.bg, 'Arrived and Reviewed are one colour')
   })
+  await step('each Ended today bar draws its own tone, none of them the Usage green', async () => {
+    const fills = await page.eval<[string, string][]>(
+      `[...document.querySelectorAll('.done-row')].map((r) => [r.querySelector('.done-l').innerText, getComputedStyle(r.querySelector('.fill')).backgroundColor])`,
+    )
+    const colour = (label: string): string => fills.find(([l]) => l === label)?.[1] ?? ''
+    for (const label of ['Commented', 'Approved', 'No findings', 'Failed', 'Left to you'])
+      assert.notEqual(colour(label), '', `no bar for ${label}`)
+    assert.equal(
+      new Set(fills.map(([, c]) => c)).size,
+      5,
+      `the bars share colours: ${JSON.stringify(fills)}`,
+    )
+  })
   await step('there is no alert while nothing is off', async () => {
     assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
   })

@@ -2538,14 +2538,16 @@ dialog h2 {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.track {
+.passbar .track,
+.limit .track {
   display: block;
   height: 6px;
   border-radius: 3px;
   background: var(--line);
   overflow: hidden;
 }
-.track .fill {
+.passbar .track .fill,
+.limit .track .fill {
   display: block;
   height: 100%;
   background: var(--accent);
