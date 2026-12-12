@@ -106,7 +106,7 @@ The first time PRowlet runs it records the review requests that are already wait
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
 `prowlet review owner/repo#123` queues one of them. A backlog pull request that listed you as a reviewer
 and that later closes, or stops asking for your review, is dropped, and the window's Activity says so with one
-"Dropped" row. It also reviews a pull request again at the head PRowlet already
+"Dropped" row. `prowlet review` also reviews a pull request again at the head PRowlet already
 reviewed (after an upgrade, or for an item that needs you), unless PRowlet approved that head.
 
 ## Which GitHub account
