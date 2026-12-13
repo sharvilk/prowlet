@@ -104,6 +104,57 @@ describe('prowlet dismiss', () => {
     )
   })
 
+  it('dismisses a pull request named by a link, with its tab and fragment', async () => {
+    const id = sent()
+    const { code, out, err } = await run(
+      'dismiss',
+      '<https://github.com/Acme/API/pull/412/files#discussion_r1>',
+    )
+    assert.equal(code, 0)
+    assert.equal(err, '')
+    assert.match(out, /^dismissed acme\/api#412 /)
+    assert.equal(
+      store.listInboxCandidates(10).some((n) => n.id === id),
+      false,
+    )
+  })
+
+  it('refuses an issue link and another host with their own sentences, and dismisses nothing', async () => {
+    sent()
+    const issue = await run('dismiss', 'https://github.com/acme/api/issues/412')
+    assert.equal(issue.code, 2)
+    assert.equal(issue.err, 'prowlet: that is a link to an issue, not a pull request\n')
+    const host = await run('dismiss', 'https://git.example.com/acme/api/pull/412')
+    assert.equal(host.code, 2)
+    assert.equal(host.err, 'prowlet: PRowlet reviews pull requests on github.com only\n')
+    assert.equal((await needsYou()).length, 1)
+  })
+
+  it('never repeats a refused argument back', async () => {
+    sent()
+    for (const arg of [
+      'https://ghe.zebra-quartz.example/acme/api/pull/412',
+      'https://github.com/acme/api/issues/412?zebra-quartz=1',
+      'zebra-quartz/not a ref',
+      'zebra-quartz',
+    ]) {
+      const { err, out } = await run('dismiss', arg)
+      assert.ok(!err.includes('zebra-quartz') && !out.includes('zebra-quartz'), arg)
+    }
+  })
+
+  it('reads a bare number as the inbox item id, never as a pull request number', async () => {
+    const first = sent({ number: 2 })
+    const second = sent({ number: 412 })
+    const missing = await run('dismiss', '412')
+    assert.equal(missing.code, 0)
+    assert.equal(missing.out, 'nothing to dismiss for item 412: no item of it is waiting on you\n')
+    assert.equal((await needsYou()).length, 2, 'pull request 412 was not dismissed')
+    const done = await run('dismiss', String(first))
+    assert.equal(done.code, 0)
+    assert.deepEqual(await needsYou(), [second])
+  })
+
   it('dismisses one item by the id the inbox prints', async () => {
     const keep = sent({ number: 7, title: 'Other' })
     const id = sent()
@@ -165,7 +216,7 @@ describe('prowlet dismiss', () => {
       const { code, out, err } = await run('dismiss', ...argv)
       assert.equal(code, 2)
       assert.equal(out, '')
-      assert.equal(err, 'prowlet: usage: prowlet dismiss <owner/repo#N | id>\n')
+      assert.equal(err, 'prowlet: usage: prowlet dismiss <owner/repo#N | link | id>\n')
       assert.equal((await needsYou()).length, 1)
     })
   }

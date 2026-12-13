@@ -48,6 +48,8 @@ describe('help', () => {
         'findings',
         'dismiss-finding',
         'undismiss-finding',
+        'remember',
+        'memory',
         'tui',
         'open',
         'ui',
