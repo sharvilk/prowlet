@@ -11,26 +11,15 @@
 
 import type { CommandContext } from './commands.js'
 import { failureSentence, formatAge, shortSha } from './history.js'
-import type { QueuedJob, QueueState } from './watch-types.js'
+import { QUEUE_SECTIONS } from './stateWords.js'
+import type { QueuedJob } from './watch-types.js'
 import { localDay } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
 /** At most this many rows per state; the rest are counted. */
 export const ROWS_PER_STATE = 50
 
-const SECTIONS: readonly { state: QueueState; title: string; note?: string; today?: true }[] = [
-  { state: 'reviewing', title: 'reviewing' },
-  { state: 'queued', title: 'queued' },
-  {
-    state: 'backlog',
-    title: 'backlog',
-    note: 'open at the first start, not reviewed unless asked: `prowlet review <owner/repo#N>`',
-  },
-  { state: 'failed', title: 'failed', note: '`prowlet review <owner/repo#N>` tries again' },
-  { state: 'done', title: 'done today', today: true },
-  { state: 'dropped', title: 'dropped today', today: true },
-  { state: 'superseded', title: 'superseded today (a newer commit replaced them)', today: true },
-]
+const ASK = '`prowlet review <owner/repo#N>`'
 
 export async function queueCommand(context: CommandContext): Promise<number> {
   if (context.args.length > 0) return usage(context, 'queue')
@@ -40,13 +29,13 @@ export async function queueCommand(context: CommandContext): Promise<number> {
     const today = localDay(now, zone)
     const jobs = store.listJobs()
     const out: string[] = []
-    for (const section of SECTIONS) {
+    for (const section of QUEUE_SECTIONS) {
       let rows = jobs.filter((j) => j.state === section.state)
       if (section.today === true) rows = rows.filter((j) => localDay(j.updatedAt, zone) === today)
       if (rows.length === 0) continue
       rows.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)
       out.push(
-        `${section.title} (${rows.length})${section.note === undefined ? '' : `  ${section.note}`}`,
+        `${section.title} (${rows.length})${section.note === undefined ? '' : `  ${section.note.replace('{ask}', ASK)}`}`,
       )
       const shown = rows.slice(0, ROWS_PER_STATE)
       // The sentence after `changed <age> ago` lines up whatever the longest age is.

@@ -25,6 +25,15 @@ import { STREAM_OUTPUT_CAP, parseStream } from './streamRun.js'
 
 export type FileFacts = { regular: boolean; executable: boolean; hasNul: boolean }
 
+export type CheckoutOptions = {
+  /**
+   * Only these paths of the commit are written, named literally (not patterns); a path the commit's
+   * tree does not hold is skipped. Left out, the whole tree is written. `treePaths` still lists the whole
+   * tree, because it reads the index, not the folder.
+   */
+  only?: readonly string[]
+}
+
 /** What the runner needs to do to files; the adapter lives in the ports folder (workspace). */
 export type WorkspacePort = {
   /**
@@ -36,6 +45,7 @@ export type WorkspacePort = {
     repoDir: string,
     commit: string,
     signal?: AbortSignal,
+    options?: CheckoutOptions,
   ): Promise<Result<{ root: string; realRoot?: string }>>
   list(root: string): Promise<TreeEntry[]>
   /**
@@ -179,14 +189,20 @@ type WorkspaceFailure = {
   cleanupWarning?: string
 }
 
+export type CheckoutRequest = CheckoutOptions & {
+  repoDir: string
+  commit: string
+  signal?: AbortSignal
+}
+
 /**
- * Checks out the commit, hands the folder to `work`, and removes the folder afterwards whatever
+ * Checks out the commit (all of it, or only the paths in `only`), hands the folder to `work`, and removes the folder afterwards whatever
  * `work` returns. If removing it fails the result is kept as it was and `cleanupWarning` says what
  * was left behind. A result never carries an exception.
  */
 export async function withCheckout<R extends { cleanupWarning?: string }>(
   deps: ReviewDeps,
-  request: { repoDir: string; commit: string; signal?: AbortSignal },
+  request: CheckoutRequest,
   work: (root: string, realRoot?: string) => Promise<R>,
 ): Promise<R | WorkspaceFailure> {
   let root: string | undefined
@@ -212,7 +228,7 @@ export async function withCheckout<R extends { cleanupWarning?: string }>(
 
 async function checkoutAndWork<R>(
   deps: ReviewDeps,
-  request: { repoDir: string; commit: string; signal?: AbortSignal },
+  request: CheckoutRequest,
   work: (root: string, realRoot?: string) => Promise<R>,
   rootMade: (root: string) => void,
 ): Promise<R | WorkspaceFailure> {
@@ -223,7 +239,12 @@ async function checkoutAndWork<R>(
       failure: { kind: 'checkout-failed', detail: 'the commit is not 40 hex digits' },
     }
   }
-  const checkout = await deps.workspace.checkout(request.repoDir, request.commit, request.signal)
+  const checkout = await deps.workspace.checkout(
+    request.repoDir,
+    request.commit,
+    request.signal,
+    request.only === undefined ? undefined : { only: request.only },
+  )
   if (!checkout.ok) return { ok: false, stage: 'workspace', failure: checkout.failure }
   const { root, realRoot } = checkout.value
   rootMade(root)

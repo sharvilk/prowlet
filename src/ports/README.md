@@ -160,7 +160,7 @@ ignored when looking for `fetch`):
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
 | `ports/gh-token.ts` | `gh` on its one `auth token` line, with its whole argument list written out (`--user=<login>`) | asks the owner's `gh` for the sign-in token |
-| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
+| `ports/repoAccess.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone and a fetch (a read of the sign-in) |
 
 Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
 ordinary file and each honest line must pass.
@@ -936,6 +936,53 @@ part is never stored. A run may also pass `stdoutCap` for standard output alone:
 
 What the engine does with a review pass's output once it is kept whole is in [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage): one JSON object per line, exactly one `result` line that ends the stream, tool calls recorded, a malformed stream failed closed (a repeated call id, a result with no earlier call, a non-boolean `is_error`) (a call outside Read, Grep and Glob that the sandbox refused is counted and does not fail the pass; one it did not refuse fails it as `forbidden-tool`), and a usage limit read only from the `result` line, `system` lines and standard error (a raw line on standard output that is not JSON is never read), never from the model's text or from tool results. For a person: a refused attempt shows nowhere yet (it is counted for a later gate), and a failed pass shows the failure kind's fixed sentence from that table.
 
+## repoAccess.ts: the clone, the commits and the diff
+
+`createRepoAccess({ processes, programs, env, clonesDir, maxClonesBytes, timeouts, account, remote?, remoteUrl? })` is PRowlet's
+own access to a repository, split out of the review runner so that anything that needs a pull request's code at two recorded
+commits uses the same rules. The review runner is its first caller and behaves as it did before the split.
+
+```text
+ prepare(owner, name, number, head, base)
+    ─► clone folder there? no ─► store at or over its cap ─► refused       gh not found / not a valid login ─► refused
+                               ─► git clone --bare --no-tags (temporary sibling, renamed in)
+    ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
+    ─► head in the clone? no ─► size check ─► git fetch +refs/pull/<n>/head ─► still missing ─► moved (the ref now names another commit) or refused
+    ─► base in the clone? no ─► size check ─► git fetch <base sha>            ─► still missing ─► refused
+ diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
+                                       the scan reads ─► diff-past-limit (tells which of the two)
+ changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
+ git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
+```
+
+Every step answers `{ ok: true, value }` or `{ ok: false, failure }`. A failure is `aborted` (a stop request landed during a git
+call, never a refusal), `moved` (the pull ref now names another commit than the one asked for), `diff-past-limit`,
+`too-many-files`, or `refused` with the sentence to show. The review shows each as its failure kind with that sentence; a question's
+context turns each into one of its own notes (see the core README, "Chat context"). The `refused` sentences:
+
+| Sentence | When |
+| --- | --- |
+| the pull request has no usable commit ids / the pull request has no usable number | `prepare` checks its own inputs: head and base must be 40 lower-case hex digits and the number a positive integer, before anything is started |
+| the repository name cannot be used for a local clone | the owner or name does not make a safe folder |
+| the clone store could not be measured: not making a new clone / not fetching; check that every folder under the clones folder is readable | measuring the clones folder failed |
+| the clone store is at its size limit (<size>): not making a new clone / not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need | the store is at or over `maxClonesBytes` before a clone or a fetch |
+| GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub | no `gh` for the sign-in |
+| the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again | no pinned login yet, or it fails the login rule |
+| the clone store could not be prepared / the repository could not be cloned | the folder or `git clone` failed |
+| git could not check the local clone / the clone of <owner>/<name> is damaged; remove <folder> and PRowlet makes a new one | the bare-repository check failed or said no |
+| the pull request could not be fetched into the local clone / the commit is not in the local clone after fetching | the head fetch failed or left the commit missing |
+| the base commit is not in the local clone | the fetch by hash left the base missing |
+| git printed more error text than the cap allows / git could not make the diff | the diff read failed |
+| git could not list the changed files | the name list failed |
+
+The review shows these as `checkout-failed` (`too-big` for the two size failures, `pull-request-moved` for `moved`, `aborted` for a stop), which the
+queue, `prowlet status` and the log word as for any failed review. `diff-past-limit` and `too-many-files` are the review's `too-big` sentences;
+the question's context says the diff is larger than PRowlet reads, or that the file list is not included.
+
+Git ignores the owner's global and system configuration and the owner's attribute lookup; the sign-in is a credential
+helper named for that one command, so the token is never in an argument, a file, the remote address or git's environment. The read-only
+gate lists this file as the one that may find `gh`.
+
 ## reviewRunner.ts and cloneStore.ts: the review panel on one queued job
 
 `gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl? })`
@@ -980,6 +1027,16 @@ the same cleaned environment. A review whose description or commits cannot be re
 otherwise check a description it never saw; the failure is an ordinary one (an attempt is counted, the job stays queued). The commit list is read as the publish step reads it: a read that fails, has a malformed entry, or returns a number of messages that is not the pull request's own commit count fails the review; a pull request with more than 250 commits (the endpoint lists no more) has its messages read with `git log` from the clone once it has the commits (read oldest first, as GitHub lists them; a different count than GitHub reports fails the review as a retryable `pull-unreadable`; output past the scan's commit size, or one message or all together over the scan's sizes, ends it `too-big` before any pass), and one with more commits than `max_commits`, when that is set, ends with the `too-big` failure before anything is cloned, fetched or paid for, and the GitHub reads come first for that reason. `sleep` (a timer by default) is the wait before the one retry.
 
 **Size caps (`pullTextCap.ts`).** Only when the owner sets `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is the text cut; with none set the lens gets all of it. The author's text has no size limit of its own, so a cap is the owner's choice. Each cut is followed by one fixed line: for a description or a message, that this text was cut there and how many characters were left out and not checked; for the messages past the total, one line counting the messages and characters left out. These are prompt-size caps only: they add no budget, usage limit or count limit, so the default of no budget is unchanged. The panel is given the capped text; the uncut text is returned on the result as `pullText` and the publish step's pre-trust scan reads it, together with its own fresh read of the pull request, so cutting text never hides a steering phrase from the scan.
+
+### A checkout of some files only (`workspace.ts`)
+
+`nodeWorkspace.checkout(repoDir, commit, signal, { only })` writes just the named paths when `only` is given. After `read-tree`
+fills the private index, `git ls-files -z` lists it, the list is narrowed to the paths the commit really has (git fails on one it
+has not, such as a file the pull request deleted), and `git checkout-index --force -z --stdin` writes them; the paths go on
+standard input, NUL separated, so none is read as a pattern or an option. An empty narrowed list writes nothing and the tree is
+empty. The sanitizer runs on whatever was written exactly as for a whole checkout: an instruction file or a hidden instruction
+name is renamed to its inert name, a link is removed, and anything left fails the checkout. `treePaths` still lists the whole
+index, because it reads the index and not the folder. A failure reads as for a whole checkout (`checkout-failed`, `aborted`); when a narrowed write fails, only the paths it wrote are checked for names a file system refuses, so a long name elsewhere in the index cannot turn an ordinary failure into `unreadable-tree`.
 
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 

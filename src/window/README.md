@@ -59,8 +59,9 @@ references turn ligatures off.
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
 as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
-only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. Below 900 px the tab
-bar scrolls sideways, and the browser brings a tab that takes focus into view. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
+only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
+`app.js`, again on every resize) keeps Home, the tab on screen and then the others in order while they fit, and a
+"N more" button after them says how many are not shown; it opens the palette with the open tabs first. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
 on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
 command palette (below): `openPalette()` in `app.js`. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
 held (not Alt or Shift), no confirmation dialog or palette open, and the key not typed into an input, a textarea, a select or
@@ -97,21 +98,51 @@ holds are amber; Running is green; the dot of the others is a ring, so colour is
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
 cost stay.
 
-**The owl.** The logo is the favicon's owl drawn inline so it can move. `owlState` picks its state from the inbox, and
-`app.js` writes it to `data-state`; the stylesheet does the rest. Every state is also said in words: beside the owl for a
-problem or a pause, and always in the status bar.
+**The brand.** The top bar's lockup is the owl's face beside the wordmark "PRowlet" in bold JetBrains Mono. The palette is
+tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green `#5CF25C` (the
+face), mid `#2FB84A`, deep `#17702F` and pale `#D8FFD8` (the wordmark). The face is drawn inline in `index.html` so the
+stylesheet can reach its parts, and it is the same face the menu bar's pictures use (`src/menubar-tiles`, which are
+built outside this repository, so the window keeps its own copy of the outline: `index.html` for the header,
+`favicon.svg` for the tab, and a test checks both draw the same head). `favicon.svg` is the green face on a black
+rounded tile.
 
-| State | When | Motion |
-| --- | --- | --- |
-| `idle` | running, nothing reviewing, nothing waiting | a blink every 6 seconds |
-| `reviewing` | a review is running | the eyes scan side to side |
-| `needs` | running and something waits on you | a gentle pulse of the body |
-| `paused` | reviewing is paused | eyes closed, no motion |
-| `problem` | stopped, breaker, usage limit or switched off by an administrator | still, grey, the state in words beside it |
-| `unknown` | the inbox could not be read | still, grey |
+```
+ <svg id="owl" data-state="...">
+   .owl-head  .owl-beak
+   .owl-eye-left / .owl-eye-right, each holding one set of eyes per state:
+       .owl-open    ringed eye: dark socket, green pupil        idle, needs
+       .owl-narrow  half-closed socket with a low pupil         reviewing
+       .owl-closed  a closed-eye arc                            paused
+       .owl-x       an X                                        problem
+   .owl-dot     a dot beside the ear                            needs
+ </svg>
+```
 
-Animations are CSS only. Under `prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none`
-for everything, so the owl does not move at all (closed eyes for a pause is a still pose, not an animation).
+**The owl's states.** `owlState` picks the state from the inbox, and `app.js` writes it to `data-state`; the stylesheet
+does the rest. Every state has its own shape, so none rests on colour or movement alone, and every state is also said in
+words: beside the owl for a problem or a pause, and always in the status bar. The stylesheet hides every part but the
+open eyes by default and each state switches its own parts on.
+
+| State | When | Shape | Motion |
+| --- | --- | --- | --- |
+| `idle` | running, nothing reviewing, nothing waiting | plain eyes | a blink about every 6 seconds |
+| `needs` | running and something waits on you | plain eyes and a dot | the dot pulses softly |
+| `reviewing` | a review is running | narrowed eyes | the pupils scan side to side |
+| `paused` | reviewing is paused | closed eyes | none |
+| `problem` | stopped, breaker, usage limit or switched off by an administrator | X eyes | none |
+| `unknown` | the inbox could not be read | plain eyes, grey | none |
+
+Animations are CSS only (no inline script or style is needed, which the page's Content-Security-Policy forbids) and each
+is one rule on a named part, so a livelier owl later is a change in `window.css` alone. Under
+`prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none` for everything, so the owl does
+not move at all; a pause's closed eyes are a still pose, not an animation.
+
+**The mascot.** A small, quiet illustration from PRowlet's mascot set, drawn by the stylesheet (`.mascot-watching`,
+`.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
+technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
+Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
+session is signed out. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
+stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
 Open Font License 1.1: Inter, copyright The Inter Project Authors (`LICENSE-Inter.txt`), and JetBrains Mono, copyright
@@ -131,10 +162,10 @@ still reads their licences.
 | Needs you | Queue | Reviewed in the last hour | Median wait | Today        five numbers    |
 | [ the one alert, only when something is off                    [action] [action] ]       |
 | +- lists: Needs you . Commented . Approved . No findings . Failed   View all -+ +----+ |
-| | v Blockers in drafts  7  repos . oldest        [Open first]                      | |Rev.| |
+| | v Blockers  7  repos . oldest        [Open first]                      | |Rev.| |
 | |     ref   title ...........  author   age  [Actions]                             | |now | |
 | |     N more in this group                                                         | +----+ |
-| | > Majors in drafts ... (one group per reason that has items)                     | |Arr.| |
+| | > Majors ... (one group per reason that has items)                     | |Arr.| |
 | +----------------------------------------------------------------------------------+ |vs  | |
 |                                                                                       +----+ |
 |                                                                                       |Done| |
@@ -165,8 +196,8 @@ number waiting now). Needs you shows the groups; the others list the finished re
 (`recent`), with "Older entries are not shown." when more fell in the day. "View all N" opens the screen of the list on show (see "The list screens"). The page keeps the chosen list and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
 
-**Groups.** Drafts by worst finding: Blockers in drafts, Majors in drafts, "Minor, nits and questions only" (a draft
-whose findings are all lighter), and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
+**Groups.** Drafts by worst finding: Blockers, Majors, "Minor, nits and questions" (a draft
+whose findings are all lighter), named the same on Home, in the sidebar and on the list, and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
 workflow files (changes to workflows, dependencies, ownership and settings, review instructions, migrations, secrets or
 infrastructure, or files outside ordinary source), Too big to review in full (too big for one review, or too large to send
 whole), Verdict and findings disagreed (a gate verdict that contradicts its own findings, so the verdict was not trusted), Forks and hidden text (a fork, hidden
@@ -218,8 +249,8 @@ not drawn.
 | Screen | Shows | From | Keys | Empty |
 | --- | --- | --- | --- | --- |
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
-| A group's page | the rows of one group with their severities, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
-| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
+| A group's page | the rows of one group with their severities and the same Actions menu as every other list, under a breadcrumb above the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
+| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Every list has column headings above its rows (hidden below 1200 px, where each cell names itself instead); a row's reason wraps to three lines instead of being cut. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 
 - **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
   (`countNotificationsSince`), and the list is read with the same predicate, so a list shorter than its count says
@@ -331,13 +362,15 @@ percent, a nonzero share never empty (the page allows no inline style, so a bar'
 API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
 ("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
 row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
-says so. Limits: reviews started today against `max_reviews_per_day` (from the inbox's Today figures), the spend limit per review
-(`review_budget_usd`) and the usage-limit state (until a time, or clear); when the inbox could not be read these say
-"not reported". Then the attempts table (newest 100) with "Older entries are not shown. The totals above count all of
+says so. A line above the bars gives the scale (the tallest day, and that the bars start at $0). Below 1100 px the chart, the
+attempts table and the cards stack in one column, and the attempts table scrolls sideways inside its card. Limits, in
+plain sentences: the daily cap on reviews (from the inbox's Today figures) with how many are left today, the spend limit
+per review and the usage-limit state (until a time, or clear); when the inbox could not be read these say "not reported". Then the attempts table (newest 100) with "Older entries are not shown. The totals above count all of
 them." when cut.
 
 **Settings** (`/api/settings`). Read only. Grouped as `config.toml` is: `[github]`, `[watch]` and `[skip]`, `[schedule]`,
-`[notify]`, `[clones]` and `[window]`, `[repos]`, then the other tables that are set. Each listed key shows its label, its
+`[notify]`, `[clones]` and `[window]`, `[repos]`, then the other tables that are set, in two columns of about the same
+length (`twoColumns`: the longest group goes to the shorter column; each column keeps the file's order). Each listed key shows its label, its
 value, its dotted key, Default or Changed (from `changed` in the reply: it differs from an empty file) and a one-line
 meaning; a key without a meaning in the page shows none. A webhook is "Set" or "Not set", never its address. Nothing on the
 page changes a setting: "Change settings in the terminal." and "This window only shows them; it never changes a setting."
@@ -380,6 +413,8 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
+| Pull page, a head that moved during a review | Why it needs you keeps the item left at the earlier commit (a backlog job for the new commit replaces nothing; a queued or running one does) and names its commit, "(an earlier commit)" when it is not the newest; the review opens with its outcome line ("Not approved: 1 blocker", "Approved", "Posted a Comment with N findings", "Posted nothing: the author pushed a new commit while PRowlet was reviewing" (only when the stored reason is the head-moved one; any other reason is given as it is), "Kept as a private draft"), the commit read and "The pull request has a newer commit"; counts by severity, findings worst first, nits behind "N nits"; the header says what the state means and what to do. The sentences come from the server (`story` in `/api/pull`, built by `pullStory.ts` and `stateWords.ts`, the words `prowlet queue` shares); the page adds none of its own | `tests/window/pull.test.ts` (`a pull request whose head moved during the review`); `tests/core/pullStory.test.ts`; the flow `head moved during a review` |
+| Pull page, readability | one summary line above the columns (`summaryLine`); findings by severity (blocker and major open, minor, question and nit folded with their count, refuted folded), a file heading inside each; a card shows severity, place, title and the first sentence, the rest behind "Show explanation" (in the page, so find-in-page reaches it); the card of a finding that holds the approval carries Dismiss or Undo (matched through `holdId` on the finding) and only holding findings the cards do not carry, and dismissals no longer in the review, get a block of their own; one Timeline of reviews, what PRowlet did, notices (dry runs labelled) and history, newest 5 and "Show all N"; the review panel and Files read are closed `details`; no review kept says why (`story.pending`): a failed review gives one reason, the sentence of its failed notice (the one the Failed list shows), else the one stored on the job; a commit left to the owner says "No review ran" when PRowlet stopped before reading it (a fork, a sensitive or too big change) and "The review ran, but PRowlet kept nothing from it" when it ended in a verdict it could not act on; a private draft with nothing in it says PRowlet found nothing, so post the empty review or dismiss it; a notice that only repeats what its job or outcome already says ("Approved on GitHub" and "Approved") is left out of the timeline; a waiting item and the review state are a chip and a sentence, not one line of three messages; below 1100 px the page is one column; the three side cards are headed alike | `tests/window/pull.test.ts` (`the page kept readable`); `tests/core/pullStory.test.ts` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |
 | Pull page, nothing waiting                                       | "Nothing is waiting on you here." and no Dismiss                                                                                                                                                                             | `says nothing waits on the owner here...`                               |
 | Pull page, a reminder                                            | listed under Notices as "Reminder"; never a card on Home                                                                                                                                                                     | `shows a reminder only under Notices on the pull request page` |
@@ -505,9 +540,13 @@ Where the window differs from the design it was built from, each a decision chec
   item (hourly for the first day, then every 6 hours); the store alone cannot know.
 - Review again on an item whose review is refused for a fixed cause (too big, a `REVIEW.md` hit, an unreadable tree)
   queues a job that fails the same way; the only feedback is "queued" and then a new card with the same reason.
-- Today's figures, the chart's days and the absolute times on Activity and Usage use the owner's configured zone. Other
-  absolute times (the usage-limit end in the alert, some list times) can still use the browser's zone, which can differ
-  from the zone shown on Settings.
+- The owl says "Checking" until the window's first answer arrives; after a read that fails it says "PRowlet cannot be
+  reached" (with the banner), and goes back to the real state at the next good read.
+- Every time in the window (absolute times in lists, the timeline, Activity and Usage, the usage-limit end, the banner
+  and the live region) is shown in the owner's configured zone (`schedule.time_zone`), the zone Home's hourly chart,
+  Usage's days and "today" are counted in. The service names it in `health.zone`; the status bar says "Times in <zone>"
+  once, and until the first answer arrives the computer's own zone is used. When the computer's zone differs, "5 minutes
+  ago" is still right but a clock reading is the owner's, not the computer's.
 - Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
 - Home's Today figure shows the cost; the terminal's health line does not show today's cost.
 - The unit tests do not run `app.js` or `render.js` against a DOM (the views are tested as node trees); focus, the
