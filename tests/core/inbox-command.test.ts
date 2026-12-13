@@ -149,6 +149,7 @@ describe('prowlet inbox', () => {
   it('names a review that was cut off in the health line, as `status` does', () => {
     const health: HealthView = {
       service: { running: true, pid: 4 },
+      zone: 'UTC',
       lastCheckAt: null,
       paused: null,
       adminSwitchedOff: false,

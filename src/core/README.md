@@ -160,6 +160,9 @@ owner runs `prowlet review`) or new (queued for review). It is decided from time
 finished, in this order (`baseline.ts`):
 
 ```text
+ 0. the owner asked for it, or PRowlet reviewed it, at any time:
+    one of its newest 20 jobs was promoted by the owner, is being
+    reviewed, or finished, and was not a dry run (no clock is read) .. never backlog: the rules below are skipped
  1. the pull request was backlog before ............................ backlog (sticky, see below)
  2. listed by the first search (open at the first start; a later
     notification for it, a push for example, changes nothing) ....... backlog
@@ -175,7 +178,8 @@ first pass                                 later passes
  ─────────────────────────────              ─────────────────────────────────────────────
  record the time (firstStartAt)             a request that arrives is queued for review (rules 3, 4, 5)
  list every open request (search)           a pull request already in the backlog stays there: a new head is
-   ─► pending rows, listed                    a new backlog entry, never a review
+   ─► pending rows, listed                    a new backlog entry, never a review, until the owner asks for it
+                                              or PRowlet reviews it
  notifications: only remember the ETag      `promoteBacklog` (the owner asking for it) moves one to the queue
  check each pending row (200 a pass)
    ─► accepted ones become backlog jobs
@@ -208,8 +212,11 @@ Known limits (written down, not fixed):
   queue listing and can run `prowlet review`. A search index that lags by minutes could also list a pre-start request
   late; with a complete first search it would be queued as new.
 - Backlog is sticky. A pull request listed as backlog stays backlog on later heads, even when the owner is
-  re-requested after the first start (an unlisted one is not affected). The owner sees it in the queue listing
-  and runs `prowlet review` for it; nothing is reviewed on its own. Detecting a fresh re-request on one would need the
+  re-requested after the first start (an unlisted one is not affected), until the owner asks for it
+  (`prowlet review` or the window's Review) or PRowlet reviews it: from then on its heads are judged like any other
+  pull request's (a new head is queued while the owner is still asked for it; the follow-up settings
+  `[rereview] on_new_commits` belong to the head-move pass and are not read on this path), never put back in the backlog. The owner sees an untouched one in the queue
+  listing and runs `prowlet review` for it; nothing is reviewed on its own. Detecting a fresh re-request on one would need the
   pull request's timeline.
 
 ## Dedupe
@@ -2722,7 +2729,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                ├ watch     ► watchOnce, claimReviewJob   (watch-scope.ts)
                                                                                ├ schedule  ► createScheduling             (scheduler.ts)
                                                                                ├ notify    ► the notifier's two switches  (`start` builds the notifier from them; NOTIFIER.md)
-                                                                               └ clones    ► the clone store's size limit (ports/reviewRunner.ts, ports/cloneStore.ts)
+                                                                               └ clones    ► the clone store's size limit (ports/repoAccess.ts, ports/cloneStore.ts)
 
  command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line; readPullRef: the one reading of a command's pull request argument
  github-ref.ts      the pull request and repository references people paste (below)
@@ -2903,6 +2910,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. Nothing calls them yet. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
@@ -3071,6 +3079,85 @@ screen, all through `describeSettings`. The window's changed-settings list (`lis
 include the ask keys yet; that comes with the window's Ask tab.
 The chat turns the store keeps are described in the ports README, "Chat turns".
 
+### Chat context (`askContext.ts`, `askPrompt.ts`, `askReads.ts`)
+
+A chat question about a pull request is answered from text PRowlet assembles itself; the model gets it in the prompt and
+reads files only in a checkout of the changed files. This is the assembly. Nothing calls it yet: no command, worker or
+engine uses it, so nothing a review or the window does has changed.
+
+```text
+ store ─────────────────► latest review record, outcomes, dismissals, last read of the state, approval holds, notices
+ clone (RepoReader) ────► diff and changed paths at the reviewed commits           (prepare, diff, changedFiles)
+ GitHub, through reserve.guard only
+   GET pulls/N ─────────► the pull request now: title, description, state, head, who is asked
+   GET commits/<head>/check-runs ► the check runs on the current head, summed to one word (never names or titles)
+   GET issues/N/comments, pulls/N/comments, pulls/N/reviews ──► the conversation (5 pages of 100 each)
+   a quiet pull request costs five GETs in all; each list adds a request per further page, up to five pages
+        │
+        ▼  pre-trust scan on the uncut texts (counts hits, never refuses)
+        ▼  cuts: ask_diff_chars, ask_conversation_entries, ask_comment_chars, one sentence each
+   AskContext ──► renderAskContext ──► facts (plain) + notes (plain) + data blocks (fenced)
+```
+
+`buildAskContext(deps, repo, number)` returns `{ ok: false, kind: 'no_review_record' }` for a pull request PRowlet never
+reviewed, and otherwise a context. The reads run one after another through `reserve.guard`; a read the reserve refuses
+or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
+`context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
+is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
+never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
+facts below as text, not from more files.
+
+What the prompt holds, and where each part comes from:
+
+| Part | From | How it appears |
+| --- | --- | --- |
+| Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, the check runs on the current head | the store and GitHub, as fixed words and numbers | plain "facts" lines |
+| Why it needs the owner | PRowlet's own records: the approval holds (kind, since when, unread files), how the reviewed job was asked for (`via`, whether the owner was on GitHub's list or asked directly, and whether an earlier Comment or approval used the request up), and the notices raised for the reviewed head (kind and its own one-line summary; up to five of the newest 200 of the pull request) | holds and the request record as plain lines; notices in a fenced block |
+| Who GitHub lists as asked to review now | GitHub, which the author and others can change | a plain line with counts, labelled GitHub's current list and not PRowlet's record; the logins in a fenced block |
+| Title and description | GitHub | fenced block, author's text |
+| Findings, reasons, the draft, files the review read, dismissals with the owner's reasons | the review record | one fenced block each (PRowlet's words, written from third-party text) |
+| Changed paths and the diff | git in the clone | fenced blocks |
+| Each comment, line comment and review | GitHub | one fenced block each; `c-1`, `c-2`, ... for comments and line comments, `r-1`, ... for reviews, in time order; each id maps to its address on github.com; the author, time, review state and file go inside the block |
+
+A fence is a run of backticks one longer than the longest run in its text (at least three), so a comment holding a closing
+fence stays in its block. A label never carries text from the pull request: it holds only a fixed phrase and PRowlet's own id.
+A pending review (the owner's own draft) is not listed, since the record holds it.
+
+The sentences in `notes`, each only when it applies (a number is written with thousands separators):
+
+| Sentence | When |
+| --- | --- |
+| `The files at the reviewed commit are not available.` | the clone could not be made or fetched; no diff, no file list and no checkout then |
+| `The diff could not be read, so it is not included.` | the clone is there but the diff read failed; the file list and the checkout are unaffected |
+| `The list of changed files could not be read, so it is not included.` | the diff was read but the file list was not; the checkout is `none` |
+| `The diff is larger than PRowlet reads (<size>), so it is not included.` | the diff is past the fixed 4,000,000-character ceiling (the owner's review limit `max_diff_chars` is separate and does not apply) |
+| `The pull request changes more files than PRowlet lists, so no file list is included.` | the changed-file list was cut at the output cap |
+| `GitHub could not be read for <parts>, so <that is / those are> not in this context.` | the parts that failed, named from the pull request, the checks, the comments, the line comments and the reviews, in that order ("a, b and c"); a failed read or the reserve holding. The others are still used |
+| `The conversation was read only in part: ...` | a comment list or the review list is longer than five pages of 100 |
+| `The diff is N characters long; only the first M are included, so K characters at the end are left out (your ask_diff_chars is X).` | `ask_diff_chars` is set and the diff is longer; the cut backs up to the end of a whole line |
+| `The conversation has N entries; only the newest X are included, so K older ones are left out (your ask_conversation_entries is X).` | `ask_conversation_entries` is set and the conversation is longer |
+| `N entries were cut to X characters; K characters in all are left out (your ask_comment_chars is X).` | `ask_comment_chars` is set and an entry is longer; the entry itself ends with a `[cut here: ...]` line |
+| `The pull request has new commits since PRowlet's review; this is about the reviewed commit.` | the live head differs from the reviewed one |
+| `This pull request is closed.` / `This pull request is merged.` | the live state says so |
+
+With no limit set nothing is cut apart from the fixed bounds above. A cut never goes inside a character. The conversation
+entries read are not limited to the newest: the lists are read to the page bound, and `ask_conversation_entries` keeps the
+newest of them.
+
+The pre-trust scan (`scanAskInputs`) reads the title and description with the diff, and each comment, line comment and review
+on its own, whole and before any cut. It returns `{ hit, sources, signals }`; a hit never refuses a question and is only
+counted, and the facts say how many texts were flagged so the model is careful with them. The scan is synchronous work
+on the event loop and takes about as long as it does for a review of the same size.
+
+`c-N` and `r-N` are given after the entries cut, in time order, so the same comment can have another id when
+`ask_conversation_entries` changes; the ids are only meaningful with the prompt they were given in. A review's login is kept
+only when it passes the login rule and its state only when it is `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or
+`DISMISSED` (anything else is shown as `UNKNOWN`).
+
+A stop request at any point ends the build with `aborted`. The signal is checked before every GitHub request (each page of a
+list included) and handed to the request so one in flight is abandoned, so once it has aborted no further request is sent; a
+request already on the wire when it lands is the last one. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
+
 ### `open_links_with` (`openLinks.ts`)
 
 A top-level key (above the first `[table]`; under a table it is `unknown setting`), read into `ProwletConfig.openLinksWith`.
@@ -3113,7 +3200,7 @@ What each function decides, from the code:
 
 | Function | Decides |
 | --- | --- |
-| `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
+| `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts, the owner's time zone (`zone`, `schedule.time_zone`: the window shows every time in it, so a time and "today" agree) and today's reviews and usage. |
 | `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most; `recentTruncated` is true when more than 10 fell in the window, and the window and the terminal say older entries are not shown. |
 | superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head). A condition raised twice shows once; its older row counts in `counts.superseded` but not in `counts.replaced`, the part a newer commit or a newer review replaced, which is what Home's quiet line shows. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (its join on repository and number can use the `notifications_by_pull (repo, number, id)` index of store version 17; the notifications table keeps every row unless `notifications_kept` is set; the timings measured before that index, about 1-2 ms for 50 candidate pull requests over 50,000 rows and about half a second for 1000 over 100,000, are an upper bound), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` (with `held: 'paused'` or `'usage_limit'` while reviews are paused or the usage limit has not reset, which the screens show as "(reviews are paused)" or "(waiting for the usage limit to reset)") or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
@@ -3251,7 +3338,7 @@ reads (`localApi.ts`, `lists`):
 - **Approved's held count** reads the newest 200 `posted` rows and counts those whose summary starts with "Not approved
   because: " (the sentence the publisher records when a clean review was held back); `cut` says more Comment reviews
   fell in the day than were read. `reasons` lists the commonest eight (`HELD_REASONS`), each cut to 400 characters, and
-  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons".
+  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons". Each reason also carries `pulls`, the first three pull requests (`owner/name#N`) behind it, so the owner can find them.
 - **Approved with comments** is the row's `withComments` flag, true for an approval whose summary starts with
   `APPROVED_WITH_PREFIX` (the constant the publisher builds the sentence from), so the page never matches a sentence.
 - **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
@@ -3361,7 +3448,9 @@ Not carried: an approval already settled or taken back, a held Comment with no a
 hold goes with the history), and everything else (review records, findings, dismissals, the queue,
 notifications, events, usage). A fresh database has no `firstStartAt`, so the watcher's first pass treats every request
 already waiting as the backlog (see "The first start and the backlog"): none is reviewed until `prowlet review
-<owner/repo#N>` asks.
+<owner/repo#N>` asks. The exception is a pull request whose approval was carried over: its carried job is a finished,
+non-dry job, so the backlog rule counts it as reviewed and a new head of it is queued like any other (the head-move pass
+would follow such a pull request up anyway).
 
 **The remaining window.** `prowlet pause`, `approvals` and `dismiss-finding` write `state.db` without the lock (the service
 holds it), so one run between `readOld` and the move is lost, or lands in a database the reset then moves. The window is the
@@ -4174,8 +4263,8 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/lists/needs-you` | `{ version: 1, generatedAt, truncated, total, drafts, yourCall, groups, repos, rows }`: every waiting item counted (`total`, `drafts`, `yourCall`, `groups` with `key`, `part` and `count`, `repos`), and at most 300 `rows` in group order, oldest first in a group, each `{ id, group, part, repo, number, title, why, counts, author, top, at, url }`; `top` is a draft's worst kept finding (`severity`, `title`, `file`, `line`) from its newest review record, else null; `author` is the pull request's newest job's author, else null. The waiting items are the ones `/api/inbox` lists (the same cached read), so `total` equals `counts.needsYou` |
 | `GET /api/lists/needs-you/<group>` | one group (`blockers`, `majors`, `minors`, `unrated`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`; any other name is `404`): `{ version: 1, generatedAt, truncated, group, part, total, repos, rows }` with at most 50 rows, oldest first, each a row as above plus `preview: { findings, more }`: the newest review record's kept findings, worst first, at most 8, each `{ severity, title, file, line, lens }`, and how many were not listed |
 | `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences; `changes` and `approved` rows also carry `since: { word, asOf } | null` and `approved` carries `tiles: { standing, merged, withdrawn }` (see "The list screens") |
-| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
-| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `author` (the newest job's author, cleaned; null when none), `detail` (`pullDetail`, `pullDetail.ts`: the newest review record's gate and reasons, findings with title, explanation, lenses that found each and the verifier's verdict, one row per pass of the job's newest attempt from the pass usage rows with the lens result, time and cost, the files read, the totals; null when no review was kept), `draft` (`{ reviewId, headSha, jobId }` when the newest outcome is a private draft with a GitHub review id, else null) and `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, author, detail, draft, truncated }`; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
+| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, zone, today }`, instants as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `author` (the newest job's author, cleaned; null when none), `detail` (`pullDetail`, `pullDetail.ts`: the newest review record's gate and reasons, findings with title, explanation, lenses that found each and the verifier's verdict, one row per pass of the job's newest attempt from the pass usage rows with the lens result, time and cost, the files read, the totals; null when no review was kept), `draft` (`{ reviewId, headSha, jobId }` when the newest outcome is a private draft with a GitHub review id, else null) and `story` (`pullStory`, `pullStory.ts`: the words the page draws, `{ head, state, review, happened, next, ended, canReview, ... }`: the newest commit known (the head the head-move pass saw last, when it saw one after the newest job and outcome, else the newest job's; a push that queued no job still moves it); `ended` (`merged` or `closed` when the pass last read it that way, the same word the Approved and Commented lists give) and `canReview` (false while a review is queued or running and on a merged or closed pull request, where the window hides Review again); the header state with what to do next, from `stateWords.ts`, which `prowlet queue` shares for its headings and notes; the newest review's outcome in one line with the commit it read and whether the pull request moved on; what happened last and what comes next, shown when nothing waits: merged or closed says so, a newer head says a follow-up review comes after the quiet period when `[rereview] on_new_commits` is on and that PRowlet does not review it on its own when it is off) and `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, author, detail, story, draft, truncated }`; each job also carries `failure` (the sentence, for a failed or dropped one), `attempts` and `dry` (the review that finished it was a dry run), each notification its `commit` and `dry`, and `story.pending` says why there is no review to show (queued, reviewing, failed with its attempts, a dry run, never reviewed); each finding in `detail` carries `holdId`, the `F` id it has among the findings that hold the approval (`keyOfKept` matches it by fingerprint), so the page puts Dismiss on that card; findings in `detail` come worst first (blocker, major, minor, question, nit, then file and line) with `counts` of the ones that stood; a backlog job for another head does not make an earlier waiting item stale, a queued or running one does; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
 | `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, zone, truncated, attempts, totals: { today, last7Days, last30Days }, reviews: { today, last7Days, last30Days }, daily, passes, reviewBudgetUsd }`; `reviews` counts the attempts that ran to their end; `daily` is `usageExtras`: 30 owner-local days, oldest first and today last, each `{ day, attempts, reviews, outputTokens, costUsd, partial }` (`partial` when a figure is missing or understated, and always for today); `passes` is the output tokens summed by pass name over the window, largest first, leaving out a pass that reported none; `reviewBudgetUsd` is `schedule.review_budget_usd`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
 | `GET /api/activity` | `{ "zone": string, "activity": ActivityDocument[], "truncated": boolean }`: the newest 200 history rows, newest first, each cleaned like `prowlet log` and carrying its `kind` (the window sorts rows into its filter chips by it), `at` as ISO text; `zone` is the owner's time zone; `truncated` is true when older rows exist |
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
@@ -4303,9 +4392,10 @@ interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session
 
-The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`, `render.js`,
-`home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, and the bundled fonts with their two licences under
-`fonts/`): plain HTML, CSS and
+The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`,
+`render.js`, `home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures
+`mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under `fonts/`): plain
+HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
 (`scripts/copy-window.mjs`, run by `pnpm build`), which is where the published package keeps it, and `scripts/smoke.mjs`
 loads those files from `dist` to prove they shipped. `ports/window.ts` reads those files once, by their fixed names,
@@ -4995,7 +5085,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
-| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
+| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose; with `only`, just those paths are written and the sanitizer still runs on them), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)
 

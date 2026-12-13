@@ -26,6 +26,7 @@ import {
   closeTab,
   comesNextView,
   fetchJson,
+  fitTabs,
   frameErrorView,
   hashAction,
   loadedScreen,
@@ -48,6 +49,7 @@ import {
   refreshFailed,
   refreshSucceeded,
   sidebarView,
+  setShownZone,
   signatureOf,
   statusBarView,
   tabAfterLoad,
@@ -230,10 +232,39 @@ function redraw(container, nodes, fallback) {
   ;(target ?? fallback())?.focus()
 }
 
+/** Room the "more" button takes at the end of the tab strip. */
+const MORE_ROOM = 92
+
+/**
+ * Shows only whole tabs: when the open tabs do not fit the strip, the ones that do (Home, the selected one, then the
+ * rest in order) stay and a "more" button says how many are not shown; it opens the palette, which lists them.
+ */
+function fitTabBar() {
+  tabbar.querySelector('.tab-more')?.remove()
+  const items = [...tabbar.querySelectorAll('.tab')]
+  for (const item of items) item.hidden = false
+  if (items.length < 2) return
+  const widths = items.map((item) => item.getBoundingClientRect().width)
+  const active = items.findIndex((item) => item.classList.contains('on'))
+  const fits = fitTabs(widths, tabbar.clientWidth, active, MORE_ROOM)
+  const hidden = fits.filter((f) => !f).length
+  if (hidden === 0) return
+  items.forEach((item, i) => {
+    item.hidden = !fits[i]
+  })
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'tab-more'
+  more.dataset.key = 'tab-more'
+  more.title = 'More open pages: the command palette lists them'
+  more.textContent = `${hidden} more`
+  tabbar.append(more)
+}
+
 /** The owl's state and, for a state that holds reviewing back, its words beside it. */
-function drawOwl(inbox) {
+function drawOwl(inbox, unreachable = false) {
   owl.dataset.state = owlState(inbox)
-  owlWord.textContent = owlWords(inbox)
+  owlWord.textContent = owlWords(inbox, unreachable)
 }
 
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
@@ -244,8 +275,9 @@ function drawFrame(inbox, now) {
     const failed = `error${location.hash}${open}`
     if (frameShown === failed) return
     frameShown = failed
-    drawOwl(null)
+    drawOwl(null, true)
     redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+    fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
     redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
@@ -256,6 +288,7 @@ function drawFrame(inbox, now) {
   frameShown = signature
   drawOwl(inbox)
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+  fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
   redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
   redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))
@@ -311,6 +344,11 @@ async function render({ moveFocus, manual, quiet = false }) {
     tab = tabAfterLoad(last, hash, tab)
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
+    // a change of zone moves every time on the page and the status bar
+    if (setShownZone(inbox?.health?.zone ?? data?.zone)) {
+      shown = null
+      frameShown = null
+    }
     const signature = screenSignature(data, now)
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
@@ -336,6 +374,9 @@ async function render({ moveFocus, manual, quiet = false }) {
     state = result.state
     say(result.say)
     showBanner()
+    // the owl says so too, and the frame is drawn again once a read works
+    drawOwl(null, true)
+    frameShown = null
   }
 }
 
@@ -560,7 +601,13 @@ function closeTabFor(button) {
 tabbar.addEventListener('click', (event) => {
   const close = event.target instanceof window.Element ? event.target.closest('button.tab-x') : null
   if (close instanceof HTMLElement) closeTabFor(close)
+  else if (event.target instanceof window.Element && event.target.closest('button.tab-more')) {
+    paletteTabsFirst = true
+    openPalette()
+    if (!palette.open) paletteTabsFirst = false
+  }
 })
+window.addEventListener('resize', fitTabBar)
 
 const palette = document.getElementById('palette')
 const paletteInput = document.getElementById('palette-input')
@@ -570,6 +617,8 @@ let paletteFrom = null
 let paletteShown = { items: [], sections: [] }
 let paletteIndex = 0
 let paletteRun = null
+// Set when the tab strip's "more" button opened the palette: the open tabs lead its list.
+let paletteTabsFirst = false
 
 /** The finding card the element holds focus in (or is), as the data its buttons carry; null when it is not in one. */
 function focusedFinding(element) {
@@ -589,6 +638,7 @@ function paletteContext() {
   return {
     inbox: lastInbox,
     tabs,
+    tabsFirst: paletteTabsFirst,
     route,
     pull: onScreen !== null && onScreen.route.name === 'pull' ? onScreen.data : null,
     finding:
@@ -630,6 +680,7 @@ function choose(item) {
   palette.close('run')
 }
 palette.addEventListener('close', () => {
+  paletteTabsFirst = false
   const from = paletteFrom
   const run = paletteRun
   paletteFrom = null

@@ -33,7 +33,10 @@ import { pullJson } from '../../fixtures/github.js'
 import { ME, NUMBERS, OWN_PULLS, draftIdOf, headOf, seed } from './seed.js'
 
 /** The page's own folder: the same files the build copies into the package. */
-const PAGE_FOLDER = fileURLToPath(new URL('../../../../src/window/', import.meta.url))
+// PROWLET_WINDOW_FOLDER serves another copy of the window's files (to compare two versions of the page).
+const PAGE_FOLDER =
+  process.env['PROWLET_WINDOW_FOLDER'] ??
+  fileURLToPath(new URL('../../../../src/window/', import.meta.url))
 
 export type Server = {
   url: string

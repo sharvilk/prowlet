@@ -510,7 +510,13 @@ describe('the lists of the last 24 hours', () => {
       count: 2,
       cut: false,
       reasonCount: 1,
-      reasons: [{ sentence: `${REASON_PREFIX}another reviewer asked for changes.`, count: 2 }],
+      reasons: [
+        {
+          sentence: `${REASON_PREFIX}another reviewer asked for changes.`,
+          count: 2,
+          pulls: ['acme/api#3', 'acme/api#2'],
+        },
+      ],
     })
     assert.equal((await getJson<Finished>('/api/lists/changes')).held, undefined)
   })

@@ -14,6 +14,7 @@ const HOUR = 60 * MIN
 
 export const health = (over: Partial<HealthView> = {}): HealthView => ({
   service: { running: true, pid: 4123 },
+  zone: 'UTC',
   lastCheckAt: NOW - 40_000,
   paused: null,
   adminSwitchedOff: false,
@@ -108,6 +109,9 @@ const pull = (repo: string, number: number, title: string): PullView => ({
       state: 'done',
       headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
       at: NOW - 2 * HOUR,
+      failure: null,
+      attempts: 1,
+      dry: false,
     },
   ],
   outcomes: [

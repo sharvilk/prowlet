@@ -24,24 +24,12 @@
 
 //        └► runPanel(..)  ─► PanelReviewResult
 //
-// The clone is PRowlet's own, so git ignores the owner's global and system git configuration
-// (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1), and so does its attribute lookup
-// (GIT_ATTR_NOSYSTEM=1, core.attributesFile=/dev/null), which would otherwise let the owner's
-// `* -diff` turn every hunk into "Binary files differ". A folder under the clone's name must be a bare
-// repository git can open, or the review fails and says so. The clone and the fetches are signed in by
-// a credential helper named for that one command with `-c credential.helper=!<helper>`, a small shell
-// function that asks `gh auth token --user=<login>` for the pinned account's token: the
-// token is never in an argument, a file, the remote address or git's environment (GH_TOKEN and GITHUB_TOKEN are not passed on). Git is started with no standard input and
-// in its own session, so it has no terminal to ask on, and GIT_TERMINAL_PROMPT=0 covers its own
-// prompts. A fetch writes objects and refs under refs/prowlet/ in the clone and moves nothing else: no
-// branch, no checkout, no submodules, no gc.
-// A stop request that lands during any git call returns the `aborted` failure, never a refusal, so
+// The clone, the fetches, the diff and the list of changed files come from `repoAccess.ts`, which holds
+// the rules for them (PRowlet's own git settings, the sign-in helper, the size checks, the bare-repository
+// check). A stop request that lands during any git call returns the `aborted` failure, never a refusal, so
 // the job goes back with no attempt counted.
 
 import { fail } from '../core/engineTypes.js'
-import { USER_LOGIN } from '../core/github-parse.js'
-import { formatSize } from '../core/history.js'
-import { pathEntries } from '../core/pathEnv.js'
 import { runPanel } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
@@ -59,11 +47,12 @@ import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
 import { regularFileId, reviewMdFrom } from './baseReviewMd.js'
-import { cloneDirFor, folderBytes, isFolder, makeClone } from './cloneStore.js'
 import { capPullText } from './pullTextCap.js'
+import { HEX40, createRepoAccess } from './repoAccess.js'
 
-const GIT_TIMEOUT_MS = 2 * 60_000
-/** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
+export { credentialArgs } from './repoAccess.js'
+
+/** The most bytes one UTF-8 character takes: a log of `n` characters is never longer than this times `n`. */
 const MAX_UTF8_BYTES = 4
 /** The pre-trust scan's input for a `REVIEW.md` alone: it is its own source, with nothing else to read. */
 const reviewMdInput = (text: string) => ({
@@ -75,71 +64,6 @@ const reviewMdInput = (text: string) => ({
 })
 /** Where the default branch's tip is kept in the clone. */
 const DEFAULT_TIP_REF = 'refs/prowlet/default'
-const HEX40 = /^[0-9a-f]{40}$/
-/** Git's own settings, over the clone's: nothing the clone names may start a program. */
-const GIT_SAFE = [
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.attributesFile=/dev/null',
-] as const
-/**
- * Variables git needs, and where the owner's `gh` sign-in is (`gh` is git's credential helper and
- * inherits git's environment). No token variable is among them. `XDG_CONFIG_HOME` is not: it is given
- * to `gh` alone, inside the helper command, so git never reads the owner's files under it.
- */
-const GIT_PASS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'LOGNAME', 'GH_CONFIG_DIR']
-const GITHUB_HTTPS = 'https://github.com'
-const GITHUB_HOST = 'github.com'
-const SAFE_PATH = /^[A-Za-z0-9_./@+:-]+$/
-
-function gitEnvFor(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
-  const env: Record<string, string> = {
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_OPTIONAL_LOCKS: '0',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_ATTR_NOSYSTEM: '1',
-  }
-  for (const name of GIT_PASS) {
-    const value = source[name]
-    if (value === undefined) continue
-    if (name === 'PATH') env[name] = pathEntries(value).join(':')
-    else env[name] = value
-  }
-  return env
-}
-
-const shellQuote = (text: string): string =>
-  SAFE_PATH.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`
-
-/**
- * The settings that make git ask `gh` for the credential, for one command. Git runs the helper
- * through `sh`; `xdgConfigHome`, when the owner has one, is set for `gh` alone.
- *
- * The helper answers only `get`, with the pinned login's token (`gh auth token --user=<login>`) and
- * the login as the username, so switching the active account in `gh` changes nothing for clones and
- * fetches. The login is put into the shell text only when it passes the one login rule (letters,
- * digits, `-` and `_`, never first `-`); anything else throws.
- */
-export function credentialArgs(
-  gh: string,
-  xdgConfigHome: string | undefined,
-  account: string,
-): string[] {
-  // A shell prefix assignment, not `env`: `env` would read a `gh` path containing `=` as another assignment.
-  const program =
-    xdgConfigHome === undefined || xdgConfigHome === ''
-      ? shellQuote(gh)
-      : `XDG_CONFIG_HOME=${shellQuote(xdgConfigHome)} ${shellQuote(gh)}`
-  if (!USER_LOGIN.test(account)) throw new Error('the GitHub account is not a valid login')
-  const helper =
-    `f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname ${GITHUB_HOST} --user=${account}) || exit 1; ` +
-    `printf 'username=%s\\npassword=%s\\n' ${account} "$t"; }; f`
-  return ['-c', 'credential.helper=', '-c', `credential.helper=!${helper}`]
-}
 
 export function gitReviewRunner(deps: {
   processes: ProcessPort
@@ -171,76 +95,19 @@ export function gitReviewRunner(deps: {
   /** Where a repository is cloned from; GitHub over https unless a test says otherwise. */
   remoteUrl?: (owner: string, name: string) => string
 }): ReviewRunner {
-  const env = gitEnvFor(deps.env)
   const sleep: Sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-  const remote = deps.remote ?? 'origin'
-  const remoteUrl =
-    deps.remoteUrl ?? ((owner: string, name: string) => `${GITHUB_HTTPS}/${owner}/${name}.git`)
-
-  type Git = {
-    code: number | null
-    stdout: string
-    truncated: boolean
-    stdoutTruncated: boolean
-    aborted: boolean
-  }
-
-  /** `dir` is where git runs (`-C`), or null for a command that names its own target (clone). */
-  async function git(
-    dir: string | null,
-    args: readonly string[],
-    options: {
-      signal?: AbortSignal
-      credential?: string[]
-      cwd?: string
-      timeoutMs?: number
-      stdoutCap?: number
-    } = {},
-  ): Promise<Git> {
-    const where = dir === null ? [] : ['-C', dir]
-    try {
-      const ran = await deps.processes.run(
-        'git',
-        [...GIT_SAFE, ...(options.credential ?? []), ...where, ...args],
-        {
-          cwd: dir ?? options.cwd ?? deps.clonesDir,
-          env,
-          timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
-          endAtCap: true,
-          group: true,
-          ...(options.stdoutCap === undefined ? {} : { stdoutCap: options.stdoutCap }),
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-      )
-      return {
-        code: ran.timedOut ? null : ran.exit.code,
-        stdout: ran.stdout,
-        truncated: ran.truncated,
-        stdoutTruncated: ran.stdoutTruncated ?? ran.truncated,
-        aborted: ran.aborted,
-      }
-    } catch {
-      return { code: null, stdout: '', truncated: false, stdoutTruncated: false, aborted: false }
-    }
-  }
-
-  const fetchArgs = (refspec: string): string[] => [
-    'fetch',
-    '--no-tags',
-    '--no-recurse-submodules',
-    '--no-auto-gc',
-    '--quiet',
-    remote,
-    refspec,
-  ]
-
-  const has = async (dir: string, commit: string, signal?: AbortSignal): Promise<boolean> =>
-    (await git(dir, ['cat-file', '-e', `${commit}^{commit}`], { ...(signal ? { signal } : {}) }))
-      .code === 0
-
-  /** GitHub CLI's absolute path, looked up in the cleaned PATH; undefined when it is not installed. */
-  const findGh = (): Promise<string | undefined> =>
-    deps.programs.find('gh', env['PATH'] ?? '').catch(() => undefined)
+  const access = createRepoAccess({
+    processes: deps.processes,
+    programs: deps.programs,
+    env: deps.env,
+    clonesDir: deps.clonesDir,
+    maxClonesBytes: deps.maxClonesBytes,
+    timeouts: deps.timeouts,
+    account: deps.account,
+    ...(deps.remote === undefined ? {} : { remote: deps.remote }),
+    ...(deps.remoteUrl === undefined ? {} : { remoteUrl: deps.remoteUrl }),
+  })
+  const git = access.git
 
   /**
    * The description and the commit messages, read with the same login the publish step uses. The
@@ -335,7 +202,7 @@ export function gitReviewRunner(deps: {
       return refuse('the pull request has no usable number')
     }
     if (signal?.aborted) return cancelled()
-    const dir = cloneDirFor(deps.clonesDir, job.repo.owner, job.repo.name)
+    const dir = access.dirFor(job.repo.owner, job.repo.name)
     if (dir === null) return refuse('the repository name cannot be used for a local clone')
     // The description and the commits are read first: a pull request with more commits than can be
     // read is refused before anything is cloned, fetched or paid for.
@@ -348,201 +215,48 @@ export function gitReviewRunner(deps: {
     }
     if (text.listed && commitsPastScan(text.commitMessages)) return commitsPastScanFailure()
 
-    /** Signed-in git settings for one network command, or the sentence to refuse with. */
-    const signIn = async (): Promise<{ args: string[] } | { refusal: string }> => {
-      const gh = await findGh()
-      if (gh === undefined) {
+    const repo = await access.prepare(
+      {
+        owner: job.repo.owner,
+        name: job.repo.name,
+        number: job.number,
+        headSha: job.headSha,
+        baseSha: job.baseSha,
+      },
+      signal,
+    )
+    if (!repo.ok) {
+      const { failure } = repo
+      if (failure.kind === 'aborted') return cancelled()
+      if (failure.kind === 'moved') {
         return {
-          refusal:
-            'GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub',
+          stage: 'workspace' as const,
+          ...fail('pull-request-moved', 'the pull request moved since it was claimed'),
         }
       }
-      const refusal =
-        'the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again'
-      const account = deps.account()
-      if (account === null) return { refusal }
-      try {
-        return { args: credentialArgs(gh, deps.env['XDG_CONFIG_HOME'], account) }
-      } catch {
-        return { refusal }
-      }
+      return refuse(failure.kind === 'refused' ? failure.detail : 'the clone could not be prepared')
     }
 
-    if (!(await isFolder(dir))) {
-      if (deps.maxClonesBytes !== null) {
-        let used: number
-        try {
-          used = await folderBytes(deps.clonesDir)
-        } catch {
-          return refuse(
-            'the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable',
-          )
-        }
-        if (used >= deps.maxClonesBytes) {
-          return refuse(
-            `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need`,
-          )
-        }
+    const diff = await access.diff(dir, job.baseSha, job.headSha, deps.limits.maxDiffChars, signal)
+    if (!diff.ok) {
+      const { failure } = diff
+      if (failure.kind === 'aborted') return cancelled()
+      if (failure.kind === 'diff-past-limit') {
+        return failure.ownerLimit ? tooBig(failure.size) : diffPastScan(failure.size)
       }
-      const auth = await signIn()
-      if ('refusal' in auth) return refuse(auth.refusal)
-      if (signal?.aborted) return cancelled()
-      let aborted = false
-      let made: boolean
-      try {
-        made = await makeClone(deps.clonesDir, dir, async (tempDir, ownerDir) => {
-          const cloned = await git(
-            null,
-            [
-              'clone',
-              '--bare',
-              '--no-tags',
-              '--quiet',
-              '--',
-              remoteUrl(job.repo.owner.toLowerCase(), job.repo.name.toLowerCase()),
-              tempDir,
-            ],
-            {
-              ...(signal ? { signal } : {}),
-              credential: auth.args,
-              cwd: ownerDir,
-              timeoutMs: deps.timeouts.cloneMs,
-            },
-          )
-          aborted = cloned.aborted || signal?.aborted === true
-          return !aborted && cloned.code === 0
-        })
-      } catch {
-        return refuse('the clone store could not be prepared')
-      }
-      if (aborted || signal?.aborted) return cancelled()
-      if (!made) return refuse('the repository could not be cloned')
+      return refuse(failure.kind === 'refused' ? failure.detail : 'git could not make the diff')
     }
 
-    const checked = await git(null, ['--git-dir', dir, 'rev-parse', '--is-bare-repository'], {
-      ...(signal ? { signal } : {}),
-      cwd: deps.clonesDir,
-    })
-    if (checked.aborted || signal?.aborted) return cancelled()
-    if (checked.code === null) return refuse('git could not check the local clone')
-    if (checked.code !== 0 || checked.stdout.trim() !== 'true') {
+    const names = await access.changedFiles(dir, job.baseSha, job.headSha, signal)
+    if (!names.ok) {
+      const { failure } = names
+      if (failure.kind === 'aborted') return cancelled()
+      if (failure.kind === 'too-many-files') return tooManyFiles()
       return refuse(
-        `the clone of ${job.repo.owner}/${job.repo.name} is damaged; remove ${dir} and PRowlet makes a new one`,
+        failure.kind === 'refused' ? failure.detail : 'git could not list the changed files',
       )
     }
-
-    const fetchInto = async (refspec: string): Promise<Git | { refusal: string }> => {
-      // Fetches add objects and nothing prunes them, so the size check that guards a first clone runs
-      // before every fetch too.
-      if (deps.maxClonesBytes !== null) {
-        let used: number
-        try {
-          used = await folderBytes(deps.clonesDir)
-        } catch {
-          return {
-            refusal:
-              'the clone store could not be measured: not fetching; check that every folder under the clones folder is readable',
-          }
-        }
-        if (used >= deps.maxClonesBytes) {
-          return {
-            refusal: `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`,
-          }
-        }
-      }
-      const auth = await signIn()
-      if ('refusal' in auth) return auth
-      return git(dir, fetchArgs(refspec), {
-        ...(signal ? { signal } : {}),
-        credential: auth.args,
-        timeoutMs: deps.timeouts.gitNetworkMs,
-      })
-    }
-
-    if (!(await has(dir, job.headSha, signal))) {
-      if (signal?.aborted) return cancelled()
-      const fetched = await fetchInto(
-        `+refs/pull/${job.number}/head:refs/prowlet/pull/${job.number}`,
-      )
-      if ('refusal' in fetched) return refuse(fetched.refusal)
-      if (fetched.aborted || signal?.aborted) return cancelled()
-      if (fetched.code !== 0)
-        return refuse('the pull request could not be fetched into the local clone')
-      if (!(await has(dir, job.headSha, signal))) {
-        if (signal?.aborted) return cancelled()
-        const now = await git(
-          dir,
-          ['rev-parse', '--verify', '--quiet', `refs/prowlet/pull/${job.number}^{commit}`],
-          { ...(signal ? { signal } : {}) },
-        )
-        const seen = now.stdout.trim()
-        if (now.code === 0 && HEX40.test(seen) && seen !== job.headSha) {
-          return {
-            stage: 'workspace' as const,
-            ...fail('pull-request-moved', 'the pull request moved since it was claimed'),
-          }
-        }
-        return refuse('the commit is not in the local clone after fetching')
-      }
-    }
-    if (!(await has(dir, job.baseSha, signal))) {
-      if (signal?.aborted) return cancelled()
-      const fetched = await fetchInto(`${job.baseSha}:refs/prowlet/base/${job.baseSha}`)
-      if ('refusal' in fetched) return refuse(fetched.refusal)
-      if (fetched.aborted || signal?.aborted) return cancelled()
-      if (!(await has(dir, job.baseSha, signal))) {
-        if (signal?.aborted) return cancelled()
-        return refuse('the base commit is not in the local clone')
-      }
-    }
-    // The diff is the text under review, so its output is not held to the port's 1 MiB cap. Git is ended
-    // once its output cannot fit under the smaller of `max_diff_chars` and the size the pre-trust scan
-    // reads (past that the scan cuts the diff, which is a hit and can never be posted), so the read has an
-    // end and the model is never paid for a diff that could not be posted.
-    const maxDiff = deps.limits.maxDiffChars
-    const ownerLimit = maxDiff !== null && maxDiff <= SCAN_LIMITS.diffChars ? maxDiff : null
-    const diffChars = ownerLimit ?? SCAN_LIMITS.diffChars
-    const diffBytes = diffChars * MAX_UTF8_BYTES
-    const pastLimit = (size: string) => (ownerLimit === null ? diffPastScan(size) : tooBig(size))
-    const diff = await git(
-      dir,
-      [
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--no-textconv',
-        `${job.baseSha}...${job.headSha}`,
-        '--',
-      ],
-      { ...(signal ? { signal } : {}), stdoutCap: diffBytes },
-    )
-    if (diff.aborted || signal?.aborted) return cancelled()
-    if (diff.stdoutTruncated) return pastLimit(`over ${formatSize(diffBytes)}`)
-    if (diff.truncated) return refuse('git printed more error text than the cap allows')
-    if (diff.code !== 0) return refuse('git could not make the diff')
-    if (diff.stdout.length > diffChars) return pastLimit(formatSize(Buffer.byteLength(diff.stdout)))
-
-    const names = await git(
-      dir,
-      [
-        'diff',
-        '--name-only',
-        '-z',
-        '--no-color',
-        '--no-ext-diff',
-        '--no-textconv',
-        `${job.baseSha}...${job.headSha}`,
-        '--',
-      ],
-      { ...(signal ? { signal } : {}) },
-    )
-    if (names.aborted || signal?.aborted) return cancelled()
-    // A name list cut at the output cap means thousands of changed files, more than one review can take.
-    if (names.stdoutTruncated) return tooManyFiles()
-    if (names.truncated || names.code !== 0) {
-      return refuse('git could not list the changed files')
-    }
-    const changedFiles = names.stdout.split('\0').filter((path) => path !== '')
+    const changedFiles = names.value
 
     // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
     // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
@@ -590,7 +304,11 @@ export function gitReviewRunner(deps: {
     // default branch.
     let reviewMd: ReviewMd | null = null
     if (job.baseRef === job.defaultBranch && job.baseRef.length < MAX_BASE_REF_CHARS) {
-      const tip = await fetchInto(`+refs/heads/${job.defaultBranch}:${DEFAULT_TIP_REF}`)
+      const tip = await access.fetchInto(
+        dir,
+        `+refs/heads/${job.defaultBranch}:${DEFAULT_TIP_REF}`,
+        signal,
+      )
       if ('refusal' in tip) return refuse(tip.refusal)
       if (tip.aborted || signal?.aborted) return cancelled()
       if (tip.code !== 0) return refuse('the default branch could not be fetched for its REVIEW.md')
@@ -640,7 +358,7 @@ export function gitReviewRunner(deps: {
         commitMessages: capped.commitMessages,
         bodyCut: capped.bodyCut,
         commitsCut: capped.commitsCut,
-        diff: diff.stdout,
+        diff: diff.value,
         changedFiles,
         reviewMd,
         ...(signal === undefined ? {} : { signal }),

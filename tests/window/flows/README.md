@@ -15,6 +15,9 @@ PROWLET_FLOWS_ONLY=palette pnpm window:flows
 PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 ```
 
+`PROWLET_WINDOW_FOLDER` names another copy of `src/window/` for the server to serve, to compare two versions of the page.
+
+
 ```
   run.ts ──► server.ts ── nodeWindow listener (127.0.0.1, port 0) ── createLocalApi ── store (seed.ts)
      │              │                                                      └─ windowActions ── FakeGithub + fake review writer

@@ -108,26 +108,18 @@ flow('open', async ({ page }, step) => {
     async () => {
       assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
       const favicon = await readFile(FAVICON, 'utf8')
-      const body = await page.eval<string>(
-        'document.querySelector("#owl .owl-body").getAttribute("d")',
+      const head = await page.eval<string>(
+        'document.querySelector("#owl .owl-head").getAttribute("d")',
       )
-      assert.ok(favicon.includes(`d="${body}"`), 'the owl body is not the favicon path')
-      for (const eye of await page.eval<string[]>(
-        `[...document.querySelectorAll('#owl .eye')].map((e) => e.getAttribute('cx') + ',' + e.getAttribute('cy') + ',' + e.getAttribute('r'))`,
-      )) {
-        const [cx, cy, r] = eye.split(',')
-        assert.ok(
-          favicon.includes(`cx="${cx}" cy="${cy}" r="${r}"`),
-          `an eye differs from the favicon: ${eye}`,
-        )
-      }
+      assert.ok(favicon.includes(`d="${head}`.slice(0, 40)), 'the owl head is not the favicon face')
+      assert.ok(favicon.includes(head), 'the owl head is not the favicon face')
       assert.equal(
         await page.eval(
           'fetch(document.querySelector("link[rel=icon]").href).then((r) => r.status)',
         ),
         200,
       )
-      assert.equal(await page.count('#owl .eye'), 2)
+      assert.equal(await page.count('#owl .owl-eye'), 2)
     },
   )
   await step('the status bar words', async () => {
@@ -136,7 +128,7 @@ flow('open', async ({ page }, step) => {
       'Running',
       '1 reviewing',
       '1 queued',
-      '1 backlog',
+      '2 backlog',
       '1 failed',
       'Usage limit: clear',
       'today',
@@ -185,13 +177,13 @@ flow('open', async ({ page }, step) => {
   })
   await step('the owl moves while reviewing, and not at all under reduced motion', async () => {
     const moving = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
     )
     assert.notEqual(moving, 'none', 'the reviewing owl does not move')
     await page.reducedMotion(true)
     await sleep(150)
     const still = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .eye")).animationName',
+      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
     )
     assert.equal(still, 'none')
     const all = await page.eval<number>(
@@ -211,6 +203,16 @@ flow('home', async ({ page }, step) => {
     await has(page, 'Arrived vs reviewed')
     await has(page, 'acme/web#131')
   })
+  await step('the arrived-versus-reviewed bars have a width and two colours', async () => {
+    const bar = (kind: string): Promise<{ w: number; bg: string }> =>
+      page.eval<{ w: number; bg: string }>(
+        `(() => { const e = document.querySelector('.chart .bar.${kind}'); return { w: e.getBoundingClientRect().width, bg: getComputedStyle(e).backgroundColor } })()`,
+      )
+    const [arrived, reviewed] = [await bar('arr'), await bar('rev')]
+    assert.ok(arrived.w > 4, `an Arrived bar is ${arrived.w}px wide`)
+    assert.ok(reviewed.w > 4, `a Reviewed bar is ${reviewed.w}px wide`)
+    assert.notEqual(arrived.bg, reviewed.bg, 'Arrived and Reviewed are one colour')
+  })
   await step('there is no alert while nothing is off', async () => {
     assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
   })
@@ -226,7 +228,7 @@ flow('home', async ({ page }, step) => {
     await page.click('button[data-key="list-failed"]')
     await has(page, 'acme/api#126')
     await page.click('button[data-key="list-needs"]')
-    await has(page, 'Blockers in drafts')
+    await has(page, 'Blockers')
   })
   await step('a group opens and folds', async () => {
     await page.click('button[data-key="group-majors"]')
@@ -285,14 +287,14 @@ flow('lists', async ({ page }, step) => {
   await step('chips filter the list', async () => {
     await go(page, '#/needs-you', title('Needs you'))
     const all = await page.count('#screen a.repo')
-    assert.equal(all, 11)
+    assert.equal(all, 12)
     await page.click('button[data-key="chip-group:blockers"]')
     assert.equal(await page.count('#screen a.repo'), 2)
     await page.click('button[data-key="chip-repo:acme/web"]')
     assert.equal(await page.count('#screen a.repo'), 0)
     await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
-    assert.equal(await page.count('#screen a.repo'), 11)
+    assert.equal(await page.count('#screen a.repo'), 12)
   })
   await step(
     'a group page moves with j and k, shows the preview, and Enter opens the pull request',
@@ -321,6 +323,38 @@ flow(
   'pull request page',
   async ({ page, server }, step) => {
     await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await step(
+      'the pages of a merged and of a moved pull request agree with the lists',
+      async () => {
+        const screen = (): Promise<string> => page.text('#screen')
+        await go(page, '#/pull/acme/api/121', title('Fix the date parser'))
+        let said = (await screen()).replace(/\s+/g, ' ')
+        assert.match(said, /is merged, so nothing more happens/)
+        assert.doesNotMatch(said, /Nothing more happens unless the author pushes/)
+        assert.equal(
+          await page.count('button[data-key="review-pull"]'),
+          0,
+          'no Review on a merged pull request',
+        )
+        await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('newer commit')",
+          'the page of the moved pull request',
+        )
+        said = (await screen()).replace(/\s+/g, ' ')
+        assert.match(said, /newer commit/)
+        assert.match(said, /follow-up once the quiet period passes/)
+        assert.doesNotMatch(said, /Nothing more happens/)
+        assert.equal(await page.count('button[data-key="review-pull"]'), 1)
+        await go(page, '#/pull/acme/web/125', title('Add the export button'))
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('is closed')",
+          'the page of the closed pull request',
+        )
+        assert.equal(await page.count('button[data-key="review-pull"]'), 0)
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      },
+    )
     await step('the finding cards and the pass panel', async () => {
       for (const text of [
         'The retry loop never stops',
@@ -359,7 +393,7 @@ flow(
       await confirmAndWait(page)
       await waitNotice(page, 'dismissed')
       await go(page, '#/needs-you', title('Needs you'))
-      assert.equal(await page.count('#screen a.repo'), 10)
+      assert.equal(await page.count('#screen a.repo'), 11)
       await hasNot(page, 'acme/api#105')
     })
     await step(
@@ -463,21 +497,19 @@ flow(
       page.eval<string>(
         "document.getElementById('confirm-error').hidden ? '' : document.getElementById('confirm-error').innerText",
       )
-    await step(
-      'the holding findings are cards with Dismiss, each with its id and file',
-      async () => {
-        await go(
-          page,
-          `#/pull/acme/api/${OWN_PULLS.plain}`,
-          title(`Own pull request ${OWN_PULLS.plain}`),
-        )
-        await has(page, 'Findings holding the approval')
-        assert.equal(await page.count('article[data-finding-card]'), 2)
-        assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
-        await has(page, 'src/db/cursor.ts')
-        await page.shot('holding-findings')
-      },
-    )
+    await step('the finding cards carry Dismiss, each with its id and file', async () => {
+      await go(
+        page,
+        `#/pull/acme/api/${OWN_PULLS.plain}`,
+        title(`Own pull request ${OWN_PULLS.plain}`),
+      )
+      await has(page, 'The cursor is never released')
+      assert.equal(await page.count('.holding-block'), 0, 'one set of cards')
+      assert.equal(await page.count('article[data-finding-card]'), 2)
+      assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
+      await has(page, 'src/db/cursor.ts')
+      await page.shot('holding-findings')
+    })
     await step('Cancel changes nothing, and a reason is required', async () => {
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
@@ -532,6 +564,10 @@ flow(
         title(`Own pull request ${OWN_PULLS.siblings}`),
       )
       assert.equal(await page.count('article[data-finding-card]'), 2)
+      // minors are folded; the owner opens the group first
+      await page.eval(
+        `document.querySelectorAll('details.sev-group').forEach((d) => (d.open = true))`,
+      )
       await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
       assert.ok(await visible(page, 'Also dismiss F2', '#confirm'), 'the dialog names the sibling')
       await page.click('#confirm-reason')
@@ -625,6 +661,12 @@ flow('tabs', async ({ page }, step) => {
       `[...document.querySelectorAll('#tabbar a')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())`,
     )
   await step('several pull requests open as tabs, and switching changes the page', async () => {
+    await page.send('Page.reload')
+    await page.waitFor(
+      "document.getElementById('statusbar')?.innerText.length > 5",
+      'the page to draw again',
+    )
+    await page.viewport(1280)
     for (const n of [101, 102, 104])
       await go(
         page,
@@ -837,12 +879,19 @@ flow('narrow window', async ({ page }, step) => {
       assert.equal(r.wide, false, 'the page scrolls sideways')
     },
   )
-  await step('the tabs scroll and nothing in the top bar overlaps', async () => {
-    assert.match(
-      await page.eval<string>("getComputedStyle(document.getElementById('tabbar')).overflowX"),
-      /auto|scroll/,
-    )
-    const overlap = await page.eval<string[]>(`(() => {
+  await step(
+    'the tabs show whole, the rest are counted, and nothing in the top bar overlaps',
+    async () => {
+      const strip = await page.eval<{ cut: string[]; hidden: number; more: string }>(`(() => {
+      const bar = document.getElementById('tabbar').getBoundingClientRect()
+      const tabs = [...document.querySelectorAll('#tabbar .tab')]
+      const cut = tabs.filter((t) => !t.hidden && t.getBoundingClientRect().right > bar.right + 1).map((t) => t.innerText)
+      const more = document.querySelector('#tabbar .tab-more')
+      return { cut, hidden: tabs.filter((t) => t.hidden).length, more: more ? more.innerText : '' }
+    })()`)
+      assert.deepEqual(strip.cut, [])
+      assert.equal(strip.more, strip.hidden === 0 ? '' : `${strip.hidden} more`)
+      const overlap = await page.eval<string[]>(`(() => {
       const els = ['.brand', '#tabbar', '#search', '#top-actions', '#refresh'].map((s) => [s, document.querySelector(s).getBoundingClientRect()])
       const bad = []
       for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
@@ -851,8 +900,26 @@ flow('narrow window', async ({ page }, step) => {
       }
       return bad
     })()`)
-    assert.deepEqual(overlap, [])
-  })
+      assert.deepEqual(overlap, [])
+    },
+  )
+  await step(
+    'the "more" button opens the palette, which lists the tabs that do not fit',
+    async () => {
+      assert.ok(
+        await page.eval<boolean>("!!document.querySelector('#tabbar .tab-more')"),
+        'no more button',
+      )
+      await page.click('#tabbar .tab-more')
+      await page.waitFor('document.getElementById("palette").open', 'the palette')
+      const hidden = await page.eval<string>(
+        "document.querySelector('#tabbar .tab[hidden] a').title.replace(' #', '#')",
+      )
+      assert.ok((await page.text('#palette-list')).includes(hidden), hidden)
+      await page.press('Escape')
+      await page.waitFor('!document.getElementById("palette").open', 'the palette to close')
+    },
+  )
   await step('the status bar still says the state, usage limit and cost', async () => {
     const bar = await page.text('#statusbar')
     assert.ok(bar.includes('Running') && bar.includes('Usage limit') && bar.includes('today'), bar)
@@ -919,6 +986,132 @@ flow('keyboard only', async ({ page }, step) => {
   })
 })
 
+flow('brand', async ({ page }, step) => {
+  await go(page, '#/', title('Home'))
+  const states = ['idle', 'needs', 'reviewing', 'paused', 'problem']
+  const shapeOf = (state: string): Promise<string> =>
+    page.eval<string>(`(() => {
+      const owl = document.getElementById('owl')
+      owl.dataset.state = ${JSON.stringify(state)}
+      return ['owl-open', 'owl-narrow', 'owl-closed', 'owl-x']
+        .map((part) => part + ':' + getComputedStyle(owl.querySelector('.owl-eye-left .' + part)).display)
+        .concat('owl-dot:' + getComputedStyle(owl.querySelector('.owl-dot')).display)
+        .join(' ')
+    })()`)
+  await step('the top bar has the face beside the wordmark in bold JetBrains Mono', async () => {
+    assert.equal(await page.text('.brand-name'), 'PRowlet')
+    const style = await page.eval<string>(
+      `(() => { const s = getComputedStyle(document.querySelector('.brand-name')); return s.fontFamily + '|' + s.fontWeight })()`,
+    )
+    assert.match(style, /JetBrains Mono.*\|700/)
+    assert.ok(await page.eval('document.fonts.check("700 16px \'JetBrains Mono\'")'))
+    await page.shotOf('brand-header-reviewing', '.topbar .brand', 4)
+  })
+  await step('each state draws a different shape in the real browser', async () => {
+    const seen = new Set<string>()
+    for (const state of states) {
+      seen.add(await shapeOf(state))
+      await page.shotOf(`brand-header-${state}`, '.topbar .brand', 4)
+    }
+    assert.equal(seen.size, states.length, 'two states draw the same shape')
+  })
+  await step('under reduced motion nothing in the owl is animated', async () => {
+    await page.reducedMotion(true)
+    for (const state of states) {
+      await shapeOf(state)
+      const running = await page.eval<number>(
+        `document.getElementById('owl').getAnimations({ subtree: true }).length`,
+      )
+      assert.equal(running, 0, `${state} animates under reduced motion`)
+    }
+    await page.reducedMotion(false)
+    await shapeOf('idle')
+    assert.ok(
+      (await page.eval<number>(
+        `document.getElementById('owl').getAnimations({ subtree: true }).length`,
+      )) > 0,
+      'the idle owl blinks when motion is allowed',
+    )
+  })
+  await step('the favicon and the mascot pictures are served and drawn', async () => {
+    for (const name of ['favicon', 'mascot-watching', 'mascot-problem']) {
+      const status = await page.eval<number>(`fetch('/${name}.svg').then((r) => r.status)`)
+      assert.equal(status, 200, name)
+      await page.eval(`(() => {
+        const img = document.createElement('img')
+        img.id = 'brand-probe'
+        img.src = '/${name}.svg'
+        img.style.cssText = 'position:fixed;left:20px;top:80px;width:256px;height:256px;z-index:99;background:#222'
+        document.body.append(img)
+        return img.decode()
+      })()`)
+      await page.shotOf(`brand-${name}`, '#brand-probe', 1)
+      await page.eval(`document.getElementById('brand-probe').remove()`)
+    }
+  })
+  await step('the empty Needs you list shows the watching mascot', async () => {
+    await page.eval(`(async () => {
+      const render = await import('/render.js')
+      const home = await import('/home.js')
+      const inbox = await fetch('/api/inbox').then((r) => r.json())
+      inbox.needsYou = []
+      inbox.home.groups = []
+      document
+        .getElementById('screen')
+        .replaceChildren(...home.homeView(inbox, Date.now()).map((n) => render.toDom(document, n)))
+    })()`)
+    assert.equal(await page.count('#screen .mascot-watching'), 1)
+    const image = await page.eval<string>(
+      `getComputedStyle(document.querySelector('#screen .mascot-watching')).backgroundImage`,
+    )
+    assert.match(image, /mascot-watching\.svg/)
+    await has(page, 'Nothing needs you right now.')
+  })
+})
+
+flow('head moved during a review', async ({ page }, step) => {
+  const n = NUMBERS.headMoved
+  await step(
+    'the item from the earlier commit is still listed, with its reason and commit',
+    async () => {
+      await go(page, `#/pull/acme/api/${n}`, title('Add the batch endpoint'))
+      await has(page, 'needs a fresh look')
+      await has(page, `On commit ${headOf(n).slice(0, 7)} (an earlier commit)`)
+    },
+  )
+  await step(
+    'the review says what it decided, which commit it read and that the pull request moved',
+    async () => {
+      await has(page, 'Posted nothing: the author pushed a new commit while PRowlet was reviewing')
+      await has(page, 'Not approved: 1 blocker')
+      await has(page, `reviewed commit ${headOf(n).slice(0, 7)}`)
+      await has(page, 'The pull request has a newer commit')
+    },
+  )
+  await step(
+    'the findings come worst first with the counts above and the nits folded',
+    async () => {
+      await has(page, '1 blocker · 2 minors · 2 nits')
+      assert.equal(await page.count('.summary-line'), 1)
+      const titles = await page.eval<string[]>(
+        `[...document.querySelectorAll('.review-block .finding-title')].map((n) => n.innerText)`,
+      )
+      assert.equal(titles[0], 'The batch size is never checked')
+      assert.equal(await page.count('.review-block details.folded.sev-nit'), 1)
+      assert.equal(
+        await page.count('.review-block details.explain'),
+        0,
+        'one-sentence bodies need no fold',
+      )
+    },
+  )
+  await step('the header says what the new commit needs and offers Review again', async () => {
+    await has(page, 'is waiting for you')
+    await has(page, 'PRowlet reviews it when you ask.')
+    assert.equal(await page.count('[data-key="review-pull"]'), 1)
+  })
+})
+
 flow(
   'connection and session',
   async ({ page, server }, step) => {
@@ -934,9 +1127,11 @@ flow(
         await page.click('#refresh')
         await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
         assert.match(await banner(), /reach/i)
+        assert.equal(await page.text('#owl-word'), 'PRowlet cannot be reached')
         await server.startListening()
         await page.click('#refresh')
         await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+        await page.waitFor("document.getElementById('owl-word').innerText.trim() === ''", 'the owl')
       },
     )
     await step('an error reply says the service answered with an error', async () => {
@@ -948,15 +1143,19 @@ flow(
       await page.click('#refresh')
       await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
     })
-    await step('the session ending shows "Open PRowlet again"', async () => {
-      await server.signOut()
-      await page.click('#refresh')
-      await page.waitFor(
-        "document.body.innerText.includes('Open PRowlet again')",
-        'the signed-out message',
-      )
-      await has(page, 'prowlet open')
-    })
+    await step(
+      'the session ending shows "Open PRowlet again" with the problem mascot',
+      async () => {
+        await server.signOut()
+        await page.click('#refresh')
+        await page.waitFor(
+          "document.body.innerText.includes('Open PRowlet again')",
+          'the signed-out message',
+        )
+        await has(page, 'prowlet open')
+        assert.equal(await page.count('#screen .mascot-problem'), 1)
+      },
+    )
   },
   true,
 )
