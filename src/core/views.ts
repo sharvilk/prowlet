@@ -16,6 +16,7 @@
 import { breakerHold, readBreaker } from './breaker.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
+import { failureSentence } from './history.js'
 import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
 import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
@@ -150,6 +151,8 @@ export type HealthView = {
   /** The service stopped while a review was running. */
   interrupted: boolean
   queue: { reviewing: number; queued: number; backlog: number; failed: number }
+  /** The zone the owner's days are counted in (`schedule.time_zone`); the window shows every time in it. */
+  zone: string
   today: {
     reviews: number
     attempts: number
@@ -178,6 +181,7 @@ export function healthView(input: HealthInput): HealthView {
   }
   return {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
+    zone: input.zone,
     lastCheckAt: state.lastPassAt,
     paused: state.paused
       ? { by: state.pausedFor === 'usage-limit' ? 'prowlet' : 'you', since: state.pausedAt }
@@ -418,7 +422,8 @@ function isWaiting(n: StoredNotification, state: WatchState): boolean {
 
 /**
  * The pull request moved on after the item: a later notice about it for another head, a later item that
- * waits on the owner, a later review result (approved, no findings, a Comment posted), or a job queued later for another head. The store alone says so; whether the
+ * waits on the owner, a later review result (approved, no findings, a Comment posted), or a job queued or being reviewed later for another head (a backlog entry
+ * is not a review on its way, so it replaces nothing). The store alone says so; whether the
  * owner handled the item or GitHub closed the pull request is known once one of the service's checks (the
  * 4-hour reminder or the touch sweep) found it touched.
  */
@@ -445,7 +450,7 @@ function isSuperseded(
       j.number === n.number &&
       j.headSha !== n.headSha &&
       j.createdAt > stamp(n) &&
-      (j.state === 'queued' || j.state === 'reviewing' || j.state === 'backlog'),
+      (j.state === 'queued' || j.state === 'reviewing'),
   )
 }
 
@@ -681,11 +686,21 @@ export type PullView = {
   /** Its review right now: queued (with its place) or being reviewed; null when neither. */
   review: ReviewNow | null
   /** The job states, newest first. */
-  jobs: { id: number; state: QueueState; headSha: string; at: number }[]
+  jobs: {
+    id: number
+    state: QueueState
+    headSha: string
+    at: number
+    failure: string | null
+    /** How many times a review of this commit was started. */
+    attempts: number
+    /** The review that finished it was a dry run: nothing was posted. */
+    dry: boolean
+  }[]
   /** What the finished reviews did, newest first. */
   outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
   /** Notifications about it, newest first; `waiting` is true while one still waits on you. */
-  notifications: (InboxItem & { waiting: boolean })[]
+  notifications: (InboxItem & { waiting: boolean; commit: string | null; dry: boolean })[]
   /** The history rows about it, newest first. */
   activity: ActivityRow[]
   /** The findings that hold its approval, with their ids, and the ones the owner dismissed; null when it has no review record. */
@@ -713,13 +728,23 @@ export function pullView(input: PullInput): PullView {
           ? cleanText(newestNotification.title, LIMITS.prTitle)
           : null,
     review: reviewNow(input.queue ?? input.jobs, repo, number, reviewHold(input.state, now)),
-    jobs: jobs.map((j) => ({ id: j.id, state: j.state, headSha: j.headSha, at: j.updatedAt })),
+    jobs: jobs.map((j) => ({
+      id: j.id,
+      state: j.state,
+      headSha: j.headSha,
+      at: j.updatedAt,
+      failure: j.state === 'failed' || j.state === 'dropped' ? failureSentence(j.failure) : null,
+      attempts: j.attempts,
+      dry: j.dry,
+    })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
       .sort((a, b) => b.outcomeAt - a.outcomeAt || b.jobId - a.jobId)
       .map((o) => ({ kind: o.kind, headSha: o.postedHead, at: o.outcomeAt })),
     notifications: mine.map((n) => ({
       ...itemOf(n, now),
+      commit: n.headSha,
+      dry: n.dry,
       waiting: isWaiting(n, input.state) && !isSuperseded(n, input.notifications, input.jobs),
     })),
     activity: activityView(

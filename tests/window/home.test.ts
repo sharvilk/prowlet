@@ -457,9 +457,9 @@ describe('the lists panel', () => {
 
 describe('Needs you, grouped by reason', () => {
   const NAMES: Record<string, string> = {
-    blockers: 'Blockers in drafts',
-    majors: 'Majors in drafts',
-    minors: 'Minor, nits and questions only',
+    blockers: 'Blockers',
+    majors: 'Majors',
+    minors: 'Minor, nits and questions',
     unrated: 'No severity recorded',
     sensitive: 'Sensitive or workflow files',
     too_big: 'Too big to review in full',
@@ -585,7 +585,7 @@ describe('Needs you, grouped by reason', () => {
     )
     assert.equal(firsts.length, 9)
     assert.equal(firsts[0]?.attrs['href'], '#/pull/acme/api/101')
-    assert.match(textOf(firsts[0] ?? null), /^Open first in Blockers in drafts/)
+    assert.match(textOf(firsts[0] ?? null), /^Open first in Blockers/)
     assert.doesNotMatch(words(view), /Post all/)
     const notice = render.homeView(
       inbox({}, { groups: [group('other', 1, [row(1, { repo: null, number: null, url: null })])] }),
@@ -598,9 +598,20 @@ describe('Needs you, grouped by reason', () => {
   })
 
   it("says nothing needs you, in the page's words, when there are no groups", () => {
-    assert.match(
-      words(render.homeView(inbox({}, { groups: [] }), NOW)),
-      /Nothing needs you right now\./,
+    const empty = render.homeView(inbox({}, { groups: [] }), NOW)
+    assert.match(words(empty), /Nothing needs you right now\./)
+    assert.equal(
+      flat(empty).filter((n) => String(n.attrs['class'] ?? '').includes('mascot-watching')).length,
+      1,
+    )
+    const mascot = flat(empty).find((n) =>
+      String(n.attrs['class'] ?? '').includes('mascot-watching'),
+    )
+    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    const busy = render.homeView(inbox({}, { groups: [group('other', 1, [row(1)])] }), NOW)
+    assert.equal(
+      flat(busy).filter((n) => String(n.attrs['class'] ?? '').includes('mascot-watching')).length,
+      0,
     )
   })
 

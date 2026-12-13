@@ -325,6 +325,9 @@ describe('Needs you', () => {
       NOW,
     )
     assert.match(words(view), /Nothing needs you right now\./)
+    assert.equal(byClass(view, 'mascot-watching').length, 1)
+    assert.equal(byClass(view, 'mascot-watching')[0]?.attrs['aria-hidden'], 'true')
+    assert.equal(byClass(lists.needsYouView(needsDoc(), NOW), 'mascot-watching').length, 0)
     assert.equal(byClass(view, 'chip').length, 0)
   })
 
@@ -389,6 +392,73 @@ describe('the chips', () => {
     assert.deepEqual(at({ repo: 'acme/web' }), [2])
     assert.deepEqual(at({ group: 'blockers', repo: 'acme/api' }), [1])
     assert.deepEqual(at({ group: 'majors', repo: 'acme/web' }), [])
+  })
+})
+
+describe("a group's page rows", () => {
+  it('carry the same Actions menu as the rows of every other list', () => {
+    const view = lists.groupPageView(pageDoc(), NOW)
+    const rows = byClass(view, 'lrow')
+    assert.equal(rows.length, 3)
+    for (const row of rows) {
+      const menus = flat([row]).filter((n) => n.attrs['class'] === 'row-menu')
+      assert.equal(menus.length, 1)
+      assert.match(textOf(menus[0] ?? null), /Actions/)
+    }
+  })
+
+  it('keeps the way back in the breadcrumb above the title, as the pull request page does', () => {
+    const view = lists.groupPageView(pageDoc(), NOW)
+    const crumb = byClass(view, 'crumb')[0]
+    assert.equal(textOf(crumb ?? null), 'Needs youBlockers')
+    assert.equal(
+      flat(view).indexOf(crumb as Node) < flat(view).findIndex((n) => n.tag === 'h1'),
+      true,
+    )
+  })
+})
+
+describe('the finished lists have column headings', () => {
+  const route = (list: string) => render.parseRoute(`#/posted/${list}`)
+  const since = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
+  const headings = (view: Node[]): string[] =>
+    flat(byClass(view, 'lhead'))
+      .filter((n) => n.attrs['class'] === 'cut')
+      .map(textOf)
+
+  it('name each column of the rows, with Author only when a row has one and Now only when a row has a word', () => {
+    const plain = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    assert.deepEqual(headings(plain), ['Pull request', 'Title', 'What PRowlet did', 'When'])
+    const full = lists.finishedView(
+      finDoc([fin(1, { author: 'lee-t', since: since('merged') })]),
+      NOW,
+      lists.newListsUi(null),
+      route('approved'),
+    )
+    assert.deepEqual(headings(full), [
+      'Pull request',
+      'Title',
+      'What PRowlet did',
+      'Now',
+      'Author',
+      'When',
+    ])
+  })
+
+  it('are not read aloud, since each cell names itself', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { author: 'lee-t' })]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
+    )
+    assert.equal(byClass(view, 'lhead')[0]?.attrs['aria-hidden'], 'true')
+    assert.match(textOf(byClass(view, 'who')[0] ?? null), /^Author: lee-t$/)
   })
 })
 
@@ -1148,7 +1218,8 @@ describe('what happened since, on Changes asked and Approved', () => {
     const cells = byClass(view, 'now')
     assert.match(String(cells[0]?.attrs['title']), /^As PRowlet last read it, /)
     assert.match(String(cells[2]?.attrs['title']), /has not read this pull request/)
-    assert.equal(byClass(view, 'with-now').length, 3)
+    // three rows and the column headings
+    assert.equal(byClass(view, 'with-now').length, 4)
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 

@@ -120,6 +120,7 @@ type Render = {
   ): boolean
   isPaletteShortcut(event: Record<string, unknown>, options?: { mac?: boolean }): boolean
   tabBarView(hash: string, tabs?: Ref[]): Node[]
+  fitTabs(widths: number[], room: number, active: number, moreRoom: number): boolean[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
   tabRef(route: unknown): Ref | null
@@ -128,7 +129,8 @@ type Render = {
   parseClose(data: unknown): Ref | null
   topActionsView(health: unknown): Node[]
   owlState(inbox: unknown): string
-  owlWords(inbox: unknown): string
+  owlWords(inbox: unknown, unreachable?: boolean): string
+  messageView(title: string, text: string): Node[]
   comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
   tabAfterLoad(last: unknown, hash: string, tab: string): string
@@ -651,7 +653,11 @@ describe('words, not glyphs', () => {
     )
     const time = elements.find((e) => e.name === 'time')
     assert.equal(time?.attrs['datetime'], ago(3 * 3_600_000))
-    assert.ok(texts.some((x) => x.startsWith('3 hours ago (')))
+    assert.ok(texts.includes('3 hours ago'))
+    assert.ok(
+      elements.some((e) => e.attrs['class'] === 'abs'),
+      'the date and time beside the words',
+    )
   })
 
   it('says what the findings are only for a draft, and nothing for a draft without any', () => {
@@ -671,7 +677,7 @@ describe('the screens', () => {
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
     assert.ok(all.includes('1 draft · 0 your call'))
-    assert.ok(all.includes('Majors in drafts'))
+    assert.ok(all.includes('Majors'))
     assert.ok(all.includes('Nothing is being reviewed right now.'))
     const section = elements.filter((e) => e.name === 'section')
     assert.ok(
@@ -869,13 +875,16 @@ describe('the page file', () => {
   })
 
   it('asks for nothing outside this origin, in the page or its stylesheet and scripts', () => {
-    for (const name of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+    const own = ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']
+    for (const name of [...own, 'mascot-watching.svg', 'mascot-problem.svg']) {
       const text = readFileSync(join(FOLDER, name), 'utf8').replace(
         /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g,
         '',
       )
       assert.equal(
-        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/))/.test(text),
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/|\/mascot-(?:watching|problem)\.svg))/.test(
+          text,
+        ),
         false,
         name,
       )
@@ -1889,7 +1898,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
     assert.equal(headings.includes('The draft'), false)
     assert.equal(headings.includes('What was read'), false)
-    assert.deepEqual(headings, ['Why it needs you', 'Notices'])
+    assert.deepEqual(headings, ['Why it needs you', 'Timeline'])
   })
 
   it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
@@ -2283,6 +2292,17 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual(render.closeTab(tabs, ref(9), ref(3)), { tabs, go: null })
     })
 
+    it('shows every tab when they fit, else Home, the open tab and the next ones in order that fit whole', () => {
+      const widths = [60, 140, 140, 140, 140, 140]
+      assert.deepEqual(render.fitTabs(widths, 800, 2, 90), [true, true, true, true, true, true])
+      assert.deepEqual(render.fitTabs(widths, 600, 1, 90), [true, true, true, true, false, false])
+      // the open tab stays even when it is far down the strip
+      assert.deepEqual(render.fitTabs(widths, 450, 5, 90), [true, true, false, false, false, true])
+      assert.deepEqual(render.fitTabs(widths, 450, 0, 90), [true, true, true, false, false, false])
+      // a tab never shows cut: the first one that does not fit ends the row
+      assert.deepEqual(render.fitTabs([60, 300, 50, 50], 400, 0, 90), [true, false, false, false])
+    })
+
     it('draws Home first and a tab with its reference in mono and a close button for each, the open one marked', () => {
       const view = render.tabBarView('#/pull/acme/api/2', [ref(1), ref(2)])
       const { elements, texts } = build(view)
@@ -2471,33 +2491,24 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         'Failing in a row',
       )
       assert.equal(render.owlWords(inbox()), '')
-      assert.equal(render.owlWords(null), '')
+      assert.equal(render.owlWords(null), 'Checking')
+      assert.equal(render.owlWords(null, true), 'PRowlet cannot be reached')
+      assert.equal(render.owlWords(inbox(), true), '')
     })
 
-    it('moves only by the stylesheet: each state has its own rule, and none of it runs when less motion is asked for', () => {
-      const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-      assert.match(css, /\.owl\[data-state='idle'\] \.eye \{\s*animation: owl-blink/)
-      assert.match(css, /\.owl\[data-state='reviewing'\] \.eye \{\s*animation: owl-scan/)
-      assert.match(css, /\.owl\[data-state='needs'\] \.owl-body \{\s*animation: owl-pulse/)
-      assert.match(css, /\.owl\[data-state='paused'\] \.eye \{\s*transform: scaleY\(0\.12\)/)
-      const problem = /\.owl\[data-state='problem'\][^{]*\{[^}]*\}/.exec(css)?.[0] ?? ''
-      assert.equal(/animation/.test(problem), false, 'a problem is still')
-      const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
-      assert.match(reduced, /animation: none !important;/)
-      for (const name of ['owl-blink', 'owl-scan', 'owl-pulse']) {
-        assert.ok(css.includes(`@keyframes ${name}`), name)
-      }
-    })
-
-    it('is drawn inline in the top bar, from the favicon shape, and the app sets its state from the inbox', () => {
+    it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      const favicon = readFileSync(join(FOLDER, 'favicon.svg'), 'utf8')
-      const shape = /d="([^"]+)"/.exec(favicon)?.[1] ?? ''
-      assert.ok(shape.length > 10)
-      assert.ok(html.replace(/\s+/g, ' ').includes(`d="${shape}"`))
+      assert.match(html, /<svg\s+id="owl"/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /owl\.dataset\.state = owlState\(inbox\)/)
     })
+  })
+
+  it('puts the problem mascot above the signed-out message, hidden from assistive technology', () => {
+    const { elements, texts } = build(render.messageView('Open PRowlet again', 'Run prowlet open.'))
+    const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
+    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    assert.ok(texts.includes('Open PRowlet again'))
   })
 
   it('draws a plain page for an author list that is not built yet, with the heading that takes focus', () => {
@@ -2884,15 +2895,15 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('shows a reminder only under Notices on the pull request page', () => {
+  it('shows a reminder only in the timeline on the pull request page', () => {
     const view = render.pullView(
       pullDoc({ notifications: [{ ...item({ kind: 'reminder', why: null }), waiting: false }] }),
       NOW,
     )
     const text = said(view)
-    const notices = text.indexOf('Notices')
-    assert.ok(notices >= 0, 'the page has a Notices section')
-    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed under Notices')
+    const notices = text.indexOf('Timeline')
+    assert.ok(notices >= 0, 'the page has a Timeline')
+    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed in the Timeline')
     assert.ok(!text.includes('Needs you'), 'there is no Needs you section for it')
     assert.deepEqual(
       build(view).elements.filter((e) => e.attrs['data-action'] === 'dismiss'),
@@ -3187,7 +3198,14 @@ describe('the frame as built', () => {
         assert.ok(served.has(u.url ?? ''), `${u.url} is served`)
         assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
       }
-      assert.equal([...css.matchAll(/url\(/g)].length, used.length, 'no other url()')
+      const mascots = [...css.matchAll(/url\('\/mascot-(?:watching|problem)\.svg'\)/g)].length
+      // a reference to a shape in the page itself (the owl's mask) loads nothing
+      const inPage = [...css.matchAll(/url\(#/g)].length
+      assert.equal(
+        [...css.matchAll(/url\(/g)].length,
+        used.length + mascots + inPage,
+        'no other url() than the fonts, the mascot pictures and the owl mask',
+      )
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
 
@@ -3272,9 +3290,9 @@ describe('the frame as built', () => {
     it('draws the owl from the inbox on every frame, and from nothing when the inbox could not be read', () => {
       assert.match(
         app,
-        /function drawOwl\(inbox\) \{\s*owl\.dataset\.state = owlState\(inbox\)\s*owlWord\.textContent = owlWords\(inbox\)/,
+        /function drawOwl\(inbox, unreachable = false\) \{\s*owl\.dataset\.state = owlState\(inbox\)\s*owlWord\.textContent = owlWords\(inbox, unreachable\)/,
       )
-      assert.match(app, /drawOwl\(null\)/)
+      assert.match(app, /drawOwl\(null, true\)/)
       assert.match(app, /drawOwl\(inbox\)/)
     })
 

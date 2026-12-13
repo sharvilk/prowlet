@@ -23,18 +23,21 @@ type Screens = {
   activityView(doc: unknown, now: number, ui?: Ui): Node[]
   usageView(doc: unknown, now: number, inbox?: unknown): Node[]
   settingsView(doc: unknown): Node[]
+  twoColumns(groups: (Node | null)[]): Node[]
   dayWords(day: unknown, today: string): string
   barClass(share: number): string
   matchScore(query: string, text: string): number | null
-  palettePulls(inbox: unknown, tabs: unknown[]): Row[]
+  palettePulls(inbox: unknown, tabs: unknown[], tabsFirst?: boolean): Row[]
   paletteResults(context: unknown, query: string): Results
   runItem(item: Item): Record<string, unknown>
   movePalette(index: number, key: string, count: number): number | null
   paletteView(results: Results, index: number): Node[]
 }
 let screens: Screens
+let render: { setShownZone(zone: unknown): boolean }
 before(async () => {
   screens = (await import(pathToFileURL(join(FOLDER, 'screens.js')).href)) as Screens
+  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as typeof render
 })
 
 const NOW = Date.parse('2026-12-07T12:00:00.000Z')
@@ -124,6 +127,26 @@ describe('Activity', () => {
     assert.deepEqual(chips.slice(7), ['api3', 'web2'])
   })
 
+  it('leaves out a kind chip with nothing behind it, unless it is the one chosen', () => {
+    const doc = { ...activityDoc(), activity: history.filter((e) => e['kind'] !== 'approvals') }
+    const chips = byClass(screens.activityView(doc, NOW), 'chip').map(textOf)
+    assert.equal(
+      chips.some((c) => c.startsWith('Approvals')),
+      false,
+    )
+    const chosen = screens.chooseActivityChip(
+      screens.newActivityUi(),
+      'kind:approvals',
+      activityDoc(),
+    )
+    assert.equal(
+      byClass(screens.activityView(doc, NOW, chosen), 'chip').some((c) =>
+        textOf(c).startsWith('Approvals'),
+      ),
+      true,
+    )
+  })
+
   it('filters by kind, by repository and by both, and a repository chip toggles', () => {
     const doc = activityDoc()
     let ui = screens.chooseActivityChip(screens.newActivityUi(), 'kind:reviews', doc)
@@ -159,6 +182,8 @@ describe('Activity', () => {
   })
 
   it("writes each time in the owner's zone", () => {
+    // The page shows every time in one zone, which the app sets from the service's zone before it draws.
+    assert.equal(render.setShownZone('America/Los_Angeles'), true)
     const nodes = screens.activityView(
       activityDoc({
         activity: [event(1, 'review_done', 'acme/api', { at: '2026-12-07T20:00:00.000Z' })],
@@ -403,6 +428,25 @@ describe('Usage', () => {
     )
   })
 
+  it('words the limits in plain sentences, never in config keys, and says what is left of the daily cap', () => {
+    const text = said(screens.usageView(usageDoc(), NOW, inboxFor()))
+    assert.equal(/max_reviews_per_day|review_budget_usd/.test(text), false)
+    assert.match(text, /7 reviews are left today/)
+    const fresh = inboxFor({
+      home: { kpis: { today: { reviews: 0, costUsd: 0, partial: false, dailyCap: 40 } } },
+    })
+    assert.match(
+      said(screens.usageView(usageDoc(), NOW, fresh)),
+      /None started yet today; 40 reviews are left/,
+    )
+  })
+
+  it('puts a scale on the cost chart: the tallest day and that the bars start at zero', () => {
+    const axis = byClass(screens.usageView(usageDoc(), NOW), 'y-axis').map(textOf)
+    assert.equal(axis.length, 1)
+    assert.match(axis[0] ?? '', /\$\d.* a day, the tallest bar.*bars start at \$0/)
+  })
+
   it('says no limit, and does not guess, when there is none or the lists could not be read', () => {
     const none = inboxFor({
       home: { kpis: { today: { reviews: 3, costUsd: 1, partial: false, dailyCap: null } } },
@@ -458,6 +502,38 @@ const settingsDoc = (over: Row = {}) => ({
   ...over,
 })
 
+describe('Settings columns', () => {
+  it('split the groups into two columns of about the same length, in file order within each, leaving none out', () => {
+    const nodes = screens.settingsView(settingsDoc())
+    const cols = byClass(nodes, 'set-col')
+    assert.equal(cols.length, 2)
+    const rowsIn = (col: Node | undefined): number => byClass(col ? [col] : [], 'set-row').length
+    assert.ok(Math.abs(rowsIn(cols[0]) - rowsIn(cols[1])) <= 3)
+    const names = cols.map((c) =>
+      flat([c])
+        .filter((n) => n.tag === 'h2')
+        .map(textOf),
+    )
+    assert.equal(names.flat().length, 7)
+    const order = [
+      'Account',
+      'What PRowlet watches',
+      'Schedule',
+      'Notifications',
+      'Other',
+      'Repositories',
+      'Also set in the file',
+    ]
+    for (const col of names) {
+      const at = col.map((n) => order.indexOf(n))
+      assert.deepEqual(
+        at,
+        [...at].sort((a, b) => a - b),
+      )
+    }
+  })
+})
+
 describe('Settings', () => {
   it('says the two sentences, and has no control', () => {
     const nodes = screens.settingsView(settingsDoc())
@@ -476,15 +552,18 @@ describe('Settings', () => {
     const sections = flat(nodes)
       .filter((n) => n.tag === 'h2')
       .map(textOf)
-    assert.deepEqual(sections, [
-      'Account',
-      'What PRowlet watches',
-      'Schedule',
-      'Notifications',
-      'Other',
-      'Repositories',
-      'Also set in the file',
-    ])
+    assert.deepEqual(
+      [...sections].sort(),
+      [
+        'Account',
+        'What PRowlet watches',
+        'Schedule',
+        'Notifications',
+        'Other',
+        'Repositories',
+        'Also set in the file',
+      ].sort(),
+    )
     const keys = byClass(nodes, 'set-key').map(textOf)
     for (const key of [
       'watch.allow',
@@ -612,6 +691,22 @@ describe('the palette results', () => {
       pulls.map((p) => p['waiting']),
       [true, true, true, false, false],
     )
+  })
+
+  it('puts the open tabs first, in the strip order, when the "more" button opened the palette', () => {
+    const pulls = screens.palettePulls(
+      palInbox(),
+      [
+        { repo: 'acme/infra', number: 9 },
+        { repo: 'acme/api', number: 304 },
+      ],
+      true,
+    )
+    assert.deepEqual(
+      pulls.slice(0, 2).map((p) => `${p['repo']}#${p['number']}`),
+      ['acme/infra#9', 'acme/api#304'],
+    )
+    assert.equal(pulls.length, 5)
   })
 
   it('leaves out a notice that is about PRowlet itself and a repository the page cannot link', () => {
