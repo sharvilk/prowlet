@@ -180,11 +180,25 @@ describe('prowlet findings', () => {
     )
   })
 
+  it('takes a pull request link, and refuses an issue link with its own sentence', async () => {
+    seedPull()
+    const named = await run('findings', 'acme/api#412')
+    const linked = await run(
+      'findings',
+      'https://github.com/acme/api/pull/412/commits#pullrequestreview-3',
+    )
+    assert.equal(linked.code, 0)
+    assert.equal(linked.out, named.out)
+    const issue = await run('findings', 'https://github.com/acme/api/issues/412')
+    assert.equal(issue.code, 2)
+    assert.equal(issue.err, 'prowlet: that is a link to an issue, not a pull request\n')
+  })
+
   it('refuses arguments that are not one pull request', async () => {
     for (const argv of [['findings'], ['findings', 'acme/api'], ['findings', 'acme/api#1', 'x']]) {
       const { code, err } = await run(...argv)
       assert.equal(code, 2, argv.join(' '))
-      assert.equal(err, 'prowlet: usage: prowlet findings <owner/repo#N>\n')
+      assert.equal(err, 'prowlet: usage: prowlet findings <owner/repo#N | link>\n')
     }
   })
 })
@@ -374,6 +388,35 @@ describe('prowlet dismiss-finding', () => {
       /no review could be queued \(.*not on the allow-list.*\); ask for one with `prowlet review acme\/api#412`/,
     )
     assert.equal(store.listDismissals('acme/api', 412).length, 1)
+  })
+})
+
+describe('a pull request link in place of owner/repo#N', () => {
+  it('dismiss-finding and undismiss-finding both take it', async () => {
+    seedPull()
+    const link = 'https://github.com/acme/api/pull/412/files'
+    const dismissed = await run('dismiss-finding', link, 'F1', '--reason', 'by design')
+    assert.equal(dismissed.code, 0, dismissed.err)
+    assert.match(dismissed.out, /^dismissed F1 .* of acme\/api#412 on this Mac only/)
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+    const undone = await run('undismiss-finding', '<' + link + '>', 'F1')
+    assert.equal(undone.code, 0, undone.err)
+    assert.match(undone.out, /^undid the dismissal of F1 .* of acme\/api#412/)
+  })
+
+  it('both refuse a link to another host or to an issue', async () => {
+    seedPull()
+    const host = await run(
+      'dismiss-finding',
+      'https://git.example.com/acme/api/pull/412',
+      'F1',
+      '--reason',
+      'x',
+    )
+    assert.equal(host.err, 'prowlet: PRowlet reviews pull requests on github.com only\n')
+    const issue = await run('undismiss-finding', 'github.com/acme/api/issues/412', 'F1')
+    assert.equal(issue.err, 'prowlet: that is a link to an issue, not a pull request\n')
+    assert.equal(store.listDismissals('acme/api', 412).length, 0)
   })
 })
 

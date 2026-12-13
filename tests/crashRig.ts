@@ -31,6 +31,7 @@ import {
   scriptedRng,
   noAppletFiles,
   noHistory,
+  noProfile,
 } from './fakes.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
@@ -293,6 +294,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
   let config = BASE
   const app: AppPorts = {
     history: noHistory,
+    profile: noProfile,
     clearCheck: () => () => {
       w.state.clearChecks++
       return Promise.resolve({ kind: 'answered' })
