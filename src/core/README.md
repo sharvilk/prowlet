@@ -2734,13 +2734,14 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
                                                                                ├ watch     ► watchOnce, claimReviewJob   (watch-scope.ts)
                                                                                ├ schedule  ► createScheduling             (scheduler.ts)
                                                                                ├ notify    ► the notifier's two switches  (`start` builds the notifier from them; NOTIFIER.md)
-                                                                               └ clones    ► the clone store's size limit (ports/reviewRunner.ts, ports/cloneStore.ts)
+                                                                               └ clones    ► the clone store's size limit (ports/repoAccess.ts, ports/cloneStore.ts)
 
- command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
+ command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line; readPullRef: the one reading of a command's pull request argument
+ github-ref.ts      the pull request and repository references people paste (below)
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-reset.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
- command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
  command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's seven actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
@@ -2754,6 +2755,51 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  lockfile.ts         is a lock file still held? (from ps's program name and start time)
  ports.ts            also SignalSource (SIGINT, SIGTERM and SIGHUP; run --once and start turn one into an abort) and Sleeper (waiting a stop can end)
 ```
+
+### Naming a pull request or a repository (`github-ref.ts`, `readPullRef`)
+
+Every command that takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`, and
+the window's post-draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
+keeps a pattern of its own. Every place that takes a repository (`init --repos` and its question) reads each entry with
+`parseRepoReference`. Both are pure: no file, no network. Owner, repository and number follow one set of rules (owner 1
+to 39 letters, digits or hyphens, starting with a letter or digit; repository 1 to 100 of letters, digits, `.`, `_`, `-`,
+and not `.` or `..`; number 1 to 999,999,999), and the key comes back lower case.
+
+```text
+ text ─► trim ─► one pair of <...> ─► one pair of matching quotes ─► no space, control character, <, >, quote left
+      ─► owner/repo#N                                           (a pull request, or refused as one in a repository slot)
+      ─► [scheme://][www.]github.com/owner/repo/pull/N[/tab][?query][#fragment]     (scheme http or https, any case)
+      ─► owner/repo/pull/N
+      ─► https://api.github.com/repos/owner/repo/pulls/N
+      ─► anything with another host, or an issue link, or anything else ─► a refusal
+```
+
+A pull request is accepted as `owner/repo#N`; as a link on `github.com` or `www.github.com` with or without a scheme, in
+any letter case in the scheme and host, with a trailing slash, any tab after the number (`/files`, `/commits`,
+`/commits/<sha>`, `/checks`, `/changes`), a query and a fragment (`#discussion_r1`, `#issuecomment-2`,
+`#pullrequestreview-3`); as `owner/repo/pull/N`; and as the API address of a pull request. A bare `123` or `#123` never names a pull request, because PRowlet works independently of any checkout. A query and a fragment are
+dropped only from something that has a host. The repository is never guessed from the current folder.
+
+An issue link (`/issues/N`) in a repository slot is refused, and `init` prints its `--repos` sentence for it (the issue sentence is for a pull request slot only). The bare `/pulls` and `/issues` pages are accepted, and `/tree/...` and `/blob/...` may carry any path after them. A `.` or `..` segment, written literally or as `%2e`, is refused, and so is an empty host (`https:///...`). `.git` is dropped in the pull request forms too.
+
+A repository is accepted as `owner/repo`; as `https://github.com/owner/repo` (the same scheme, `www.`, case and trailing
+slash rules, `.git`, `/tree/...`, `/blob/...`, `/pulls`, `/issues`, a query and a fragment); as `github.com/owner/repo`;
+as `git@github.com:owner/repo.git`; as `ssh://git@github.com/owner/repo.git`; and as GitHub's SSH-over-443 address `ssh://git@ssh.github.com:443/owner/repo.git`. An SSH config alias such as `git@github.com-work:owner/repo.git` gets the usage line. `init --repos` also takes `owner/*`.
+`.git` is dropped in every form.
+
+| Cause | What the user sees | Exit |
+| --- | --- | --- |
+| a link to an issue (`/issues/N`) where a pull request is needed | `prowlet: that is a link to an issue, not a pull request` | 2 |
+| an address on another host (a GitHub Enterprise or GitLab address, a user or port in the address, an `ssh://` or `git@host:` address of another host in a repository slot). An address that names github.com but is malformed (`ssh://git@github.com/o/r/tree/main`, a port on an SSH address, `git@github.com:o/r/`), a relative path (`./o/r`) and a Windows path get the usage line instead | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else: a bare number (for `dismiss` a bare number is the inbox item id that `prowlet inbox` prints, not a pull request number), `owner/repo` alone, `/pull/0`, `/pull/abc`, a number over 999,999,999, `owner/repo#` with nothing after it, two `#`, `.` or `..` as the repository, an owner starting with a hyphen, text after a closing `>`, a `.` or `..` segment anywhere in a link, a control character in the text, a repository page, an empty argument, an extra argument | the command's usage line, for example `prowlet: usage: prowlet review <owner/repo#N \| link>` | 2 |
+| a github.com pull request link, a pull request page number (`/pull/N`, `/pulls/N`) or `owner/repo#N` in `init --repos` or its question | `prowlet: that is a pull request link; give the repository instead, as owner/repo` | 2 |
+| a repository on another host in `init --repos` or its question | `prowlet: PRowlet reviews pull requests on github.com only` | 2 |
+| anything else in `init --repos` that is not a repository or `owner/*`, including an issue link and an API pull address | `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes` | 2 |
+
+A refusal never repeats the text it was given. A pull request link given where a repository is expected is refused, not
+read for its repository: a pull request link names one change, and quietly putting its whole repository on the
+allow-list would watch far more than the person pasted. Tests: `tests/core/github-ref.test.ts` (every form and every
+refusal), and each command's own test file (a link end to end).
 
 ### `prowlet review`: asking again at the same head
 
@@ -2869,6 +2915,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. Nothing calls them yet. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
@@ -3036,6 +3083,85 @@ Where they show: `prowlet status` and `prowlet doctor` (the `limits` row and `li
 screen, all through `describeSettings`. The window's changed-settings list (`listedValues` in `views.ts`) does not
 include the ask keys yet; that comes with the window's Ask tab.
 The chat turns the store keeps are described in the ports README, "Chat turns".
+
+### Chat context (`askContext.ts`, `askPrompt.ts`, `askReads.ts`)
+
+A chat question about a pull request is answered from text PRowlet assembles itself; the model gets it in the prompt and
+reads files only in a checkout of the changed files. This is the assembly. Nothing calls it yet: no command, worker or
+engine uses it, so nothing a review or the window does has changed.
+
+```text
+ store ─────────────────► latest review record, outcomes, dismissals, last read of the state, approval holds, notices
+ clone (RepoReader) ────► diff and changed paths at the reviewed commits           (prepare, diff, changedFiles)
+ GitHub, through reserve.guard only
+   GET pulls/N ─────────► the pull request now: title, description, state, head, who is asked
+   GET commits/<head>/check-runs ► the check runs on the current head, summed to one word (never names or titles)
+   GET issues/N/comments, pulls/N/comments, pulls/N/reviews ──► the conversation (5 pages of 100 each)
+   a quiet pull request costs five GETs in all; each list adds a request per further page, up to five pages
+        │
+        ▼  pre-trust scan on the uncut texts (counts hits, never refuses)
+        ▼  cuts: ask_diff_chars, ask_conversation_entries, ask_comment_chars, one sentence each
+   AskContext ──► renderAskContext ──► facts (plain) + notes (plain) + data blocks (fenced)
+```
+
+`buildAskContext(deps, repo, number)` returns `{ ok: false, kind: 'no_review_record' }` for a pull request PRowlet never
+reviewed, and otherwise a context. The reads run one after another through `reserve.guard`; a read the reserve refuses
+or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
+`context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
+is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
+never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
+facts below as text, not from more files.
+
+What the prompt holds, and where each part comes from:
+
+| Part | From | How it appears |
+| --- | --- | --- |
+| Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, the check runs on the current head | the store and GitHub, as fixed words and numbers | plain "facts" lines |
+| Why it needs the owner | PRowlet's own records: the approval holds (kind, since when, unread files), how the reviewed job was asked for (`via`, whether the owner was on GitHub's list or asked directly, and whether an earlier Comment or approval used the request up), and the notices raised for the reviewed head (kind and its own one-line summary; up to five of the newest 200 of the pull request) | holds and the request record as plain lines; notices in a fenced block |
+| Who GitHub lists as asked to review now | GitHub, which the author and others can change | a plain line with counts, labelled GitHub's current list and not PRowlet's record; the logins in a fenced block |
+| Title and description | GitHub | fenced block, author's text |
+| Findings, reasons, the draft, files the review read, dismissals with the owner's reasons | the review record | one fenced block each (PRowlet's words, written from third-party text) |
+| Changed paths and the diff | git in the clone | fenced blocks |
+| Each comment, line comment and review | GitHub | one fenced block each; `c-1`, `c-2`, ... for comments and line comments, `r-1`, ... for reviews, in time order; each id maps to its address on github.com; the author, time, review state and file go inside the block |
+
+A fence is a run of backticks one longer than the longest run in its text (at least three), so a comment holding a closing
+fence stays in its block. A label never carries text from the pull request: it holds only a fixed phrase and PRowlet's own id.
+A pending review (the owner's own draft) is not listed, since the record holds it.
+
+The sentences in `notes`, each only when it applies (a number is written with thousands separators):
+
+| Sentence | When |
+| --- | --- |
+| `The files at the reviewed commit are not available.` | the clone could not be made or fetched; no diff, no file list and no checkout then |
+| `The diff could not be read, so it is not included.` | the clone is there but the diff read failed; the file list and the checkout are unaffected |
+| `The list of changed files could not be read, so it is not included.` | the diff was read but the file list was not; the checkout is `none` |
+| `The diff is larger than PRowlet reads (<size>), so it is not included.` | the diff is past the fixed 4,000,000-character ceiling (the owner's review limit `max_diff_chars` is separate and does not apply) |
+| `The pull request changes more files than PRowlet lists, so no file list is included.` | the changed-file list was cut at the output cap |
+| `GitHub could not be read for <parts>, so <that is / those are> not in this context.` | the parts that failed, named from the pull request, the checks, the comments, the line comments and the reviews, in that order ("a, b and c"); a failed read or the reserve holding. The others are still used |
+| `The conversation was read only in part: ...` | a comment list or the review list is longer than five pages of 100 |
+| `The diff is N characters long; only the first M are included, so K characters at the end are left out (your ask_diff_chars is X).` | `ask_diff_chars` is set and the diff is longer; the cut backs up to the end of a whole line |
+| `The conversation has N entries; only the newest X are included, so K older ones are left out (your ask_conversation_entries is X).` | `ask_conversation_entries` is set and the conversation is longer |
+| `N entries were cut to X characters; K characters in all are left out (your ask_comment_chars is X).` | `ask_comment_chars` is set and an entry is longer; the entry itself ends with a `[cut here: ...]` line |
+| `The pull request has new commits since PRowlet's review; this is about the reviewed commit.` | the live head differs from the reviewed one |
+| `This pull request is closed.` / `This pull request is merged.` | the live state says so |
+
+With no limit set nothing is cut apart from the fixed bounds above. A cut never goes inside a character. The conversation
+entries read are not limited to the newest: the lists are read to the page bound, and `ask_conversation_entries` keeps the
+newest of them.
+
+The pre-trust scan (`scanAskInputs`) reads the title and description with the diff, and each comment, line comment and review
+on its own, whole and before any cut. It returns `{ hit, sources, signals }`; a hit never refuses a question and is only
+counted, and the facts say how many texts were flagged so the model is careful with them. The scan is synchronous work
+on the event loop and takes about as long as it does for a review of the same size.
+
+`c-N` and `r-N` are given after the entries cut, in time order, so the same comment can have another id when
+`ask_conversation_entries` changes; the ids are only meaningful with the prompt they were given in. A review's login is kept
+only when it passes the login rule and its state only when it is `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or
+`DISMISSED` (anything else is shown as `UNKNOWN`).
+
+A stop request at any point ends the build with `aborted`. The signal is checked before every GitHub request (each page of a
+list included) and handed to the request so one in flight is abandoned, so once it has aborted no further request is sent; a
+request already on the wire when it lands is the last one. Errors: `no_review_record` (never reviewed) and `aborted` (stopped). Every other failure leaves a part out and writes its sentence above.
 
 ### `open_links_with` (`openLinks.ts`)
 
@@ -3460,7 +3586,7 @@ reminder: `raiseReminder` marks an item reminded only while it is untouched sinc
 Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
 GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
 PRowlet itself and cannot be dismissed: it clears when the condition clears` (a condition row, by id). A missing,
-extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | id>` and exits 2; a bad
+extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | link | id>` and exits 2 (an issue link or an address on another host prints its own sentence, see "Naming a pull request or a repository"); a bad
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
@@ -3547,7 +3673,7 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N \| link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
@@ -3634,6 +3760,113 @@ endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed n
 against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
 carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
 same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
+
+## `prowlet remember` and `prowlet memory` (`command-memory.ts`, `memory.ts`, `memoryStore.ts`)
+
+Where this sits: the first step of a memory the owner writes. The owner keeps short notes about a repository ("acme/api:
+SQL migrations are applied by hand before the code deploys") as plain files on this Mac. This step only stores and lists
+them. **No review reads the notes yet**, and nothing sets a finding aside because of one. The notes are never uploaded or
+shared; no model touches their text.
+
+```text
+ prowlet remember acme/api "<fact>" ─┐
+ prowlet memory acme/api            ─┼─► command-memory.ts ─► memoryStore.ts ─► ProfilePort ─► <state folder>/profile/
+ prowlet memory remove m-3f9a1c20   ─┘        │                    │                              ├─ repos/acme__api.md   one file per repository
+                                              │                    └─ memory.ts (pure):           └─ log.md              what was added and removed
+                                              │                       the format, the checks,
+                                              │                       the fixed sentences
+                                              └─ config.toml: `remember` needs the repository on the allow-list
+```
+
+**Files.** `profile/` is made on the first note, mode 0700; every file in it is 0600 and written whole (a temporary file,
+then renamed over the old one). A symbolic link is refused wherever it sits: as a note file, as `profile/` itself or as `profile/repos/`
+(each of those is looked at without following a link; the state folder above `profile/` is not checked), and a file with
+more than one hard link is never written or appended to, so nothing is changed through a hard link either. A folder that
+already exists keeps the permissions it has, so a `profile/` made loose by hand stays loose until `chmod 700` is run on it.
+Only plain files are listed from `repos/`: a folder, a link or an editor's leftover with another name in it is skipped. A repository's file is named `<owner>__<name>.md`,
+lower case. An owner name cannot hold an underscore, so the first double underscore always ends it, and two repositories
+that run together never share a file (`a-b/c` is `a-b__c.md`, `a/b-c` is `a__b-c.md`). A file also names its repository on
+its first line; one copied or renamed by hand so that the two disagree is never read for the repository its name says.
+
+```text
+repo: acme/api
+
+## m-3f9a1c20
+fact: SQL migrations are applied by hand before the code deploys.
+from: remember
+added: 2026-12-11T18:02:11Z
+
+## m-8b21d4e7
+fact: The retry helper is allowed to sleep; do not ask for a timer.
+from: remember
+added: 2026-12-12T09:30:00Z
+```
+
+Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
+`fact`, `from` and `added`. `from` is the owner action the note came from (`remember` today); a note without it is
+refused when written and ignored when read. A note is only written with an origin this version knows (`remember`; the
+word `dismiss-finding` is reserved for a later step); a note found in a file with any other `from` text is kept and listed,
+marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
+characters (Unicode characters, so an emoji counts once), made plain first: a no-break, narrow no-break or ideographic space
+becomes a plain space. Then none of these may be left: control characters (a line break or tab included), zero-width and
+direction-changing characters, any other space, variation selectors, the combining grapheme joiner, the blank Hangul and
+braille fillers and tag characters. Three uses are let through: one variation selector straight after an emoji, a
+zero-width joiner between two emoji (as in a family or a heart on fire), and a zero-width non-joiner between two letters of
+a script other than Latin (Persian, and the Indic scripts). Accents and other scripts are fine. The refusal names the
+character and where it is (`U+202E at character 4`). A
+repository holds up to 50 notes; entries that are ignored do not count toward the 50. A file over 1,000,000 characters
+is unreadable; a leading byte-order mark before `repo:` is skipped. The id comes from the injected random source and the time from the injected clock.
+
+**Hand edits are safe.** The files can be edited, kept in git or copied between machines. A block that does not parse (an
+unknown line, a repeated field, a repeated id, a time that is not `YYYY-MM-DDTHH:MM:SSZ`, a note longer than the limit)
+or has no `from` line is *ignored*: `prowlet memory` lists it by line number and the reason, the rest of the file works,
+and the next write keeps its text (it is written after the notes, so it can move down the file). A file that does not start with `repo: owner/name`, or has text before
+its first note, is *unreadable*: it is reported with a fixed sentence, never rewritten, and never makes a command crash.
+
+**Usage.** "Last used" is `never` for every note, because nothing reads the notes yet. The counts will live in the state
+database when they are first needed; this step changes no table.
+
+**`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
+rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
+command with nothing stored and a retry never makes a second copy. A write that fails after the line was added leaves a
+line for a change that did not happen:
+
+```text
+- 2026-12-11T18:02:11Z added m-3f9a1c20 to acme/api (from remember): SQL migrations are applied by hand ...
+- 2026-12-12T09:00:00Z removed m-3f9a1c20 from acme/api (written 2026-12-11T18:02:11Z, from remember): SQL migrations ...
+```
+
+A removal takes the block out of the repository's file and nothing else; the log keeps the text, so putting it back is
+copying a line.
+
+**What the owner sees, every refusal** (standard error):
+
+| Cause | Line | Exit |
+| --- | --- | --- |
+| `remember` without two arguments, with extra ones, or with something that is not `owner/name` | `prowlet: usage: prowlet remember <owner/repo> "<fact>"` | 2 |
+| `memory` with no argument, an extra one, something that is not `owner/name`, or `remove` without exactly one well-formed id | `prowlet: usage: prowlet memory <owner/repo> \| memory remove <id>` (written without the backslash) | 2 |
+| `remember` for a repository that is not watched | `prowlet: <repo> is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| an empty note | `prowlet: a note cannot be empty` | 1 |
+| a note over 500 characters | `prowlet: a note holds up to 500 characters` | 1 |
+| control, line-break or hidden characters in a note | `prowlet: a note cannot hold the control or hidden character U+<code> at character <n> (a line break included)` | 1 |
+| a note with no origin, or one this version does not write (the commands always give a good one) | `prowlet: a note needs to say where it came from` | 1 |
+| a repository that already has 50 notes | `prowlet: <repo> already has 50 notes; remove one first with prowlet memory remove <id>` | 1 |
+| a file that cannot be used as notes | `prowlet: profile/repos/<file> could not be read as notes (<reason>); fix or remove it by hand`, where the reason is one of `its first line must be "repo: owner/name"`, `there is text before the first note`, `it is over 1,000,000 characters`, `it is not valid UTF-8`, `it is not a plain file`, `it has more than one hard link` | 1 |
+| a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
+| `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read for any reason (a permission error included), held no usable `repo:` line, is not valid UTF-8, or names another repository than its own name does, or is named in another case than the lower-case form (the id may be in one of those; nothing is changed). One such file never stops `remember` or `memory remove` for the other repositories | 1 |
+| `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
+| a `profile/` or `profile/repos/` that is a link or not a folder, or `profile/log.md` that is a link, a folder or has several hard links | `prowlet: the notes could not be read or written (ENOTDIR)`, `(ENOTFILE)` or `(EMLINK)` | 1 |
+| `profile/repos/` that cannot be read (a permission error): never shown as "no notes" | `prowlet: the notes could not be read or written (EACCES)` | 1 |
+| no free id after twenty draws | `prowlet: a free note id could not be made; try again` | 1 |
+| a folder or file that cannot be read or written | `prowlet: the notes could not be read or written (<error code or unknown>)`; never the error's message, which can carry a path | 1 |
+| a bad `config.toml` (`remember` only) | the lines every stateful command prints | 1 |
+
+`memory <repo>` does not read `config.toml` and works for a repository that is not watched, so a note written before a
+repository left the allow-list can still be listed and removed. These commands do not open the state database, do not
+take the lock and call neither GitHub nor `claude`. Two commands run at the same moment can each read the file before the
+other writes it, and the later write wins, and two `remember` calls at the same moment can in theory draw the same id (`memory remove` then
+says the id is ambiguous). The notes are typed by one person, so there is no lock.
 
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
@@ -4833,7 +5066,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
-| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
+| `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose; with `only`, just those paths are written and the sanitizer still runs on them), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)
 

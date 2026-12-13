@@ -1,4 +1,4 @@
-// `prowlet review <owner/repo#N>`: asks for a review of one pull request at the head PRowlet knows.
+// `prowlet review <owner/repo#N | link>`: asks for a review of one pull request at the head PRowlet knows.
 // It queues the job; the process that reviews (`run --once`, later the service) takes it from there.
 // It never starts a review itself. Its one GitHub read is a done job that left a PRowlet pending review: it asks
 // whether that review is still pending (never deleting or replacing it).
@@ -41,12 +41,12 @@ import {
   EXIT_FAILED,
   EXIT_OK,
   EXIT_USAGE,
-  parsePullRef,
+  readPullRef,
   usage,
   withState,
 } from './command-common.js'
 
-const SYNOPSIS = 'review <owner/repo#N>'
+const SYNOPSIS = 'review <owner/repo#N | link>'
 
 type DraftAsk = { head: string; answer: 'pending' | 'gone' | 'unknown'; older: boolean }
 
@@ -81,8 +81,9 @@ async function askPendingDraft(
 
 export async function reviewCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
-  const ref = text === undefined || rest.length > 0 ? null : parsePullRef(text)
-  if (ref === null) return usage(context, SYNOPSIS)
+  if (rest.length > 0) return usage(context, SYNOPSIS)
+  const ref = readPullRef(context, text, SYNOPSIS)
+  if (ref === null) return EXIT_USAGE
   return withState(context, ({ config, store }) => askReview(context, config, store, ref))
 }
 

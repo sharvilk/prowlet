@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -67,6 +67,17 @@ describe('moving the history aside', () => {
     ])
     assert.equal((await stat(moved.folder)).mode & 0o777, 0o700)
     assert.equal((await stat(join(dir, 'backups'))).mode & 0o777, 0o700)
+  })
+
+  it('leaves the notes folder where it is', async () => {
+    await populate(['state.db'])
+    await mkdir(join(dir, 'profile', 'repos'), { recursive: true })
+    await writeFile(join(dir, 'profile', 'repos', 'acme__api.md'), 'repo: acme/api\n')
+    await nodeHistory(paths()).moveAside('s')
+    assert.equal(
+      await readFile(join(dir, 'profile', 'repos', 'acme__api.md'), 'utf8'),
+      'repo: acme/api\n',
+    )
   })
 
   it('moves only the files that are there', async () => {
