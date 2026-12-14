@@ -13,11 +13,18 @@
 //   API-equivalent is the cost `claude` reports for the same usage at API prices. On a subscription it measures
 //   usage; it is not a bill. How much of the plan is left is not available to PRowlet.
 //
+// Under the sums, one `asks` line counts the chat questions of the same window (`prowlet ask`): how many ran, failed
+// and timed-out ones included, and what they reported costing, or "cost not reported" for the ones that reported none.
+// It is a line of its own, shown only when a question ran in the window, and is never added into the attempts' figures
+// above. `--json` always carries it, as `asks`: { count, costUsd, unreported } (costUsd null when none was reported).
+//
 // Flags: `--today`, `--days <n>` (1 to 3650; 7 when none is given), `--all`, and `--json` for programs. At most one
 // of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
 // wraps or scrolls a row; the model name is last because it is the one field with no fixed width. The attempt's own
 // passes and models are in `--json`.
 
+import { askTotals, describeAsks } from './askUsage.js'
+import type { AskUsageRow } from './chatTurns.js'
 import type { CommandContext } from './commands.js'
 import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'
 import type { UsageTotals } from './usage.js'
@@ -166,18 +173,35 @@ export async function usageCommand(context: CommandContext): Promise<number> {
           ? all.filter((a) => localDay(a.at, zone) === today)
           : all.filter((a) => a.at >= now - window.days * DAY_MS)
 
+    let askRows: AskUsageRow[] = []
+    try {
+      askRows = store.listAskUsage()
+    } catch {
+      // a file that predates the questions has none to show
+    }
+    const asks = askTotals(
+      window.kind === 'all'
+        ? askRows
+        : window.kind === 'today'
+          ? askRows.filter((r) => localDay(r.endedAt, zone) === today)
+          : askRows.filter((r) => r.endedAt >= now - window.days * DAY_MS),
+    )
+    const asksLine = `  asks: ${describeAsks(asks)}`
+
     if (json) {
       context.io.out(
         `${JSON.stringify({
           window: windowTitle(window),
           attempts: shown.map((a) => ({ ...a, at: new Date(a.at).toISOString() })),
           totals,
+          asks,
         })}\n`,
       )
       return EXIT_OK
     }
     if (all.length === 0) {
       context.io.out(`${EMPTY_USAGE}\n`)
+      if (asks.count > 0) context.io.out(`${asksLine}\n`)
       return EXIT_OK
     }
     const table = [
@@ -193,6 +217,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     if (shown.length === 0) out.push('  no review attempts in this window')
     else out.push(...lines.slice(0, split))
     out.push('', ...lines.slice(split), '')
+    if (asks.count > 0) out.push(asksLine, '')
     const marked = shown.some((a) => isMarked(a.totals)) || isMarked(totals.allTime)
     if (marked) out.push(`  ${UNREPORTED_NOTE}`)
     out.push(`  ${WINDOW_NOTE}`, `  ${USAGE_NOTE}`)

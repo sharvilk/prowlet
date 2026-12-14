@@ -12,6 +12,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet
+  has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
+  files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
+  GitHub, and every file, finding and comment the answer names is checked before you see it. On a terminal it shows the
+  stage and the seconds while it waits; `--json` prints the record of the question, and `--history` lists a pull request's
+  questions and answers, oldest first. Ctrl-C cancels the question. It exits 0 when answered, 1 when it failed or was
+  refused (not reviewed yet, a question already running, the service not running or on another version), 2 for a usage
+  mistake and 3 when the wait ran out and the question is still running. One question makes at most 21 GitHub reads; no
+  spending cap is set unless you set `ask_budget_usd`. `prowlet status` shows the questions asked today and `prowlet usage`
+  an `asks: N, $X` line of its own (a question that reported no cost shows as "cost not reported", never as zero). The ask
+  settings `ask_stream`, `asks_per_day` and `ask_scope = "whole_tree"` still change nothing.
 - `prowlet dismiss-finding ... --remember` dismisses a finding and also keeps your reason as a note for the repository.
   If the note cannot be written, the dismissal still stands and the command says both.
 - `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
@@ -31,8 +42,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
   address on another host are refused in a sentence that says so.
-- `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
-  answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
+- `config.toml` accepts nine settings for chat questions about a pull request, for the questions
+  `prowlet ask` answers (that command is listed above; `ask_stream`, `asks_per_day` and `ask_scope = "whole_tree"` change nothing yet). `[schedule]` takes `ask_stream`, `ask_model` and
   `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
   and `ask_scope`, and `[timeouts]` takes `ask_minutes` (10 minutes by default). `prowlet status` and `prowlet doctor`
   list the ones you set. PRowlet's state database also moves to version 22 to hold questions; a database at version 21

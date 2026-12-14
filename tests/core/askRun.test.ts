@@ -37,6 +37,7 @@ import {
   stream,
 } from '../askRig.js'
 import type { Rig, RigOptions } from '../askRig.js'
+import { json } from '../fake-github.js'
 
 const ZW = String.fromCharCode(0x200b)
 /** The prompt split on its fences: the text outside every block, and each block's fence and text. */
@@ -1130,3 +1131,42 @@ function pausedUntil(until: number) {
     resetText: '3pm (America/Los_Angeles)',
   }
 }
+
+describe('the GitHub read bound of one question', () => {
+  /** One pull request read, then at most five pages of each of the check runs, the conversation, the line comments and the reviews. */
+  const BOUND = 1 + 4 * 5
+
+  it('stops at the fixed number of GET requests (21) however many pages GitHub says there are', async () => {
+    const r = rig({ replies: [stream(answerText('ok', [{ kind: 'review' }]))] })
+    const more = { link: '<https://api.github.com/x?page=2>; rel="next"' }
+    r.github.on(`/repos/${REPO}/issues/${NUMBER}/comments`, json(200, [comment(1, 'a')], more))
+    r.github.on(
+      `/repos/${REPO}/pulls/${NUMBER}/comments`,
+      json(200, [{ id: 2, body: 'b', path: 'src/retry.ts', line: 3 }], more),
+    )
+    r.github.on(
+      `/repos/${REPO}/pulls/${NUMBER}/reviews`,
+      json(200, [{ id: 3, body: 'c', state: 'COMMENTED' }], more),
+    )
+    r.github.on(
+      `/repos/${REPO}/commits/`,
+      json(
+        200,
+        {
+          total_count: 1,
+          check_runs: [{ id: 4, name: 'ci', status: 'completed', conclusion: 'success' }],
+        },
+        more,
+      ),
+    )
+    const result = await answerTurn(r.deps, { repo: REPO, number: NUMBER, question: 'q?' })
+    assert.equal(result.kind, 'answered')
+    const calls = r.github.calls.map((c) => c.path)
+    assert.equal(calls.length, BOUND, `${calls.length} GETs: ${calls.join(' ')}`)
+    for (const list of ['issues/7/comments', 'pulls/7/comments', 'pulls/7/reviews', 'check-runs']) {
+      const pages = calls.filter((path) => path.includes(list)).length
+      assert.equal(pages, 5, `${list}: ${pages} pages`)
+    }
+    assert.equal(r.nonGet.length, 0)
+  })
+})

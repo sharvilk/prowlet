@@ -309,7 +309,7 @@ review_records job_id (primary key),     what PRowlet kept of one finished revie
               repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage,
               lenses, posted_kind, review_id, model, cost_usd, cost_partial, the four token counts, created_at
 chat_turns    id, repo, number, head_sha, state, cancel_requested, stage, question, answer, ...
-                                        one row per question asked about a pull request; created empty, nothing writes it yet (below)
+                                        one row per question asked about a pull request; `prowlet ask` writes it and the service's chat worker answers it (below)
 pull_retention repo, number (primary key), closed_at, checked_at
                                         one row per pull request that has a record or a question (below)
 head_seen  repo, number (primary key),   one row per pull request, never removed: the head PRowlet last saw and when it
@@ -399,8 +399,9 @@ arrived while running), `stage` (`gathering`, `reading` or `writing`), `question
 
 A turn is a chat question about a pull request and its answer. "Ask" in this section is that question; it has nothing to
 do with the owner asking for a review again (`jobs.asked`, `prowlet review`). The store methods below are all that
-reads or writes `chat_turns`. Nothing in PRowlet calls them yet: no command, worker or window route answers a question,
-so no turn is ever stored in a normal run, and a later change adds the answering.
+reads or writes `chat_turns`. `prowlet ask` calls `enqueueTurn`, `listTurns` and `requestTurnCancel`; the service's chat
+worker (`core/askWorker.ts`) calls `failStaleTurns` once at its start and then `claimNextTurn`, `setTurnStage`,
+`turnCancelRequested` and `finishTurn`; `status` and `usage` call `listAskUsage`. The window does not ask yet.
 
 ```text
           enqueueTurn ──► asked ──claimNextTurn──► running ──finishTurn──► answered | failed | cancelled
@@ -429,6 +430,7 @@ CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE st
 | `listTurns(repo, number, before, limit)` | A page of the pull request's turns, newest first: `limit` is 1 to 12 (`ASK_TURNS_SHOWN`), `before` is the cursor (only turns with a lower id). The page is also cut, oldest turn last, while its JSON would pass 900,000 characters (`MAX_TURNS_JSON_CHARS`), so a reply stays under the local API's cap; the newest turn is always kept. It returns `{ turns, truncated, before }`: `truncated` says older turns remain, and `before` is the id of the oldest turn returned, the cursor for the next page. |
 | `failStaleTurns(now, askTimeoutMs)` | For a service start, in one transaction: a `running` turn whose cancel flag is set becomes `cancelled` (with `answered_at`, no failure); every other `running` turn becomes `failed` with failure `restart` (its worker is gone); and every `asked` turn whose `asked_at` is more than `askTimeoutMs` before `now` becomes `failed` with failure `expired`. Returns `{ restarted, expired }`: `restarted` counts only the turns failed as `restart`. Answered, cancelled and already failed turns are never touched. Only the process that holds the service lock calls it. |
 | `listPendingTurns()` | Every `asked` and `running` turn, oldest first. |
+| `listAskUsage()` | The turns that ran to an end, newest first, as `{ endedAt, costUsd }`: state `answered`, `failed` or `cancelled`, with a duration and an `answered_at` (a worker finished them). A turn that never ran (cancelled while `asked`, `expired`, or failed as `restart` by a start) has no duration and is left out. `costUsd` is null when no run of the question reported a cost. This is what the `asks` lines of `prowlet status` and `prowlet usage` count; it is read apart from `listUsage`, so a question is never added into a review attempt's figures. |
 
 `sources` is stored as the JSON text the answering step gives it; the store does not read it. `answered_at` is the time the
 turn reached any end state, answered or not. The cost and token figures stay null when `claude` did not report them.
@@ -1170,6 +1172,8 @@ is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` 
 disk space, for `doctor`; it returns `null` when a folder cannot be read, never deletes anything, and treats a missing
 folder as none.
 `makeCheckFolder` makes one fresh empty `check-*` folder under the same root, after the same ownership and permission checks, for the small `claude -p` check that ends a usage-limit wait; the app's `clearCheck` removes it in every outcome, and the check never runs in the state folder. The check is started with the same deny rules as a review pass (it is given `stateFolder`).
+
+`app.askIo(config)` is what the service's chat worker answers a question with, built fresh for each question so a changed `[clones]` or `[timeouts]` applies at once: the process port, the node workspace, the program finder and the caller's environment (the same ones a review pass gets), the state folder and its real path (every question is started with the same deny rule for it), `repos` (a `createRepoAccess` on the clones folder: the same clone, fetch and diff code a review uses, with the `[clones] max_gib` cap and `[timeouts]`), `lines` (`nodeFileLines`) and `emptyFolder` (`makeCheckFolder`, the folder a question with no checkout runs in, removed afterwards). The engine, the store, GitHub and the settings are not part of it: `command-start.ts` adds them.
 
 `app.history` is `nodeHistory(paths)` (see "history.ts" above); `prowlet reset` is its only user. `app.profile` is `nodeProfile(paths.folder, nodeFiles)` (see "profile.ts" below).
 

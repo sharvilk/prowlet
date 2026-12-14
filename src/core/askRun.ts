@@ -29,7 +29,7 @@ import {
   redactionCount,
 } from './askAnswer.js'
 import type { CheckedSource, FileLines, SourceFacts } from './askAnswer.js'
-import type { ChatTurn, TurnOutcome } from './chatTurns.js'
+import type { ChatTurn, TurnOutcome, TurnStage } from './chatTurns.js'
 import type { EngineFailure, Result } from './engineTypes.js'
 import type { TextSignals } from './findings.js'
 import { stripHidden } from './markup.js'
@@ -65,6 +65,8 @@ export type AskDeps = Omit<AskContextDeps, 'store'> &
     /** The owner's IANA time zone, for the time a usage limit lifts. */
     timeZone: string
     graceMs?: number
+    /** Told how far the question has got: `reading` as `claude` starts, `writing` once it has answered. The first stage, `gathering`, is the row's own at the claim. */
+    stage?: (stage: TurnStage) => void
   }
 
 /** The part of a stored turn the engine reads. */
@@ -299,6 +301,7 @@ async function converseInner(
       if (budgetUsd < MIN_BUDGET_USD) return { kind: 'fail', reason: 'budget' }
     }
     seen.last = undefined
+    deps.stage?.('reading')
     const ran = await runPass(
       recording,
       claude.value,
@@ -340,6 +343,7 @@ async function converseInner(
       return { kind: 'fail', reason: 'forbidden_tool' }
     }
     if (!ran.ok) return reasonOf(ran.failure, deps.timeoutMs)
+    deps.stage?.('writing')
     const answer = await useText(ran.value.text, facts, lineCount)
     if (answer !== null) return { kind: 'answer', answer }
   }

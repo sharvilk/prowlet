@@ -2168,6 +2168,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    listAskUsage() {
+      return all(
+        `SELECT answered_at, cost_usd FROM chat_turns
+         WHERE state IN ('answered', 'failed', 'cancelled') AND duration_ms IS NOT NULL AND answered_at IS NOT NULL
+         ORDER BY answered_at DESC, id DESC`,
+      ).map((row) => ({
+        endedAt: row['answered_at'] as number,
+        costUsd: row['cost_usd'] === null ? null : (row['cost_usd'] as number),
+      }))
+    },
+
     getLatestReviewRecord(repo, number) {
       checkRepo(repo)
       checkNumber(number)

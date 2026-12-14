@@ -15,6 +15,7 @@ import type {
   WatchState,
 } from './watch-types.js'
 import type {
+  AskUsageRow,
   CancelResult,
   ChatTurn,
   NewChatTurn,
@@ -526,6 +527,12 @@ export type WatchStore = NotificationStore & {
   failStaleTurns(now: number, askTimeoutMs: number): { restarted: number; expired: number }
   /** Every `asked` and `running` turn, oldest first. */
   listPendingTurns(): ChatTurn[]
+  /**
+   * The turns that ran to an end (answered, failed or cancelled after a worker took them), newest first, with the cost
+   * their runs reported. A turn that never ran (cancelled while `asked`, `expired`, or `restart` after its worker was
+   * gone) is not among them. Kept apart from `listUsage`: asks are never mixed into a review attempt's figures.
+   */
+  listAskUsage(): AskUsageRow[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
   /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */

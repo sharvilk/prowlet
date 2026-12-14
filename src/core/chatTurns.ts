@@ -99,3 +99,6 @@ export type TurnPage = {
 
 /** What a cancel did. */
 export type CancelResult = 'cancelled' | 'flagged' | 'nothing_pending'
+
+/** What one question that ran cost: when it ended and the cost its runs reported (null when none reported one). */
+export type AskUsageRow = { endedAt: number; costUsd: number | null }

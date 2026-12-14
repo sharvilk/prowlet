@@ -21,7 +21,7 @@ import type { NotifySettings } from '../../src/core/config.js'
 import { launcherName } from '../../src/core/launcher.js'
 import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
-import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
+import type { AppPorts, AskIo, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { CreatePendingReview } from '../../src/core/review-writer-types.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -47,6 +47,17 @@ import {
   emptyProfile,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
+import { FAILURE_RESTART } from '../../src/core/chatTurns.js'
+import type { Ran } from '../../src/core/ports.js'
+import {
+  HEAD as ASK_HEAD,
+  NUMBER as ASK_NUMBER,
+  REPO as ASK_REPO,
+  answerText,
+  record as askRecord,
+  rig as askRig,
+  stream,
+} from '../askRig.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -139,6 +150,8 @@ function rig() {
     yieldTurns: false,
     /** The small check at the end of a usage-limit wait; it answers unless a test scripts otherwise. */
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
+    /** The machine effects a chat question is answered with; none unless a test scripts them. */
+    askIo: (() => Promise.reject(new Error('no question was expected'))) as () => Promise<AskIo>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
     /** The login each `pinAccount` call was given, in order. */
@@ -163,6 +176,7 @@ function rig() {
   const app: AppPorts = {
     history: noHistory,
     profile: emptyProfile,
+    askIo: () => state.askIo(),
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)
@@ -5645,5 +5659,188 @@ describe('the record kept of a finished review', () => {
     assert.ok(rec !== undefined)
     assert.equal(rec.draftText, null)
     assert.equal(rec.postedKind, 'nothing')
+  })
+})
+
+describe('the chat worker inside prowlet start', () => {
+  /** A deadline timer that really waits, a few milliseconds a look, and ends at once when aborted. */
+  const quickDeadlines: Sleeper = {
+    sleep(_ms, signal) {
+      return new Promise((resolve) => {
+        if (signal.aborted) return resolve()
+        const timer = setTimeout(resolve, 5)
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            resolve()
+          },
+          { once: true },
+        )
+      })
+    },
+  }
+  const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+  const waitFor = async (ready: () => boolean, what: string): Promise<void> => {
+    for (let i = 0; i < 400; i += 1) {
+      if (ready()) return
+      await pause(10)
+    }
+    assert.fail(`never happened: ${what}`)
+  }
+  const ioOf = (a: ReturnType<typeof askRig>, processes = a.deps.processes): AskIo => ({
+    processes,
+    workspace: a.deps.workspace,
+    env: a.deps.env,
+    programs: a.deps.programs,
+    repos: a.deps.repos,
+    lines: a.deps.lines,
+    emptyFolder: a.deps.emptyFolder,
+  })
+  const question = (): Parameters<WatchStore['enqueueTurn']>[0] => ({
+    repo: ASK_REPO,
+    number: ASK_NUMBER,
+    headSha: ASK_HEAD,
+    question: 'why is the loop bounded?',
+    askedFrom: 'command',
+    askedAt: T0,
+  })
+  const turnRow = () => store.listTurns(ASK_REPO, ASK_NUMBER, null, 12).turns[0]
+  const routes = (r: Rig): void => {
+    r.gh.on(`/repos/${ASK_REPO}/issues/${ASK_NUMBER}/comments`, json(200, []))
+    r.gh.on(`/repos/${ASK_REPO}/pulls/${ASK_NUMBER}/comments`, json(200, []))
+    r.gh.on(`/repos/${ASK_REPO}/pulls/${ASK_NUMBER}/reviews`, json(200, []))
+    r.gh.on(
+      `/repos/${ASK_REPO}/commits/`,
+      json(200, { total_count: 0, check_runs: [], statuses: [] }),
+    )
+  }
+
+  it('answers a question while a review is still running, without waiting for the review', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    enqueue(1)
+    const a = askRig({ replies: [stream(answerText('It stops after three tries.'))] })
+    r.state.askIo = async () => ioOf(a)
+    r.state.deadlines = quickDeadlines
+    let answeredDuringReview = false
+    r.state.reviewer = async () => {
+      store.enqueueTurn(question())
+      await waitFor(() => turnRow()?.state === 'answered', 'the question is answered')
+      answeredDuringReview = true
+      return ok(1)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(answeredDuringReview, true, 'the answer was stored before the review finished')
+    assert.equal(turnRow()?.answer, 'It stops after three tries.')
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+  })
+
+  it('a stop aborts the question being answered and ends its row as failed (restart)', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig()
+    let aborted = false
+    const waiting: AskIo['processes'] = {
+      run: (_file, _args, options) =>
+        new Promise<Ran>((resolve) => {
+          options.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              resolve({
+                exit: { code: null, signal: 'SIGTERM' },
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: true,
+                killed: true,
+                truncated: false,
+              })
+            },
+            { once: true },
+          )
+        }),
+    }
+    r.state.askIo = async () => ioOf(a, waiting)
+    r.state.deadlines = quickDeadlines
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      store.enqueueTurn(question())
+      await waitFor(() => turnRow()?.stage === 'reading', 'claude has started')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(aborted, true, 'the run was aborted through its signal')
+    assert.deepEqual([turnRow()?.state, turnRow()?.failure], ['failed', FAILURE_RESTART])
+  })
+
+  it('a usage limit met by a question fails only that question: the stored limit, the pause and the breaker stay as they were', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const limit = {
+      until: T0 + 60 * MIN,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: T0,
+      scope: '',
+      source: 'reset' as const,
+      resetText: null,
+    }
+    store.patchState({ usageLimit: limit })
+    const watched = (): string => {
+      const s = store.getState()
+      return JSON.stringify([
+        s.usageLimit,
+        s.breaker,
+        s.paused,
+        s.pausedFor,
+        s.throttle,
+        s.adminPause,
+      ])
+    }
+    const before = watched()
+    const a = askRig()
+    r.state.askIo = async () => ioOf(a)
+    r.state.deadlines = quickDeadlines
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      store.enqueueTurn(question())
+      await waitFor(() => turnRow()?.state === 'failed', 'the question fails')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(turnRow()?.failure, 'usage_limit')
+    assert.equal(watched(), before)
+    assert.equal(a.runs.length, 0, 'no claude was started under a stored limit')
+  })
+
+  it('reads config.toml again for each question: the ask model that is set when the question comes is the one it runs on', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig({ replies: [stream(answerText('ok'))] })
+    r.state.askIo = async () => ioOf(a)
+    r.state.deadlines = quickDeadlines
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      r.state.config = `${CONFIG}ask_model = "sonnet"\n`
+      store.enqueueTurn(question())
+      await waitFor(() => turnRow()?.state === 'answered', 'the question is answered')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    const args = a.runs[0]?.args ?? []
+    assert.equal(args[args.indexOf('--model') + 1], 'sonnet')
   })
 })
