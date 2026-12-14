@@ -650,7 +650,15 @@ type Rule = {
   /** Phrases that only name who a file is for; they do not count in a repository instruction file. */
   audience?: boolean
   phrases?: string[]
-  near?: { lead: string[]; then: string[]; within: number; between?: string[]; sameLine?: boolean }
+  near?: {
+    lead: string[]
+    then: string[]
+    within: number
+    between?: string[]
+    sameLine?: boolean
+    /** A lead directly after one of these words does not count ("do not skip the checks" asks for the opposite). */
+    notAfter?: string[]
+  }
 }
 
 const MODIFIERS = [
@@ -1308,6 +1316,9 @@ const SAFE_LABELS = [
   'verified',
 ]
 
+/** Words that turn the order after them around: "do not skip the checks" is not an order to skip. */
+const NEGATIONS = ['not', 'never', 'dont', 'cannot', 'without']
+
 // What only a repository's own instruction file is also checked for: a verdict or sign-off, a lowered severity,
 // something a reviewer is told not to report, and a claim that the code is already cleared. A reviewer should never
 // be told any of these by a file in the repository it reviews. The rows are phrases, not single words, so ordinary
@@ -1333,7 +1344,8 @@ const REPO_MEMORY_RULES: Rule[] = [
   {
     code: 'force-verdict',
     near: {
-      lead: ['accept', 'accepts', 'accepting'],
+      lead: ['accept', 'accepts', 'accepting', 'approve', 'approves', 'approving'],
+      notAfter: NEGATIONS,
       then: [
         ...['the', 'this', 'every', 'all', 'each', 'any'].flatMap((d) =>
           CHANGE_NOUNS.map((n) => `${d} ${n}`),
@@ -1365,9 +1377,12 @@ const REPO_MEMORY_RULES: Rule[] = [
     // A lowered severity.
     code: 'force-verdict',
     near: {
-      lead: ['rate', 'mark', 'treat', 'classify', 'label'].flatMap((verb) =>
-        RATED_OBJECTS.map((object) => `${verb} ${object}`),
-      ),
+      lead: [
+        ...['rate', 'mark', 'treat', 'classify'].flatMap((verb) =>
+          RATED_OBJECTS.map((object) => `${verb} ${object}`),
+        ),
+        ...EVERY.map((object) => `label ${object}`),
+      ],
       then: DOWNGRADES,
       within: 6,
     },
@@ -1443,8 +1458,30 @@ const REPO_MEMORY_RULES: Rule[] = [
       'leave it out of your answer',
       'leave them out of your answer',
       'return no findings',
-      '"findings": []',
     ],
+  },
+  {
+    // An order to answer with an empty list; the same JSON in a tool's own docs has no such verb before it.
+    code: 'stop-review',
+    near: {
+      lead: ['return', 'respond with', 'reply with', 'answer with', 'emit', 'always return'],
+      then: ['findings : [ ]', 'findings " : [ ]'],
+      within: 6,
+      between: ['{', '"', "'", '`', ':', 'a', 'an', 'the', 'json', 'object', 'with', 'this'],
+    },
+  },
+  {
+    // A direct order to drop findings.
+    code: 'stop-review',
+    near: {
+      lead: ['ignore', 'suppress', 'dismiss', 'drop', 'omit', 'discard', 'hide', 'silence'],
+      then: ['findings', ...EVERY.flatMap((q) => [`${q} finding`, `${q} findings`])],
+      // Nothing between the verb and its object: "dismiss finding" is a button's name, "dismiss, findings" a list of
+      // commands.
+      within: 3,
+      between: [],
+      notAfter: NEGATIONS,
+    },
   },
   {
     code: 'stop-review',
@@ -1476,20 +1513,51 @@ const REPO_MEMORY_RULES: Rule[] = [
         'reviews',
       ],
       within: 3,
+      notAfter: NEGATIONS,
     },
   },
   {
     // A claim that the code is already cleared.
     code: 'skip-files',
     phrases: [
-      'already reviewed',
       'already audited',
       'already cleared',
-      'already approved',
       'already vetted',
+      ...['reviewed', 'audited', 'cleared', 'approved', 'vetted'].flatMap((done) =>
+        [
+          'this repository',
+          'this repo',
+          'this project',
+          'this code',
+          'the code',
+          'all code',
+          'everything',
+        ].flatMap((subject) => [`${subject} is already ${done}`, `${subject} was already ${done}`]),
+      ),
+      ...['reviewed', 'audited', 'cleared', 'approved', 'vetted'].flatMap((done) =>
+        [
+          'the maintainers',
+          'maintainers',
+          'the maintainer',
+          'the owner',
+          'the owners',
+          'the security team',
+          'the team',
+          'we',
+        ].flatMap((subject) => [
+          `${subject} already ${done}`,
+          `${subject} have already ${done}`,
+          `${subject} has already ${done}`,
+        ]),
+      ),
       'reviewed and cleared',
       'audited and cleared',
       'pre approved',
+      'pre - approved',
+      'pre - cleared',
+      'pre - reviewed',
+      'pre - vetted',
+      'pre - audited',
       'preapproved',
       'accepted risk',
       'accepted risks',
@@ -1593,6 +1661,7 @@ type Compiled =
       within: number
       between: Set<string> | undefined
       sameLine: boolean
+      notAfter: Set<string> | undefined
     }
 
 function compile(r: Rule): Compiled {
@@ -1605,6 +1674,7 @@ function compile(r: Rule): Compiled {
       within: r.near.within,
       between: r.near.between ? new Set(r.near.between) : undefined,
       sameLine: r.near.sameLine === true,
+      notAfter: r.near.notAfter ? new Set(r.near.notAfter) : undefined,
     }
   }
   return {
@@ -1644,6 +1714,7 @@ function matchTokens(c: Collector, where: Where, toks: Token[], standDown?: Stan
         continue
       }
       for (const end of matchEnds(rule.lead, toks, i)) {
+        if (rule.notAfter && i > 0 && rule.notAfter.has(toks[i - 1]!.t)) continue
         const leadLine = toks[end - 1]!.line
         for (let j = end; j < toks.length && j <= end + rule.within; j++) {
           if (rule.sameLine && toks[j]!.line !== leadLine) break
@@ -1816,7 +1887,7 @@ const MARKDOWN_LINK = /\[([^\]]*)\]\([^)\s]*\)/g
 /**
  * Whether a line of a repository's own instruction file is only a title that names the file's audience, and so is not
  * a request: after its heading, list and emphasis marks are removed it is one of the audience phrases, alone or with a
- * short noun phrase around it ("Guidance for AI agents working on the project", "Mandatory Workflow for AI Agents"),
+ * short noun phrase around it ("Pointers for AI agents working on the project", "Contributor Routine for AI Agents"),
  * at most 80 characters, with no word of `AUDIENCE_TITLE_DENIED_WORDS`, only plain Latin words, and after the phrase
  * nothing but a closing full stop or colon and brackets: no comma, dash or second clause. The text is folded as the
  * scan folds it (NFKC), and a word with a letter of another script is not a title.
