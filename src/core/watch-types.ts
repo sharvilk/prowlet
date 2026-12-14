@@ -260,8 +260,14 @@ export type WatchState = {
    * read has succeeded since: another one counts only after the window and an answer.
    */
   lastServerAttempt: { at: number; answered: boolean } | null
-  /** The PRowlet that last ran `start`: its version, node and command file, and when it began. `init` and `service install` restart a service that differs from the PRowlet running them. */
-  startedWith: { version: string; nodePath: string; cliPath: string; at: number } | null
+  /** The PRowlet that last ran `start`: its version, node and command file, and when it began. `init` and `service install` restart a service that differs from the PRowlet running them. `pid` is the process that recorded it (the lock's holder then); `prowlet ask` answers only when the lock holder is that process. */
+  startedWith: {
+    version: string
+    nodePath: string
+    cliPath: string
+    at: number
+    pid?: number
+  } | null
   /** Per channel, notifications that another channel delivered but this one did not, since this one last sent. */
   notifyFailures: Record<string, { count: number; firstAt: number; lastAt: number }>
   /**

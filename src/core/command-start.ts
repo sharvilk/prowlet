@@ -24,6 +24,10 @@
 // The read-only local API (localApi.ts, started by command-window.ts) listens beside the loop and is closed when it
 // ends; a port it cannot take costs the loop nothing.
 //
+// The chat worker (askWorker.ts) runs beside the loop too, on its own timer: it answers the questions `prowlet ask`
+// stores, one at a time, and a review never makes a question wait. Each question reads config.toml again; the worker
+// never touches the review queue, the usage-limit pause or the circuit breaker.
+//
 // A sender runs beside the loop (notifySender.ts): each turn kicks it and goes on, so a slow
 // notification never delays a pass or a review. `--dry` reviews and records but posts and sends
 // nothing, exactly as in `run --once`.
@@ -32,6 +36,8 @@ import type { CommandContext } from './commands.js'
 import { sameLogin } from './account.js'
 import { resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
+import { answerTurn } from './askRun.js'
+import { createAskWorker } from './askWorker.js'
 import { passCounts, passEvents, watchFailureDetail } from './history.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import { createReserve, readStoredReserve } from './reserve.js'
@@ -210,12 +216,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   forgetIdentity(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
+  // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the
+  // process that recorded itself here: a one-off command that holds the lock runs no worker.
+  const own = await app.lock.inspect()
   store.patchState({
     startedWith: {
       version: setup.version,
       nodePath: setup.nodePath,
       cliPath: setup.cliPath,
       at: clock.now(),
+      ...(own.held ? { pid: own.pid } : {}),
     },
   })
   // A dry run records its notifications and sends none, so it has no sender at all.
@@ -245,6 +255,48 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     record: (windowStatus) => store.patchState({ windowStatus }),
     say,
   })
+
+  // The chat worker has its own stop: the service's stop request, or the loop ending for any other reason.
+  const askStop = new AbortController()
+  const onStop = (): void => askStop.abort()
+  if (stop.aborted) onStop()
+  else stop.addEventListener('abort', onStop, { once: true })
+  // `ask_minutes` as the latest answer read it, so a question's deadline and its own run use the same setting.
+  let askMs = state.config.timeouts.askMs
+  const asks = createAskWorker({
+    clock,
+    // The worker's two-second look runs on the deadline timer, so the loop's pacing never shares a clock with it.
+    sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
+    stop: askStop.signal,
+    store,
+    log: say,
+    askTimeoutMs: () => askMs,
+    answer: async (turn, signal, stage) => {
+      // The settings are read again for each question; a file that does not read leaves the ones in force.
+      const read = await reread(state)
+      const config = read.kind === 'text' ? read.config : state.config
+      askMs = config.timeouts.askMs
+      const io = await app.askIo(config)
+      return answerTurn(
+        {
+          ...io,
+          store,
+          http: observed,
+          reserve,
+          limits: config.limits,
+          clock,
+          model: config.schedule.askModel ?? config.schedule.reviewModel ?? null,
+          budgetUsd: config.schedule.askBudgetUsd,
+          timeoutMs: config.timeouts.askMs,
+          timeZone: config.schedule.timeZone,
+          stage,
+        },
+        { repo: turn.repo, number: turn.number, question: turn.question },
+        signal,
+      )
+    },
+  })
+  const answering = asks.run()
 
   await runLoop({
     clock,
@@ -315,7 +367,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       return scheduling.nextAction()
     },
     review: () => claimAndReview(state, deps, scheduling, prefix, stop, dry, observed),
-  }).finally(() => window.close())
+  }).finally(async () => {
+    window.close()
+    stop.removeEventListener('abort', onStop)
+    askStop.abort()
+    await answering
+  })
   await sender?.settled()
   endReserveHold(state, 'the request reserve ended: the service stopped')
   return STOPPED

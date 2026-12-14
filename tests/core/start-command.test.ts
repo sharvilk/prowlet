@@ -21,7 +21,7 @@ import type { NotifySettings } from '../../src/core/config.js'
 import { launcherName } from '../../src/core/launcher.js'
 import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
-import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
+import type { AppPorts, AskIo, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { CreatePendingReview } from '../../src/core/review-writer-types.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -47,6 +47,18 @@ import {
   emptyProfile,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
+import { ASK_DEADLINE_GRACE_MS, ASK_POLL_MS } from '../../src/core/askWorker.js'
+import { FAILURE_RESTART } from '../../src/core/chatTurns.js'
+import type { Ran } from '../../src/core/ports.js'
+import {
+  HEAD as ASK_HEAD,
+  NUMBER as ASK_NUMBER,
+  REPO as ASK_REPO,
+  answerText,
+  record as askRecord,
+  rig as askRig,
+  stream,
+} from '../askRig.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -84,6 +96,8 @@ import {
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
+/** The process id the fake lock reports for the process that took it. */
+const OWN_PID = 4242
 const configFor = (login: string): string =>
   `[github]\naccount = "${login}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 const CONFIG = configFor(OWNER)
@@ -139,6 +153,8 @@ function rig() {
     yieldTurns: false,
     /** The small check at the end of a usage-limit wait; it answers unless a test scripts otherwise. */
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
+    /** The machine effects a chat question is answered with; none unless a test scripts them. */
+    askIo: (() => Promise.reject(new Error('no question was expected'))) as () => Promise<AskIo>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
     /** The login each `pinAccount` call was given, in order. */
@@ -163,6 +179,7 @@ function rig() {
   const app: AppPorts = {
     history: noHistory,
     profile: emptyProfile,
+    askIo: () => state.askIo(),
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)
@@ -201,7 +218,14 @@ function rig() {
     openStateReadOnly: () => Promise.resolve({ ...store, close: () => undefined }),
     lock: {
       inspect: () =>
-        Promise.resolve(state.held ? { held: true as const, pid: 77 } : { held: false as const }),
+        Promise.resolve(
+          state.held
+            ? { held: true as const, pid: 77 }
+            : // this process, once `acquire` has taken the lock for it
+              state.acquired > state.released
+              ? { held: true as const, pid: OWN_PID }
+              : { held: false as const },
+        ),
       acquire: () => {
         if (state.held) return Promise.resolve({ ok: false as const, heldBy: 77 })
         state.acquired++
@@ -789,6 +813,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
         nodePath: fakeSetup().nodePath,
         cliPath: fakeSetup().cliPath,
         at: 0,
+        pid: OWN_PID,
       },
     )
   })
@@ -5297,7 +5322,7 @@ describe('the local API beside the loop', () => {
       error: null,
       pid: r.window.pid,
     })
-    assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
+    assert.deepEqual((seen as { service: unknown }).service, { running: true, pid: OWN_PID })
     assert.equal(r.window.closed, 1)
     assert.equal(store.getState().windowStatus, null)
     assert.equal(out.includes('window'), false)
@@ -5645,5 +5670,233 @@ describe('the record kept of a finished review', () => {
     assert.ok(rec !== undefined)
     assert.equal(rec.draftText, null)
     assert.equal(rec.postedKind, 'nothing')
+  })
+})
+
+describe('the chat worker inside prowlet start', () => {
+  /**
+   * A deadline timer driven by the test: `tick` ends the short waits (the worker's looks), a long one (its deadline)
+   * stays until the signal aborts it, and no real time passes.
+   */
+  const handDeadlines = () => {
+    const pending = new Map<() => void, number>()
+    const lengths: number[] = []
+    const sleeper: Sleeper = {
+      sleep(ms, signal) {
+        lengths.push(ms)
+        return new Promise((resolve) => {
+          if (signal.aborted) return resolve()
+          const end = (): void => {
+            pending.delete(end)
+            resolve()
+          }
+          pending.set(end, ms)
+          signal.addEventListener('abort', end, { once: true })
+        })
+      },
+    }
+    return {
+      sleeper,
+      lengths,
+      tick: (): void => {
+        for (const [end, ms] of [...pending]) if (ms <= ASK_POLL_MS) end()
+      },
+    }
+  }
+  const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+  const until = async (
+    hand: ReturnType<typeof handDeadlines>,
+    ready: () => boolean,
+    what: string,
+  ): Promise<void> => {
+    for (let round = 0; round < 400; round += 1) {
+      if (ready()) return
+      await settle()
+      hand.tick()
+    }
+    assert.fail(`never happened: ${what}`)
+  }
+  const ioOf = (a: ReturnType<typeof askRig>, processes = a.deps.processes): AskIo => ({
+    processes,
+    workspace: a.deps.workspace,
+    env: a.deps.env,
+    programs: a.deps.programs,
+    repos: a.deps.repos,
+    lines: a.deps.lines,
+    emptyFolder: a.deps.emptyFolder,
+  })
+  const question = (): Parameters<WatchStore['enqueueTurn']>[0] => ({
+    repo: ASK_REPO,
+    number: ASK_NUMBER,
+    headSha: ASK_HEAD,
+    question: 'why is the loop bounded?',
+    askedFrom: 'command',
+    askedAt: T0,
+  })
+  const turnRow = () => store.listTurns(ASK_REPO, ASK_NUMBER, null, 12).turns[0]
+  const routes = (r: Rig): void => {
+    r.gh.on(`/repos/${ASK_REPO}/issues/${ASK_NUMBER}/comments`, json(200, []))
+    r.gh.on(`/repos/${ASK_REPO}/pulls/${ASK_NUMBER}/comments`, json(200, []))
+    r.gh.on(`/repos/${ASK_REPO}/pulls/${ASK_NUMBER}/reviews`, json(200, []))
+    r.gh.on(
+      `/repos/${ASK_REPO}/commits/`,
+      json(200, { total_count: 0, check_runs: [], statuses: [] }),
+    )
+  }
+
+  it('answers a question while a review is still running, without waiting for the review', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    enqueue(1)
+    const a = askRig({ replies: [stream(answerText('It stops after three tries.'))] })
+    r.state.askIo = async () => ioOf(a)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    let answeredDuringReview = false
+    r.state.reviewer = async () => {
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
+      answeredDuringReview = true
+      return ok(1)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(answeredDuringReview, true, 'the answer was stored before the review finished')
+    assert.equal(turnRow()?.answer, 'It stops after three tries.')
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+  })
+
+  it('a stop aborts the question being answered and ends its row as failed (restart)', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig()
+    let aborted = false
+    const waiting: AskIo['processes'] = {
+      run: (_file, _args, options) =>
+        new Promise<Ran>((resolve) => {
+          options.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              resolve({
+                exit: { code: null, signal: 'SIGTERM' },
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: true,
+                killed: true,
+                truncated: false,
+              })
+            },
+            { once: true },
+          )
+        }),
+    }
+    r.state.askIo = async () => ioOf(a, waiting)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.stage === 'reading', 'claude has started')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(aborted, true, 'the run was aborted through its signal')
+    assert.deepEqual([turnRow()?.state, turnRow()?.failure], ['failed', FAILURE_RESTART])
+  })
+
+  it('a usage limit met by a question fails only that question: the stored limit, the pause and the breaker stay as they were', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const limit = {
+      until: T0 + 60 * MIN,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: T0,
+      scope: '',
+      source: 'reset' as const,
+      resetText: null,
+    }
+    store.patchState({ usageLimit: limit })
+    const watched = (): string => {
+      const s = store.getState()
+      return JSON.stringify([
+        s.usageLimit,
+        s.breaker,
+        s.paused,
+        s.pausedFor,
+        s.throttle,
+        s.adminPause,
+      ])
+    }
+    const before = watched()
+    const a = askRig()
+    r.state.askIo = async () => ioOf(a)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'failed', 'the question fails')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(turnRow()?.failure, 'usage_limit')
+    assert.equal(watched(), before)
+    assert.equal(a.runs.length, 0, 'no claude was started under a stored limit')
+  })
+
+  it('reads config.toml again for each question: the ask model that is set when the question comes is the one it runs on', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig({ replies: [stream(answerText('ok'))] })
+    r.state.askIo = async () => ioOf(a)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      r.state.config = `${CONFIG}ask_model = "sonnet"\n`
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    const args = a.runs[0]?.args ?? []
+    assert.equal(args[args.indexOf('--model') + 1], 'sonnet')
+  })
+
+  it('times a question by the ask_minutes its own answer read, not the copy the review loop last read', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig({ replies: [stream(answerText('ok'))] })
+    r.state.askIo = async () => ioOf(a)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      // the setting changes after the loop's last read of config.toml, then a question comes
+      r.state.config = `${CONFIG}[timeouts]\nask_minutes = 7\n`
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.ok(
+      hand.lengths.includes(7 * MIN + ASK_DEADLINE_GRACE_MS),
+      `the deadline armed when claude started uses 7 minutes: ${hand.lengths.filter((ms) => ms > ASK_POLL_MS).join(', ')}`,
+    )
   })
 })

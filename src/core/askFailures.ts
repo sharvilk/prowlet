@@ -34,6 +34,8 @@ export type AskFailureReason = (typeof ASK_FAILURE_REASONS)[number]
 export type FailureDetail = {
   /** When the usage limit lifts, as text; null when nothing says. */
   resetAt?: string | null
+  /** The instant the usage limit lifts (ms), kept with the failed question; null when nothing says. */
+  liftsAt?: number | null
   /** The longest one answer may take, in milliseconds. */
   askMs?: number
 }

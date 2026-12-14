@@ -206,6 +206,21 @@ describe('cleaning the answer text', () => {
     assert.ok(redactionCount(cleaned.signals) >= 4)
   })
 
+  it('leaves no carriage return in the text, however it got there, and keeps a line break a line break', () => {
+    for (const [raw, expected] of [
+      ['Safe to merge.\rrm -rf /', 'Safe to merge.rm -rf /'],
+      ['x&#13;y', 'xy'],
+      ['x&#x0d;y', 'xy'],
+      ['x&#X0D;y', 'xy'],
+      ['one\r\ntwo', 'one\ntwo'],
+      ['one&#13;&#10;two', 'one\ntwo'],
+    ] as const) {
+      const cleaned = cleanAnswerText(raw)
+      assert.equal(cleaned?.text.includes('\r'), false, raw)
+      assert.equal(cleaned?.text, expected, raw)
+    }
+  })
+
   it('leaves plain text alone', () => {
     const cleaned = cleanAnswerText('It loops until the request succeeds.')
     assert.equal(cleaned?.text, 'It loops until the request succeeds.')

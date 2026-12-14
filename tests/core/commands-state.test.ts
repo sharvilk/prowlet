@@ -8,6 +8,7 @@ import { EXIT, main } from '../../src/core/cli.js'
 import { markerFor } from '../../src/core/marker.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
+import type { TurnOutcome } from '../../src/core/chatTurns.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import type { AppPorts, ConfigFile, Ports, ProfilePort, StopSignal } from '../../src/core/ports.js'
 import { notesStore } from '../../src/core/memoryStore.js'
@@ -136,6 +137,7 @@ function harness(
   const app: AppPorts = {
     history: noHistory,
     profile,
+    askIo: () => Promise.reject(new Error('no question may be answered in this test')),
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
       checkModels.push(model)
@@ -387,6 +389,8 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
+        '  asks today   0',
+        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
@@ -593,7 +597,7 @@ describe('prowlet status', () => {
 
   it('lists the limits, timeouts and tries that are set, and nothing when none is', async () => {
     const none = harness()
-    assert.ok(!(await none.run('status')).out.includes('limits '))
+    assert.doesNotMatch((await none.run('status')).out, /\n {2}limits /)
     const h = harness({
       kind: 'text',
       text: `${WATCH_ALL}[limits]\nmax_diff_chars = 900000\n[timeouts]\nclone_minutes = 45\n`,
@@ -610,7 +614,7 @@ describe('prowlet status', () => {
       text: `${WATCH_ALL}ask_stream = true\n[limits]\nask_scope = "changed_files"\n[timeouts]\nask_minutes = 10\n`,
     })
     const quiet = (await defaults.run('status')).out
-    assert.ok(!quiet.includes('ask_'), quiet)
+    assert.doesNotMatch(quiet, /\n {2}limits /)
     const h = harness({
       kind: 'text',
       text: `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nask_stream = false\nask_model = "opus"\nask_budget_usd = 0.5\n[limits]\nask_scope = "whole_tree"\nasks_per_day = 20\nask_diff_chars = 90000\nask_conversation_entries = 40\nask_comment_chars = 2000\n[timeouts]\nask_minutes = 3\n`,
@@ -705,6 +709,8 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
+        '  asks today   0',
+        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
         '  version      0 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)',
@@ -2732,5 +2738,139 @@ describe('a review of a repository the owner keeps notes about', () => {
     const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
     assert.equal(options.notes, undefined)
     assert.ok(store.listEvents(9).some((e) => e.detail.includes('could not be read')))
+  })
+})
+
+describe('chat questions in status and usage', () => {
+  const ask = (n: number, end: TurnOutcome | null, at = T0 - 5 * MIN): void => {
+    store.enqueueTurn({
+      repo: 'acme/api',
+      number: n,
+      headSha: HEAD,
+      question: 'q',
+      askedFrom: 'command',
+      askedAt: at,
+    })
+    const claimed = store.claimNextTurn()
+    assert.ok(claimed)
+    if (end !== null) store.finishTurn(claimed.id, end, at + 20_000)
+  }
+  const ended = (over: Partial<TurnOutcome> = {}): TurnOutcome => ({
+    state: 'answered',
+    answer: 'a',
+    sources: null,
+    cannotTell: false,
+    failure: null,
+    model: 'claude-opus-5-5',
+    costUsd: 0.25,
+    inputTokens: 1,
+    outputTokens: 1,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    durationMs: 5000,
+    redactions: 0,
+    ...over,
+  })
+
+  it('the asks today row counts failed and timed-out questions with the cost they reported, and says "cost not reported" for the rest', async () => {
+    const h = harness()
+    ask(1, ended())
+    ask(2, ended({ state: 'failed', answer: null, failure: 'timed_out', costUsd: 0.5 }))
+    ask(3, ended({ state: 'failed', answer: null, failure: 'usage_limit', costUsd: null }))
+    const out = (await h.run('status')).out
+    assert.match(out, /\n {2}asks today {3}3, \$0\.75 \(1 did not report its cost\)\n/)
+    // a question is not an attempt: the review usage row is untouched
+    assert.match(out, /\n {2}usage {8}today 0 attempts · - output tokens · - API-equivalent;/)
+  })
+
+  it('the asks today row says "cost not reported" when no question reported a cost, and leaves out a question that never ran', async () => {
+    const h = harness()
+    ask(1, ended({ costUsd: null }))
+    ask(2, ended({ costUsd: null }))
+    // one that was cancelled while it still waited, and one an earlier service left running
+    store.enqueueTurn({
+      repo: 'acme/api',
+      number: 3,
+      headSha: HEAD,
+      question: 'q',
+      askedFrom: 'command',
+      askedAt: T0,
+    })
+    store.requestTurnCancel('acme/api', 3, T0)
+    ask(4, null)
+    store.failStaleTurns(T0 + 1, 10 * MIN)
+    assert.match((await h.run('status')).out, /\n {2}asks today {3}2, cost not reported\n/)
+  })
+
+  it('names the optional ask settings while none is set, and not once one is', async () => {
+    const plain = (await harness().run('status')).out
+    assert.match(
+      plain,
+      /\n {2}ask limits {3}none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml\n/,
+    )
+    const set = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nask_diff_chars = 90000\n`,
+    })
+    const shown = (await set.run('status')).out
+    assert.doesNotMatch(shown, /ask limits/)
+    assert.match(shown, /\n {2}limits {7}ask_diff_chars = 90000\n/)
+  })
+
+  it('usage prints an asks line of its own, with the dollars and the unreported count, and never adds it into the attempts', async () => {
+    const h = harness()
+    enqueue(7)
+    attempt(store.claimNext(T0 - 60 * MIN)!.id, 7, 'done', T0 - 30 * MIN)
+    ask(1, ended())
+    ask(2, ended({ state: 'failed', answer: null, failure: 'timed_out', costUsd: null }))
+    const out = (await h.run('usage')).out
+    assert.match(out, /\n {2}asks: 2, \$0\.25 \(1 did not report its cost\)\n/)
+    assert.match(out, /today {13}1 attempt .*\$3\.00 /)
+    assert.doesNotMatch(out, /\$3\.25/)
+  })
+
+  it('usage leaves the asks line out when no question ran in the window, and --json carries the figures as asks', async () => {
+    const h = harness()
+    enqueue(7)
+    attempt(store.claimNext(T0 - 60 * MIN)!.id, 7, 'done', T0 - 30 * MIN)
+    ask(1, ended({ costUsd: null }), T0 - 10 * 24 * 60 * MIN)
+    assert.doesNotMatch((await h.run('usage')).out, /asks:/)
+    const all = (await h.run('usage', '--all')).out
+    assert.match(all, /\n {2}asks: 1, cost not reported\n/)
+    const json = JSON.parse((await h.run('usage', '--all', '--json')).out) as {
+      asks: { count: number; costUsd: number | null; unreported: number }
+      totals: { allTime: { costUsd: number } }
+    }
+    assert.deepEqual(json.asks, { count: 1, costUsd: null, unreported: 1 })
+    assert.equal(json.totals.allTime.costUsd, 3)
+    const week = JSON.parse((await h.run('usage', '--json')).out) as { asks: { count: number } }
+    assert.equal(week.asks.count, 0)
+  })
+
+  it("counts a question by the day it ended in the owner's zone: the status row and each usage window leave out yesterday and last week", async () => {
+    // pinned, so a machine in Pacific time and one in UTC agree
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}time_zone = "America/Los_Angeles"\n` })
+    ask(1, ended({ costUsd: 0.25 }), T0 - 5 * MIN)
+    // 19:00 the evening before in Los Angeles, which is already the same date in UTC
+    ask(2, ended({ costUsd: 0.5 }), Date.parse('2026-11-25T03:00:00Z'))
+    ask(3, ended({ costUsd: null }), T0 - 8 * 24 * 60 * MIN)
+    assert.match((await h.run('status')).out, /\n {2}asks today {3}1, \$0\.25\n/)
+    const asks = async (...flags: string[]): Promise<{ count: number; costUsd: number | null }> => {
+      const json = JSON.parse((await h.run('usage', ...flags, '--json')).out) as {
+        asks: { count: number; costUsd: number | null }
+      }
+      return { count: json.asks.count, costUsd: json.asks.costUsd }
+    }
+    assert.deepEqual(await asks('--today'), { count: 1, costUsd: 0.25 })
+    assert.deepEqual(await asks(), { count: 2, costUsd: 0.75 })
+    assert.deepEqual(await asks('--days', '7'), { count: 2, costUsd: 0.75 })
+    assert.deepEqual(await asks('--days', '9'), { count: 3, costUsd: 0.75 })
+    assert.deepEqual(await asks('--all'), { count: 3, costUsd: 0.75 })
+  })
+
+  it('usage with no review attempts yet still says what the questions cost', async () => {
+    const h = harness()
+    ask(1, ended())
+    assert.equal((await h.run('usage')).out, 'no reviews have used Claude yet\n  asks: 1, $0.25\n')
   })
 })

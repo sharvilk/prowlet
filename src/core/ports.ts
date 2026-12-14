@@ -1,6 +1,7 @@
 // What the core needs from the outside world, as types. The implementations live in the ports folder and
 // are handed in by the shell (the index module); tests hand in fakes.
 
+import type { AskIo } from './askRun.js'
 import type { NotifySettings, ProwletConfig } from './config.js'
 import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LocalApiHandle, PageFiles } from './localApi.js'
@@ -270,6 +271,12 @@ export type AppPorts = {
   workspaceLeftovers(): Promise<{ count: number; bytes: number } | null>
   /** The engine behind one call, for these settings. */
   reviewer(config: ProwletConfig): ReviewRunner
+  /**
+   * What answering a chat question touches outside the process, for these settings: `claude` and `git`, the checkout,
+   * the clone of the repository and the empty folder a question with no files runs in. Built at each question, so a
+   * changed `[clones]` or `[timeouts]` applies at once; it rejects only when PRowlet's state folder cannot be resolved.
+   */
+  askIo(config: ProwletConfig): Promise<AskIo>
   /** The small `claude -p` check that ends a usage-limit wait (runner.ts `runClearCheck`), run in a fresh empty folder that is removed afterwards. It never rejects. */
   clearCheck(
     maxBudgetUsd: number | null,
@@ -504,12 +511,15 @@ export type AppletFiles = {
   lock(stateFolder: string): Promise<(() => Promise<void>) | null>
 }
 
+/** Re-exported where the ports are listed: what `AppPorts.askIo` returns. */
+export type { AskIo }
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
   sleeper: Sleeper
   rng: Rng
-  /** Times out a notification send; kept apart from `sleeper` so the loop's pacing and the sender never share a clock. */
+  /** Times out a notification send and paces the chat worker's two-second look; kept apart from `sleeper` so the loop's pacing never shares a clock with them. */
   deadlines: Sleeper
   /** The notifier for the `[notify]` settings. */
   notifier(settings: NotifySettings): NotifierPort

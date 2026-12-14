@@ -534,6 +534,13 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE memory_use ADD COLUMN times_set_aside INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 25: what a question's answer was told with: the notes about it (sources that could not be checked, no
+  // source given, the answer cut, part of the pull request left out) and, for a question a usage limit stopped, when
+  // the limit lifts. The column holds JSON text of a closed list of note kinds with their numbers, never free text.
+  // A question stored before this version has no notes.
+  `
+  ALTER TABLE chat_turns ADD COLUMN notes TEXT;
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -788,7 +795,13 @@ function checkTurnOutcome(outcome: TurnOutcome): void {
   if (!['answered', 'failed', 'cancelled'].includes(outcome.state)) {
     throw new StoreError('a turn ends answered, failed or cancelled')
   }
-  for (const text of [outcome.answer, outcome.sources, outcome.failure, outcome.model]) {
+  for (const text of [
+    outcome.answer,
+    outcome.sources,
+    outcome.failure,
+    outcome.model,
+    outcome.notes ?? null,
+  ]) {
     if (text !== null && typeof text !== 'string') {
       throw new StoreError('a turn outcome text must be text or null')
     }
@@ -839,6 +852,7 @@ function toTurn(row: Row): ChatTurn {
     cacheWriteTokens: nullable(row['cache_write_tokens']),
     durationMs: nullable(row['duration_ms']),
     redactions: nullable(row['redactions']),
+    notes: text('notes'),
     askedAt: row['asked_at'] as number,
     answeredAt: nullable(row['answered_at']),
     askedFrom: row['asked_from'] as TurnAskedFrom,
@@ -2138,6 +2152,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     claimNextTurn() {
+      // The worker asks every two seconds; a plain read takes no write lock, so an idle look never waits on another process.
+      if (get("SELECT 1 AS one FROM chat_turns WHERE state = 'asked' LIMIT 1") === undefined)
+        return null
       return transaction(() => {
         const next = get("SELECT * FROM chat_turns WHERE state = 'asked' ORDER BY id LIMIT 1")
         if (next === undefined) return null
@@ -2173,6 +2190,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
              sources = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
              cannot_tell = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
              failure = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
+             notes = CASE WHEN cancel_requested = 1 THEN NULL ELSE ? END,
              model = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              duration_ms = ?, redactions = ?, answered_at = ?
            WHERE id = ? AND state = 'running' RETURNING state`,
@@ -2183,6 +2201,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           none ? null : outcome.sources,
           none || outcome.cannotTell === null ? null : outcome.cannotTell ? 1 : 0,
           none ? null : outcome.failure,
+          none ? null : (outcome.notes ?? null),
           outcome.model,
           outcome.costUsd,
           outcome.inputTokens,
@@ -2197,22 +2216,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row === undefined ? null : (row['state'] as TurnOutcome['state'])
     },
 
-    requestTurnCancel(repo, number, now) {
+    requestTurnCancel(repo, number, now, id) {
       checkRepo(repo)
       checkNumber(number)
       checkNow(now)
+      if (id !== undefined) checkTurnId(id)
+      // `id`, when given, narrows both updates to that one turn.
+      const only = id === undefined ? '' : ' AND id = ?'
+      const extra = id === undefined ? [] : [id]
       return transaction(() => {
         const asked = run(
-          "UPDATE chat_turns SET state = 'cancelled', answered_at = ? WHERE repo = ? AND number = ? AND state = 'asked'",
+          `UPDATE chat_turns SET state = 'cancelled', answered_at = ? WHERE repo = ? AND number = ? AND state = 'asked'${only}`,
           now,
           repo,
           number,
+          ...extra,
         )
         if (asked > 0) return 'cancelled'
         const running = run(
-          "UPDATE chat_turns SET cancel_requested = 1 WHERE repo = ? AND number = ? AND state = 'running'",
+          `UPDATE chat_turns SET cancel_requested = 1 WHERE repo = ? AND number = ? AND state = 'running'${only}`,
           repo,
           number,
+          ...extra,
         )
         return running > 0 ? 'flagged' : 'nothing_pending'
       })
@@ -2286,6 +2311,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all("SELECT * FROM chat_turns WHERE state IN ('asked', 'running') ORDER BY id").map(
         toTurn,
       )
+    },
+
+    listAskUsage() {
+      return all(
+        `SELECT answered_at, cost_usd FROM chat_turns
+         WHERE state IN ('answered', 'failed', 'cancelled') AND duration_ms IS NOT NULL AND answered_at IS NOT NULL
+         ORDER BY answered_at DESC, id DESC`,
+      ).map((row) => ({
+        endedAt: row['answered_at'] as number,
+        costUsd: row['cost_usd'] === null ? null : (row['cost_usd'] as number),
+      }))
     },
 
     getLatestReviewRecord(repo, number) {

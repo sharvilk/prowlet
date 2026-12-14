@@ -2925,9 +2925,10 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
-| `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. Nothing calls them yet. |
-| `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. Nothing calls them yet. |
-| `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; nothing in the core creates a turn yet. |
+| `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
+| `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
+| `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
+| `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -3055,8 +3056,10 @@ a `[github] account` that is not text or not a GitHub login (1 to 39 letters, di
 
 ### Chat settings
 
-Nine keys bound a chat question about a pull request. Nothing answers a question yet: the keys are read, checked and
-shown, so a later change can use them, and no key changes what a review does. Here "ask" is a chat question; it has
+Nine keys bound a chat question about a pull request. `prowlet ask` and the service's chat worker use `ask_model`,
+`ask_budget_usd`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` and `ask_minutes`; `asks_per_day`,
+`ask_stream` and `ask_scope = "whole_tree"` are read, checked and shown and nothing reads them yet. No key changes what a
+review does. Here "ask" is a chat question; it has
 nothing to do with asking for a review again. Each key sits in the table of the setting it resembles, so it travels
 through the structure that table already fills:
 
@@ -3099,8 +3102,8 @@ The chat turns the store keeps are described in the ports README, "Chat turns".
 ### Chat context (`askContext.ts`, `askPrompt.ts`, `askReads.ts`)
 
 A chat question about a pull request is answered from text PRowlet assembles itself; the model gets it in the prompt and
-reads files only in a checkout of the changed files. This is the assembly. Nothing calls it yet: no command, worker or
-engine uses it, so nothing a review or the window does has changed.
+reads files only in a checkout of the changed files. This is the assembly; the engine (`answerTurn`) uses it for every
+question `prowlet ask` stores.
 
 ```text
  store ─────────────────► latest review record, outcomes, dismissals, last read of the state, approval holds, notices
@@ -3181,7 +3184,7 @@ request already on the wire when it lands is the last one. Errors: `no_review_re
 It starts `claude` the way a review pass does and can only read: the same tools (`Read,Grep,Glob` and nothing else), the
 same deny rules, the same cleaned environment with no token or credential in it, and nothing written to GitHub (its
 GitHub port can only `get`, its store type holds only reads, and a source scan in the tests keeps writer modules out of
-its imports; the test scans the six `ask*` modules for writer names and the repository's writer gate covers the rest). Nothing calls it yet: no command and no worker, so nothing a review or the window does has changed.
+its imports; the test scans the six `ask*` modules for writer names and the repository's writer gate covers the rest). The chat worker calls it for each stored question (below).
 
 ```text
  turn ──► usage limit in force? ──yes──► failed (usage_limit); no GitHub read, no process
@@ -3207,7 +3210,8 @@ its imports; the test scans the six `ask*` modules for writer names and the repo
 **What it needs** (`AskDeps`): everything `buildAskContext` needs, the review runner's own deps (process port, workspace,
 cleaned environment, `claude` lookup), `lines` (how many lines a checked-out file has, `ports/fileLines.ts`),
 `emptyFolder` (a fresh empty folder for a question with no files, removed afterwards), the clock, the model (the ask
-model, else the review model, else the owner's default), `ask_budget_usd`, `ask_minutes` and the owner's time zone.
+model, else the review model, else the owner's default), `ask_budget_usd`, `ask_minutes`, the owner's time zone and `stage`
+(an optional callback told `reading` as `claude` starts and `writing` once it has answered; the worker writes them to the row).
 The store is typed to the reads the context makes plus `getState`, so a write is not on its type.
 
 **The answer the model must give** is one JSON object of exactly three fields, the same strictness as a review's
@@ -3296,9 +3300,173 @@ the shape come after them, and the question is fenced too. If a pull request sti
 the text of one answer: the tools cannot write, the environment holds no credential, a read outside the checkout fails the
 question, and the answer is cleaned and its sources checked before anyone sees it.
 
-**Not built yet.** Nothing starts it (no command, no worker), `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the
-changed files, and a streamed answer is a later change. A real run of this against a small pull request with a real `claude`
-has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
+#### The chat worker (`askWorker.ts`, started by `command-start.ts`)
+
+```text
+ prowlet ask (another process)                      prowlet start / the background service
+ ─────────────────────────────                      ───────────────────────────────────────────────────────────
+ enqueueTurn ──► chat_turns row `asked` ─────────►  worker: claimNextTurn ──► `running`, stage `gathering`
+ (asked_from = 'command')                              │   answerTurn(deps read from config.toml now, turn, signal)
+       │                                               │      ├─ stage `reading` as claude starts, `writing` once it answered
+       │ reads the row every second                    │      ├─ every 2 s: turnCancelRequested(id)? ──► abort the run
+       │                                               │      └─ ask_minutes + 30 s: abort, fail as `timed_out`
+       ▼                                               ▼
+ stage and seconds on a terminal  ◄──────────────  finishTurn(answered | failed(reason) | cancelled), with the notes
+ the answer, its notes, once, at the end
+```
+
+The worker runs beside `runLoop` and is stopped by the same stop request; `start` awaits it after the loop. It has its own
+two-second timer (the deadline sleeper, never the loop's sleeper), so a question asked while a review runs starts within
+about two seconds and a review never waits for a question. It answers one question at a time: the next is claimed only when
+the last has ended, whichever pull request it is about. `kick()` ends the idle wait at once; nothing calls it yet (the
+window's ask action will). An idle look is one plain `SELECT` for an `asked` row; the write transaction of a claim is taken
+only when there is one, so a write lock held by another process never stalls the service while it is idle.
+
+- **Its start.** Once, before the first claim: a `running` row an earlier service left becomes `failed` with `restart`
+  (`cancelled` when its cancel flag was set), and an `asked` row older than `ask_minutes` becomes `failed` with `expired`.
+  Newer `asked` rows are answered.
+- **Settings.** `config.toml` is read again for each question (a file that does not read leaves the settings in force), so
+  `ask_model`, `ask_budget_usd`, the three ask limits and `ask_minutes` apply to the next question without a restart. GitHub is
+  read through the request reserve's guard, the same as the watch passes.
+- **A cancel.** Any process may call `requestTurnCancel`; the worker's two-second look sees the flag and aborts the run,
+  which ends `claude`'s process group. The row ends `cancelled` whatever the run brought, and the cost the run reported stays on
+  it. A stop of the service itself ends the run the same way, but the row then says `failed` with `restart`, since the owner
+  did not cancel it.
+- **What it never touches.** Its store type holds the chat-turn methods and nothing else: it never records a review failure,
+  changes the queue's state, sets or clears the usage-limit pause, holds for a rate limit or moves the circuit breaker. A usage
+  limit a question meets fails that question as `usage_limit`; reviews carry on as they were.
+- **A deadline.** A run that ignores the abort (a GitHub read or a checkout that does not end) must not hold the one
+  worker and queue every later question behind it. The worker stops waiting `ask_minutes` plus 30 seconds after the claim,
+  and again the same time after `claude` first starts (the deadline is armed once more then, and only then); it aborts the
+  run and fails the row as `timed_out`, without the run's cost (the run never reported it); the next question is claimed
+  at once. A run that does end by itself is never cut short by this: `claude`'s own time, `ask_minutes` for its tries
+  together, starts when it first starts, as the second deadline does. The second deadline uses the `ask_minutes` that
+  question's answer read from `config.toml` (the first, armed before that read, uses the value the previous answer read),
+  and every wait is held to the longest a timer can wait (about 24.8 days), so the largest `ask_minutes` never fires at
+  once.
+- **Failure of the worker's own steps.** A read of the cancel flag that throws is tried again two seconds later; a failed
+  claim is tried again at the next look; a `finishTurn` that throws is tried once more after a second, and when that fails
+  too the service log gets `chat question <id>: its end could not be recorded (<code>)` (the error's system code or
+  `unknown`, never its message) and the worker carries on: the row stays `running` (that pull request refuses new
+  questions as busy) until the next service start fails it as `restart`; an answer step that rejects (it should not) ends
+  the question as `internal_error`.
+
+#### `prowlet ask` (`command-ask.ts`)
+
+```text
+ prowlet ask <owner/repo#N | link> "<question>" [--json]
+ prowlet ask <owner/repo#N | link> --history [--json]
+```
+
+```text
+ argument ─► allow-list ─► --history? ─ yes ─► read every turn, oldest first, print, exit 0 (needs no service)
+    │ 2          │ 2          │ no
+    ▼            ▼            ▼
+ a review record of the pull request? ─ no ─► refused, exit 1, no row
+    ▼
+ the background service running (its own process holds the lock), on this version? ─ no ─► refused, exit 1, no row
+    ▼
+ question cleaned (hidden characters, secrets, carriage returns) ─► enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
+    ▼
+ wait: read the row every second, up to ask_minutes + 1 minute
+    ├─ answered ─► print the answer, its sources and its figures        exit 0
+    ├─ failed ───► the reason's sentence on stderr                       exit 1
+    ├─ cancelled elsewhere ─► "cancelled"                                exit 1
+    ├─ the wait ran out ─► "still working ..."; the question goes on    exit 3
+    └─ Ctrl-C (or kill, or a closed terminal) ─► requestTurnCancel(this question's id) once, "cancelled"    exit 130 (143, 129)
+         (a question that had already finished prints its own answer or failure and its own exit code instead)
+```
+
+Only the service answers: this command never starts `claude` and never reads GitHub. While it waits on a terminal it
+rewrites one line, the stage and the seconds (`reading the diff ... 12 s`; the stages are `gathering the pull request`,
+`reading the diff`, `writing the answer`, and `waiting for the service` before the worker has claimed it). Output that is not
+a terminal, and `--json`, show only the final result. The answer is printed once, whole, after the service has checked its
+sources and cleaned it, as text: sources are listed numbered under it, then one line of figures (`$0.10 API-equivalent ·
+claude-opus-5-5 · 12.3 s`, or `cost not reported` when no run reported one, never `$0`). Between the sources and the
+figures come the answer's notes, one fixed sentence each, when it has any (below). Text from the row is shown with every
+carriage return removed: a bare one moves a terminal's cursor to the start of the line, so what follows it would be written
+over what came before. The answer step and `cleanQuestion` remove them when the text is made (a `&#13;` too, after the entity
+is decoded, and `\r\n` becomes `\n`), and the command removes any that a row still holds.
+
+**The notes of an answer.** `answerTurn` finishes the row with a closed list of notes: `sources_dropped` (with a count:
+`2 sources could not be checked and are not shown.`), `no_source` (`No source was given for this answer.`), `answer_cut`
+(`The answer was cut at 20,000 characters.`) and `left_out` (`Part of the pull request was left out or could not be read,
+so the answer may be incomplete.`: a read failed or a cut was made; a head that moved or a closed pull request is not
+a gap in what the model was given). They are stored as JSON kinds with their numbers in `chat_turns.notes`, never as
+text from the model or the pull request, and the command prints a fixed sentence for each kind. A row from before the
+column, or a stored value that does not read as known notes, shows none. A usage limit that stopped a question is also a note,
+`limit_lifts` with the instant it lifts, written when the question fails and printed in the failure's sentence.
+
+**Every refusal and failure, what the owner sees and the exit code.** A refusal writes no row.
+
+| When | What the owner sees (stderr unless noted) | Exit |
+| --- | --- | --- |
+| a missing question, no reference, an unknown or repeated flag, `--history` with a question, a question that is empty once cleaned | `prowlet: usage: prowlet ask <owner/repo#N \| link> "<question>" [--json] \| ask <owner/repo#N \| link> --history [--json]` | 2 |
+| a reference that is not a pull request | the usage line, or `that is a link to an issue, not a pull request` / `PRowlet reviews pull requests on github.com only` | 2 |
+| a repository not on the allow-list | `<repo> is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+| no review record of the pull request (never reviewed, or unknown to PRowlet) | `PRowlet has not reviewed this pull request yet, so there is nothing to answer from` | 1 |
+| nothing holds the lock | `PRowlet is not running; start it with prowlet start` | 1 |
+| the lock is held by a process that is not the service (`run --once`, `reset`: they take the lock and run no worker) | `PRowlet is running a one-off command, not the background service; try again when it finishes` | 1 |
+| the service manager's own process holds the lock but has not recorded itself yet | `the background service is starting; try again in a moment` | 1 |
+| the service started on an older version than this command | `the background service is an older version (<its>; this command is <this>); run prowlet restart` | 1 |
+| the service started on another or newer version | `the background service is version <its> and this command is version <this>; run prowlet restart` | 1 |
+| the service recorded a version that is not a version | `the background service recorded a version PRowlet cannot read; run prowlet restart` | 1 |
+| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` | 1 |
+| the question failed | the reason's sentence from the failures table above (a code this version does not know: `PRowlet could not answer; ask again.`); with `--json` the record is on stdout as well | 1 |
+| the question was cancelled in another place | `cancelled` | 1 |
+| the question's row is gone while the command waits | `the question is no longer in the state database` | 1 |
+| `ask_minutes` plus a minute passed with the row not finished (stdout; with `--json` the row's record is on stdout and this sentence on stderr) | `still working; the question keeps running in the background service: see it with prowlet ask <owner/repo#N> --history` | 3 |
+| Ctrl-C, `kill` or a closed terminal (stdout; with `--json` the row's record is on stdout and the word on stderr) | `cancelled` | 130, 143, 129 |
+
+A held lock is not proof that the service is running: `run --once` and `reset` take the same lock and run no worker, and a
+question written then would never be claimed. So `prowlet start` records its own process id with its version
+(`startedWith.pid`, `startedWith.version`), and this command answers only when the lock's holder is that process (a
+`prowlet start` run in a terminal counts: it runs the worker). A holder with another process id, or no record at all,
+is a one-off command, unless the service manager's own process is the holder: that one is a service that has not recorded itself yet,
+and the sentence says to try again in a moment. Only then is the recorded version compared with this command's: the same is
+accepted, an older one is "older", anything else is "different", and both sentences name the two versions so the owner can
+tell which side is old. A record from a PRowlet that noted no process id (one that ran no worker) on another version is
+told the same way. A usage limit that stopped a question says when it lifts as a local time in the owner's zone, taken from
+what the row kept when it failed and never from the service's state as it is now: `Claude's usage limit is reached; try
+again after 15:20.`, with the date added (`2026-12-14 09:00`) when it is not today. A limit with no stated time says `try again later.`.
+
+**`--json`** prints one line, the record of the question (with `--history`, a list of records, oldest first):
+
+```json
+{ "id": 12, "state": "answered", "answer": "...", "sources": [ { "kind": "file", "path": "src/retry.ts", "line": 42, "url": "https://github.com/acme/api/blob/<head>/src/retry.ts#L42" } ],
+  "cost_usd": 0.1, "model": "claude-opus-5-5", "seconds": 12.3, "failure": null, "notes": [ { "kind": "no_source" } ], "asked_at": "2026-12-02T17:00:00.000Z" }
+```
+
+The record has ten fields. `state` is `asked`, `running`, `answered`, `failed` or `cancelled`; `failure` is the reason code (null unless failed); `notes` is a list, empty when there are none, of `{ "kind" }` objects from the closed list above (`sources_dropped` carries `count`, `limit_lifts` carries `lifts_at` as an ISO time);
+`cost_usd` is null when no run reported a cost, never 0; `sources` is null when there are none; `seconds` is null until the
+question has ended; `asked_at` is an ISO time. `answer` is plain text: show it as text, never as Markdown or HTML.
+
+**`--history`** prints the pull request's questions oldest first, whichever door each came in by (`prowlet ask`, the window
+or the terminal), with the answer, its sources, its notes and its figures, or the failure's sentence, or `still working
+(reading the diff)` / `waiting for the service` for one that has not ended, and `cancelled`. It reads at most 200 pages of 12
+questions, newest first; when a pull request has more, the list ends with `older questions are not shown: this list stops at
+the newest 2400` (with `--json` the list is unchanged and that sentence is on stderr). With `--json`, standard output carries
+only records, for every exit code.
+
+**The read bound.** One question reads GitHub with GET requests only, at most 21: the pull request once, and at most five
+pages of 100 of each of the check runs, the conversation comments, the line comments and the reviews. A list that goes past
+five pages is read as far as that and the answer says it is partial. There is no setting for this bound and no spending cap
+by default. Four settings are optional, unset by default, and bound a question further when the owner sets them:
+`[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
+`prowlet status` says so while none of them is set, and lists the ones that are in its `limits` row.
+
+**Cost lines.** `prowlet status` has an `asks today` row and `prowlet usage` an `asks: N, $X` line (only when a question ran in
+the window; `--json` always carries `asks: { count, costUsd, unreported }`). They count every question that ran to an end,
+failed and timed-out ones included, with the cost its runs reported. A question that reported none adds nothing to the
+dollars and is counted as `did not report its cost`; when none of them reported one the line says `cost not reported`. A question that never ran
+(cancelled while waiting, expired, or failed as `restart` by a service start: such a row has no duration) is not counted; one that a stop of the
+service ended while it ran has a duration and is counted. A question counts on the day it ended in the owner's time zone
+(`today`), in the last n days, or in all time. These figures are never added into a review attempt's totals.
+
+**Not built yet.** `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the changed files, a
+streamed answer (`ask_stream`) and `asks_per_day` are later changes, and the window's Ask tab and the terminal UI's ask line do
+not exist. A real run of this against a small pull request with a real
+`claude` has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
 ### `open_links_with` (`openLinks.ts`)
 

@@ -35,6 +35,8 @@ import { systemRng } from './random.js'
 import { gateWriter } from '../core/stopGate.js'
 import { aliasesOf } from '../core/pathAliases.js'
 import { runClearCheck } from '../core/runner.js'
+import { nodeFileLines } from './fileLines.js'
+import { createRepoAccess } from './repoAccess.js'
 import { gitReviewRunner } from './reviewRunner.js'
 import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
 import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
@@ -206,6 +208,26 @@ export function nodeApp(deps: {
     cloneStoreBytes: () => folderBytes(paths.clones),
 
     workspaceLeftovers: () => workspaceLeftovers(),
+
+    askIo: async (config) => ({
+      processes: deps.processes,
+      workspace: nodeWorkspace(deps.processes, deps.env),
+      programs: nodeProgramFinder,
+      env: deps.env,
+      stateFolder: paths.folder,
+      stateFolderReal: await realStateFolder(paths.folder),
+      repos: createRepoAccess({
+        processes: deps.processes,
+        programs: nodeProgramFinder,
+        env: deps.env,
+        clonesDir: paths.clones,
+        maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
+        timeouts: config.timeouts,
+        account: () => pinned,
+      }),
+      lines: nodeFileLines(),
+      emptyFolder: () => makeCheckFolder(),
+    }),
 
     clearCheck: (maxBudgetUsd, model) => async (signal) => {
       const folder = await makeCheckFolder()
