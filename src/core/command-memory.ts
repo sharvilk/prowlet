@@ -1,10 +1,12 @@
 // `prowlet remember <owner/repo> "<fact>"`, `prowlet memory <owner/repo>` and `prowlet memory remove <id>`: the notes
 // the owner keeps about a repository, as plain files in the state folder's `profile/`. They only read and write
-// those files: nothing is asked of GitHub, the state database is not opened, and no review reads the notes yet.
+// those files: nothing is asked of GitHub and nothing is written to the state database. Every review is told the
+// notes of its own repository before it starts (the finders only); the state database is opened read-only to show
+// when each note was last used.
 //
 //   remember acme/api "SQL migrations are applied by hand"   a repository on the allow-list; one line of text
 //   memory acme/api                                          every note with its id, when it was written, where it
-//                                                            came from and when it was last used (never, for now)
+//                                                            came from and when it was last used (or "never")
 //   memory remove m-3f9a1c20                                 takes the note out of its file; log.md keeps a line
 //
 // Exit codes: 0 done, 1 refused (a limit, a file that cannot be used, an unknown id), 2 a command line or a
@@ -12,8 +14,16 @@
 
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
-import { SENTENCES, NOTE_ID_PATTERN, isKnownOrigin, repoKey } from './memory.js'
+import {
+  SENTENCES,
+  NOTE_ID_PATTERN,
+  checkFact,
+  isKnownOrigin,
+  isoSeconds,
+  repoKey,
+} from './memory.js'
 import { notesStore } from './memoryStore.js'
+import type { OwnerNote } from './memory.js'
 import { resolveRepo } from './watch-scope.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
 
@@ -43,6 +53,58 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     rng: context.ports.rng,
   })
 
+type Used = Map<string, { lastUsedAt: number; timesShown: number }> | null
+
+/** When each note was last given to a review; empty before the state database exists, null when it cannot be read. */
+async function noteUse(context: CommandContext): Promise<Used> {
+  try {
+    // Before the first review there is no state database, so no note was ever used.
+    if (!(await context.ports.setup.files.exists(context.ports.app.paths.state))) return new Map()
+    const reader = await context.ports.app.openStateReadOnly()
+    try {
+      return new Map(reader.listNoteUse().map((u) => [u.noteId, u]))
+    } finally {
+      reader.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+function lastUsed(used: Used, id: string): string {
+  if (used === null) return 'unknown (the state database could not be read)'
+  const row = used.get(id)
+  return row === undefined
+    ? 'never'
+    : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
+}
+
+/**
+ * Keeps one note for a repository on behalf of another command (`dismiss-finding --remember`). A note with the same
+ * text already kept for the repository is not written again. A file that cannot be read or written comes back as a
+ * sentence with the error code, never the error's text.
+ */
+export async function keepNote(
+  context: CommandContext,
+  repo: string,
+  fact: string,
+  from: string,
+): Promise<{ ok: true; note: OwnerNote; already: boolean } | { ok: false; sentence: string }> {
+  try {
+    const store = storeOf(context)
+    const checked = checkFact(fact)
+    if (!checked.ok) return checked
+    const opened = await store.list(repo)
+    if (!opened.ok) return opened
+    const same = opened.file.notes.find((note) => note.fact === checked.fact)
+    if (same !== undefined) return { ok: true, note: same, already: true }
+    const added = await store.add(repo, fact, from)
+    return added.ok ? { ok: true, note: added.note, already: false } : added
+  } catch (error) {
+    return { ok: false, sentence: `the notes could not be read or written (${errorCodeOf(error)})` }
+  }
+}
+
 export async function rememberCommand(context: CommandContext): Promise<number> {
   const [text, fact, ...rest] = context.args
   if (text === undefined || fact === undefined || rest.length > 0) {
@@ -62,7 +124,7 @@ export async function rememberCommand(context: CommandContext): Promise<number> 
     const added = await storeOf(context).add(repo, fact, REMEMBER_SOURCE)
     if (!added.ok) return refuse(context, added.sentence)
     context.io.out(
-      `noted ${added.note.id} for ${repo}; notes are stored and listed, and reviews do not use them yet\n`,
+      `noted ${added.note.id} for ${repo}; the next review of a pull request in it is told about it\n`,
     )
     return EXIT_OK
   })
@@ -91,13 +153,14 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
     const opened = await storeOf(context).list(repo)
     if (!opened.ok) return refuse(context, opened.sentence)
     const { notes, ignored } = opened.file
+    const used = await noteUse(context)
     if (notes.length === 0) {
       context.io.out(`${repo}: no notes; add one with prowlet remember ${repo} "<fact>"\n`)
     } else {
       context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
       for (const note of notes) {
         context.io.out(
-          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used never\n`,
+          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used ${lastUsed(used, note.id)}\n`,
         )
       }
     }

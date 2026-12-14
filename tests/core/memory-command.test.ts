@@ -25,7 +25,7 @@ describe('prowlet remember', () => {
     assert.equal(result.code, 0)
     assert.match(
       result.out,
-      /^noted m-[0-9a-f]{8} for acme\/api; notes are stored and listed, and reviews do not use them yet\n$/,
+      /^noted m-[0-9a-f]{8} for acme\/api; the next review of a pull request in it is told about it\n$/,
     )
     assert.ok(rig.files.files.has(`${PROFILE}/repos/acme__api.md`))
     assert.equal(result.err, '')
@@ -99,6 +99,30 @@ describe('prowlet memory', () => {
     assert.match(lines[1] ?? '', /^m-[0-9a-f]{8} {2}first fact$/)
     assert.equal(lines[2], '    written 2026-12-11T18:02:11Z · from remember · last used never')
     assert.match(lines[3] ?? '', /^m-[0-9a-f]{8} {2}second fact$/)
+  })
+
+  it('shows when a note was last given to a review, and says so when the state database cannot be read', async () => {
+    const first = commandPorts(CONFIG)
+    const noted = await run(first.ports, 'remember', 'acme/api', 'a fact')
+    const id = /noted (m-[0-9a-f]{8})/.exec(noted.out)?.[1] as string
+    const T1 = Date.parse('2026-12-12T09:30:00Z')
+    const used = commandPorts(CONFIG, first.rig, [{ noteId: id, lastUsedAt: T1, timesShown: 3 }])
+    const listed = await run(used.ports, 'memory', 'acme/api')
+    assert.match(listed.out, / · last used 2026-12-12T09:30:00Z \(3 reviews\)\n$/)
+    const one = commandPorts(CONFIG, first.rig, [{ noteId: id, lastUsedAt: T1, timesShown: 1 }])
+    assert.match((await run(one.ports, 'memory', 'acme/api')).out, /\(1 review\)\n$/)
+    const broken = commandPorts(CONFIG, first.rig, 'unreadable')
+    const unknown = await run(broken.ports, 'memory', 'acme/api')
+    assert.equal(unknown.code, 0)
+    assert.match(unknown.out, / · last used unknown \(the state database could not be read\)\n$/)
+  })
+
+  it('says never, not unknown, before any state database exists', async () => {
+    const first = commandPorts(CONFIG)
+    await run(first.ports, 'remember', 'acme/api', 'a fact')
+    const result = await run(first.ports, 'memory', 'acme/api')
+    assert.equal(result.code, 0)
+    assert.match(result.out, / · last used never\n$/)
   })
 
   it('says there are none, and lists an unwatched repository without asking for the settings', async () => {

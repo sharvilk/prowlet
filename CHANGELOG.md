@@ -12,10 +12,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet dismiss-finding ... --remember` dismisses a finding and also keeps your reason as a note for the repository.
+  If the note cannot be written, the dismissal still stands and the command says both.
 - `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
   repository's notes (with when each was written, where it came from and when it was last used), and `prowlet memory
   remove <id>` removes one. The notes are plain files in `~/.prowlet/profile/` on your Mac, up to 500 characters each and
-  50 a repository, and you can edit them by hand. They are stored and listed but not yet used in reviews.
+  50 a repository, and you can edit them by hand.
+- Reviews are now told your notes about the repository up front. The first pass and the four lenses (correctness, intent,
+  security and the closer look at risky files) read them, so a reviewer told "SQL
+  migrations are applied by hand" does not report that as a blocker to begin with. The first pass, the correctness lens and
+  the intent lens may let a note shape what counts as a problem for process and convention, never for anything
+  security-related; the security lens and the closer look at risky files take notes as background only. The passes that judge
+  findings are never told them, nothing sets a finding aside because of a note yet, and a finding that repeats a note word
+  for word has that text removed before anything is posted. A review is given at most your newest 50 notes of a repository.
+  A review whose notes cannot be read still runs, and its history line says so. `prowlet memory` shows when each note was last given to a
+  review. PRowlet's state database moves to version 23 to hold that; an older PRowlet will not open it.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
