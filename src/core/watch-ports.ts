@@ -210,7 +210,10 @@ export type NewReviewRecord = {
   createdAt: number
 }
 
-export type StoredReviewRecord = NewReviewRecord
+export type StoredReviewRecord = NewReviewRecord & {
+  /** Set when the stored findings could not be read, so `findings` is empty without saying the review had none. */
+  findingsUnreadable?: true
+}
 
 /** One finding the owner dismissed on one pull request. `revokedAt` is set when the owner undid it. */
 export type StoredDismissal = {

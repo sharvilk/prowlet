@@ -50,7 +50,7 @@ import type { Clock } from './ports.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PrState } from './prState.js'
 import { footerFirstLine, noteAsideCount, noteAsideLine } from './publisher.js'
-import { TRUSTED_ASSOCIATIONS, noteAsideHolds } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, TRUSTED_ASSOCIATIONS, noteAsideHolds } from './publication-policy.js'
 import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts.js'
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
@@ -89,8 +89,10 @@ const SETTLED_LINES = {
   noteGone:
     'the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again',
   noteHolds:
-    'the held approval ended: a finding was set aside by a note, and this repository now holds an approval for that',
+    'the held approval ended: a finding was set aside by a note, and this repository holds an approval for that, so the pull request is left to you',
   noRecord: 'the held approval ended: the review it rested on can no longer be found',
+  unreadableRecord:
+    'the held approval ended: the findings of the review it rested on can no longer be read',
 } as const
 const APPROVAL_FAILED_LINE = 'the approval of a held review could not be posted'
 const APPROVAL_FAILED_SENTENCE =
@@ -556,6 +558,11 @@ export async function reDecideHold(
     if (!env.dry) settle(env, hold, SETTLED_LINES.noRecord)
     return 'done'
   }
+  // A findings column that cannot be read says nothing about notes, and never lets an approval go.
+  if (record.findingsUnreadable === true) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.unreadableRecord)
+    return 'done'
+  }
   // The review set findings aside because the owner had dismissed them: an undone dismissal puts one back in the way.
   if (dismissalUndone(env, hold, record, local.settings)) {
     if (!env.dry) settle(env, hold, SETTLED_LINES.dismissal)
@@ -569,9 +576,8 @@ export async function reDecideHold(
     defer()
     return 'done'
   }
-  if (noteEnded !== null) {
-    if (!env.dry)
-      settle(env, hold, noteEnded === 'gone' ? SETTLED_LINES.noteGone : SETTLED_LINES.noteHolds)
+  if (noteEnded === 'gone') {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.noteGone)
     return 'done'
   }
   let state: PrState | null = null
@@ -612,6 +618,16 @@ export async function reDecideHold(
   }
   if (why !== null) {
     defer()
+    return 'done'
+  }
+
+  // Every other gate now lets the review approve and only the repository's note setting stands in the way: the hold
+  // ends and the owner is told the pull request is left to him. Until then it waits on the gates like any hold.
+  if (noteEnded === 'holds') {
+    if (!env.dry) {
+      settle(env, hold, SETTLED_LINES.noteHolds)
+      notice(env, hold, pull.title, NEEDS_YOU_SUMMARIES.note_set_aside)
+    }
     return 'done'
   }
 

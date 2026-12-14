@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { APPROVED_HEADLINE } from '../../src/core/approvalGates.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { createReserve } from '../../src/core/reserve.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
@@ -789,12 +790,68 @@ describe('re-deciding a review held back by the state alone', () => {
       assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
     })
 
-    it('ends when the repository now holds an approval for a set-aside finding (the setting at its default)', async () => {
+    it('ends when the repository holds an approval for a set-aside finding (the setting at its default), and the owner is told the pull request is left to him', async () => {
       const r = held(SETTINGS, new Set([NOTE]))
       await headMovePass(r.deps)
       assert.deepEqual(r.w.approved(), [])
       assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
-      assert.ok(lines().some((d) => d.includes('this repository now holds an approval for that')))
+      assert.ok(lines().some((d) => d.includes('this repository holds an approval for that')))
+      assert.deepEqual(
+        notices().map((n) => n.summary),
+        [NEEDS_YOU_SUMMARIES.note_set_aside],
+      )
+    })
+
+    it('with the checks pending the hold waits and the owner is not told; when they pass the hold ends, nothing approves and he is told once', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      r.mutable.state = clearState(OLD, { checks: 'pending' })
+      await headMovePass(r.deps)
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+      assert.equal(notices().length, 0)
+      r.mutable.state = clearState(OLD)
+      await headMovePass(r.deps)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.deepEqual(
+        notices().map((n) => n.summary),
+        [NEEDS_YOU_SUMMARIES.note_set_aside],
+      )
+    })
+
+    it('another reviewer’s request for changes that is later dismissed: the same, the owner is told once when it clears', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+      await headMovePass(r.deps)
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+      assert.equal(notices().length, 0)
+      r.mutable.state = clearState(OLD, { changeRequestedBy: [] })
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.equal(notices().length, 1)
+    })
+
+    it('a review record whose findings cannot be read settles the hold: nothing approves, even with the setting off', async () => {
+      const r = held(OFF, new Set([NOTE]))
+      const real = store
+      const damaged = new Proxy(real, {
+        get(target, prop) {
+          if (prop === 'getLatestReviewRecord') {
+            return (repo: string, number: number) => {
+              const record = target.getLatestReviewRecord(repo, number)
+              return record === null ? null : { ...record, findings: [], findingsUnreadable: true }
+            }
+          }
+          const value: unknown = Reflect.get(target, prop)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const done = await headMovePass({ ...r.deps, store: damaged })
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('can no longer be read')))
     })
 
     it('waits, neither approving nor ending, while the notes cannot be read', async () => {

@@ -810,7 +810,9 @@ all that stands in the way of an approval, PRowlet tells you the pull request ne
 Home and the menu bar's mark) and posts nothing, with a private draft that says so only when nits or findings it could
 not confirm are left to show. When anything else already keeps the review from approving (approving off or not turned
 on for the repository, a finding that stands, a failing check) it is decided as it would be without
-notes, with that reason, and what it writes says a note set a finding aside. With `false` it may approve when every
+notes, with that reason, and what it writes says a note set a finding aside. If that is only checks still running or
+another reviewer's request for changes, PRowlet holds the approval and tells you the pull request needs you as soon as
+they clear and the note is all that is left. With `false` it may approve when every
 other gate passes, with an approval that carries the sentence; refused on an `owner/*` entry, since `true` is the
 stricter value. The review's history line says how many findings your notes set aside and which notes, whatever the
 setting (`prowlet findings` shows which note set which finding). If you remove the note while a held approval rests on

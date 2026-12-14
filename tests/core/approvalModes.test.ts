@@ -143,6 +143,35 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
       assert.deepEqual(drafting({}, {}, { ...HELD, nits: 1 }), TOLD_WITH_DRAFT)
     })
 
+    it('tells the owner of a REVISE with only minors the mode would approve, not posting or paused, as it does for a PASS with nits', () => {
+      for (const approvalMode of ['balanced', 'lenient'] as const) {
+        const approval = { approvalMode }
+        assert.deepEqual(
+          decideWithSwitch(
+            inputOf(verdictOf({ minors: 1 }, HELD), approval, { publish: 'draft' }),
+            true,
+          ),
+          TOLD_WITH_DRAFT,
+          `draft ${approvalMode}`,
+        )
+        assert.deepEqual(
+          decide({ minors: 1 }, approval, HELD, { paused: true }),
+          TOLD_WITH_DRAFT,
+          `paused ${approvalMode}`,
+        )
+      }
+      // a mode that would not approve the minors anyway leaves its own draft
+      const strict = { approvalMode: 'strict' as const }
+      assert.deepEqual(decide({ minors: 1 }, strict, HELD, { paused: true }), {
+        kind: 'draft',
+        reason: 'gate_revise',
+      })
+      assert.deepEqual(decide({ majors: 1 }, { approvalMode: 'lenient' }, HELD, { paused: true }), {
+        kind: 'draft',
+        reason: 'gate_revise',
+      })
+    })
+
     it('allows a private draft only when nits or refuted trace candidates are left to show', () => {
       assert.deepEqual(decide({}, {}, { ...HELD, nits: 1 }), TOLD_WITH_DRAFT)
       assert.deepEqual(decide({}, {}, { ...HELD, dropped: 1, refutedTrace: 1 }), TOLD_WITH_DRAFT)
@@ -230,6 +259,35 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
         )
         assert.deepEqual(withNote, without, JSON.stringify(over))
         assert.notEqual(withNote.kind, 'needs-you', JSON.stringify(over))
+      }
+    })
+
+    it('a repository that does not post is told only when the note is all that is left: a label, an unrun intent lens, unread files, a sensitive file or unsearched deletions decide as without the note', () => {
+      const cases: [string, Partial<ReviewVerdict>, Partial<PolicyInput>][] = [
+        ['label', {}, { labels: ['no-ai-approve'] }],
+        ['intent lens not run', { lensesRan: ['correctness'] }, {}],
+        ['unread files', { unreadFiles: 2 }, {}],
+        [
+          'sensitive file',
+          {},
+          { files: [{ path: '.github/workflows/ci.yml', oldPath: null, changedLines: ['+x'] }] },
+        ],
+        ['deletions not searched', { deletionsUnsearched: true }, {}],
+      ]
+      for (const [name, over, rest] of cases) {
+        for (const nits of [0, 1]) {
+          const base = { ...over, nits }
+          const withNote = decideWithSwitch(
+            inputOf(verdictOf({}, { ...base, ...HELD }), {}, { publish: 'draft', ...rest }),
+            true,
+          )
+          const without = decideWithSwitch(
+            inputOf(verdictOf({}, base), {}, { publish: 'draft', ...rest }),
+            true,
+          )
+          assert.deepEqual(withNote, without, name)
+          assert.notEqual(withNote.kind, 'needs-you', name)
+        }
       }
     })
 

@@ -113,6 +113,19 @@ describe('a finding an owner’s note set aside, through the publish step', () =
         assertTold(t, await t.step())
       })
 
+      it(`${name}: a review with only minors the mode would approve is told too, not left as a draft`, async () => {
+        const t = build({
+          ...setup,
+          approvalMode: 'lenient',
+          outcome: outcomeOf({ noteAside: aside, kept: [finding('M1', { severity: 'minor' })] }),
+        })
+        const step = await t.step()
+        assert.equal(step.notification?.kind, 'needs_you')
+        assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.note_set_aside)
+        assert.deepEqual(t.w.approved(), [])
+        assert.equal(t.w.commented().length, 0)
+      })
+
       it(`${name}: a draft that is left beside the notice says what a note set aside`, async () => {
         const t = build({
           ...setup,
@@ -126,7 +139,7 @@ describe('a finding an owner’s note set aside, through the publish step', () =
       })
     }
 
-    it('a set-aside carried from an earlier review counts and is told like a fresh one', async () => {
+    it('a set-aside entry marked as carried counts and is told like a fresh one', async () => {
       const carried = [{ ...aside[0]!, carried: true }]
       const t = build({ ...APPROVE, outcome: outcomeOf({ noteAside: carried }) })
       assertTold(t, await t.step())
@@ -157,6 +170,8 @@ describe('a finding an owner’s note set aside, through the publish step', () =
       assert.equal(step.notification?.kind, 'posted')
       assert.ok((t.w.commented()[0]?.body ?? '').includes(LABEL))
       assert.ok(!(step.notification?.summary ?? '').includes(NOT_APPROVED_SENTENCES.note_set_aside))
+      // the review waits for the checks: the approval is held, and the head-move pass settles it when they pass
+      assert.equal(step.outcome?.holdsApproval, true)
     })
 
     it('a standing finding beside a set-aside one: the Comment lists it and says a note set one aside', async () => {
@@ -210,17 +225,38 @@ describe('a finding an owner’s note set aside, through the publish step', () =
     })
 
     it('never approves past another gate: the decision is the one without the note, and the Comment says what a note set aside', async () => {
-      for (const setup of [
-        { ...OFF, ownerSwitch: false },
-        { ...OFF, publish: 'draft' as const },
-        { ...OFF, paused: true },
-        { ...OFF, prState: { ...CLEAR_STATE, checks: 'failing' as const } },
-      ]) {
+      const cases: [string, Setup, 'comment' | 'nothing', string | null][] = [
+        [
+          'owner switch off',
+          { ...OFF, ownerSwitch: false },
+          'comment',
+          NOT_APPROVED_SENTENCES.owner_switch_off,
+        ],
+        ['not posting', { ...OFF, publish: 'draft' }, 'nothing', null],
+        ['paused', { ...OFF, paused: true }, 'nothing', null],
+        [
+          'checks failing',
+          { ...OFF, prState: { ...CLEAR_STATE, checks: 'failing' } },
+          'comment',
+          'the checks have not passed',
+        ],
+      ]
+      for (const [name, setup, written, reason] of cases) {
         const t = build({ ...setup, outcome: outcomeOf({ noteAside: aside }) })
         const step = await t.step()
-        assert.deepEqual(t.w.approved(), [], JSON.stringify(setup))
-        assert.notEqual(step.notification?.kind, 'needs_you', JSON.stringify(setup))
-        for (const c of t.w.commented()) assert.ok(c.body.includes(LABEL), JSON.stringify(setup))
+        assert.deepEqual(t.w.approved(), [], name)
+        assert.notEqual(step.notification?.kind, 'needs_you', name)
+        if (written === 'nothing') {
+          // a clean review of a repository that does not post, or a paused queue, is not written at all
+          assert.deepEqual([t.w.commented(), t.w.created()], [[], []], name)
+        } else {
+          assert.equal(t.w.commented().length, 1, name)
+          assert.ok((t.w.commented()[0]?.body ?? '').includes(LABEL), name)
+          assert.ok(
+            (step.notification?.summary ?? '').includes(reason ?? ''),
+            `${name}: ${step.notification?.summary}`,
+          )
+        }
       }
     })
   })

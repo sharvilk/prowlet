@@ -81,8 +81,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   finding that stands, a failing check) the review is decided as it would be without notes, with that reason, and says a
   note set a finding aside. With `false` it may approve when every other gate passes, and the approval carries the
   sentence (`false` is refused on an `owner/*` entry). Your own history line for the review says how many findings your
-  notes set aside and which notes, whatever the setting. Removing a note ends a held approval that rested on it; a held
-  approval whose review can no longer be found ends too, and an approval about to be written is dropped for a Comment if
+  notes set aside and which notes, whatever the setting. When the only thing keeping such a review from
+  approving is a check still running or another reviewer's request for changes, PRowlet posts its Comment as usual and
+  tells you the pull request needs you once the check passes or the request is cleared, instead of staying silent. A
+  review with only minor findings that your approval mode would approve is told the same way when the repository does not
+  post or the queue is paused. Removing a note ends a held approval that rested on it; a held
+  approval whose review can no longer be found or read ends too, and an approval about to be written is dropped for a Comment if
   the setting now holds or a note it rests on is gone. Only your newest 50 notes of a repository count for that, as for
   a review, so an older note reads as gone. `prowlet log` shows when a note was kept or removed (its id and the
   repository, never its text; nothing is written when there is no state database yet), and `prowlet approvals status`

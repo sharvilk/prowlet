@@ -15,7 +15,12 @@
 // A review whose text was redacted is decided like any other: the markers stand in the text, and the
 // redaction count never changes the decision (the owner is told which kinds were replaced).
 
-import { approvalBlock, approvalFactsNow, localApprovalBlock } from './approvalGates.js'
+import {
+  approvalBlock,
+  approvalFactsNow,
+  changeApprovalBlock,
+  localApprovalBlock,
+} from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { NOTHING_TO_READ } from './panelResult.js'
@@ -317,9 +322,10 @@ function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedW
  * Whether the note rule alone stands between this review and an approval: a note set a finding aside, the repository
  * holds an approval for that, and every approval gate would let the review approve without it. Where the repository
  * does not post, or the queue is paused, that is a matter of the mode and not of the review, so it does not count as
- * something else standing: the gates are read as for a posting queue (for a repository that does not post only the
- * switches and the opt-in, since nothing else about the pull request was read). The caller has seen to the findings
- * that stand.
+ * something else standing: the gates are read as for a posting queue. For a repository that does not post the pull
+ * request's state was never read, so the gates that need it are not asked; the switches, the opt-in and the gates the
+ * decision knows (the label, the intent lens, unread files, sensitive files, unsearched deletions) are. The caller has
+ * seen to the findings that stand.
  */
 function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolean {
   const approvalInput = approvalOf(input)
@@ -334,7 +340,7 @@ function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolea
     }
     return input.publish === 'post'
       ? approvalBlock(facts) === null
-      : localApprovalBlock(facts) === null
+      : localApprovalBlock(facts) === null && changeApprovalBlock(facts) === null
   } catch {
     return false
   }
@@ -501,6 +507,14 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
       return stoppedBy === null
         ? { kind: 'approve', reason: 'approved_with_comments' }
         : { kind: 'comment', reason: 'findings', notApproved: stoppedBy }
+    }
+    // Not posting, the note is the only thing that keeps minors from "approved with comments": left to the owner, as a PASS with nits is.
+    if (
+      !posting &&
+      approvesWithMinors(verdict, approval) &&
+      leftToOwnerByNote(input, approvalEnabled)
+    ) {
+      return needsYou('note_set_aside', true)
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }

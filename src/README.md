@@ -592,7 +592,7 @@ leaving a line with its text in `profile/log.md`. They read `config.toml` (`reme
 <owner/repo>` also opens the state database read-only for the last-used times. `remember`, `memory remove` and
 `dismiss-finding --remember` also leave one `prowlet log` row (the note's id and the repository, never its text),
 written best effort after the note itself and only into a state database that already exists (none is created for it).
-They take no lock and call neither GitHub nor `claude`. The file format, the limits and every refusal are in
+A review in which a note set a finding aside may approve only when the repository sets `note_aside_holds_approval = false`; by default the owner is told the pull request needs him once the note is all that is left, including when a held approval is settled after the checks pass. They take no lock and call neither GitHub nor `claude`. The file format, the limits and every refusal are in
 [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
 
 ```text
