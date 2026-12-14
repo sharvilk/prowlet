@@ -49,7 +49,7 @@ import type { PreTrustResult } from './pretrust.js'
 import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
-import { NEEDS_YOU_SUMMARIES, decideWithSwitch } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, decideWithSwitch, noteAsideHolds } from './publication-policy.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
   Decision,
@@ -167,6 +167,12 @@ export type PublishStepInput = {
    * approval is written, so an undo made while the review ran stops the approval. Absent when nothing was set aside.
    */
   dismissalsStandNow?: () => boolean
+  /**
+   * The ids of the owner's notes as they are now, null when they cannot be read; asked again right before an approval
+   * is written when this review set findings aside by notes, so a note removed while the review ran stops the approval.
+   * Absent counts as unreadable.
+   */
+  noteIdsNow?: () => Promise<ReadonlySet<string> | null>
   /** What an approval needs besides the review. */
   approval: ApprovalStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
@@ -813,6 +819,20 @@ async function approvalLook(
       // dismissals that cannot be read count as not standing: the approval waits
     }
     if (!stands) return { why: 'dismissal_undone' }
+  }
+  const asideNotes = (input.panel.noteAside ?? []).map((one) => one.noteId)
+  if (asideNotes.length > 0) {
+    // The approval rests on those notes: the setting is read again, and every note must still be there.
+    if (noteAsideHolds(look.settings.noteAsideHoldsApproval)) return { why: 'note_set_aside' }
+    let present: ReadonlySet<string> | null = null
+    try {
+      present = (await input.noteIdsNow?.()) ?? null
+    } catch {
+      // notes that cannot be read count as gone: the approval waits
+    }
+    if (present === null || asideNotes.some((id) => !present.has(id))) {
+      return { why: 'note_set_aside' }
+    }
   }
   let pin: string | null
   try {

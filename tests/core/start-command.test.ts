@@ -21,7 +21,14 @@ import type { NotifySettings } from '../../src/core/config.js'
 import { launcherName } from '../../src/core/launcher.js'
 import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
-import type { AppPorts, AskIo, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
+import type {
+  AppPorts,
+  AskIo,
+  Ports,
+  ProfilePort,
+  Sleeper,
+  StopSignal,
+} from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { CreatePendingReview } from '../../src/core/review-writer-types.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -61,6 +68,7 @@ import {
   stream,
 } from '../askRig.js'
 import { fakeWriter } from '../fakeWriter.js'
+import { PROFILE, notesRig } from '../memoryRig.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
 import {
@@ -140,6 +148,8 @@ function rig() {
     stateThrows: false,
     /** Replaces the switch in code for the whole run, as only a test can. */
     approvalSwitch: undefined as boolean | undefined,
+    /** The owner's notes folder; none by default. */
+    profile: emptyProfile as ProfilePort,
     reviewer: (() => Promise.reject(new Error('no review was expected'))) as ReviewRunner,
     acquired: 0,
     released: 0,
@@ -179,7 +189,9 @@ function rig() {
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     history: noHistory,
-    profile: emptyProfile,
+    get profile() {
+      return state.profile
+    },
     askIo: () => state.askIo(),
     clearCheck: (budget, model) => {
       checkBudgets.push(budget)
@@ -4325,8 +4337,15 @@ describe('approval through the real run loop', () => {
   describe('a finding the owner’s note set aside', () => {
     const aside = (): PanelReviewResult =>
       panelReview({ noteAside: [{ finding: finding('n1'), noteId: 'm-3f9a1c20' }] })
-    const run = async (extra: string) => {
+    /** The owner's notes folder holding the note that set the finding aside. */
+    const withNote = (): ProfilePort =>
+      notesRig({
+        [`${PROFILE}/repos/acme__api.md`]:
+          'repo: acme/api\n\n## m-3f9a1c20\nfact: SQL migrations are applied by hand\nfrom: remember\nadded: 2026-12-11T18:02:11Z\n',
+      }).profile
+    const run = async (extra: string, profile: ProfilePort = withNote()) => {
       const r = rig()
+      r.state.profile = profile
       r.state.config = `${APPROVE_CONFIG}${extra}`
       store.pinRepository('acme/api', '5001', T0)
       approvable(r)
@@ -4336,17 +4355,23 @@ describe('approval through the real run loop', () => {
       return r
     }
 
-    it('by default posts a Comment that says so and does not approve', async () => {
+    it('by default tells the owner it needs him, and posts and approves nothing', async () => {
       const r = await run('')
       assert.equal(r.writerDouble.approved().length, 0)
-      assert.deepEqual(kinds(), ['posted'])
-      assert.ok(r.writerDouble.commented()[0]?.body.includes(noteAsideLine(1)))
+      assert.equal(r.writerDouble.commented().length, 0)
+      assert.deepEqual(kinds(), ['needs_you'])
     })
 
     it('with note_aside_holds_approval = false approves, and the approval says so', async () => {
       const r = await run('note_aside_holds_approval = false\n')
       assert.equal(r.writerDouble.approved().length, 1)
       assert.ok(r.writerDouble.approved()[0]?.body.includes(noteAsideLine(1)))
+    })
+
+    it('with the note removed before the approval is written, approves nothing', async () => {
+      const r = await run('note_aside_holds_approval = false\n', emptyProfile)
+      assert.equal(r.writerDouble.approved().length, 0)
+      assert.equal(r.writerDouble.commented().length, 1)
     })
   })
 

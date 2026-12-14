@@ -725,6 +725,9 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
 
+/** How many findings the owner's notes set aside: the one count the posted review, the verdict and a held approval's body all use. */
+export const noteAsideCount = (aside: readonly unknown[] | undefined): number => aside?.length ?? 0
+
 /** The fixed sentence that says a note set findings aside: a count, never the note's text or id. */
 export const noteAsideLine = (count: number): string =>
   `${count} ${count === 1 ? 'finding was' : 'findings were'} set aside by the owner's note.`

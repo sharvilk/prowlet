@@ -337,6 +337,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
             readState: (repo, number) =>
               readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
             readSettings: (repo) => postSettingsNow(state, repo),
+            // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
+            // a held approval that rested on it ends: the safe direction.
             readNoteIds: async (repo) => {
               const owned = await notesForReview(app.profile, repo)
               return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null

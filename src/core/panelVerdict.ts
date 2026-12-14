@@ -44,7 +44,12 @@
 
 import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
-import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
+import {
+  MAX_DISMISSED_LISTED,
+  MAX_SINCE_LISTED,
+  asCleanedFinding,
+  noteAsideCount,
+} from './publisher.js'
 import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
 import { SEVERITIES, isSecurityFinding, scrubText, withoutNote } from './findings.js'
 import type { Finding } from './findings.js'
@@ -175,7 +180,7 @@ const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
 function sinceOf(panel: PanelResult): Since | null | undefined {
   const entries = panel.earlier?.entries ?? []
   const dismissed = dismissedNotes(panel)
-  const noteAside = (panel.noteAside ?? []).length
+  const noteAside = noteAsideCount(panel.noteAside)
   if (entries.length === 0 && dismissed.length === 0 && noteAside === 0) return null
   const fixed: { title: string; cited: string }[] = []
   const open: { title: string; status: 'still' | 'unsure' }[] = []
@@ -323,9 +328,9 @@ export function panelVerdict(
       earlierStill: counts.still,
       earlierUnsure: counts.unsure,
       lowered: panel.nits.filter((finding) => finding.lowered).length,
-      ...((panel.noteAside ?? []).length === 0
+      ...(noteAsideCount(panel.noteAside) === 0
         ? {}
-        : { heldByNote: (panel.noteAside ?? []).length }),
+        : { heldByNote: noteAsideCount(panel.noteAside) }),
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
       deletionsUnsearched:

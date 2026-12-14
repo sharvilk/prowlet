@@ -39,6 +39,7 @@ function ports(): Ports {
   const base = fakePorts({ clock: rig.clock, rng: lcg() })
   return {
     ...base,
+    setup: { ...base.setup, files: rig.files },
     app: {
       ...base.app,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
@@ -505,6 +506,9 @@ describe('dismiss-finding --remember', () => {
 })
 
 describe('the history rows for notes', () => {
+  /** The state database exists: the file is there for the rows to go into. */
+  const seedDatabase = (): void =>
+    void rig.files.files.set(ports().app.paths.state, { text: '', mode: 0o600 })
   const noteRows = () =>
     store
       .listEvents(20)
@@ -525,6 +529,7 @@ describe('the history rows for notes', () => {
   })
 
   it('remember and memory remove each leave a row, and prowlet log shows them without the text', async () => {
+    seedDatabase()
     assert.equal((await run('remember', 'acme/api', REASON)).code, 0)
     const id = idOf()
     assert.equal((await run('memory', 'remove', id)).code, 0)
@@ -542,12 +547,38 @@ describe('the history rows for notes', () => {
     assert.ok(!log.includes('#0'))
   })
 
+  it('with no state database yet, a note is kept and nothing creates the database', async () => {
+    const base = ports()
+    let opened = 0
+    const guarded: Ports = {
+      ...base,
+      app: {
+        ...base.app,
+        openStore: () => {
+          opened++
+          return Promise.resolve({ ...store, close: () => undefined })
+        },
+      },
+    }
+    const code = await main(
+      ['remember', 'acme/api', REASON],
+      { out: () => undefined, err: () => undefined },
+      guarded,
+      { version: '0' },
+    )
+    assert.equal(code, 0)
+    assert.ok(notesText() !== undefined)
+    assert.equal(opened, 0, 'the store was never opened')
+    assert.deepEqual(noteRows(), [])
+  })
+
   it('a note that is not removed leaves no row', async () => {
     assert.equal((await run('memory', 'remove', 'm-00000000')).code, 1)
     assert.deepEqual(noteRows(), [])
   })
 
   it('a state database that cannot be opened never undoes the note', async () => {
+    seedDatabase()
     const base = ports()
     const failing: Ports = {
       ...base,

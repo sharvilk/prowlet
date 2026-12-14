@@ -56,14 +56,11 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     rng: context.ports.rng,
   })
 
-/** The history rows for a note: the id and the repository only, never the note's text. */
-export const NOTE_ADDED_LOG = (id: string): string => `you kept note ${id}`
-export const NOTE_REMOVED_LOG = (id: string): string => `you removed note ${id}`
-
 /**
- * Leaves the history row for a note. With the caller's open `store` the row goes there; without one the state database
- * is opened for the one write. A database that cannot be opened or written is passed over: the note is already kept
- * or removed, and the row is only a record of it.
+ * Leaves the history row for a note: the id and the repository only, never the note's text. With the caller's open
+ * `store` the row goes there. Without one it goes into the state database only when that already exists (a note kept
+ * before the first start leaves no database behind), and a database that cannot be opened or written is passed over:
+ * the note is already kept or removed, and the row is only a record of it.
  */
 export async function logNote(
   context: CommandContext,
@@ -77,7 +74,7 @@ export async function logNote(
     repo,
     number: null,
     headSha: null,
-    detail: kind === 'note_added' ? NOTE_ADDED_LOG(id) : NOTE_REMOVED_LOG(id),
+    detail: `you ${kind === 'note_added' ? 'kept' : 'removed'} note ${id}`,
   }
   const now = context.ports.clock.now()
   if (store !== undefined) {
@@ -89,6 +86,8 @@ export async function logNote(
     return
   }
   try {
+    // opening the store would create the database, so look first
+    if (!(await context.ports.setup.files.exists(context.ports.app.paths.state))) return
     const opened = await context.ports.app.openStore()
     try {
       opened.addEvent(event, now)
@@ -96,7 +95,7 @@ export async function logNote(
       opened.close()
     }
   } catch {
-    // the note is kept; the row is only its record
+    // no state database yet, or it is locked: the note is kept; the row is only its record
   }
 }
 

@@ -9,6 +9,7 @@ import { approvalsOn, codeSwitch } from './approvalSwitch.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
+import { noteAsideHolds } from './publication-policy.js'
 
 const SYNOPSIS = 'approvals off|on|status'
 
@@ -42,10 +43,9 @@ function status({ config, store, context }: State): void {
       settings.loweredHoldsApproval === true
         ? '; lowered_holds_approval on: a finding lowered to a nit holds the approval'
         : ''
-    const noteAside =
-      settings.noteAsideHoldsApproval === false
-        ? '; note_aside_holds_approval off: a review whose findings one of your notes set aside may approve, and says so'
-        : ''
+    const noteAside = !noteAsideHolds(settings.noteAsideHoldsApproval)
+      ? '; note_aside_holds_approval off: a review whose findings one of your notes set aside may approve, and says so'
+      : ''
     const refuted =
       settings.refutedHoldsApproval === 'all'
         ? '; refuted_holds_approval all: a finding the trace pass reported and the verifier refuted holds the approval too'

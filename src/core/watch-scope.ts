@@ -48,10 +48,10 @@ export type RepoSettings = {
    */
   loweredHoldsApproval: boolean
   /**
-   * A review in which one of the owner's notes set a finding aside never approves while this is true (the default): it
-   * is left to the owner, as a Comment that says a note set a finding aside, or as a notice when the repository does
-   * not post. When false, such a review may approve when every other gate passes, and the approval says a finding
-   * was set aside by the owner's note.
+   * A review in which one of the owner's notes set a finding aside never approves while this is true (the default):
+   * when nothing else stands between it and an approval, the owner is told the pull request needs him and nothing is
+   * posted; anything else decides as it would without notes. When false, such a review may approve when every other
+   * gate passes, and what is written to GitHub says how many findings a note set aside.
    */
   noteAsideHoldsApproval: boolean
   /**

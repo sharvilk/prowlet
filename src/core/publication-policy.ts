@@ -15,7 +15,7 @@
 // A review whose text was redacted is decided like any other: the markers stand in the text, and the
 // redaction count never changes the decision (the owner is told which kinds were replaced).
 
-import { approvalBlock, approvalFactsNow } from './approvalGates.js'
+import { approvalBlock, approvalFactsNow, localApprovalBlock } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { NOTHING_TO_READ } from './panelResult.js'
@@ -289,8 +289,9 @@ const heldByNote = (v: ReviewVerdict): boolean => (v.heldByNote ?? 0) > 0
 /**
  * Whether a review in which a note set a finding aside is kept from approving: with the repository's
  * `note_aside_holds_approval` true, which is the default, any value but an explicit false takes the same stricter rule.
- * Held, the review is left to the owner: a posted Comment that says a note set a finding aside when the repository
- * posts, a notice when it does not. Not held, it may approve when every other gate passes, and the approval says so.
+ * Held, the review is left to the owner when that rule is the only thing between it and an approval: the owner is told
+ * the pull request needs him, and nothing is posted. Anything else that keeps the review from approving decides as it
+ * would without notes. Not held, the review may approve when every other gate passes, and the approval says so.
  */
 export function noteAsideHolds(setting: unknown): boolean {
   return setting !== false
@@ -304,14 +305,38 @@ export const heldByNoteConsequence = (holds: boolean): string =>
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
-  if (heldByNote(input.verdict) && noteAsideHolds(approvalInput?.noteAsideHoldsApproval)) {
-    return 'note_set_aside'
-  }
   try {
     return approvalBlock(gatesOf(input, approvalInput, approvalEnabled))
   } catch {
     // state facts of a shape nobody expected cannot approve
     return 'unreadable'
+  }
+}
+
+/**
+ * Whether the note rule alone stands between this review and an approval: a note set a finding aside, the repository
+ * holds an approval for that, and every approval gate would let the review approve without it. Where the repository
+ * does not post, or the queue is paused, that is a matter of the mode and not of the review, so it does not count as
+ * something else standing: the gates are read as for a posting queue (for a repository that does not post only the
+ * switches and the opt-in, since nothing else about the pull request was read). The caller has seen to the findings
+ * that stand.
+ */
+function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolean {
+  const approvalInput = approvalOf(input)
+  if (!heldByNote(input.verdict) || !noteAsideHolds(approvalInput?.noteAsideHoldsApproval)) {
+    return false
+  }
+  try {
+    const facts = {
+      ...gatesOf(input, approvalInput, approvalEnabled),
+      posting: true,
+      paused: false,
+    }
+    return input.publish === 'post'
+      ? approvalBlock(facts) === null
+      : localApprovalBlock(facts) === null
+  } catch {
+    return false
   }
 }
 
@@ -471,20 +496,13 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     // Only minors survived, and the repository's approval mode lets a review carry them: it may approve, and the
     // approval lists them. Every approval gate still applies; when one does not hold, this is the Comment below.
     if (posting && approvesWithMinors(verdict, approval)) {
+      if (leftToOwnerByNote(input, approvalEnabled)) return needsYou('note_set_aside', true)
       const stoppedBy = approvalWhy(input, approvalEnabled)
       return stoppedBy === null
         ? { kind: 'approve', reason: 'approved_with_comments' }
         : { kind: 'comment', reason: 'findings', notApproved: stoppedBy }
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
-  }
-  // With `note_aside_holds_approval` (the default) a finding a note set aside, with nothing else standing, is never
-  // approved: a repository that posts gets the Comment, which says a note set a finding aside, and one that does not
-  // tells the owner, so the pull request is not left waiting on him unannounced.
-  if (heldByNote(verdict) && !standing && noteAsideHolds(approval?.noteAsideHoldsApproval)) {
-    return posting
-      ? { kind: 'comment', reason: 'no_blocking', notApproved: 'note_set_aside' }
-      : needsYou('note_set_aside', hasFindings(verdict))
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
@@ -494,6 +512,11 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
           ...(standing ? {} : { notApproved: approvalEnabled ? 'dropped' : 'switch_off' }),
         }
       : { kind: 'draft', reason: 'dropped_findings' }
+  }
+  // A finding a note set aside, with nothing else in the way of an approval, is left to the owner: told, never posted
+  // (a Comment would read as clean, and the label cannot stand for the owner's look). Whatever else stands decides below.
+  if (!(verdict.lowered > 0 && loweredHolds) && leftToOwnerByNote(input, approvalEnabled)) {
+    return needsYou('note_set_aside', hasFindings(verdict))
   }
   // Only refuted trace candidates are left: no approval is held for them, and a repository that does not post still
   // gets the draft that lists them as refuted.

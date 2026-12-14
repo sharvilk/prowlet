@@ -978,6 +978,11 @@ export async function claimAndReview(
                 store.listDismissals(target.repo, job.number),
               ),
           }),
+      // a note beyond the newest ones a review is given reads as gone here: the safe direction
+      noteIdsNow: async () => {
+        const present = await notesForReview(context.ports.app.profile, target.repo)
+        return present.ok ? new Set(present.notes.map((note) => note.id)) : null
+      },
       notified,
       now: clock.now(),
       http: publishHttp,

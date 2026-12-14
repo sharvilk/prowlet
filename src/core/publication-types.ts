@@ -54,8 +54,9 @@ export type ReviewVerdict = {
   /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and like a dropped finding they keep a review from being approved. */
   lowered: number
   /**
-   * Findings the owner's notes set aside in this review (absent counts as none). They hold nothing, and the review is
-   * still never approved while there are any: the posted review cannot yet say that a note set a finding aside.
+   * Findings the owner's notes set aside in this review (absent counts as none). They hold nothing themselves. With
+   * the repository's `note_aside_holds_approval` (the default) a review with any is left to the owner instead of
+   * approving; without it the review may approve, and every review written to GitHub says how many a note set aside.
    */
   heldByNote?: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */

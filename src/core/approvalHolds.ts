@@ -12,6 +12,7 @@
 //        │              a gate does not hold ─► back off, nothing read
 //        ▼              the pull request (the pass's own read) ─► gone / closed / moved / owner not asked ─► settled
 //   the hold's review set aside a finding the owner had dismissed that no live dismissal reaches now ─► settled
+//   the review record the hold rests on is gone or is another review's ─► settled (nothing says whether a note is behind it)
 //   the hold's review set a finding aside by a note of the owner's, and the note is gone (or the repository now holds
 //        an approval for it) ─► settled   the notes unreadable ─► left as it is for the next pass
 //   state read once ─► approvalBlock over the pull request, settings, state ─► a gate does not hold ─► back off
@@ -40,21 +41,27 @@ import {
 import type { NotApprovedWhy } from './approvalGates.js'
 import { approvalsOn, codeSwitch } from './approvalSwitch.js'
 import { holdsWithoutDismissal } from './findingDismissals.js'
-import { noteAsideHolds } from './publication-policy.js'
 import { GithubError } from './github-errors.js'
 import type { PullWithText } from './github-api.js'
 import { asciiLower, markerFor } from './marker.js'
+import { NOTE_ID_PATTERN } from './memory.js'
 import { needsYouNotification, publisherNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PrState } from './prState.js'
-import { footerFirstLine, noteAsideLine } from './publisher.js'
-import { TRUSTED_ASSOCIATIONS } from './publication-policy.js'
+import { footerFirstLine, noteAsideCount, noteAsideLine } from './publisher.js'
+import { TRUSTED_ASSOCIATIONS, noteAsideHolds } from './publication-policy.js'
 import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts.js'
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
 import { USER_LOGIN } from './github-parse.js'
-import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
+import type {
+  GithubHttp,
+  StoredApprovalHold,
+  StoredOutcome,
+  StoredReviewRecord,
+  WatchStore,
+} from './watch-ports.js'
 import type { PostSettings } from './watch-scope.js'
 import type { HistoryEvent } from './watch-types.js'
 
@@ -83,6 +90,7 @@ const SETTLED_LINES = {
     'the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again',
   noteHolds:
     'the held approval ended: a finding was set aside by a note, and this repository now holds an approval for that',
+  noRecord: 'the held approval ended: the review it rested on can no longer be found',
 } as const
 const APPROVAL_FAILED_LINE = 'the approval of a held review could not be posted'
 const APPROVAL_FAILED_SENTENCE =
@@ -161,11 +169,12 @@ export type HeldApprovalResult =
 export async function postHeldApproval(input: HeldApproval): Promise<HeldApprovalResult> {
   const marker = markerFor(input.head)
   if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
+  const noteAside = input.noteAside ?? 0
   const body = [
     APPROVED_HEADLINE,
     '',
     'Whatever held the approval back no longer does.',
-    ...((input.noteAside ?? 0) > 0 ? ['', noteAsideLine(input.noteAside ?? 0)] : []),
+    ...(noteAside > 0 ? ['', noteAsideLine(noteAside)] : []),
     '',
     footerFirstLine(input.ownerLogin, input.head, true),
     '',
@@ -409,10 +418,19 @@ async function reconcile(
   return 'done'
 }
 
-/** Whether the review that made this hold has a finding that holds the approval and that no live dismissal reaches now. */
-function dismissalUndone(env: HoldEnv, hold: StoredApprovalHold, settings: PostSettings): boolean {
+/** The newest review record of the held pull request when it is the review that made this hold; null when there is none or it is another job's. */
+function heldRecord(env: HoldEnv, hold: StoredApprovalHold): StoredReviewRecord | null {
   const record = env.store.getLatestReviewRecord(hold.repo, hold.number)
-  if (record === null || record.jobId !== hold.jobId) return false
+  return record === null || record.jobId !== hold.jobId ? null : record
+}
+
+/** Whether the review that made this hold has a finding that holds the approval and that no live dismissal reaches now. */
+function dismissalUndone(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  record: StoredReviewRecord,
+  settings: PostSettings,
+): boolean {
   return holdsWithoutDismissal(
     record,
     {
@@ -423,12 +441,12 @@ function dismissalUndone(env: HoldEnv, hold: StoredApprovalHold, settings: PostS
   )
 }
 
-/** The findings of the review that made this hold which one of the owner's notes set aside, with the note's id. */
-function setAsideBy(env: HoldEnv, hold: StoredApprovalHold): string[] {
-  const record = env.store.getLatestReviewRecord(hold.repo, hold.number)
-  if (record === null || record.jobId !== hold.jobId) return []
+/** The ids of the notes that set findings aside in the review that made this hold, one for each finding. */
+function setAsideBy(record: StoredReviewRecord): string[] {
   return record.findings.flatMap((finding) =>
-    finding.noteAside === undefined ? [] : [finding.noteAside],
+    finding.noteAside !== undefined && NOTE_ID_PATTERN.test(finding.noteAside)
+      ? [finding.noteAside]
+      : [],
   )
 }
 
@@ -531,14 +549,21 @@ export async function reDecideHold(
     defer()
     return 'done'
   }
+  // What the hold rests on is the review that made it; with no such record nothing can say whether a note set a
+  // finding aside, so the hold ends and a new review decides.
+  const record = heldRecord(env, hold)
+  if (record === null) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.noRecord)
+    return 'done'
+  }
   // The review set findings aside because the owner had dismissed them: an undone dismissal puts one back in the way.
-  if (dismissalUndone(env, hold, local.settings)) {
+  if (dismissalUndone(env, hold, record, local.settings)) {
     if (!env.dry) settle(env, hold, SETTLED_LINES.dismissal)
     return 'done'
   }
   // The review set findings aside by the owner's notes: the hold rests on them only while the notes stand and the
   // repository lets a set-aside approve.
-  const asideNotes = setAsideBy(env, hold)
+  const asideNotes = setAsideBy(record)
   const noteEnded = await noteSetAsideEnded(env, hold, local.settings, asideNotes)
   if (noteEnded === 'unreadable') {
     defer()
@@ -620,7 +645,7 @@ export async function reDecideHold(
     notice(env, hold, pull.title, NEWER_REVIEW_SENTENCE)
     return 'done'
   }
-  return approve(env, hold, pull.title, asideNotes.length)
+  return approve(env, hold, pull.title, noteAsideCount(asideNotes))
 }
 
 /** An approval that may exist and was not found: the hold carries on as an unconfirmed approval, and the owner is told. */

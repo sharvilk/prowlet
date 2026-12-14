@@ -102,11 +102,6 @@ const refusedBy = (why: string): Decision =>
 
 describe('a finding set aside by a note and note_aside_holds_approval', () => {
   const HELD = { heldByNote: 1 }
-  const LABELLED: Decision = {
-    kind: 'comment',
-    reason: 'no_blocking',
-    notApproved: 'note_set_aside',
-  }
 
   it('control: the same reviews approve when no note set anything aside', () => {
     assert.deepEqual(decide({}), CLEAN)
@@ -120,59 +115,127 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
     summary: NEEDS_YOU_SUMMARIES.note_set_aside,
     draftAllowed: false,
   }
+  const TOLD_WITH_DRAFT: Decision = { ...TOLD, draftAllowed: true }
+  const drafting = (
+    counts: Counts,
+    approval: Partial<ApprovalInput>,
+    over: Partial<ReviewVerdict>,
+  ) => decideWithSwitch(inputOf(verdictOf(counts, over), approval, { publish: 'draft' }), true)
 
-  describe('with the setting on, which is the default', () => {
-    it('posts the Comment that says a note set a finding aside, never an approval, when the repository posts', () => {
+  describe('with the setting on, which is the default, and the note rule the only thing in the way', () => {
+    it('tells the owner it needs him, and never approves or posts, whatever the count', () => {
       for (const heldByNote of [1, 3]) {
-        assert.deepEqual(decide({}, {}, { heldByNote }), LABELLED)
+        assert.deepEqual(decide({}, {}, { heldByNote }), TOLD)
       }
     })
 
     it('holds the same for an explicit true and for a value that is not a boolean', () => {
       for (const setting of [true, 'no', 0, null]) {
         const approval = { noteAsideHoldsApproval: setting as unknown as boolean }
-        assert.deepEqual(decide({}, approval, HELD), LABELLED, String(setting))
-        assert.deepEqual(decide({ minors: 1 }, approval, HELD), refusedBy('note_set_aside'))
+        assert.deepEqual(decide({}, approval, HELD), TOLD, String(setting))
+        assert.deepEqual(decide({ minors: 1 }, approval, HELD), TOLD_WITH_DRAFT, String(setting))
       }
     })
 
-    it('tells the owner it needs him for a repository that does not post and for a paused queue', () => {
-      assert.deepEqual(
-        decideWithSwitch(inputOf(verdictOf({}, HELD), {}, { publish: 'draft' }), true),
-        TOLD,
-      )
+    it('tells the owner for a repository that does not post, for a paused queue and for a dry run alike', () => {
+      assert.deepEqual(drafting({}, {}, HELD), TOLD)
       assert.deepEqual(decide({}, {}, HELD, { paused: true }), TOLD)
+      assert.deepEqual(drafting({}, {}, { ...HELD, nits: 1 }), TOLD_WITH_DRAFT)
     })
 
-    it('allows a private draft only when nits or dropped findings are left to show', () => {
-      for (const rest of [{ nits: 1 }, { dropped: 1 }]) {
-        const d = decideWithSwitch(
-          inputOf(verdictOf({}, { ...HELD, ...rest }), {}, { publish: 'draft' }),
-          true,
+    it('allows a private draft only when nits or refuted trace candidates are left to show', () => {
+      assert.deepEqual(decide({}, {}, { ...HELD, nits: 1 }), TOLD_WITH_DRAFT)
+      assert.deepEqual(decide({}, {}, { ...HELD, dropped: 1, refutedTrace: 1 }), TOLD_WITH_DRAFT)
+      assert.deepEqual(decide({}, {}, HELD), TOLD)
+    })
+
+    it('does not approve with comments either, in any mode', () => {
+      for (const approvalMode of ['balanced', 'lenient'] as const) {
+        assert.deepEqual(
+          decide({ minors: 1 }, { approvalMode }, HELD),
+          TOLD_WITH_DRAFT,
+          approvalMode,
         )
-        assert.equal(d.kind, 'needs-you', JSON.stringify(rest))
-        assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, JSON.stringify(rest))
       }
+      assert.deepEqual(decide({ minors: 1 }, { approvalMode: 'strict' }, HELD), COMMENT)
     })
 
-    it('still posts the question that stands beside a set-aside finding', () => {
+    it('leaves the question that stands beside a set-aside finding as its own Comment', () => {
       assert.deepEqual(decide({}, {}, { heldByNote: 1, questions: 1 }), {
         kind: 'comment',
         reason: 'findings',
       })
     })
+  })
 
-    it('does not approve with comments either, in any mode', () => {
-      for (const approvalMode of ['strict', 'balanced', 'lenient'] as const) {
-        const d = decide({ minors: 1 }, { approvalMode }, HELD)
-        assert.notEqual(d.kind, 'approve', approvalMode)
-      }
-      assert.deepEqual(decide({ minors: 1 }, {}, HELD), refusedBy('note_set_aside'))
+  describe('with the setting on and something else in the way of an approval', () => {
+    /** What the review decides, with a note set aside and without one: the note must change nothing. */
+    const sameWithoutNote = (
+      counts: Counts,
+      approval: Partial<ApprovalInput>,
+      over: Partial<ReviewVerdict> = {},
+      rest: Partial<PolicyInput> = {},
+      enabled = true,
+    ): Decision => {
+      const withNote = decideWithSwitch(
+        inputOf(verdictOf(counts, { ...over, ...HELD }), approval, rest),
+        enabled,
+      )
+      const without = decideWithSwitch(inputOf(verdictOf(counts, over), approval, rest), enabled)
+      assert.deepEqual(withNote, without)
+      return withNote
+    }
+    const notApprovedOf = (d: Decision): unknown =>
+      d.kind === 'comment' ? d.notApproved : undefined
+
+    it('says approving is switched off, not that a note set a finding aside', () => {
+      assert.equal(notApprovedOf(sameWithoutNote({}, {}, {}, {}, false)), 'switch_off')
+      assert.equal(notApprovedOf(sameWithoutNote({}, { ownerSwitch: false })), 'owner_switch_off')
     })
 
-    it('never approves for a repository that does not post', () => {
-      const d = decideWithSwitch(inputOf(verdictOf({}, HELD), {}, { publish: 'draft' }), true)
-      assert.notEqual(d.kind, 'approve')
+    it('says the repository is not opted in to approving', () => {
+      const optIn = { approve: false, repositoryId: '1001' }
+      assert.equal(notApprovedOf(sameWithoutNote({}, {}, {}, { optIn })), 'not_opted_in')
+    })
+
+    it('names a gate on the pull request, a label, an unreadable state or a state that is not ready', () => {
+      assert.equal(
+        notApprovedOf(sameWithoutNote({}, {}, {}, { labels: ['no-ai-approve'] })),
+        'label',
+      )
+      assert.equal(notApprovedOf(sameWithoutNote({}, { state: null })), 'unreadable')
+      const failing = { state: clearState(HEAD, { checks: 'failing' }) }
+      assert.equal(notApprovedOf(sameWithoutNote({}, failing)), 'state')
+    })
+
+    it('leaves a standing finding, a held dropped one and a held lowered one to their own outcomes', () => {
+      assert.deepEqual(sameWithoutNote({ majors: 1 }, {}), COMMENT)
+      assert.equal(notApprovedOf(sameWithoutNote({}, {}, { dropped: 1 })), 'dropped')
+      assert.equal(
+        notApprovedOf(sameWithoutNote({}, { loweredHoldsApproval: true }, { lowered: 1, nits: 1 })),
+        'lowered',
+      )
+    })
+
+    it('a repository that does not post is decided as it would be without notes when approving is also off for it', () => {
+      const optIn = { approve: false, repositoryId: '1001' }
+      for (const over of [{}, { nits: 2 }]) {
+        const withNote = decideWithSwitch(
+          inputOf(verdictOf({}, { ...over, ...HELD }), {}, { publish: 'draft', optIn }),
+          true,
+        )
+        const without = decideWithSwitch(
+          inputOf(verdictOf({}, over), {}, { publish: 'draft', optIn }),
+          true,
+        )
+        assert.deepEqual(withNote, without, JSON.stringify(over))
+        assert.notEqual(withNote.kind, 'needs-you', JSON.stringify(over))
+      }
+    })
+
+    it('a REVISE with minors that approving is off for is the same Comment with or without a note', () => {
+      const d = sameWithoutNote({ minors: 1 }, {}, {}, {}, false)
+      assert.equal(notApprovedOf(d), 'switch_off')
     })
   })
 
@@ -196,7 +259,7 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
       assert.deepEqual(decide({ minors: 1 }, { ...OFF, approvalMode: 'strict' }, HELD), COMMENT)
     })
 
-    it('never approves past another gate: a Comment that names that gate, not the note', () => {
+    it('never approves past another gate: the decision is the one without the note, with its own reason', () => {
       const gates: Partial<PolicyInput>[] = [
         { paused: true },
         { labels: ['no-ai-approve'] },
@@ -205,7 +268,7 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
       for (const rest of gates) {
         const d = decide({}, OFF, HELD, rest)
         assert.notEqual(d.kind, 'approve', JSON.stringify(rest))
-        assert.notDeepEqual(d, LABELLED, JSON.stringify(rest))
+        assert.deepEqual(d, decide({}, OFF, {}, rest), JSON.stringify(rest))
       }
       const unreadable = decide({}, { ...OFF, state: null }, HELD)
       assert.deepEqual(unreadable, {
