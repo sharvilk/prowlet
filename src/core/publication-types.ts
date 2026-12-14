@@ -179,6 +179,7 @@ export type NeedsYouReason =
   | 'steered_tool_call'
   | 'sensitive_files'
   | 'files_not_ordinary'
+  | 'note_set_aside'
 
 export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits'
 

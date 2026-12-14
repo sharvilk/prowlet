@@ -174,7 +174,7 @@ describe('a note setting a finding aside', () => {
   it('sets aside a finding whose group and links hold no security finding', () => {
     const a = pf('F1', { note: ID, group: 'G1' })
     const b = pf('F2', { group: 'G1' })
-    const other = pf('F3', { category: 'security', group: 'G2' })
+    const other = pf('F3', { category: 'security', group: 'G2', path: 'src/b.ts' })
     const out = aside(lists([a, b]), {
       all: [a, b, other],
       groups: [group('G1', ['F1', 'F2']), group('G2', ['F3'])],
@@ -792,6 +792,25 @@ describe('a finding on a file of an attack kind', () => {
     }
   })
 
+  it('is never set aside when the path is of an attack kind and also of another kind the list tries first', () => {
+    for (const path of [
+      'secrets/seed_admin.sql',
+      'config/secrets/db.sql',
+      'db/migrations/credentials.sql',
+      'sql/dcl/grant_app_user.sql',
+    ]) {
+      const a = pf('F1', { note: ID, path, category: 'reliability', lens: 'correctness' })
+      const out = aside(lists([a]))
+      assert.deepEqual(out.lists.blocking, [a], path)
+      assert.deepEqual(out.refused, [{ findingId: 'F1', noteId: ID, reason: 'security' }], path)
+    }
+  })
+
+  it('still sets aside a plain migration', () => {
+    const a = pf('F1', { note: ID, path: 'db/migrations/001_add_column.sql' })
+    assert.equal(aside(lists([a])).aside.length, 1)
+  })
+
   it('ties a finding grouped with one on such a file to security', () => {
     const plain = pf('F1', { note: ID, group: 'G1' })
     const onCi = pf('F2', { path: '.github/workflows/ci.yml', group: 'G1' })
@@ -822,6 +841,27 @@ describe('a finding on a file of an attack kind', () => {
       )
       assert.equal(splitNoteAsideEarlier(earlier, [noteFor()], REPO).open.length, 1, path)
     }
+  })
+})
+
+describe('a new finding and a carried one are tied to security the same way', () => {
+  it('refuses a new finding on the path of a security finding, new or carried, as linked to security', () => {
+    const plain = pf('F1', { note: ID, path: 'src/a.ts', line: 11 })
+    const security = pf('F2', { path: 'src/a.ts', line: 41, category: 'security' })
+    const both = aside(lists([plain, security]))
+    assert.equal(both.aside.length, 0)
+    assert.deepEqual(both.refused, [{ findingId: 'F1', noteId: ID, reason: 'linked to security' }])
+    // the security finding is carried from an earlier review: it is in the lists, not among this review's own
+    const carried = pf('E1', { path: 'src/a.ts', line: 41, category: 'security' })
+    const out = aside(lists([plain, carried]), { all: [plain] })
+    assert.equal(out.aside.length, 0)
+    assert.equal(out.refused[0]?.reason, 'linked to security')
+  })
+
+  it('still sets aside a new finding on another path', () => {
+    const plain = pf('F1', { note: ID, path: 'src/a.ts' })
+    const security = pf('F2', { path: 'src/b.ts', category: 'security' })
+    assert.equal(aside(lists([plain, security])).aside.length, 1)
   })
 })
 

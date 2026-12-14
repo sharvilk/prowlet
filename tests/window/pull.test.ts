@@ -1298,4 +1298,28 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.ok(text.includes('Stood one'))
     assert.equal(text.includes('No finding stood after the verifier.'), false)
   })
+
+  it('names the note by its id on the card, and when only that finding held says so instead of "No finding stood"', () => {
+    const text = allText(
+      view({
+        detail: detail({
+          postedKind: 'nothing',
+          findings: [
+            finding({
+              id: 'F2',
+              title: 'Set aside one',
+              file: 'src/b.ts',
+              posted: 'set-aside',
+              postedSeverity: 'blocker',
+              setAsideByNote: 'm-3f9a1c20',
+            }),
+          ],
+          counts: {},
+        }),
+      }),
+    )
+    assert.ok(text.includes('Set aside by your note m-3f9a1c20.'))
+    assert.ok(text.includes('A finding was set aside by one of your notes, so none stands.'))
+    assert.equal(text.includes('No finding stood after the verifier.'), false)
+  })
 })

@@ -107,6 +107,7 @@ const SUMMARY_GROUPS: Record<NeedsYouReason, GroupId> = {
   steered_tool_call: 'other',
   sensitive_files: 'sensitive',
   files_not_ordinary: 'other',
+  note_set_aside: 'other',
 }
 
 const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {

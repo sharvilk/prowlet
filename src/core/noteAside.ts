@@ -157,11 +157,20 @@ export function securityLinked(
   )
 }
 
+/** The paths of the findings that are security findings or tied to one: a finding on one of them is tied to security too. */
+function securityPathsOf(
+  findings: readonly PanelFinding[],
+  groups: readonly FindingGroup[],
+): { linked: Set<string>; paths: Set<string> } {
+  const linked = securityLinked(findings, groups)
+  return { linked, paths: new Set(findings.filter((f) => linked.has(f.id)).map((f) => f.path)) }
+}
+
 /** What the rules know of the review a finding is checked in. */
 export type CoverContext = {
   /** The ids of this review's findings that are security findings or tied to one (`securityLinked`). */
   linked?: ReadonlySet<string>
-  /** The paths of this review's security findings: a finding carried from an earlier review on one of them holds again. */
+  /** The paths of this review's security findings, new and carried: a finding on one of them is tied to security, new or carried. */
   securityPaths?: ReadonlySet<string>
 }
 
@@ -219,7 +228,12 @@ export function setAsideByNotes(input: NoteAsideInput): {
 } {
   const aside: NoteAsideFinding[] = []
   const refused: NoteRefusal[] = []
-  const context: CoverContext = { linked: securityLinked(input.all, input.groups) }
+  // The same tie a carried finding gets (`holdAgainBySecurity`), so a finding set aside now is not held again at the next review with nothing changed.
+  const security = securityPathsOf(
+    [...input.all, ...input.lists.blocking, ...input.lists.dropped, ...input.lists.nits],
+    input.groups,
+  )
+  const context: CoverContext = { linked: security.linked, securityPaths: security.paths }
   const byId = new Map(input.notes.map((note) => [note.id, note]))
 
   const why = (finding: PanelFinding, cited: string): NoteRefusalReason | ShownNote => {
@@ -296,8 +310,7 @@ export function holdAgainBySecurity(
     repo: string
   },
 ): { stands: NoteAsideFinding[]; again: NoteAsideFinding[] } {
-  const linked = securityLinked(review.findings, review.groups)
-  const securityPaths = new Set(review.findings.filter((f) => linked.has(f.id)).map((f) => f.path))
+  const { paths: securityPaths } = securityPathsOf(review.findings, review.groups)
   const byId = new Map(review.notes.map((note) => [note.id, note]))
   const stands: NoteAsideFinding[] = []
   const again: NoteAsideFinding[] = []

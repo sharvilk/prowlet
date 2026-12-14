@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 
 import {
   MAX_APPROVED_MINORS,
+  NEEDS_YOU_SUMMARIES,
   approvesWithMinors,
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
@@ -108,22 +109,33 @@ describe('a finding set aside by a note never lets a review approve', () => {
     assert.deepEqual(decide({}, {}, { heldByNote: 0 }), CLEAN)
   })
 
-  it('leaves a draft for the owner, never a Comment that reads as clean, when the repository posts', () => {
+  const TOLD: Decision = {
+    kind: 'needs-you',
+    reason: 'note_set_aside',
+    summary: NEEDS_YOU_SUMMARIES.note_set_aside,
+    draftAllowed: false,
+  }
+
+  it('tells the owner it needs him, never a Comment that reads as clean, when the repository posts', () => {
     for (const heldByNote of [1, 3]) {
-      assert.deepEqual(decide({}, {}, { heldByNote }), {
-        kind: 'draft',
-        reason: 'dropped_findings',
-      })
+      assert.deepEqual(decide({}, {}, { heldByNote }), TOLD)
     }
   })
 
-  it('leaves the same draft for a repository that does not post and for a paused queue', () => {
-    const draft = { kind: 'draft', reason: 'dropped_findings' }
+  it('tells the owner the same for a repository that does not post and for a paused queue', () => {
     assert.deepEqual(
       decideWithSwitch(inputOf(verdictOf({}, HELD), {}, { publish: 'draft' }), true),
-      draft,
+      TOLD,
     )
-    assert.deepEqual(decide({}, {}, HELD, { paused: true }), draft)
+    assert.deepEqual(decide({}, {}, HELD, { paused: true }), TOLD)
+  })
+
+  it('allows a private draft only when nits or dropped findings are left to show', () => {
+    for (const rest of [{ nits: 1 }, { dropped: 1 }]) {
+      const d = decide({}, {}, { ...HELD, ...rest })
+      assert.equal(d.kind, 'needs-you', JSON.stringify(rest))
+      assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, JSON.stringify(rest))
+    }
   })
 
   it('still posts the question that stands beside a set-aside finding', () => {

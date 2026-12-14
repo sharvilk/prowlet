@@ -25,8 +25,11 @@ function patterns(facts: readonly string[]): RegExp[] {
     .map((words) => new RegExp(words.map(escape).join('\\s+'), 'giu'))
 }
 
-/** The shape of a note's id anywhere in a text. An id is only ever written in a finding's `note` field. */
-const NOTE_ID_IN_TEXT = /m-[0-9a-f]{8}/giu
+/**
+ * The shape of a note's id anywhere in a text, as a whole id: not the tail of a longer word (`item-deadbeef`) and not
+ * the start of one (`m-3f9a1c20x`). An id is only ever written in a finding's `note` field.
+ */
+const NOTE_ID_IN_TEXT = /(?<![\p{L}\p{N}_-])m-[0-9a-f]{8}(?![\p{L}\p{N}_])/giu
 
 const FIELDS = ['title', 'body', 'evidence', 'suggestion', 'diagram'] as const
 

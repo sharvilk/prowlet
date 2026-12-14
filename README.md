@@ -800,7 +800,9 @@ finding set aside stays set aside at the next review while its note exists and h
 when that review finds a security finding in the same file. A note that does not exist, was not given to the review, is
 for another repository or is malformed does nothing and the finding holds (an id with spaces around it is read as the id;
 a different case, a near miss or an id inside other text is not). While this is new, a review in which a note set a
-finding aside never approves and is never posted as a Comment that reads as clean: it stays a private draft for you.
+finding aside never approves and is never posted as a Comment that reads as clean: PRowlet tells you the pull request needs
+you (the notice names no note text; `prowlet findings` shows which note), and leaves a private draft only when nits or
+dropped findings are left to show.
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes

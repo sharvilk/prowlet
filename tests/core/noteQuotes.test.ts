@@ -59,6 +59,16 @@ describe('withoutQuotedNotes', () => {
     assert.equal(findings[0]?.suggestion, `Drop it (${NOTE_REMOVED}).`)
   })
 
+  it('takes out a whole note id only, never the end of a longer word', () => {
+    const f = finding('f1', {
+      title: 'item-deadbeef and m-3f9a1c20x and algorithm-0a1b2c3d4e',
+      body: 'Covered by (m-3F9A1C20) and `m-3f9a1c20`.',
+    })
+    const { findings } = withoutQuotedNotes([f], ['use pnpm'])
+    assert.equal(findings[0]?.title, 'item-deadbeef and m-3f9a1c20x and algorithm-0a1b2c3d4e')
+    assert.equal(findings[0]?.body, `Covered by (${NOTE_REMOVED}) and \`${NOTE_REMOVED}\`.`)
+  })
+
   it('leaves a review with no notes untouched, id-shaped text included', () => {
     const f = finding('f1', { title: 'm-3f9a1c20 is a branch name' })
     assert.equal(withoutQuotedNotes([f], []).findings[0], f)

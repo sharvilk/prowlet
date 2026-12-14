@@ -48,8 +48,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   stay eligible. A note with no `categories:` or `paths:` is broad: it may set aside any finding except a security one,
   whatever its severity, so name categories or paths to narrow it. A finding set aside stays set aside at the next
   review while its note exists and holds again once you remove the note, or when that review finds a security issue in
-  the same file. While this is new, a review in which a note set a finding aside never approves and is never posted as
-  a Comment that reads as clean: it stays a private draft for you, and the history says why. The pages, lists, the
+  the same file (a new finding in a file where the review also finds a security issue is not set aside either). While this is new, a review in which a note set a finding aside never approves and is never posted as
+  a Comment that reads as clean: PRowlet tells you the pull request needs you, with a private draft only when nits or
+  dropped findings are left to show, and the history says why. The pages, lists, the
   chat and the terminal screen all show such a finding as set aside, never as standing. The state database moves to
   version 24.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { finding } from '../findingFixtures.js'
 import { build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -57,17 +58,49 @@ describe('a finding an owner’s note set aside, through the publish step', () =
     assert.equal(t.w.approved().length, 1)
   })
 
-  it('posts no Comment that reads as clean and no clean-pass notice, and writes no approval, record or hold', async () => {
-    const outcome = outcomeOf({ noteAside: aside })
-    assert.equal(outcome.panel.gate, 'PASS')
-    const t = build({ ...APPROVE, outcome })
+  const MODES: [string, Setup][] = [
+    ['posting with approval on', { publish: 'post', approve: true }],
+    ['posting with approval off', { publish: 'post', approve: false }],
+    ['not posting', { publish: 'draft', approve: true }],
+    ['paused', { publish: 'post', approve: true, paused: true }],
+  ]
+
+  for (const [name, setup] of MODES) {
+    it(`${name}: tells the owner it needs him, with an outcome row, and posts and approves nothing`, async () => {
+      const outcome = outcomeOf({ noteAside: aside })
+      assert.equal(outcome.panel.gate, 'PASS')
+      const t = build({ ...setup, outcome })
+      const step = await t.step()
+      assert.equal(step.notification?.kind, 'needs_you')
+      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.note_set_aside)
+      assert.equal(step.outcome?.kind, 'needs_you')
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.logs.length, 0, 'no approval record')
+      assert.equal(t.w.commented().length, 0, 'nothing posted')
+      assert.equal(step.outcome?.holdsApproval, undefined, 'a hold would approve it again later')
+    })
+
+    it(`${name}: a later review of the same pull request with the carried set-aside is told again`, async () => {
+      const first = await build({ ...setup, outcome: outcomeOf({ noteAside: aside }) }).step()
+      const later = await build({ ...setup, outcome: outcomeOf({ noteAside: aside }) }).step()
+      assert.equal(later.notification?.kind, first.notification?.kind)
+      assert.equal(later.notification?.summary, NEEDS_YOU_SUMMARIES.note_set_aside)
+      assert.equal(later.outcome?.kind, 'needs_you')
+    })
+  }
+
+  it('a dry run says it would tell the owner, and writes nothing', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      dry: true,
+      outcome: outcomeOf({ noteAside: aside }),
+    })
     const step = await t.step()
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.notification?.dry, true)
     assert.deepEqual(t.w.approved(), [])
-    assert.equal(t.logs.length, 0, 'no approval record')
-    assert.equal(t.w.commented().length, 0, 'nothing posted as a clean review')
-    assert.equal(step.notification, undefined, 'no "no findings" notice')
-    assert.equal(step.note, 'nothing was written (dropped_findings)')
-    assert.equal(step.outcome?.holdsApproval, undefined, 'a hold would approve it again later')
+    assert.equal(t.w.commented().length, 0)
   })
 
   it('does not name the note, its text or the finding in what is posted', async () => {

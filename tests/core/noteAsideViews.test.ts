@@ -73,6 +73,8 @@ describe('the posted view of a record with a finding a note set aside', () => {
     assert.ok(detail)
     assert.deepEqual(detail.counts, { minor: 1 })
     assert.equal(detail.findings.find((f) => f.id === 'F2')?.posted, 'set-aside')
+    assert.equal(detail.findings.find((f) => f.id === 'F2')?.setAsideByNote, 'm-3f9a1c20')
+    assert.equal(detail.findings.find((f) => f.id === 'F1')?.setAsideByNote, null)
   })
 })
 
