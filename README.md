@@ -787,14 +787,21 @@ that tries to refute a finding and the tie-break, are never given them. **A note
 code checks: the pass that wrote a finding may name the note it concerns (by its id), still at the finding's true
 severity, and PRowlet then sets the finding aside, so it no longer holds the review, only when all of these hold. The note
 is one of yours for this repository that the review was given, never one from a personal file; the finding is not a
-security finding and is not grouped with, or linked as the same problem to, one; the finding still holds after the check
-that tries to refute it (a finding that check refuted is left as it is); and it is inside the categories and file globs the
-note names, when it names any (type `categories: reliability, tests` and `paths: src/models/**, *.sql` under the note in
-its file; a note that names `security` is ignored). The review says which note did it: `prowlet findings` shows "set aside
+security finding (by its category or lens, or because it is on a file of a kind that attacks the repository: secrets,
+access policy, pipeline, files that run by themselves, repository settings, an agent's instructions) and is not grouped
+with, or linked as the same problem to, one; the finding still holds after the check that tries to refute it (a finding
+that check refuted is left as it is, and a nit the check lowered is set aside only when `lowered_holds_approval` is true,
+because only then does it hold anything); and it is inside the categories and file globs the note names, when it names
+any (type `categories: reliability, tests` and `paths: src/models/**, *.sql` under the note in its file; `{a,b}` in a
+path is not a brace group; a note that names `security` is ignored). **A note that names no categories or paths is broad:
+it may set aside any finding except a security one, whatever its severity, so name categories or paths to narrow it.** The review says which note did it: `prowlet findings` shows "set aside
 by note m-3f9a1c20", `prowlet memory` counts the findings each note has set aside, and the history line says so. A
-finding set aside stays set aside at the next review while its note exists and holds again once you remove the note. A
-note that does not exist, was not given to the review, is for another repository or is malformed does nothing and the
-finding holds. While this is new, a review in which a note set a finding aside never approves.
+finding set aside stays set aside at the next review while its note exists and holds again once you remove the note, or
+when that review finds a security finding in the same file. A note that does not exist, was not given to the review, is
+for another repository or is malformed does nothing and the finding holds (an id with spaces around it is read as the id;
+a different case, a near miss or an id inside other text is not). While this is new, a review in which a note set a
+finding aside never approves and is never posted as a Comment that reads as clean: it stays a private draft for you.
+The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.
