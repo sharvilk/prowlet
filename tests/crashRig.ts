@@ -295,6 +295,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
   const app: AppPorts = {
     history: noHistory,
     profile: emptyProfile,
+    askIo: () => Promise.reject(new Error('no question may be answered in this test')),
     clearCheck: () => () => {
       w.state.clearChecks++
       return Promise.resolve({ kind: 'answered' })

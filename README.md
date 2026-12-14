@@ -22,6 +22,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Dismissing an item](#dismissing-an-item)
 - [Dismissing a finding](#dismissing-a-finding)
 - [Notes about a repository](#notes-about-a-repository)
+- [Ask about a pull request](#ask-about-a-pull-request)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
 - [How links open](#how-links-open)
@@ -428,9 +429,9 @@ refused.
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
-| | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. Nothing answers a question yet; the keys are read and shown by `status` |
-| | `ask_scope` (`"changed_files"`) | the files a chat answer may read: `"changed_files"` or `"whole_tree"`. Nothing reads it yet |
-| `[schedule]` | `ask_stream` (true), `ask_model`, `ask_budget_usd` | for chat questions: whether an answer is written as it arrives, the model it runs on (the review model when unset), and what one answer may spend. Nothing answers a question yet |
+| | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. `prowlet ask` uses the last three; `asks_per_day` is read and shown by `status` and nothing reads it yet |
+| | `ask_scope` (`"changed_files"`) | the files a chat answer may read: `"changed_files"` or `"whole_tree"`. Nothing reads `"whole_tree"` yet |
+| `[schedule]` | `ask_stream` (true), `ask_model`, `ask_budget_usd` | for chat questions: whether an answer is written as it arrives, the model it runs on (the review model when unset), and what one answer may spend. `prowlet ask` uses `ask_model` and `ask_budget_usd` (no budget unless set); `ask_stream` changes nothing yet |
 | `[repos."owner/name"]` | `approve_requires_full_read` (`true`), `lowered_holds_approval` (`false`), `refuted_holds_approval` (`"lens"`), `approval_mode` (`"balanced"`), `sensitive_files` (`"post"`), `unusual_files` (`"post"`), `topup` (`"for_approval"`) | the guard that an approval needs every required changed file read in full (`false` approves whatever was opened, including a changed link, submodule or binary no Read could open: those are posted now (the old hand-over backstop is gone under the default `unusual_files = "post"`; `unusual_files = "hold"` restores it); refused on `owner/*`), whether a finding that the verifier or the tie-break lowered to a nit holds an approval back (`false`: it is listed as a nit and the review can approve; `true`: it keeps the old hold and the review posts a Comment; allowed on `owner/*`, since `true` is the stricter value), which refuted findings hold an approval back (`"lens"`: only those a lens reported, so a trace candidate the verifier refuted is still listed as refuted in a draft but does not stop an approval; `"all"`: every refuted finding holds, the old rule; a finding the verifier was unsure of always holds; allowed on `owner/*`, since `"all"` is the stricter value), how much an approval may carry (`"strict"`: nothing above a nit; `"balanced"`: it also approves with comments when the only findings above a nit are up to 5 minors, counted after findings of one root cause are merged, with no major, no blocker, no security finding, no finding that the pull request does not do what it says, no open question and no dropped finding that holds; `"lenient"`: the same with any number of minors; every mode still needs every other gate; a value PRowlet does not know acts as `"strict"`; on an `owner/*` entry only `"strict"` is allowed, since a looser mode is a choice for one named repository, and an exact repository entry decides the mode for that repository: it does not inherit one from an `owner/*` entry; the approval lists the minors, see [What an approval needs](#what-an-approval-needs)), whether a pull request that changes sensitive files, or a file that is neither source nor docs, is posted (`"post"`; a sensitive one is never approved) or handed to you (`"hold"`; allowed on `owner/*`, since it is the stricter value), and when the top-up pass runs (`"for_approval"`, `"always"`, `"never"`) |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
@@ -509,7 +510,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 
 | Command | What it does |
 | --- | --- |
-| `prowlet status` | running? last check, queue, reviews today, what is next |
+| `prowlet status` | running? last check, queue, reviews today, questions asked today, what is next |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
 | `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
@@ -519,6 +520,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet reset` | starts fresh: moves the history (reviews, findings, dismissals, inbox, activity, usage) aside and keeps the settings, the GitHub sign-in, the clones, the pause and approvals switches and the approvals still standing; asks first at a terminal (`--yes` asks nothing). See [Start fresh](#start-fresh) |
 | `prowlet dismiss <owner/repo#N \| link \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
+| `prowlet ask <owner/repo#N \| link> "<question>"` | asks the background service a question about a pull request PRowlet has reviewed, and waits for the answer (`--history` lists the questions asked, `--json` prints the record; see [Ask about a pull request](#ask-about-a-pull-request)) |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
@@ -831,6 +833,49 @@ finding's rating and file in its `from:` line (the finding's own title is not co
 note is reported as "already remembered" and not written again. If the note cannot be written (the file is unreadable, or
 the repository already holds 50 notes) the dismissal still stands, and the command says both and exits 1.
 `--remember` needs `--reason`, a reason short enough to be kept whole (over 300 characters is refused before anything is dismissed), and a repository on the allow-list. A note can never set a security finding aside; for one, the command says so.
+
+## Ask about a pull request
+
+`prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet has
+already reviewed, and prints the answer. It is for a question you would otherwise open the diff for: what a change does, why a
+finding was raised, what the checks say. The answer is written by your own `claude`, run read-only by the background service
+in a checkout of the changed files at the reviewed commit; it can read those files, PRowlet's record of the review, the
+diff, the pull request's comments and its check runs, and it cannot write anything or reach anything else. Nothing is posted to
+GitHub. Every source the answer names (a file and line, a finding, a comment, the checks) is checked by PRowlet before you see
+it, and the links are built by PRowlet, never by the model.
+
+```text
+$ prowlet ask acme/api#412 "why does the retry loop stop after three tries?"
+reading the diff ... 12 s
+The loop is bounded by MAX_TRIES in src/retry.ts, which the change sets to 3 ...
+
+sources:
+  1. src/retry.ts:42  https://github.com/acme/api/blob/<commit>/src/retry.ts#L<line>
+  2. finding F2
+
+$0.10 API-equivalent · claude-opus-5-5 · 12.3 s
+```
+
+On a terminal the command shows only the stage and the seconds while it waits, then prints the answer once, whole. Output that is
+not a terminal, and `--json`, show only the final result; `--json` prints the record of the question:
+`{ id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }` (ten fields), with `cost_usd` null (never 0) when no figure was
+reported, `failure` the reason code when the question failed and `notes` a list of the answer's notes (what was cut, left out or could not be checked) as `{ kind }` objects. Under an answer
+the command prints each note as a sentence, and a question that met Claude's usage limit says when it lifts, as a time on your clock. `prowlet ask acme/api#412 --history` lists this pull
+request's questions and answers, oldest first. Ctrl-C cancels the question.
+
+Only the background service answers, so `prowlet start` or the service must be running and on this version (`prowlet restart`
+after an update); while only a one-off command such as `prowlet run --once` holds the lock, the question is refused and nothing is written. A pull request PRowlet has not reviewed is refused, and so is a second question while one is still being
+answered for the same pull request. Exit codes of this command: 0 answered; 1 failed or refused (the sentence says why); 2 a
+usage mistake (a bad reference, a missing question, a repository not on the allow-list); 3 still working (the wait ran out;
+the question keeps running, so see it later with `--history`); 130 cancelled with Ctrl-C.
+
+A question reads GitHub with at most 21 GET requests (the pull request, and up to five pages each of the check runs, the
+conversation comments, the line comments and the reviews). Nothing caps what a question may spend unless you set one:
+`ask_budget_usd` under `[schedule]`, and `ask_diff_chars`, `ask_conversation_entries` and `ask_comment_chars` under `[limits]`
+are optional and unset by default, and `ask_minutes` under `[timeouts]` is how long one answer may take (10). `prowlet status`
+shows the questions asked today and `prowlet usage` the `asks: N, $X` line; a question that failed or timed out counts with the
+cost it reported, and one that reported none shows as "cost not reported", never as zero. Questions are kept apart from the
+review attempts' figures.
 
 ## The terminal UI
 

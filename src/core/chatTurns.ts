@@ -64,6 +64,8 @@ export type ChatTurn = {
   cacheWriteTokens: number | null
   durationMs: number | null
   redactions: number | null
+  /** The notes about the answer, as the JSON text `askNotes.ts` writes; null when there are none (and for a turn stored before notes existed). */
+  notes: string | null
   askedAt: number
   /** When the turn reached an end state (answered, failed or cancelled). */
   answeredAt: number | null
@@ -85,6 +87,8 @@ export type TurnOutcome = {
   cacheWriteTokens: number | null
   durationMs: number | null
   redactions: number | null
+  /** The notes as `writeNotes` makes them; left out or null when there are none. */
+  notes?: string | null
 }
 
 /** One page of a pull request's turns. */
@@ -99,3 +103,6 @@ export type TurnPage = {
 
 /** What a cancel did. */
 export type CancelResult = 'cancelled' | 'flagged' | 'nothing_pending'
+
+/** What one question that ran cost: when it ended and the cost its runs reported (null when none reported one). */
+export type AskUsageRow = { endedAt: number; costUsd: number | null }

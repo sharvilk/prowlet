@@ -166,6 +166,33 @@ const config = (): ProwletConfig => {
   return resolved.config
 }
 
+describe('what a chat question is answered with', () => {
+  it('is the state folder (and its real path when it is a link), the clone reader, the file counter and a fresh empty folder', async () => {
+    await mkdir(join(dir, 'real-state'))
+    await symlink(join(dir, 'real-state'), join(dir, 'state-link'))
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state-link') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+    })
+    const io = await a.askIo(config())
+    assert.equal(io.stateFolder, join(dir, 'state-link'))
+    assert.equal(io.stateFolderReal, await realpath(join(dir, 'real-state')))
+    assert.equal(io.processes, nodeProcesses)
+    assert.equal(typeof io.repos.prepare, 'function')
+    assert.equal(typeof io.lines.lineCount, 'function')
+    const folder = await io.emptyFolder()
+    assert.ok(folder !== null)
+    try {
+      assert.deepEqual(await readdir(folder.dir), [])
+    } finally {
+      await folder.remove()
+    }
+  })
+})
+
 describe('what the review runner is built with', () => {
   it('is the state folder, and its real path when the folder is a link, so every pass denies both', async () => {
     await mkdir(join(dir, 'real-state'))

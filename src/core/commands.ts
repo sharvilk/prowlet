@@ -3,6 +3,7 @@
 // `handler` when it is built; until then it is listed and answers that it is not built.
 
 import { approvalsCommand } from './command-approvals.js'
+import { askCommand } from './command-ask.js'
 import { dismissCommand } from './command-dismiss.js'
 import {
   dismissFindingCommand,
@@ -239,6 +240,18 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'review <owner/repo#N | link>',
     summary: 'queue one pull request for review (a backlog, failed or dropped one too)',
     handler: reviewCommand,
+  },
+  {
+    name: 'ask',
+    synopsis: 'ask <owner/repo#N | link> "<question>"',
+    summary:
+      'ask the background service a question about a pull request PRowlet has reviewed, and wait for the answer (it only reads: nothing is written to GitHub)',
+    options: {
+      synopsis: '--history | --json',
+      summary:
+        "the pull request's questions and answers, oldest first · print the record as JSON, ten fields: { id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }, with cost_usd null when none was reported and standard output holding only records. Exit codes of this command: 0 answered · 1 failed or refused · 2 a usage mistake · 3 still working (it keeps running: see it with --history) · 130 cancelled with Ctrl-C",
+    },
+    handler: askCommand,
   },
   {
     name: 'replies',

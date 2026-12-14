@@ -98,6 +98,7 @@ describe('chat turns in the store', () => {
       cacheWriteTokens: null,
       durationMs: null,
       redactions: null,
+      notes: null,
       askedAt: 1000,
       answeredAt: null,
       askedFrom: 'command',
@@ -657,5 +658,110 @@ describe('migration 22', () => {
     raw.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
     assert.throws(() => migrate(raw), /newer PRowlet/)
     raw.close()
+  })
+})
+
+describe('migration 25 and the notes of a turn', () => {
+  it('migrates a version 24 file to 25 with its rows kept and reading as no notes, and a new row keeps its notes', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v23.db')
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 24)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 24')
+    raw.exec(
+      `INSERT INTO chat_turns (repo, number, head_sha, state, question, answer, asked_at, answered_at, asked_from)
+       VALUES ('acme/api', 7, '${HEAD}', 'answered', 'q', 'a', 10, 20, 'command')`,
+    )
+    raw.close()
+
+    const store = await openWatchStore(path)
+    const [old] = store.listTurns('acme/api', 7, null, 5).turns
+    assert.deepEqual([old?.question, old?.answer, old?.notes], ['q', 'a', null])
+    const notes = JSON.stringify([{ kind: 'no_source' }])
+    const id = enqueue(store, { askedAt: 100 })
+    store.claimNextTurn()
+    store.finishTurn(id, answered({ notes }), 200)
+    assert.equal(store.listTurns('acme/api', 7, null, 5).turns[0]?.notes, notes)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      MIGRATIONS.length,
+    )
+    after.close()
+    assert.match(MIGRATIONS[24] ?? '', /ALTER TABLE chat_turns ADD COLUMN notes TEXT/)
+  })
+
+  it('keeps the notes of a failed turn, and drops them for a cancelled one and for a cancel that won', async () => {
+    const store = await openWatchStore(':memory:')
+    const notes = JSON.stringify([{ kind: 'limit_lifts', at: 5000 }])
+    const failed = enqueue(store, { askedAt: 100 })
+    store.claimNextTurn()
+    store.finishTurn(
+      failed,
+      answered({ state: 'failed', answer: null, failure: 'usage_limit', notes }),
+      200,
+    )
+    assert.equal(store.listTurns('acme/api', 7, null, 5).turns[0]?.notes, notes)
+
+    const cancelled = enqueue(store, { askedAt: 300 })
+    store.claimNextTurn()
+    store.finishTurn(cancelled, answered({ state: 'cancelled', answer: null, notes }), 400)
+    assert.equal(store.listTurns('acme/api', 7, null, 5).turns[0]?.notes, null)
+
+    const flagged = enqueue(store, { askedAt: 500 })
+    store.claimNextTurn()
+    assert.equal(store.requestTurnCancel('acme/api', 7, 550), 'flagged')
+    assert.equal(store.finishTurn(flagged, answered({ notes }), 600), 'cancelled')
+    assert.equal(store.listTurns('acme/api', 7, null, 5).turns[0]?.notes, null)
+    store.close()
+  })
+
+  it('refuses notes that are not text', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = enqueue(store)
+    store.claimNextTurn()
+    assert.throws(
+      () => store.finishTurn(id, answered({ notes: 7 as unknown as string }), 2000),
+      StoreError,
+    )
+    store.close()
+  })
+})
+
+describe('cancelling one turn by its id', () => {
+  it('cancels only that turn, and a finished one says nothing is pending', async () => {
+    const store = await openWatchStore(':memory:')
+    const first = settle(store, { askedAt: 100 })
+    const second = enqueue(store, { askedAt: 200 })
+    assert.equal(store.requestTurnCancel('acme/api', 7, 300, first), 'nothing_pending')
+    assert.equal(store.listPendingTurns()[0]?.state, 'asked')
+    assert.equal(store.requestTurnCancel('acme/api', 7, 300, second + 1), 'nothing_pending')
+    assert.equal(store.listPendingTurns()[0]?.state, 'asked')
+    assert.equal(store.requestTurnCancel('acme/api', 7, 300, second), 'cancelled')
+    const running = enqueue(store, { askedAt: 400 })
+    store.claimNextTurn()
+    assert.equal(store.requestTurnCancel('acme/api', 7, 500, running - 1), 'nothing_pending')
+    assert.equal(store.listPendingTurns()[0]?.cancelRequested, false)
+    assert.equal(store.requestTurnCancel('acme/api', 7, 500, running), 'flagged')
+    assert.throws(() => store.requestTurnCancel('acme/api', 7, 500, 0), StoreError)
+    store.close()
+  })
+})
+
+describe('an idle claim', () => {
+  it('takes no write lock when no question is waiting, so another connection holding one never blocks it', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'idle.db')
+    const store = await openWatchStore(path)
+    settle(store)
+    const other = new DatabaseSync(path)
+    other.exec('BEGIN IMMEDIATE')
+    const started = Date.now()
+    assert.equal(store.claimNextTurn(), null)
+    assert.ok(Date.now() - started < 1000, 'it did not wait for the lock')
+    other.exec('ROLLBACK')
+    other.close()
+    store.close()
   })
 })

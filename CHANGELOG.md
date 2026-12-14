@@ -12,6 +12,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet
+  has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
+  files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
+  GitHub, and every file, finding and comment the answer names is checked before you see it. On a terminal it shows the
+  stage and the seconds while it waits; under the answer it says when something was cut, left out or could not be checked,
+  and a question that met Claude's usage limit says when the limit lifts. `--json` prints the record of the question (ten
+  fields, `notes` among them; standard output carries only records, whatever the exit code), and `--history` lists a pull
+  request's questions and answers, oldest first. A one-off command that holds the lock (`prowlet run --once`) is not taken
+  for the background service: the question is refused and nothing is written. Ctrl-C cancels the question. It exits 0 when answered, 1 when it failed or was
+  refused (not reviewed yet, a question already running, the service not running or on another version), 2 for a usage
+  mistake and 3 when the wait ran out and the question is still running. One question makes at most 21 GitHub reads; no
+  spending cap is set unless you set `ask_budget_usd`. `prowlet status` shows the questions asked today and `prowlet usage`
+  an `asks: N, $X` line of its own (a question that reported no cost shows as "cost not reported", never as zero). The ask
+  settings `ask_stream`, `asks_per_day` and `ask_scope = "whole_tree"` still change nothing.
 - The window has a Backlog list (`#/backlog`) of the pull requests PRowlet held back at the first start, oldest first,
   with why each is there and how long it has waited. Review now on a row queues it (the same as `prowlet review`). The
   Queue figure on Home ("N in the backlog") and the sidebar link to it.
@@ -33,7 +47,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   findings are never told them, and a finding that repeats a note word
   for word has that text removed before anything is posted. A review is given at most your newest 50 notes of a repository.
   A review whose notes cannot be read still runs, and its history line says so. `prowlet memory` shows when each note was last given to a
-  review. PRowlet's state database moves to version 24 to hold that and what follows (once, not in two steps); an older
+  review. PRowlet's state database moves to version 25 to hold that and what follows (once, not in several steps); an older
   PRowlet will not open it.
 - A note can now set a finding aside. When a finding is about something one of your notes for the repository speaks to,
   the reviewer names that note, still reports the finding at its true severity, and PRowlet then decides: the finding no
@@ -52,13 +66,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   a Comment that reads as clean: PRowlet tells you the pull request needs you, with a private draft only when nits or
   dropped findings are left to show, and the history says why. The pages, lists, the
   chat and the terminal screen all show such a finding as set aside, never as standing. The state database moves to
-  version 24.
+  version 25.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an
   address on another host are refused in a sentence that says so.
-- `config.toml` accepts nine settings for chat questions about a pull request, a feature that is not ready: nothing
-  answers a question yet, so they change nothing today. `[schedule]` takes `ask_stream`, `ask_model` and
+- `config.toml` accepts nine settings for chat questions about a pull request, for the questions
+  `prowlet ask` answers (that command is listed above; `ask_stream`, `asks_per_day` and `ask_scope = "whole_tree"` change nothing yet). `[schedule]` takes `ask_stream`, `ask_model` and
   `ask_budget_usd`, `[limits]` takes `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`
   and `ask_scope`, and `[timeouts]` takes `ask_minutes` (10 minutes by default). `prowlet status` and `prowlet doctor`
   list the ones you set. PRowlet's state database also moves to version 22 to hold questions; a database at version 21

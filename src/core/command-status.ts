@@ -12,6 +12,8 @@
 //   today        3 reviews, no daily cap | 3 of 20 reviews (max_reviews_per_day in config.toml)
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
 //   usage        today 3 attempts · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
+//   asks today   2, $0.31 | 0 | 2, cost not reported | 3, $0.31 (1 did not report its cost)   (chat questions that ran today, failed ones included; never part of the `usage` row)
+//   ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml   (only while none of the four is set; once one is, the `limits` row lists it)
 //   last review  12 min ago, a dry run: nothing was posted     (only after a review; "dry run" only when it was)
 //   notify       2 notifications not sent yet; `prowlet start` sends them     (only when some are waiting)
 //   notify       the webhook has not taken 3 notifications since …; check its settings   (only while a channel is failing)
@@ -35,6 +37,7 @@ import { channelName } from './notifyEvent.js'
 import { windowSentence } from './localApi.js'
 import { lockHolderKind, serviceFacts } from './service.js'
 import { compareVersions, isVersion } from './versionOrder.js'
+import { asksIn, describeAsks } from './askUsage.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
@@ -159,6 +162,23 @@ async function report({ config, store, context }: State): Promise<number> {
       `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${usedToday.partial ? '*' : ''} API-equivalent${usedToday.partial ? ' (* some figures were not reported or are partial)' : ''}; \`prowlet usage\` shows more`,
     ),
   )
+
+  lines.push(
+    row('asks today', describeAsks(asksIn(store.listAskUsage(), { kind: 'today' }, zone, now))),
+  )
+  if (
+    config.limits.askDiffChars === null &&
+    config.limits.askConversationEntries === null &&
+    config.limits.askCommentChars === null &&
+    config.schedule.askBudgetUsd === null
+  ) {
+    lines.push(
+      row(
+        'ask limits',
+        'none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+      ),
+    )
+  }
 
   if (state.lastReview !== null) {
     const how = state.lastReview.dry ? ', a dry run: nothing was posted' : ''

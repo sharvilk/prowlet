@@ -144,6 +144,14 @@ function stripHtmlTags(text: string): string {
 }
 
 /**
+ * Line ends as `\n` and nothing else: a carriage return that is not part of `\r\n` is dropped. On a terminal a bare one
+ * moves the cursor to the start of the line, so what follows it would be written over what came before.
+ */
+export function withoutCarriageReturns(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '')
+}
+
+/**
  * The answer text as plain text for a reader that shows it as text (never renders Markdown): cleaned as a finding's
  * prose is (hidden characters, secrets, home paths, addresses, Markdown and HTML made literal, bot commands), then the
  * escaping the cleaner added is decoded once so code reads as written (`status >= 400 && a_b_c`), then the tags of
@@ -153,7 +161,10 @@ function stripHtmlTags(text: string): string {
 export function cleanAnswerText(answer: string): { text: string; signals: TextSignals } | null {
   const done = scrubTextWhy(answer, 'prose')
   if (!done.ok) return null
-  return { text: stripHtmlTags(decodeProse(done.value.text)), signals: done.value.signals }
+  return {
+    text: withoutCarriageReturns(stripHtmlTags(decodeProse(done.value.text))),
+    signals: done.value.signals,
+  }
 }
 
 /** How many things the cleaners removed from the text, for the stored count. */
