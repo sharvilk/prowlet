@@ -108,16 +108,28 @@ describe('a finding set aside by a note never lets a review approve', () => {
     assert.deepEqual(decide({}, {}, { heldByNote: 0 }), CLEAN)
   })
 
-  it('posts a short Comment that says why instead of approving a clean pass', () => {
-    assert.deepEqual(decide({}, {}, HELD), {
+  it('leaves a draft for the owner, never a Comment that reads as clean, when the repository posts', () => {
+    for (const heldByNote of [1, 3]) {
+      assert.deepEqual(decide({}, {}, { heldByNote }), {
+        kind: 'draft',
+        reason: 'dropped_findings',
+      })
+    }
+  })
+
+  it('leaves the same draft for a repository that does not post and for a paused queue', () => {
+    const draft = { kind: 'draft', reason: 'dropped_findings' }
+    assert.deepEqual(
+      decideWithSwitch(inputOf(verdictOf({}, HELD), {}, { publish: 'draft' }), true),
+      draft,
+    )
+    assert.deepEqual(decide({}, {}, HELD, { paused: true }), draft)
+  })
+
+  it('still posts the question that stands beside a set-aside finding', () => {
+    assert.deepEqual(decide({}, {}, { heldByNote: 1, questions: 1 }), {
       kind: 'comment',
-      reason: 'no_blocking',
-      notApproved: 'note_set_aside',
-    })
-    assert.deepEqual(decide({}, {}, { heldByNote: 3 }), {
-      kind: 'comment',
-      reason: 'no_blocking',
-      notApproved: 'note_set_aside',
+      reason: 'findings',
     })
   })
 

@@ -279,10 +279,16 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 const hasFindings = (v: ReviewVerdict): boolean =>
   v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
+/**
+ * Whether one of the owner's notes set a finding aside in this review. Until the posted review can say so, such a
+ * review never approves (`approvalWhy`) and never posts a Comment that reads as clean (`decideAfterWho` leaves a draft
+ * for the owner); both are lifted together when the posted review can say that a note set a finding aside.
+ */
+const heldByNote = (v: ReviewVerdict): boolean => (v.heldByNote ?? 0) > 0
+
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
-  // Lifted when the posted review can say that a note set a finding aside: until then a set-aside never approves.
-  if ((input.verdict.heldByNote ?? 0) > 0) return 'note_set_aside'
+  if (heldByNote(input.verdict)) return 'note_set_aside'
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
   try {
@@ -456,9 +462,10 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  if (holdingDropped > 0 || verdict.questions > 0) {
+  if (holdingDropped > 0 || verdict.questions > 0 || heldByNote(verdict)) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
-    return posting
+    // A finding a note set aside leaves a draft unless a question stands: the Comment would read as clean.
+    return posting && (standing || !heldByNote(verdict))
       ? {
           ...comment(),
           ...(standing ? {} : { notApproved: approvalEnabled ? 'dropped' : 'switch_off' }),

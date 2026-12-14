@@ -57,18 +57,16 @@ describe('a finding an owner’s note set aside, through the publish step', () =
     assert.equal(t.w.approved().length, 1)
   })
 
-  it('posts a Comment and writes no approval, no approval record and no hold, though the gate is a PASS', async () => {
+  it('posts no Comment that reads as clean and no clean-pass notice, and writes no approval, record or hold', async () => {
     const outcome = outcomeOf({ noteAside: aside })
     assert.equal(outcome.panel.gate, 'PASS')
     const t = build({ ...APPROVE, outcome })
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.logs.length, 0, 'no approval record')
-    assert.equal(t.w.commented().length, 1)
-    assert.ok(
-      (step.notification?.summary ?? '').includes(NOT_APPROVED_SENTENCES.note_set_aside),
-      step.notification?.summary ?? 'no summary',
-    )
+    assert.equal(t.w.commented().length, 0, 'nothing posted as a clean review')
+    assert.equal(step.notification, undefined, 'no "no findings" notice')
+    assert.equal(step.note, 'nothing was written (dropped_findings)')
     assert.equal(step.outcome?.holdsApproval, undefined, 'a hold would approve it again later')
   })
 

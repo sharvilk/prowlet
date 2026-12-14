@@ -25,26 +25,36 @@ function patterns(facts: readonly string[]): RegExp[] {
     .map((words) => new RegExp(words.map(escape).join('\\s+'), 'giu'))
 }
 
+/** The shape of a note's id anywhere in a text. An id is only ever written in a finding's `note` field. */
+const NOTE_ID_IN_TEXT = /m-[0-9a-f]{8}/giu
+
 const FIELDS = ['title', 'body', 'evidence', 'suggestion', 'diagram'] as const
 
-/** The findings with every quoted note taken out of their text, and how many findings had one. */
+/**
+ * The findings with every quoted note, and every note id, taken out of their text, and how many findings quoted a
+ * note. When there are notes, a finding's `note` field is the only place an id may be; nothing is changed when there
+ * are none.
+ */
 export function withoutQuotedNotes(
   findings: readonly Finding[],
   facts: readonly string[],
 ): { findings: Finding[]; changed: number } {
+  if (facts.length === 0) return { findings: [...findings], changed: 0 }
   const found = patterns(facts)
-  if (found.length === 0) return { findings: [...findings], changed: 0 }
   let changed = 0
   const out = findings.map((finding) => {
     let next = finding
+    let quoted = false
     for (const field of FIELDS) {
       const text = finding[field]
       if (typeof text !== 'string') continue
       let cleaned = text
       for (const pattern of found) cleaned = cleaned.replace(pattern, NOTE_REMOVED)
+      if (cleaned !== text) quoted = true
+      cleaned = cleaned.replace(NOTE_ID_IN_TEXT, NOTE_REMOVED)
       if (cleaned !== text) next = { ...next, [field]: cleaned }
     }
-    if (next !== finding) changed += 1
+    if (quoted) changed += 1
     return next
   })
   return { findings: out, changed }

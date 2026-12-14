@@ -87,7 +87,7 @@ type Found = RecordFindings['findings']
 function keptFindings(findings: Found): Found {
   return findings
     .map((finding, index) => ({ finding, index }))
-    .filter(({ finding }) => finding.kept)
+    .filter(({ finding }) => finding.kept && finding.noteAside === undefined)
     .sort((a, b) => rankOf(a.finding.severity) - rankOf(b.finding.severity) || a.index - b.index)
     .map(({ finding }) => finding)
 }

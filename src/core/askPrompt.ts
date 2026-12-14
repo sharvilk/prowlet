@@ -11,6 +11,7 @@
 //
 // The pre-trust scan is run on the uncut texts and only counts: a hit never stops a question.
 
+import { NOTE_ID_PATTERN } from './memory.js'
 import { block } from './prompts.js'
 import { scanPreTrust } from './pretrust.js'
 import type { AskContext, ConversationEntry } from './askContext.js'
@@ -113,11 +114,14 @@ function findingsBlock(context: AskContext): string {
   const lines = [`Reasons for the gate: ${record.reasons.join('; ') || 'none'}`, '']
   for (const f of record.findings) {
     const where = f.line === null ? f.file : `${f.file}:${f.line}`
-    lines.push(
-      `${f.id} [${f.severity}, ${f.category}] ${where} (${f.kept ? 'stood' : 'refuted by the verifier'})`,
-      f.text,
-      '',
-    )
+    // Only the note's id is given, never its text: a finding set aside by the owner's note holds nothing.
+    const fate =
+      f.noteAside !== undefined
+        ? `set aside by the owner's note${NOTE_ID_PATTERN.test(f.noteAside) ? ` ${f.noteAside}` : ''}, so it holds nothing`
+        : f.kept
+          ? 'stood'
+          : 'refuted by the verifier'
+    lines.push(`${f.id} [${f.severity}, ${f.category}] ${where} (${fate})`, f.text, '')
   }
   return block(
     `PRowlet's review record: the findings (PRowlet's words from ${THIRD_PARTY})`,

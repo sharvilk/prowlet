@@ -16,7 +16,7 @@ import type { Severity } from './findings.js'
 import { dismissalReach, keyOfKept } from './earlierFindings.js'
 import type { KeptFinding, PostedKind, StoredDismissal } from './watch-ports.js'
 
-export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted' | 'dismissed'
+export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted' | 'dismissed' | 'set-aside'
 
 export type PostedFinding = {
   role: PostedRole
@@ -58,9 +58,10 @@ export function postedView(
   kind: PostedKind,
   fold = true,
 ): PostedView {
-  // A finding the owner had dismissed is in the record but in no list the publisher wrote: it is not counted.
-  const gone = findings.filter((f) => f.dismissed === true)
-  findings = findings.filter((f) => f.dismissed !== true)
+  // A finding the owner had dismissed, or one of the owner's notes set aside, is in the record but in no list the
+  // publisher wrote: it is not counted and never folded into a standing finding.
+  const gone = findings.filter((f) => f.dismissed === true || f.noteAside !== undefined)
+  findings = findings.filter((f) => f.dismissed !== true && f.noteAside === undefined)
   const standing = findings.filter((f) => f.kept).map(itemOf)
   const lists = {
     blocking: standing.filter((i) => i.severity !== 'nit'),
@@ -107,7 +108,12 @@ export function postedView(
     }
   }
   for (const f of gone) {
-    byId.set(f.id, { role: 'dismissed', severity: f.severity, foldedInto: null, alsoAt: [] })
+    byId.set(f.id, {
+      role: f.dismissed === true ? 'dismissed' : 'set-aside',
+      severity: f.severity,
+      foldedInto: null,
+      alsoAt: [],
+    })
   }
   const counts: Record<string, number> = {}
   const count = (severity: string): void => {
