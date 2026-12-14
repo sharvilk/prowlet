@@ -12,6 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet dismiss-finding ... --remember` dismisses a finding and also keeps your reason as a note for the repository.
+  If the note cannot be written, the dismissal still stands and the command says both.
 - `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
   repository's notes (with when each was written, where it came from and when it was last used), and `prowlet memory
   remove <id>` removes one. The notes are plain files in `~/.prowlet/profile/` on your Mac, up to 500 characters each and
