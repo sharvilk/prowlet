@@ -47,7 +47,7 @@ import {
   emptyProfile,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
-import { ASK_POLL_MS } from '../../src/core/askWorker.js'
+import { ASK_DEADLINE_GRACE_MS, ASK_POLL_MS } from '../../src/core/askWorker.js'
 import { FAILURE_RESTART } from '../../src/core/chatTurns.js'
 import type { Ran } from '../../src/core/ports.js'
 import {
@@ -5680,8 +5680,10 @@ describe('the chat worker inside prowlet start', () => {
    */
   const handDeadlines = () => {
     const pending = new Map<() => void, number>()
+    const lengths: number[] = []
     const sleeper: Sleeper = {
       sleep(ms, signal) {
+        lengths.push(ms)
         return new Promise((resolve) => {
           if (signal.aborted) return resolve()
           const end = (): void => {
@@ -5695,6 +5697,7 @@ describe('the chat worker inside prowlet start', () => {
     }
     return {
       sleeper,
+      lengths,
       tick: (): void => {
         for (const [end, ms] of [...pending]) if (ms <= ASK_POLL_MS) end()
       },
@@ -5871,5 +5874,29 @@ describe('the chat worker inside prowlet start', () => {
     assert.equal(code, 143)
     const args = a.runs[0]?.args ?? []
     assert.equal(args[args.indexOf('--model') + 1], 'sonnet')
+  })
+
+  it('times a question by the ask_minutes its own answer read, not the copy the review loop last read', async () => {
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig({ replies: [stream(answerText('ok'))] })
+    r.state.askIo = async () => ioOf(a)
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      // the setting changes after the loop's last read of config.toml, then a question comes
+      r.state.config = `${CONFIG}[timeouts]\nask_minutes = 7\n`
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
+      r.send('SIGTERM')
+    }
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.ok(
+      hand.lengths.includes(7 * MIN + ASK_DEADLINE_GRACE_MS),
+      `the deadline armed when claude started uses 7 minutes: ${hand.lengths.filter((ms) => ms > ASK_POLL_MS).join(', ')}`,
+    )
   })
 })

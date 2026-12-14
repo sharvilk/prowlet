@@ -493,6 +493,111 @@ describe('the chat worker', () => {
     await r.done
   })
 
+  it('arms the deadline again when claude starts, so a slow gathering never cuts a run that ends within its own time', async () => {
+    // A sleeper that ends a long wait only once the clock has passed its due time, as a real timer would.
+    const clock = fixedClock(T0)
+    const long: { due: number; end: () => void }[] = []
+    const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+      new Promise((resolve) => {
+        if (signal.aborted) return resolve()
+        signal.addEventListener('abort', () => resolve(), { once: true })
+        if (ms > ASK_POLL_MS) long.push({ due: clock.now() + ms, end: resolve })
+      })
+    const fireDue = async (): Promise<void> => {
+      for (const timer of long.splice(0)) {
+        if (timer.due <= clock.now()) timer.end()
+        else long.push(timer)
+      }
+      await settle()
+    }
+    let release: (() => void) | null = null
+    let tell: ((stage: TurnStage) => void) | null = null
+    const stop = new AbortController()
+    const worker = createAskWorker({
+      clock,
+      log: () => undefined,
+      sleep,
+      stop: stop.signal,
+      store,
+      askTimeoutMs: () => 5 * MINUTE,
+      answer: (_turn, _signal, stage) => {
+        tell = stage
+        return new Promise<AskResult>((resolve) => {
+          release = () => resolve(answered())
+        })
+      },
+    })
+    // stored before the worker starts: this sleeper never ends the two-second idle wait
+    const id = store.enqueueTurn(question()) as number
+    const done = worker.run()
+    for (let i = 0; i < 20 && tell === null; i += 1) await settle()
+    assert.ok(tell, 'the run started')
+    // the gathering takes a minute, then claude starts and runs for almost all of its five minutes
+    clock.set(T0 + MINUTE)
+    ;(tell as (stage: TurnStage) => void)('reading')
+    clock.set(T0 + 6 * MINUTE)
+    await fireDue()
+    assert.equal(
+      turnById(id).state,
+      'running',
+      'the deadline armed at the claim has passed and did not end it',
+    )
+    ;(release as unknown as () => void)()
+    for (let i = 0; i < 20 && turnById(id).state === 'running'; i += 1) await settle()
+    assert.equal(turnById(id).state, 'answered')
+    stop.abort()
+    await done
+  })
+
+  it('arms the deadline again only once, however many times claude starts', async () => {
+    let tell: ((stage: TurnStage) => void) | null = null
+    const r = rig({
+      askTimeoutMs: 5 * MINUTE,
+      answer: (_turn, _signal, stage) => {
+        tell = stage
+        return new Promise<AskResult>(() => undefined)
+      },
+    })
+    store.enqueueTurn(question())
+    await until(r.time, () => tell !== null, 'the run starts')
+    const told = tell as unknown as (stage: TurnStage) => void
+    told('reading')
+    told('writing')
+    told('reading')
+    const deadlines = r.time.lengths.filter((ms) => ms === 5 * MINUTE + ASK_DEADLINE_GRACE_MS)
+    assert.equal(deadlines.length, 2, 'one at the claim and one when claude first starts')
+    // the run ignores its abort, so only its deadline lets the worker return
+    r.stop.abort()
+    await r.time.expire()
+    await r.done
+  })
+
+  it('never asks a timer to wait longer than a timer can, at the largest ask_minutes', async () => {
+    let started = false
+    const r = rig({
+      askTimeoutMs: 35_791 * MINUTE,
+      answer: () => {
+        started = true
+        return new Promise<AskResult>(() => undefined)
+      },
+    })
+    store.enqueueTurn(question())
+    await until(r.time, () => started, 'the run starts')
+    assert.ok(r.time.lengths.length > 0)
+    assert.ok(
+      r.time.lengths.every((ms) => ms <= 2_147_483_647),
+      `every wait fits a timer: ${Math.max(...r.time.lengths)}`,
+    )
+    assert.ok(
+      r.time.lengths.includes(2_147_483_647),
+      'the deadline is the longest wait a timer can hold',
+    )
+    // the run ignores its abort, so only its deadline lets the worker return
+    r.stop.abort()
+    await r.time.expire()
+    await r.done
+  })
+
   it('goes on when the look for a cancel fails, and when the claim fails', async () => {
     let looks = 0
     let claims = 0

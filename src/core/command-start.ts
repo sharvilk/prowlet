@@ -261,6 +261,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   const onStop = (): void => askStop.abort()
   if (stop.aborted) onStop()
   else stop.addEventListener('abort', onStop, { once: true })
+  // `ask_minutes` as the latest answer read it, so a question's deadline and its own run use the same setting.
+  let askMs = state.config.timeouts.askMs
   const asks = createAskWorker({
     clock,
     // The worker's two-second look runs on the deadline timer, so the loop's pacing never shares a clock with it.
@@ -268,11 +270,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop: askStop.signal,
     store,
     log: say,
-    askTimeoutMs: () => state.config.timeouts.askMs,
+    askTimeoutMs: () => askMs,
     answer: async (turn, signal, stage) => {
       // The settings are read again for each question; a file that does not read leaves the ones in force.
       const read = await reread(state)
       const config = read.kind === 'text' ? read.config : state.config
+      askMs = config.timeouts.askMs
       const io = await app.askIo(config)
       return answerTurn(
         {

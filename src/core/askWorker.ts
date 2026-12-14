@@ -38,6 +38,8 @@ import type { WatchStore } from './watch-ports.js'
 export const ASK_POLL_MS = 2000
 /** How long past `ask_minutes` a question may hold the worker before the worker gives up on it. */
 export const ASK_DEADLINE_GRACE_MS = 30_000
+/** The longest wait a timer can hold: Node fires a longer one after 1 ms. */
+const LONGEST_TIMER_MS = 2_147_483_647
 /** The wait before a row's end is written a second time. */
 export const FINISH_RETRY_MS = 1000
 
@@ -60,7 +62,10 @@ export type AskWorkerDeps = {
    * has got. It should not reject; one that does fails the question as an internal error.
    */
   answer(turn: ChatTurn, signal: AbortSignal, stage: (stage: TurnStage) => void): Promise<AskResult>
-  /** How long a question may wait unanswered across a service start before it is failed as expired. */
+  /**
+   * `ask_minutes` in milliseconds, from the settings the latest answer read: how long a question may wait unanswered
+   * across a service start before it is failed as expired, and the base of each question's deadline.
+   */
   askTimeoutMs(): number
 }
 
@@ -73,6 +78,8 @@ export type AskWorker = {
 
 export function createAskWorker(deps: AskWorkerDeps): AskWorker {
   const { clock, store, stop } = deps
+  const deadlineMs = (): number =>
+    Math.min(deps.askTimeoutMs() + ASK_DEADLINE_GRACE_MS, LONGEST_TIMER_MS)
   let wake: AbortController | null = null
   let kicked = false
 
@@ -141,9 +148,30 @@ export function createAskWorker(deps: AskWorkerDeps): AskWorker {
     })()
 
     // A run that ignores the abort (a hung read, a checkout that does not end) must not hold the one worker for ever.
+    // The deadline is armed at the claim, which bounds the gathering, and armed once more when `claude` first starts:
+    // `claude`'s own time starts there too, so a run that ends by itself within it is never cut short.
+    let expire: () => void = () => undefined
+    const expired = new Promise<'expired'>((resolve) => {
+      expire = () => resolve('expired')
+    })
+    let deadline = new AbortController()
+    const arm = (): void => {
+      deadline.abort()
+      const timer = new AbortController()
+      deadline = timer
+      void deps.sleep(deadlineMs(), timer.signal).then(() => {
+        if (!timer.signal.aborted) expire()
+      })
+    }
+    arm()
+    let rearmed = false
     const answering = deps
       .answer(turn, run.signal, (stage) => {
         if (finished) return
+        if (stage === 'reading' && !rearmed) {
+          rearmed = true
+          arm()
+        }
         try {
           store.setTurnStage(turn.id, stage)
         } catch {
@@ -151,11 +179,9 @@ export function createAskWorker(deps: AskWorkerDeps): AskWorker {
         }
       })
       .catch((): AskResult => failedResult('internal_error', clock.now() - startedAt))
-    const expired = deps
-      .sleep(deps.askTimeoutMs() + ASK_DEADLINE_GRACE_MS, watching.signal)
-      .then((): 'expired' => 'expired')
     const first = await Promise.race([answering, expired])
     finished = true
+    deadline.abort()
     watching.abort()
     let result: AskResult
     if (first === 'expired') {

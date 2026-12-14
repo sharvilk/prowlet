@@ -3330,8 +3330,13 @@ only when there is one, so a write lock held by another process never stalls the
   limit a question meets fails that question as `usage_limit`; reviews carry on as they were.
 - **A deadline.** A run that ignores the abort (a GitHub read or a checkout that does not end) must not hold the one
   worker and queue every later question behind it. The worker stops waiting `ask_minutes` plus 30 seconds after the claim,
-  aborts the run and fails the row as `timed_out`, without the run's cost (the run never reported it); the next question is
-  claimed at once. A run that does end by itself is never cut short by this: `claude`'s own timeout is `ask_minutes`.
+  and again the same time after `claude` first starts (the deadline is armed once more then, and only then); it aborts the
+  run and fails the row as `timed_out`, without the run's cost (the run never reported it); the next question is claimed
+  at once. A run that does end by itself is never cut short by this: `claude`'s own time, `ask_minutes` for its tries
+  together, starts when it first starts, as the second deadline does. The second deadline uses the `ask_minutes` that
+  question's answer read from `config.toml` (the first, armed before that read, uses the value the previous answer read),
+  and every wait is held to the longest a timer can wait (about 24.8 days), so the largest `ask_minutes` never fires at
+  once.
 - **Failure of the worker's own steps.** A read of the cancel flag that throws is tried again two seconds later; a failed
   claim is tried again at the next look; a `finishTurn` that throws is tried once more after a second, and when that fails
   too the service log gets `chat question <id>: its end could not be recorded (<code>)` (the error's system code or
