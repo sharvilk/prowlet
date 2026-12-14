@@ -167,6 +167,42 @@ describe('prowlet findings', () => {
     assert.equal((await run('findings', 'acme/api#412')).out, out, 'the ids stay the same')
   })
 
+  it('shows a finding a note set aside as set aside by that note, and does not count it as holding', async () => {
+    enqueue(412)
+    store.saveReviewRecord(
+      record({
+        findings: [
+          kept({ id: 'f1', noteAside: 'm-3f9a1c20' }),
+          kept({
+            id: 'f2',
+            severity: 'minor',
+            file: 'src/b.ts',
+            text: 'The retry charges twice\nA failed call is repeated.',
+          }),
+        ],
+      }),
+    )
+    const { code, out } = await run('findings', 'acme/api#412')
+    assert.equal(code, 0)
+    assert.equal(
+      out,
+      [
+        'acme/api#412: 1 of 2 findings hold the approval in its newest review (head aaaaaaa)',
+        '  F1  major  src/a.ts  The loop skips the last row',
+        '      set aside by note m-3f9a1c20; it holds again once the note is removed',
+        '  F2  minor  src/b.ts  The retry charges twice',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('shows no set-aside line for a marker that is not a note id', async () => {
+    enqueue(412)
+    store.saveReviewRecord(record({ findings: [kept({ id: 'f1', noteAside: 'm-3f9a1c20\nF9' })] }))
+    const { out } = await run('findings', 'acme/api#412')
+    assert.doesNotMatch(out, /set aside by note/)
+  })
+
   it('says so when no finding holds, and when the pull request has no record', async () => {
     store.saveReviewRecord(record({ findings: [] }))
     const none = await run('findings', 'acme/api#412')

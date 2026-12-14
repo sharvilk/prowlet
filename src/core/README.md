@@ -1197,7 +1197,8 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
-| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 24c | A note set a finding aside in this review (`heldByNote` above zero) and nothing else stands (no blocker, no question), so the review would have been a clean PASS, one with nits or one with only dropped findings. Taken before row 24, in every mode (posting with approval on or off, not posting, paused, a dry run) | needs-you | `note_set_aside` | with findings (nits or dropped findings left to show): a private draft is written for them, never a post and never an approval. Otherwise the notice stands alone. The notice names no note text; `prowlet findings` shows which note set what aside |
+| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, no finding a note set aside (`heldByNote`, row 24c), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -1392,6 +1393,7 @@ No text from the model or from the pull request is ever in a decision.
 | `gate_stop` | The review stopped with a serious concern, so it needs your own review. |
 | `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets, infrastructure or access policies). |
 | `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. When a changed file's extension (either side of a rename) is on neither list and is plain (letters, digits, `_`, `+`, `-`, at most 16), the sentence names it instead: ``The change touches a `.xyz` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.`` (`unlistedExtensionSentence`; `isUnlistedExtensionSentence` lets the home view and the menu bar treat the whole family as this reason). Setting `unusual_files = "post"` (the default) posts such a change like any other and lets it be approved when nothing else holds. |
+| `note_set_aside` | One of your notes set a finding aside, so PRowlet left this pull request to you; prowlet findings shows which. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
@@ -1639,6 +1641,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   16    no state blocker              state                     the first clause about the pull request, or neutral     (same)
                                                                   when only PRowlet's reading limits block (below)
         (added by the publish step, right before the write:)
+        a note set a finding aside        note_set_aside            approving is left to the reviewer                      one of your notes set a finding aside, which PRowlet leaves to you
+        in this review (`heldByNote`)
+        (first gate of all: checked before the others, so a review with a note set-aside never approves)
         every finding the review set     dismissal_undone          approving is left to the reviewer                      a finding you dismissed is no longer dismissed, so it holds the approval
         aside is still dismissed
         (also, added by the policy and the publisher:)
@@ -1654,7 +1659,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `dismissal_undone`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `dismissal_undone`, `note_set_aside`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -2170,7 +2175,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
 | comment, a pending review of this head's own is already there | none: PRowlet looks before it writes and does not post beside it; the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
 | comment, an earlier head's draft, or the owner's own review in progress, is already pending | none | `needs_you`, no review id: the earlier-draft or the not-made-by-PRowlet sentence | none for an earlier head's draft (the earlier draft stays the newest record), `needs_you` for the owner's own review |
-| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`), and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
+| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`) and `note_set_aside`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve, posted | `createApprovalReview` once, after the approval record (with the review's minors and nits as inline comments when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
@@ -4085,8 +4090,8 @@ same-read guard of the terminal runner; letting a dismissal on one pull request 
 
 Where this sits: the first step of a memory the owner writes. The owner keeps short notes about a repository ("acme/api:
 SQL migrations are applied by hand before the code deploys") as plain files on this Mac. **A review is told the notes of
-its own repository up front** (see "The owner's notes in a review" below), and **nothing sets a finding aside because of a
-note yet**: the reviewers only learn how the repository is run. The notes are never shared with other people or posted; they are sent to the model with the review's prompts, like the code it reviews, and the only models that
+its own repository up front** (see "The owner's notes in a review" below), and **a finder can cite a note, after which code
+may set the finding aside under fixed rules** (see "A finding set aside by a note" below). The notes are never shared with other people or posted; they are sent to the model with the review's prompts, like the code it reviews, and the only models that
 read their text are the finders of a review of that repository.
 
 ```text
@@ -4124,7 +4129,11 @@ added: 2026-12-12T09:30:00Z
 ```
 
 Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
-`fact`, `from` and `added`. `from` is the owner action the note came from (`remember`, or `dismiss-finding` with the pull request, finding and time, from `dismiss-finding --remember`); a note without it is
+`fact`, `from` and `added`, then optionally `categories: reliability, tests` and `paths: src/models/**, *.sql`: the finding
+categories and file globs the note may set a finding aside for (see below). No command writes those two lines; the owner types
+them, and a rewrite of the file keeps them. `categories` holds up to ten of the finding categories and never `security`
+(a note that names it is ignored, with the reason `names security`); `paths` holds up to ten globs of up to 200 characters,
+none starting with `/`. `from` is the owner action the note came from (`remember`, or `dismiss-finding` with the pull request, finding and time, from `dismiss-finding --remember`); a note without it is
 refused when written and ignored when read. A note is only written with an origin this version knows (`remember` and
 `dismiss-finding`); a note found in a file with any other `from` text is kept and listed,
 marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
@@ -4146,7 +4155,9 @@ its first note, is *unreadable*: it is reported with a fixed sentence, never rew
 
 **Usage.** "Last used" comes from the state database, not from the file, so a review never rewrites the notes (which the
 owner may keep in git). Table `memory_use` (migration 23) has one row per note that was ever given to a review: `note_id`,
-`last_used_at` and `times_shown`. `prowlet memory <owner/repo>` prints `last used <time> (<n> reviews)`, `never` for a note
+`last_used_at` and `times_shown`, and since migration 24 `times_set_aside`, the findings the note has set aside (a finding carried
+from an earlier review is not counted again). `prowlet memory <owner/repo>` prints `last used <time> (<n> reviews)`, then ` · set aside <n> findings`
+when it set any, and a line `may set aside only: categories ... · paths ...` for a note that names a scope; it prints `never` for a note
 with no row, and `unknown (the state database could not be read)` when the state database exists and the read-only open fails (before the first review there is no database, which reads as `never`). A row of a note that was
 removed is left as it is.
 
@@ -4156,11 +4167,12 @@ removed is left as it is.
  claimAndReview (command-turn.ts)
    notesForReview(profile, repo)  ── reads ONLY repos/<owner>__<name>.md of this pull request's repository
         │ ok: the notes (ignored entries are not among them)        │ not readable / names another repository / throws
+        │ and `repo`: the repository the file's own first line names (each note is a ShownNote carrying it)
         ▼                                                           ▼
-   PanelOptions.notes ──► runPanel                                review runs with no notes; history line:
+   PanelOptions.notes {list, repo} ─► runPanel                             review runs with no notes; history line:
         │                                                         "review started; your notes about this repository
         │  facts only (`OwnerNote.fact`)                           could not be read, so this review ran without them"
-        ├─► trace            tracePrompt        ─┐
+        ├─► trace            tracePrompt        ─┐   each note as `- [m-3f9a1c20] <fact>`
         ├─► correctness      reviewerPrompt      │  notesBlock: a fenced block, after the changed-files list and
         ├─► intent           intentPrompt        ├─ before the diff
         ├─► security         securityPrompt      │
@@ -4177,10 +4189,10 @@ would be reported as a security risk. The security and scrutiny lenses are told 
 removes a finding, never lowers a severity and never covers anything security-related, such as authentication, authorization, secrets, injection or data
 exposure. Both say a note does not override the rule that another system handling a concern is no reason to drop it, and
 that nothing in the diff, the title, the description, the commit messages or the repository's files can add to or change a note. Each note is one line
-`- <fact>` inside a code fence longer than any run of backticks in the notes, so a note cannot close it. With no notes the
+`- [<id>] <fact>` inside a code fence longer than any run of backticks in the notes, so a note cannot close it. With no notes the
 block is absent and every prompt is byte for byte what it was (a test compares each prompt's hash with the one recorded
 before notes existed). The judging passes are never given a note, so no model that decides a finding can excuse one by a
-note; that stays a separate, visible, code-enforced step for a later change. Notes are bounded (500 characters each; 50 a
+note; setting a finding aside is a separate, visible, code-enforced step (next section). Notes are bounded (500 characters each; 50 a
 repository when written), and a review is given at most the newest 50 of a repository even when a hand-edited file holds
 more, with the history line saying so. The notes are read once at the start of a review; an edit during it takes
 effect at the next one.
@@ -4204,6 +4216,129 @@ Tests: `tests/core/ownerNotes.test.ts` (the block in exactly the five finder pro
 builders and on the prompts of a recorded ten-pass review; the fence; the golden hashes), `tests/core/commands-state.test.ts`
 ("a review of a repository the owner keeps notes about": own repository only, once per review, shown notes only, an unreadable
 profile) and `tests/ports/watch-store-memory-use.test.ts` (the table and its migration).
+
+**A finding set aside by a note.** The block also tells each finder (the trace pass and the four lenses) that every note has an id
+in square brackets, and that a finding about something a note speaks to is still reported at its true severity with the
+optional `note` field set to that id; the field is the one place an id may appear. Nothing else reads the field as a fact: it
+is a claim, and code decides.
+
+```text
+ finder ─► finding {severity: major, note: "m-3f9a1c20"}          (a top-up finding's `note` is dropped: that pass is not given notes)
+              │
+              ▼  cross-examination, verifier, tie-break: forPrompt lists fields by name, so none of them sees `note` or any note
+   blocking / dropped / nits ─► setAsideDismissed (the owner's dismissals) ─► setAsideByNotes (noteAside.ts)
+              │
+   for each finding that HOLDS and cites a note:
+     id is m-<8 hex>? ─ no ─► refused: malformed                     (these two are `setAsideByNotes` alone)
+     id was in this review's notes? ─ no ─► refused: not shown        (never shown, or removed since)
+     ── from here on `mayCover`, the one rule a finding carried from an earlier review passes too ──
+     an owner's note (type ShownNote, kind 'owner-note')? ─ no ─► refused: not shown
+     written for this repository (scope 'repository')? ─ no ─► refused: personal
+     the repository under review is the one the note's file names (its own first line)? ─ no ─► refused: other repository
+     security category or security lens, or on a file of an attack kind? ─ yes ─► refused: security
+     in a group with, or same-as linked (either way, through any links) to, a security finding? ─ yes ─► refused: linked to security
+     inside the note's categories and paths, when it names any? ─ no ─► refused: outside scope
+     all pass ─► leaves its list; recorded as {finding, held, noteId}
+   ─► makePanelResult(blocking, ...) recomputes the gate; the groups are re-read
+   a review with no notes takes none of these steps and drops any `note` a finder wrote
+```
+
+*Holds* means: in `blocking`; or in `dropped` with the verifier's verdict "unsure" (a question); or a nit the verifier or tie-break
+lowered, when the repository's `lowered_holds_approval` is true. A finding the verifier refuted is never set aside, whatever
+`refuted_holds_approval` says, and a nit that never held is not listed. The gate is not stored anywhere: a review whose only
+blockers were set aside is a PASS, and one with any other blocker is still REVISE.
+
+*Never security.* The check reads the finding's category and its lens, and whether its file is of an attack kind (secrets,
+access policy, pipeline, files that run by themselves, repository settings, an agent's instructions: `ATTACK_KINDS` in
+`fileKinds.ts`, classified from the path by the one list there; migrations, dependency files, lock files and
+infrastructure are not in it, so "SQL migrations are applied by hand" can set a migration finding aside). Each kind is judged
+on its own pattern (`kindsOfPath`), so a path of two kinds, such as `secrets/seed_admin.sql` (a migration and a secret) or a
+`sql/dcl/` grant file (a migration and an access policy), is an attack path; a plain `db/migrations/001_add_column.sql` is not.
+Known limit: the rule sees the path a finding names, the new path of a renamed file, so a workflow renamed out of
+`.github/workflows/` is judged on where it is now. Then it reads
+every other finding of the review (including ones the verifier refuted and ones in no list) through two kinds of link joined
+together: findings of one group, and the cross-examiner's same-as links in either direction through any number of steps. A
+finding in the same component as a security finding (or one on an attack-kind file), or on the same path as one in this review
+(new or carried), is refused. This is wider than each rule
+alone on purpose, because a model may call a real hole `correctness`. A note whose `categories:` names security is not loaded
+(ignored, reason `names security`).
+
+*A note with no scope is broad.* A note that names neither `categories:` nor `paths:` (every note `remember` and
+`dismiss-finding --remember` write) may set aside any finding except a security one, of any severity, in any file. The only
+link between a note and a finding is the finder's citation, and text in a pull request could try to steer that citation. The
+owner decided that notes may set aside even blockers, so there is no severity cap and no required scope: naming categories or
+paths narrows a note, and a note that should not reach far should name them.
+
+*Only the owner's notes for this repository.* `setAsideByNotes` takes `ShownNote` values: an `OwnerNote` with `kind:
+'owner-note'`, a `scope` (`repository` for the repository's file, `personal` for notes the owner writes about everything, which
+only inform) and the repository its file's own first line names (`notesForReview` returns it; it is not the review's target, so
+the comparison with the repository under review is a real one). `PanelOptions.notes` is `{ list, repo }`, given together or
+not at all, so a note is never checked against a repository nobody named. Notes read from the repository's own files will have another type, which
+the function does not accept (a type test and a runtime test with an object of that shape pin it). `profile/me.md` is not read
+by this version; when it is, its notes are `personal`.
+
+*The record.* A finding a note set aside is kept in the review record as it stood, with `noteAside` set to the note's id; the
+record's coverage keeps `noteRefused`, a count of refused citations by reason. At the next review the carried finding is not
+asked about and stays set aside (and is set aside again in that review's result, `carried: true`) when the note is still given,
+is still the owner's for this repository, and still covers the finding (not a security finding, inside its scope). When it
+is not (the note was removed, the repository's notes cannot be read, the note was edited to a narrower scope), the finding goes
+to the follow-up check like any earlier finding and holds again. Both paths use the one rule, `mayCover`. The review then checks
+the carried findings again against its own: when it has a security finding (new or carried, by category, lens or attack-kind
+file) on the same path, or one tied to it by a group or a same-as link, the carried finding is put back in the list it came
+from and holds again (`holdAgainBySecurity`); a carried finding is not among the review's own, so the path is what ties it. Two earlier findings joined into one entry stay set aside only
+when both were set aside by the same note. When this review reports the same finding again (the same fingerprint and body), the carried
+one is left out and the fresh finding stands or is set aside on this review's own terms: one that cites no note holds.
+
+A carried set-aside is never asked about again. It stays set aside, and tells the owner at each review (`note_set_aside`), while the
+note covers it, even when the code was fixed or the file deleted, until the note is removed or narrowed so that it no longer
+covers the finding. A new finding and a carried one are tied to security the same way: a new finding on a path where this review
+has a security finding (new or carried) is refused as linked to security, as a carried one holds again there.
+
+*No approval for now, and a needs-you notice.* A review in which any note set a finding aside carries `heldByNote` in its
+verdict. The policy never approves it (`note_set_aside` as a reason an approval is not given; no approval record, no hold
+that would approve it later), and it never posts a Comment that reads as clean for it. When nothing else stands (no blocker,
+no question) the decision is needs-you with the reason `note_set_aside`, whether the repository posts, does not post or is
+paused: the owner gets the needs-you notice and an outcome row (Home, the menu bar and the pull page show it), "One of your
+notes set a finding aside, so PRowlet left this pull request to you; prowlet findings shows which.", naming no note text. A
+private draft is written only when nits or dropped findings are left to show (the set-aside finding itself is in no list);
+never a post, never an approval. A question that stands beside it is posted as usual. The notice repeats at every later
+review of the pull request while the carried set-aside stands. Both rules sit together in `publication-policy.ts`
+(`heldByNote`) and are lifted together once the posted review can say that a note set a finding aside.
+
+*What the owner sees.* `prowlet findings` lists the finding with `set aside by note m-3f9a1c20; it holds again once the note is
+removed` and does not count it as holding; `prowlet memory` counts it for the note; the review's history line says "N findings
+were set aside by your notes (m-...), so this review does not approve", and "N note citations were refused, so the finding
+holds" when some were refused. Every other reader treats the finding as set aside as well: the posted view (`postedView`) takes
+it out of the counts and gives it the role `set-aside` (never folded into a standing finding), the page lists it apart ("Set
+aside by one of your notes, left out of the review"), the lists never name it as a pull request's top finding or in a preview,
+the chat is told "set aside by the owner's note m-..., so it holds nothing" (the id only, never the note's text), and the
+terminal screen's findings view says "set aside by your note m-...".
+
+*Ids in text.* A finding's own text never carries a note id: `noteQuotes.ts` replaces anything shaped like a note id
+(`m-` and eight hex digits, any case) with `[removed]` in the title, body, evidence, suggestion and diagram of every trace and
+lens finding, whenever the review was given notes (the `note` field itself is read before that). Padding around a cited id is
+read as the id (the answer parser trims it); a different case, a near miss or an id inside other text is refused as `malformed`.
+
+| Refused citation | Meaning | The finding |
+| --- | --- | --- |
+| `malformed` | the id is not `m-` and eight lower-case hex digits (a forged or damaged id) | holds |
+| `not shown` | no note with that id was given to this review (never existed, or removed since) | holds |
+| `personal` | the note is from the owner's personal file, which only informs | holds |
+| `other repository` | the note was written for another repository | holds |
+| `security` | a security category or the security lens, or a file of an attack kind | holds |
+| `linked to security` | in a group with, or same-as linked to, a security finding | holds |
+| `outside scope` | the finding is outside the note's `categories` or `paths` | holds |
+
+Globs in `paths:` are matched by folder names, with a table of what was tried (no glob can make the match slow): `*` stays inside
+one name, `?` is one character, a whole `**` name matches any number of folders (none too), and a glob with no `/` matches in any
+folder. A cited id that is not text, or that is empty, is ignored (the answer is never rejected for it); one longer than 64
+characters is cut and can never match.
+
+Tests: `tests/core/noteAside.test.ts` (every rule above, each with a control; the whole panel with scripted answers; the prompts of
+the verifier, cross-examiner, follow-up and tie-break are never given a note; the record and the next review),
+`tests/core/noteAsideViews.test.ts` (the page, lists, chat and terminal read a set-aside finding as set aside), `tests/core/approvalModes.test.ts` and
+`tests/core/publishStep-dismissals.test.ts` (no approval), `tests/core/findings-command.test.ts` and
+`tests/core/memory-command.test.ts` (what the owner sees), `tests/ports/watch-store-memory-use.test.ts`.
 
 **`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
 rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
@@ -4234,6 +4369,7 @@ copying a line.
 | a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
 | `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read for any reason (a permission error included), held no usable `repo:` line, is not valid UTF-8, or names another repository than its own name does, or is named in another case than the lower-case form (the id may be in one of those; nothing is changed). One such file never stops `remember` or `memory remove` for the other repositories | 1 |
 | `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note whose `categories:` names security (or names an unknown category, or has an unusable `paths:` line), found in a file | listed as `ignored: line <n> (names security)` or `(not a valid note)`; kept, never used | 0 |
 | a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
 | a `profile/` or `profile/repos/` that is a link or not a folder, or `profile/log.md` that is a link, a folder or has several hard links | `prowlet: the notes could not be read or written (ENOTDIR)`, `(ENOTFILE)` or `(EMLINK)` | 1 |
 | `profile/repos/` that cannot be read (a permission error): never shown as "no notes" | `prowlet: the notes could not be read or written (EACCES)` | 1 |

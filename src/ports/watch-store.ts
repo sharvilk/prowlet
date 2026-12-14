@@ -530,7 +530,11 @@ export const MIGRATIONS: readonly string[] = [
     times_shown INTEGER NOT NULL
   );
   `,
-  // Version 24: what a question's answer was told with: the notes about it (sources that could not be checked, no
+  // Version 24: how many findings each note has set aside.
+  `
+  ALTER TABLE memory_use ADD COLUMN times_set_aside INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Version 25: what a question's answer was told with: the notes about it (sources that could not be checked, no
   // source given, the answer cut, part of the pull request left out) and, for a question a usage limit stopped, when
   // the limit lifts. The column holds JSON text of a closed list of note kinds with their numbers, never free text.
   // A question stored before this version has no notes.
@@ -1065,6 +1069,7 @@ function toNoteUse(row: Row): NoteUse {
     noteId: row['note_id'] as string,
     lastUsedAt: row['last_used_at'] as number,
     timesShown: row['times_shown'] as number,
+    timesSetAside: row['times_set_aside'] as number,
   }
 }
 
@@ -1166,11 +1171,24 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
     listNoteUse() {
       try {
         return (
-          db.prepare('SELECT note_id, last_used_at, times_shown FROM memory_use').all() as Row[]
+          db
+            .prepare('SELECT note_id, last_used_at, times_shown, times_set_aside FROM memory_use')
+            .all() as Row[]
         ).map(toNoteUse)
       } catch (error) {
+        const message = (error as Error).message
         // A file from before version 23 has no such table: no note has been used.
-        if (/no such table/i.test((error as Error).message)) return []
+        if (/no such table/i.test(message)) return []
+        // A file at version 23 has the table but not the count of findings set aside.
+        if (/no such column/i.test(message)) {
+          try {
+            return (
+              db.prepare('SELECT note_id, last_used_at, times_shown FROM memory_use').all() as Row[]
+            ).map((row) => toNoteUse({ ...row, times_set_aside: 0 }))
+          } catch {
+            throw new StoreError('the state database could not be read')
+          }
+        }
         throw new StoreError('the state database could not be read')
       }
     },
@@ -1996,7 +2014,28 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listNoteUse() {
-      return all('SELECT note_id, last_used_at, times_shown FROM memory_use').map(toNoteUse)
+      return all('SELECT note_id, last_used_at, times_shown, times_set_aside FROM memory_use').map(
+        toNoteUse,
+      )
+    },
+
+    // Counts are kept by note id alone: two hand-edited files that reuse one id share a row (the counts are only a
+    // convenience for the owner, so that is left as it is).
+    markNotesSetAside(ids, now) {
+      if (ids.length === 0) return
+      const counts = new Map<string, number>()
+      for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
+      transaction(() => {
+        for (const [id, count] of counts) {
+          run(
+            `INSERT INTO memory_use (note_id, last_used_at, times_shown, times_set_aside) VALUES (?, ?, 0, ?)
+             ON CONFLICT (note_id) DO UPDATE SET last_used_at = excluded.last_used_at, times_set_aside = times_set_aside + excluded.times_set_aside`,
+            id,
+            now,
+            count,
+          )
+        }
+      })
     },
 
     markNotesShown(ids, now) {

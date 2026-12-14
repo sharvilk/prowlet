@@ -101,6 +101,7 @@ describe('the group of a waiting item', () => {
     steered_tool_call: 'forks',
     sensitive_files: 'sensitive',
     files_not_ordinary: 'sensitive',
+    note_set_aside: 'other',
   }
 
   for (const [reason, group] of Object.entries(EXPECTED)) {

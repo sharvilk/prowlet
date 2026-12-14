@@ -103,6 +103,7 @@ export function reviewLine(
       f.posted !== 'refuted' &&
       f.posted !== 'folded' &&
       f.posted !== 'dismissed' &&
+      f.posted !== 'set-aside' &&
       f.postedSeverity === 'blocker',
   ).length
   const notApproved =

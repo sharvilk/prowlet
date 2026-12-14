@@ -10,7 +10,7 @@
 // path alone, case-insensitive, by whole folder or file names, so a name that only contains a word
 // (`docs/workflows.md`, `lockfile-notes.md`) does not match.
 
-import { chartRootsOf, kindOfPath } from './publication-files.js'
+import { chartRootsOf, kindOfPath, kindsOfPath } from './publication-files.js'
 import type { SensitiveKind } from './publication-types.js'
 
 export type FileKind =
@@ -26,6 +26,32 @@ export type FileKind =
   | 'auto_run'
 
 export type RiskFile = { path: string; kind: FileKind }
+
+/**
+ * The kinds a change can use to attack the repository or the review itself: who can read a secret, who may do what,
+ * what runs in the pipeline or by itself, the repository's settings and the instructions an agent follows. A finding on
+ * such a file is treated as a security finding wherever a rule is about security. Migrations, dependency files, lock
+ * files and infrastructure are risky but not in this list.
+ */
+export const ATTACK_KINDS: readonly FileKind[] = [
+  'secrets',
+  'access_policy',
+  'ci',
+  'auto_run',
+  'repo_settings',
+  'agent_instructions',
+]
+
+/**
+ * Whether a file path is of an attack kind. Each kind is judged on its own pattern: a path that is a migration and
+ * also a secret (`secrets/seed_admin.sql`) is an attack path, which the first matching kind alone would miss.
+ * Known limit: the note rules see only the path a finding names, which is the new path of a renamed file, so a file
+ * renamed out of an attack path (a workflow moved out of `.github/workflows/`) is judged on where it is now; the old
+ * path of a rename does not reach the rule.
+ */
+export const isAttackPath = (path: string): boolean =>
+  kindsOfPath(path).some((kind) => ATTACK_KINDS.includes(KIND_NAMES[kind])) ||
+  classifyPath(path).some((kind) => ATTACK_KINDS.includes(kind))
 
 const KIND_NAMES: Readonly<Record<SensitiveKind, FileKind>> = {
   'ci-workflow': 'ci',

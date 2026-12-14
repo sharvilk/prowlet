@@ -104,7 +104,9 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     const { view } = found
     const zone = config.schedule.timeZone
     const at = (ms: number): string => formatLocal(ms, zone)
-    const open = view.holding.filter((finding) => finding.dismissed === null).length
+    const open = view.holding.filter(
+      (finding) => finding.dismissed === null && finding.setAsideByNote === null,
+    ).length
     const lines = [
       view.holding.length === 0
         ? `${label(ref)}: no finding holds the approval in its newest review (head ${shortSha(view.head)})`
@@ -112,6 +114,11 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     ]
     for (const finding of view.holding) {
       lines.push(`  ${finding.id}  ${finding.severity}  ${finding.path}  ${finding.title}`)
+      if (finding.setAsideByNote !== null) {
+        lines.push(
+          `      set aside by note ${finding.setAsideByNote}; it holds again once the note is removed`,
+        )
+      }
       if (finding.dismissed !== null) {
         lines.push(
           `      dismissed by you ${at(finding.dismissed.at)}: ${finding.dismissed.reason}`,

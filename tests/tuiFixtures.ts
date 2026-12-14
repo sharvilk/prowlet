@@ -284,6 +284,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       ref: refOf('src/a.ts|correctness|the loop skips the last row', 'major', false),
       dismissed: null,
       raised: null,
+      setAsideByNote: null,
       siblings: [],
     },
     {
@@ -298,6 +299,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       ref: refOf('src/b.ts|correctness|the retry charges twice', 'minor', false),
       dismissed: { reason: 'the retry is idempotent', at: NOW - 30 * 60_000 },
       raised: null,
+      setAsideByNote: null,
       siblings: [],
     },
   ],

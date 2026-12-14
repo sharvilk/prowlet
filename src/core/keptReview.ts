@@ -29,7 +29,12 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
 }
 
-function keptFinding(finding: PanelFinding, kept: boolean, dismissed = false): KeptFinding {
+function keptFinding(
+  finding: PanelFinding,
+  kept: boolean,
+  dismissed = false,
+  noteAside?: string,
+): KeptFinding {
   return {
     id: cleanForRecord(finding.id),
     severity: finding.severity,
@@ -43,6 +48,7 @@ function keptFinding(finding: PanelFinding, kept: boolean, dismissed = false): K
     ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
     ...(dismissed ? { dismissed: true as const } : {}),
+    ...(noteAside === undefined ? {} : { noteAside }),
     lens: finding.lens,
     verdict: finding.verdict,
     ...(finding.claim === true ? { claim: true as const } : {}),
@@ -69,6 +75,11 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
     ...panel.dropped.map((f) => keptFinding(f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
     ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
+    // A finding one of the owner's notes set aside is kept as it stood, marked with the note, so the next review keeps
+    // it set aside while the note exists and holds it again once the note is gone.
+    ...(panel.noteAside ?? []).map((d) =>
+      keptFinding(d.finding, d.held !== 'dropped', false, d.noteId),
+    ),
   ]
 }
 
@@ -86,6 +97,15 @@ function textOf(findings: readonly KeptFinding[]): string {
     .join('\n\n')
 }
 
+/** How many note citations were refused, by reason; nothing when none were. */
+function refusedCoverage(panel: PanelResult): { noteRefused?: Record<string, number> } {
+  const refused = panel.noteRefused ?? []
+  if (refused.length === 0) return {}
+  const counts: Record<string, number> = {}
+  for (const { reason } of refused) counts[reason] = (counts[reason] ?? 0) + 1
+  return { noteRefused: counts }
+}
+
 function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): KeptCoverage {
   const { coverage } = panel
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
@@ -98,6 +118,7 @@ function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): Ke
     ...(Object.keys(panel.signals.redactionKinds).length === 0
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
+    ...refusedCoverage(panel),
   }
 }
 

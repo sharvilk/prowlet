@@ -2456,7 +2456,7 @@ describe('a review of a repository the owner keeps notes about', () => {
     })
     const options = await optionsOf(h)
     assert.deepEqual(
-      options.notes?.map((n) => [n.id, n.fact]),
+      options.notes?.list.map((n) => [n.id, n.fact]),
       [[ids['acme/api']?.[0], 'migrations are applied by hand']],
     )
   })
@@ -2530,6 +2530,146 @@ describe('a review of a repository the owner keeps notes about', () => {
     assert.ok(!(done?.detail ?? '').includes('first fact'))
   })
 
+  it('hands the review the notes as the owner’s notes for this repository, and the repository it is under review for', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    const options = await optionsOf(h)
+    assert.equal(options.notes?.repo, 'acme/api')
+    assert.ok(options.notes?.list.every((n) => n.kind === 'owner-note' && n.scope === 'repository'))
+    assert.ok(options.notes?.list.every((n) => n.repo === 'acme/api'))
+  })
+
+  it('counts each finding a note set aside for that note, says so in the history, and keeps the marker in the record', async () => {
+    enqueue(1)
+    const { h, ids } = await notedHarness({ 'acme/api': ['first fact'] })
+    const id = ids['acme/api']?.[0] as string
+    h.setReviewer(() =>
+      Promise.resolve(
+        panelReview({
+          noteAside: [
+            { finding: finding('f0'), noteId: id },
+            { finding: finding('f1', { title: 'Another' }), noteId: id },
+            { finding: finding('f2', { title: 'Older' }), noteId: id, carried: true },
+          ],
+        }),
+      ),
+    )
+    await h.run('run', '--once')
+    const [row] = store.listNoteUse()
+    assert.equal(row?.noteId, id)
+    assert.equal(
+      row?.timesSetAside,
+      2,
+      'a finding carried from an earlier review is not counted again',
+    )
+    assert.equal(row?.timesShown, 1)
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    assert.ok(
+      (done?.detail ?? '').includes(
+        `; 3 findings were set aside by your notes (${id}), so this review does not approve`,
+      ),
+      done?.detail,
+    )
+    const saved = store.getLatestReviewRecord('acme/api', 1)
+    assert.deepEqual(
+      saved?.findings.map((f) => f.noteAside),
+      [id, id, id],
+    )
+  })
+
+  it('counts a refused citation in the history and in the record, and no set-aside for the note', async () => {
+    enqueue(1)
+    const { h } = await notedHarness({ 'acme/api': ['first fact'] })
+    h.setReviewer(() => {
+      const review = panelReview({ kept: [finding('f0')] })
+      if (!review.ok) throw new Error('a review')
+      return Promise.resolve({
+        ...review,
+        panel: {
+          ...review.panel,
+          noteRefused: [{ findingId: 'F1', noteId: 'm-00000000', reason: 'not shown' as const }],
+        },
+      })
+    })
+    await h.run('run', '--once')
+    assert.equal(store.listNoteUse()[0]?.timesSetAside, 0)
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    assert.ok((done?.detail ?? '').includes('; 1 note citation was refused, so the finding holds'))
+    assert.deepEqual(store.getLatestReviewRecord('acme/api', 1)?.coverage.noteRefused, {
+      'not shown': 1,
+    })
+  })
+
+  const recordWithNoteAside = (noteId: string): NewReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 1,
+    headSha: sha(0xa1),
+    baseSha: sha(0xb1),
+    gate: 'PASS',
+    reasons: [],
+    findingsText: '',
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/a.ts',
+        line: 11,
+        endLine: null,
+        text: 'The loop skips the last row\nThe final page is never shown.',
+        kept: true,
+        noteAside: noteId,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'comment',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - 60 * MIN,
+  })
+
+  it('does not ask about an earlier finding a note set aside while the note is given', async () => {
+    enqueue(1)
+    const { h, ids } = await notedHarness({ 'acme/api': ['first fact'] })
+    const id = ids['acme/api']?.[0] as string
+    store.saveReviewRecord(recordWithNoteAside(id))
+    const options = await optionsOf(h)
+    assert.equal(options.earlier, undefined, 'nothing is asked about')
+    assert.equal(options.noteAsideEarlier?.length, 1)
+    assert.equal(options.noteAsideEarlier?.[0]?.noteId, id)
+    assert.equal(options.noteAsideEarlier?.[0]?.carried, true)
+    assert.equal(options.noteAsideEarlier?.[0]?.held, 'blocking')
+  })
+
+  it('asks about the earlier finding again when its note is no longer there', async () => {
+    enqueue(1)
+    store.saveReviewRecord(recordWithNoteAside('m-3f9a1c20'))
+    const options = await optionsOf(harness(NOTES_CONFIG, notesRig().profile))
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.earlier?.[0]?.asideNote, 'm-3f9a1c20')
+    assert.equal(options.noteAsideEarlier, undefined)
+  })
+
+  it('asks about the earlier finding again when the notes cannot be read', async () => {
+    enqueue(1)
+    store.saveReviewRecord(recordWithNoteAside('m-3f9a1c20'))
+    const rig = notesRig({ [`${PROFILE}/repos/acme__api.md`]: 'not a notes file\n' })
+    const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.noteAsideEarlier, undefined)
+  })
+
   it('does not count the notes as used when the review ran no finder pass (a cut diff, say)', async () => {
     enqueue(1)
     const { h } = await notedHarness({ 'acme/api': ['first fact'] })
@@ -2552,8 +2692,8 @@ describe('a review of a repository the owner keeps notes about', () => {
       [`${PROFILE}/repos/acme__api.md`]: `repo: acme/api\n\n${blocks.join('\n\n')}\n`,
     })
     const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
-    assert.equal(options.notes?.length, 50)
-    const facts = new Set(options.notes?.map((n) => n.fact))
+    assert.equal(options.notes?.list.length, 50)
+    const facts = new Set(options.notes?.list.map((n) => n.fact))
     assert.ok(!facts.has('fact 0') && !facts.has('fact 1'), 'the two oldest are left out')
     assert.ok(facts.has('fact 51'))
     assert.ok(

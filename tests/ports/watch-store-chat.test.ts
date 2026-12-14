@@ -661,13 +661,13 @@ describe('migration 22', () => {
   })
 })
 
-describe('migration 24 and the notes of a turn', () => {
-  it('migrates a version 23 file to 24 with its rows kept and reading as no notes, and a new row keeps its notes', async () => {
+describe('migration 25 and the notes of a turn', () => {
+  it('migrates a version 24 file to 25 with its rows kept and reading as no notes, and a new row keeps its notes', async () => {
     const { DatabaseSync } = await loadSqlite()
     const path = join(dir, 'v23.db')
     const raw = new DatabaseSync(path)
-    for (const migration of MIGRATIONS.slice(0, 23)) raw.exec(migration)
-    raw.exec('PRAGMA user_version = 23')
+    for (const migration of MIGRATIONS.slice(0, 24)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 24')
     raw.exec(
       `INSERT INTO chat_turns (repo, number, head_sha, state, question, answer, asked_at, answered_at, asked_from)
        VALUES ('acme/api', 7, '${HEAD}', 'answered', 'q', 'a', 10, 20, 'command')`,
@@ -689,7 +689,7 @@ describe('migration 24 and the notes of a turn', () => {
       MIGRATIONS.length,
     )
     after.close()
-    assert.match(MIGRATIONS[23] ?? '', /ALTER TABLE chat_turns ADD COLUMN notes TEXT/)
+    assert.match(MIGRATIONS[24] ?? '', /ALTER TABLE chat_turns ADD COLUMN notes TEXT/)
   })
 
   it('keeps the notes of a failed turn, and drops them for a cancelled one and for a cancel that won', async () => {

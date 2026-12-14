@@ -166,6 +166,32 @@ export type RaisedDismissal = {
   was: Severity
 }
 
+/**
+ * A finding of this review that one of the owner's notes set aside: it does not hold the approval, and the review
+ * records which note did it. `carried` marks a finding of an earlier review that stays set aside while its note exists.
+ */
+export type NoteAsideFinding = {
+  finding: PanelFinding
+  /** Where it stood before it was set aside: a standing finding, a question or refuted finding that holds, or a lowered nit. */
+  held: 'blocking' | 'dropped' | 'nit'
+  /** The id of the note that did it. */
+  noteId: string
+  carried: boolean
+}
+
+/** Why a finding's citation of a note did nothing: the finding holds as it did. */
+export type NoteRefusalReason =
+  | 'malformed'
+  | 'not shown'
+  | 'personal'
+  | 'other repository'
+  | 'security'
+  | 'linked to security'
+  | 'outside scope'
+
+/** A citation of a note that was refused; the finding it was on holds. */
+export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
+
 export type PanelResult = {
   gate: Gate
   /** Empty exactly when the gate is PASS. */
@@ -215,6 +241,10 @@ export type PanelResult = {
   dismissed?: DismissedFinding[]
   /** Findings of this review the owner dismissed earlier that are rated higher now (or are security findings now): they are in their lists and hold. Absent when there were none. */
   dismissedRaised?: RaisedDismissal[]
+  /** Findings of this review that an owner's note set aside; they are in none of `blocking`, `dropped` and `nits`. Absent when there were none. */
+  noteAside?: NoteAsideFinding[]
+  /** The citations of a note that were refused, so the finding holds. Absent when there were none. */
+  noteRefused?: NoteRefusal[]
 }
 
 export type { FileKind, RiskFile }
@@ -307,5 +337,11 @@ export function inconsistencies(result: PanelResult): string[] {
     problems.push('blocking findings on a PASS')
   if (result.blocking.some((finding) => !isAboveNit(finding.severity)))
     problems.push('a nit is blocking')
+  const standing = new Set(
+    [...result.blocking, ...result.dropped, ...result.nits].map((finding) => finding.id),
+  )
+  if ((result.noteAside ?? []).some(({ finding }) => standing.has(finding.id))) {
+    problems.push('a finding set aside by a note is also listed as standing')
+  }
   return problems
 }

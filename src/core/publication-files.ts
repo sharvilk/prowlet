@@ -225,6 +225,8 @@ function isAccessPolicyPath(p: string, name: string): boolean {
   if (/\.(json|ya?ml|hcl)$/.test(name) && inPolicyFolder) return true
   if (name.endsWith('.json') && folders.some((f) => ROLES_FOLDER.test(f))) return true
   if (name.endsWith('policy.csv')) return true
+  // Data control language: who may log in to a database and what they may do.
+  if (/(^|\/)sql\/dcl(\/|$)/.test(p)) return true
   if (
     name.endsWith('model.conf') &&
     (inPolicyFolder || folders.some((f) => CASBIN_FOLDERS.has(f)))
@@ -275,11 +277,8 @@ function addsPolicyDocument(path: string, changedLines: readonly string[] | null
   )
 }
 
-/**
- * The one list of risky paths. It decides which sensitive kind a path carries, and the scrutiny lens and
- * the media exemption read it through `classifyPath`. A path with none is null.
- */
-export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKind | null {
+/** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
+function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveKind> {
   const p = norm(raw)
   const name = baseName(p)
   if (
@@ -296,14 +295,14 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     name.startsWith('.gitlab-ci.') ||
     /^jenkinsfile(\..*)?$/.test(name)
   ) {
-    return 'ci-workflow'
+    yield 'ci-workflow'
   }
   if (
     LOCKFILES.has(name) ||
     LOCK_NAME.test(name) ||
     /(^|\/)gradle\/verification-metadata\.xml$/.test(p)
   ) {
-    return 'lockfile'
+    yield 'lockfile'
   }
   if (
     MANIFESTS.has(name) ||
@@ -319,7 +318,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     /(^|\/)requirements\/[^/]+\.(txt|in)$/.test(p) ||
     /\.(csproj|fsproj|vbproj|gemspec)$/.test(name)
   ) {
-    return 'dependency-manifest'
+    yield 'dependency-manifest'
   }
   if (
     SETTINGS_FILES.has(name) ||
@@ -331,7 +330,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     p.startsWith('.mergify/') ||
     /^\.github\/(?!issue_template\/)(?:[^/]+\/)*[^/]+\.(ya?ml|json)$/.test(p)
   ) {
-    return 'repository-settings'
+    yield 'repository-settings'
   }
   if (
     INSTRUCTION_FILES.has(name) ||
@@ -340,7 +339,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     p === '.vscode/mcp.json' ||
     p === '.github/copilot-instructions.md'
   ) {
-    return 'review-instructions'
+    yield 'review-instructions'
   }
   if (
     /(^|\/)(migrations?|alembic|flyway|liquibase)(\/|$)/.test(p) ||
@@ -349,7 +348,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     /(^|\/)sql\/(ddl|dml|dcl|migrations?)(\/|$)/.test(p) ||
     /(^|\/)prisma\/migrations(\/|$)/.test(p)
   ) {
-    return 'migration'
+    yield 'migration'
   }
   if (
     /^\.env($|\.)/.test(name) ||
@@ -367,7 +366,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     name.endsWith('.sops.yaml') ||
     name.endsWith('.sops.json')
   ) {
-    return 'secrets'
+    yield 'secrets'
   }
   if (
     /(^|\/)\.vscode\/(tasks|launch|settings)\.json$/.test(p) ||
@@ -379,9 +378,9 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     name.endsWith('.mk') ||
     BUILD_TOOL_NAMES.has(name)
   ) {
-    return 'auto-run'
+    yield 'auto-run'
   }
-  if (isAccessPolicyPath(p, name)) return 'access-policy'
+  if (isAccessPolicyPath(p, name)) yield 'access-policy'
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
@@ -393,10 +392,23 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     /^(infra|helm|charts)\//.test(p) ||
     chartRoots.some((root) => p.startsWith(root))
   ) {
-    return 'infrastructure'
+    yield 'infrastructure'
   }
-  if (runsAtBuildByPath(p, raw)) return 'auto-run'
-  return null
+  if (runsAtBuildByPath(p, raw)) yield 'auto-run'
+}
+
+/**
+ * The sensitive kind a path carries: the first rule that matches, or null. The scrutiny lens and the media
+ * exemption read it through `classifyPath`.
+ */
+export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKind | null {
+  const first = matchingKinds(raw, chartRoots).next()
+  return first.done === true ? null : first.value
+}
+
+/** Every kind the path matches on its own, for a question that is true when any one of them is (`secrets/seed.sql` is both a migration and a secret). */
+export function kindsOfPath(raw: string, chartRoots: string[] = []): SensitiveKind[] {
+  return [...matchingKinds(raw, chartRoots)]
 }
 
 /** The folders (lower case, with a trailing slash) that hold a changed `Chart.yaml`: everything under one is infrastructure. */
