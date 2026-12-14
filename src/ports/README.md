@@ -1148,7 +1148,7 @@ an environment limited to `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `USER`, `L
 input, so git has no controlling terminal and cannot ask for a password on the owner's terminal. The commit ids must be 40
 hex digits and the pull request number a positive whole number before any git runs. A fetch that succeeds but leaves the
 job's head out of the clone, while `refs/prowlet/pull/<n>` holds a different commit, returns `pull-request-moved` (the
-pull request was pushed to after the job was claimed): the job goes back with no attempt counted. The repository's `REVIEW.md` is read here, and only when `job.baseRef` equals `job.defaultBranch` (compared exactly, so `Main` is not `main`) and is shorter than 255 characters: GitHub's base branch name is cut at 255, so a name at the cap may be a longer one cut to it and cannot vouch for the default branch (a pull request into any other branch makes no fetch and no tree read and gets no block, because its author can write that branch). After the diff and the file list the runner fetches the default branch's current tip with the clone's usual fetch (`git fetch origin +refs/heads/<default>:refs/prowlet/default`, signed in and limited like the other fetches); a fetch that fails ends the review with `checkout-failed` ("the default branch could not be fetched for its REVIEW.md") before any claude run. Reading the tip, not the job's base commit, means a fixed file counts when the same job is asked for again. Then `git ls-tree -z refs/prowlet/default -- REVIEW.md` and `git cat-file blob <id>` run in the clone
+pull request was pushed to after the job was claimed): the job goes back with no attempt counted. The repository's `REVIEW.md` is read here, and only when `job.baseRef` equals `job.defaultBranch` (compared exactly, so `Main` is not `main`) and is shorter than 255 characters: GitHub's base branch name is cut at 255, so a name at the cap may be a longer one cut to it and cannot vouch for the default branch (a pull request into any other branch makes no fetch and no tree read and gets no block, because its author can write that branch). After the diff and the file list the runner fetches the default branch's current tip with the clone's usual fetch (`git fetch origin +refs/heads/<default>:refs/prowlet/default`, signed in and limited like the other fetches); a fetch that fails ends the review with `checkout-failed` ("the default branch could not be fetched for its REVIEW.md and instruction files") before any claude run. Reading the tip, not the job's base commit, means a fixed file counts when the same job is asked for again. Then `git ls-tree -z refs/prowlet/default -- REVIEW.md` and `git cat-file blob <id>` run in the clone
 with the same environment, `GIT_SAFE` settings, time limit and output cap as every other call, and the result goes to the
 panel as `reviewMd` for the correctness lens alone (`baseReviewMd.ts` holds the rules). The pull request's head is never read for it. No block is made when the default branch has no `REVIEW.md`,
 or when it is a symlink, a submodule, a folder, a file with a NUL character in its first 8,000 characters, text that is not valid
@@ -1159,6 +1159,26 @@ pre-trust scan as source `review-md`: a hit returns the engine failure `review-m
 naming `REVIEW.md`; none of the file's text is in the result. A git failure on either read (other than the cut above) ends the review with `checkout-failed` ("git could not read the default branch's tree" or "...
 REVIEW.md"), because a review that silently lacked the repository's rules would look like one that had them; a stop request
 returns the `aborted` failure. The reads write nothing but the one ref under `refs/prowlet/`, so `--dry` changes nothing else about them.
+
+**The repository's instruction files (`repoMemoryRead.ts`).** After the `REVIEW.md` read, for the same pull requests only,
+`readRepoMemory` reads the root `AGENTS`, `CLAUDE`, `CONTRIBUTING` and readme files and `.github/CONTRIBUTING.md` from the
+same fetched tip, with git only (never the head, never a checkout):
+
+```text
+ git rev-parse --verify --quiet refs/prowlet/default^{commit}   ─► <commit>   (cannot resolve ─► the review is refused:
+                                                                               "git could not resolve the default branch's tip
+                                                                                for its instruction files")
+ git ls-tree -z <commit>                  ─► root entries     ┐ every later read names <commit> or a blob id, never the ref,
+ git ls-tree -z <commit> -- .github/      ─► .github entries  ┘ so a ref that moves meanwhile cannot mix two trees
+ git cat-file blob <id>                   ─► one regular file's text, in fill order, until the budget is spent
+```
+
+What each file becomes is decided by the pure half, `core/repoMemory.ts`, and the text rules it shares with `REVIEW.md`
+are in `core/gitText.ts`. A listing git cannot give (it failed, or its output passed the cap) makes the kinds it would have
+shown `unreadable`: the four root kinds for the root listing, `.github/CONTRIBUTING.md` for the other. A `cat-file` that
+fails (other than at the output cap, which is a file too long to scan) makes that one file `unreadable`. None of these
+refuses the review; the review's history line names the files. A stop request at any call returns the `aborted` failure. The
+result is the files for the finders and a record per kind; when none of the five kinds is in the tip there is no record.
 
 Every git call is run with `endAtCap`: git is ended at once when an output stream passes the cap, not left to its timeout
 (2 minutes for local commands, 10 for a fetch, 30 for a clone). The failure sentences, all of kind `checkout-failed`, are

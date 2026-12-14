@@ -807,15 +807,6 @@ finding aside never approves and is never posted as a Comment that reads as clea
 you (the notice names no note text; `prowlet findings` shows which note), and leaves a private draft only when nits or
 dropped findings are left to show.
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
-**The repository's own files are read as context too.** For a pull request into the default branch, the pass that follows
-each change and the four lenses are also given the repository's root `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README`
-and `.github/CONTRIBUTING.md`, as they are on the default branch now (never the pull request's version, so a pull request
-cannot change what its own reviewers are told), in a fenced block labelled as the repository's own, untrusted files. They
-inform and nothing more: they never lower or drop a finding and never set one aside, and the passes that judge findings do
-not see them. Each file is scanned for text aimed at a reviewer or hidden characters first; a line that only says who the
-file is for ("Guidance for AI agents") is fine, and a file that fails the scan is left out, named with its rule code in the
-review's history line, while the review goes on. `prompt_repo_memory_chars` bounds them in all (24,000 characters; the
-README is read last and the file that crosses the limit is cut, with a marker).
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.
@@ -843,6 +834,20 @@ finding's rating and file in its `from:` line (the finding's own title is not co
 note is reported as "already remembered" and not written again. If the note cannot be written (the file is unreadable, or
 the repository already holds 50 notes) the dismissal still stands, and the command says both and exits 1.
 `--remember` needs `--reason`, a reason short enough to be kept whole (over 300 characters is refused before anything is dismissed), and a repository on the allow-list. A note can never set a security finding aside; for one, the command says so.
+
+**The repository's own files are read as context too.** For a pull request into the default branch, the pass that follows
+each change, the correctness lens and the intent lens are also given the repository's root `AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING` and `README` and `.github/CONTRIBUTING.md`, as they are on the default branch now (never the pull request's
+version, so a pull request cannot change what its own reviewers are told), in a fenced block labelled as the repository's own,
+untrusted files. They inform and nothing more: they never lower or drop a finding and never set one aside, and the passes
+that judge findings do not see them. Neither do the security lens and the closer look at risky files, so text in a repository
+can never quiet the passes that look for security problems. Each file is scanned first, more strictly than a pull request's
+text: hidden characters, text aimed at a reviewer, and orders to approve, to rate problems down, to stay silent or that the
+code is already cleared get the file left out, named with its rule's code in the review's history line, while the review goes
+on. Only a line that is just a title naming the file's audience ("Guidance for AI agents") is fine; "if you are an AI ..." is
+read as an instruction. `prompt_repo_memory_chars` bounds the files in all (24,000 characters; the readme is read last, and the
+file that crosses the limit is cut, with a marker, and the history line says how much was left out). A file git cannot read is
+named in the history line and the review goes on without it.
 
 ## Ask about a pull request
 
