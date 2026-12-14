@@ -58,9 +58,11 @@ describe('the browser port', () => {
     try {
       const out = join(dir, 'seen.json')
       const script = join(dir, 'show.mjs')
+      // The program writes beside the file and renames it into place, so the poll below never reads a file that exists
+      // but is still empty.
       await writeFile(
         script,
-        `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), secret: process.env.SECRET_TOKEN ?? null, display: process.env.DISPLAY ?? null }))\n`,
+        `import { renameSync, writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(`${out}.part`)}, JSON.stringify({ args: process.argv.slice(2), secret: process.env.SECRET_TOKEN ?? null, display: process.env.DISPLAY ?? null }))\nrenameSync(${JSON.stringify(`${out}.part`)}, ${JSON.stringify(out)})\n`,
       )
       const browser = nodeBrowser({
         env: { DISPLAY: ':7', PATH: process.env.PATH, SECRET_TOKEN: 'leak' },
