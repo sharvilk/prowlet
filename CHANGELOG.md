@@ -71,17 +71,23 @@ release. This file is not part of the npm package; each GitHub release quotes it
   stay eligible. A note with no `categories:` or `paths:` is broad: it may set aside any finding except a security one,
   whatever its severity, so name categories or paths to narrow it. A finding set aside stays set aside at the next
   review while its note exists and holds again once you remove the note, or when that review finds a security issue in
-  the same file (a new finding in a file where the review also finds a security issue is not set aside either). Whatever PRowlet writes to GitHub for a review in which a
-  note set a finding aside (a Comment, an approval, a private draft) says so in one fixed sentence with a count ("1 finding was
-  set aside by the owner's note."), never the note's text or its id. A new per-repository setting,
-  `note_aside_holds_approval` (`true` until you set it), decides whether such a review may approve: with `true` it never
-  approves, and a repository that posts gets the Comment with that sentence while one that does not gets the needs-you
-  notice, with a private draft only when nits or dropped findings are left to show; with `false` it may approve when every
-  other gate passes, and the approval carries the sentence (`false` is refused on an `owner/*` entry). Removing a note ends a
-  held approval that rested on it. `prowlet log` shows when a note was kept or removed (its id and the repository, never its
-  text), and `prowlet approvals status` shows the setting for a repository that turns it off. The pages, lists, the
-  chat and the terminal screen all show such a finding as set aside, never as standing. The state database moves to
-  version 25.
+  the same file (a new finding in a file where the review also finds a security issue is not set aside either). Whatever
+  PRowlet writes to GitHub for a review in which a note set a finding aside (a Comment, an approval, a private draft)
+  says so in one fixed sentence with a count ("1 finding was set aside by the owner's note."), never the note's text or
+  its id. A new per-repository setting, `note_aside_holds_approval` (`true` until you set it), decides whether such a
+  review may approve. With `true` it never approves: when that is all that stands in the way, PRowlet tells you the pull
+  request needs you and posts nothing, with a private draft only when nits or findings it could not confirm are left to
+  show; when anything else already keeps the review from approving (approving off, the repository not opted in, a
+  finding that stands, a failing check) the review is decided as it would be without notes, with that reason, and says a
+  note set a finding aside. With `false` it may approve when every other gate passes, and the approval carries the
+  sentence (`false` is refused on an `owner/*` entry). Your own history line for the review says how many findings your
+  notes set aside and which notes, whatever the setting. Removing a note ends a held approval that rested on it; a held
+  approval whose review can no longer be found ends too, and an approval about to be written is dropped for a Comment if
+  the setting now holds or a note it rests on is gone. Only your newest 50 notes of a repository count for that, as for
+  a review, so an older note reads as gone. `prowlet log` shows when a note was kept or removed (its id and the
+  repository, never its text; nothing is written when there is no state database yet), and `prowlet approvals status`
+  and `prowlet doctor` show the setting for a repository that turns it off. The pages, lists, the chat and the terminal
+  screen all show such a finding as set aside, never as standing. The state database moves to version 25.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an

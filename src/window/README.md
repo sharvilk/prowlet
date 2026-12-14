@@ -447,13 +447,16 @@ and combine; the counts on the chips count the rows the page holds (not the whol
 | Holds | `usage_limit`, `circuit_breaker`, `paused`, `request_reserve` |
 | Failures | `review_failed`, `unannounced_failures` |
 | Checks | a `pass` row that says what a check found (`found: ...`) |
-| Notices | everything else (a pass that is not a check, a notification, a resume, a dismissal, a head move, an unreadable config, a kind this page does not know) |
+| Notices | everything else (a pass that is not a check, a notification, a resume, a dismissal, a note kept or removed, a head move, an unreadable config, a kind this page does not know) |
 
 A `dropped` row is written when a review the owner asked for is dropped (the pull request is no longer open, or the owner's
 review is no longer requested, or any other refusal at claim or at a later read); the stored sentence is "Dropped: <reason>"
 (`prowlet log` shows it so), and on the pull request's row the "Dropped" tag says the word once and the text is the reason
 alone, with the amber bar of a hold, a link to its page, and a count under the Notices chip (it is not a review that ran;
 the chip line says so). Each drop is its own row. A job the owner did not ask for writes nothing.
+
+A note row (`note_added`, `note_removed`) belongs to a repository and to no pull request: the page shows the repository's name
+alone, never a number, and it is not a link. Its sentence has the note's id, never its text.
 
 The routine checks (one `found: ...` row per pass) are the Checks chip. Under All with no repository chosen, the ones that
 found nothing new (`found: N skipped` only) are hidden, with one line saying how many and a "Show them" link (and "Hide

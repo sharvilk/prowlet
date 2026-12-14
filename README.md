@@ -805,13 +805,19 @@ for another repository or is malformed does nothing and the finding holds (an id
 a different case, a near miss or an id inside other text is not). Whatever PRowlet writes to GitHub for such a review (a
 Comment, an approval, a private draft) says so in one fixed sentence with a count, "1 finding was set aside by the owner's
 note.", and never the note's text or its id; those stay on your Mac. `note_aside_holds_approval` in the repository's entry
-decides whether such a review may approve. It is `true` until you set it: the review then never approves, and a repository
-that posts gets the Comment with that sentence (a repository that does not post, or a paused queue, gets the needs-you notice
-instead, with a private draft only when nits or dropped findings are left to show; the notice names no note text and
-`prowlet findings` shows which note). With `false` it may approve when every other gate passes, with an approval that carries
-the sentence; refused on an `owner/*` entry, since `true` is the stricter value. If you remove the note while a held approval
-rests on it, that held approval ends. `prowlet log` shows when a note was kept or removed (its id and the repository, never
-its text).
+decides whether such a review may approve. It is `true` until you set it: the review then never approves. When that is
+all that stands in the way of an approval, PRowlet tells you the pull request needs you (a needs-you notice, a row on
+Home and the menu bar's mark) and posts nothing, with a private draft that says so only when nits or findings it could
+not confirm are left to show. When anything else already keeps the review from approving (approving off or not turned
+on for the repository, a finding that stands, a failing check) it is decided as it would be without
+notes, with that reason, and what it writes says a note set a finding aside. With `false` it may approve when every
+other gate passes, with an approval that carries the sentence; refused on an `owner/*` entry, since `true` is the
+stricter value. The review's history line says how many findings your notes set aside and which notes, whatever the
+setting (`prowlet findings` shows which note set which finding). If you remove the note while a held approval rests on
+it, that held approval ends, and an approval about to be written is dropped for a Comment when a note it rests on is
+gone or the setting now holds. That check sees only your newest 50 notes of a repository, as a review does, so an older
+note reads as gone: the safe direction. `prowlet log` shows when a note was kept or removed (its id and the repository,
+never its text).
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
