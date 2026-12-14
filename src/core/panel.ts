@@ -227,8 +227,9 @@ export type PanelRequest = {
   /** The repository's `REVIEW.md` at the pull request's base commit; only the correctness lens is shown it. */
   reviewMd?: ReviewMd | null
   /**
-   * The repository's own instruction files read at the default branch's tip. The trace and the four lenses are given
-   * their text as context; no pass that judges findings is, and nothing in it can be cited or set a finding aside.
+   * The repository's own instruction files read at the default branch's tip. The trace, the correctness lens and the
+   * intent lens are given their text as context; no pass that judges findings is, nor the security lens or the closer
+   * look at risky files, and nothing in it can be cited or set a finding aside.
    */
   repoMemory?: RepoMemory | null
   signal?: AbortSignal
@@ -945,8 +946,8 @@ async function runPasses(
         : lens === 'intent'
           ? intentPrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
           : lens === 'security'
-            ? securityPrompt({ ...input, paths, notes: noteFacts, repoMemory: memoryText })
-            : scrutinyPrompt(input, risk, noteFacts, memoryText)
+            ? securityPrompt({ ...input, paths, notes: noteFacts })
+            : scrutinyPrompt(input, risk, noteFacts)
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }

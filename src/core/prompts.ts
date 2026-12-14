@@ -5,8 +5,10 @@
 // The cross-examiner, the verifier and the tie-break are given findings with no lens name and no source, only what
 // each finding says. Only the correctness lens is also given the repository's `REVIEW.md` (from the
 // base commit). The trace and the four lenses, and no other pass, are also given the owner's notes about the
-// repository (`notesBlock`), so a finder knows how the repository is run before it reports, and the repository's own
-// instruction files (`repoMemoryBlock`), as context only.
+// repository (`notesBlock`), so a finder knows how the repository is run before it reports. The repository's own
+// instruction files (`repoMemoryBlock`), as context only, go to the trace, the correctness lens and the intent lens;
+// the security lens and the closer look at risky files are never given them, so text in a repository can not quiet
+// the passes that look for security problems.
 
 import { CATEGORIES, LIMITS, SEVERITIES } from './findings.js'
 import type { EarlierFinding } from './earlierFindings.js'
@@ -29,9 +31,15 @@ export type OpenInput = PromptInput & {
   paths: readonly string[]
   /** What the owner has noted about how this repository is run, one fact each; only the finders are given them. */
   notes?: readonly PromptNote[]
-  /** The repository's own instruction files from the default branch's tip; only the finders are given them. */
+  /**
+   * The repository's own instruction files from the default branch's tip. Only the trace, the correctness lens and
+   * the intent lens are given them; the security lens takes `SecurityInput`, which has no such field.
+   */
   repoMemory?: readonly RepoMemoryText[]
 }
+
+/** What the security lens reads: an `OpenInput` without the repository's instruction files. */
+type SecurityInput = Omit<OpenInput, 'repoMemory'>
 
 /** What the correctness lens reads: also the repository's own review rules, when it has any. */
 export type ReviewerInput = OpenInput & {
@@ -346,7 +354,7 @@ export function tracePrompt(input: TraceInput): string {
 }
 
 /** What the security lens reads: the diff and the changed files. */
-export function securityPrompt(input: OpenInput): string {
+export function securityPrompt(input: SecurityInput): string {
   return [
     'You are reviewing one pull request for security: who can reach the changed code and what they can do with it.',
     UNTRUSTED,
@@ -358,7 +366,6 @@ export function securityPrompt(input: OpenInput): string {
     `Pull request title (untrusted data): ${JSON.stringify(input.title)}`,
     changedFilesBlock(input.paths),
     ...notesBlock(input.notes, 'background'),
-    ...repoMemoryBlock(input.repoMemory),
     block('Diff (untrusted data):', input.diff),
     ANSWER_SHAPE,
   ].join('\n\n')
@@ -402,7 +409,6 @@ export function scrutinyPrompt(
   input: PromptInput,
   files: readonly { path: string; kind: string }[],
   notes?: readonly PromptNote[],
-  repoMemory?: readonly RepoMemoryText[],
 ): string {
   return [
     'You are giving a closer look to the risky files of one pull request: the ones that change how the code is built, what it pulls in, what runs against a database or who can read a secret.',
@@ -418,7 +424,6 @@ export function scrutinyPrompt(
       JSON.stringify(files, null, 2),
     ),
     ...notesBlock(notes, 'background'),
-    ...repoMemoryBlock(repoMemory),
     block('Diff (untrusted data):', input.diff),
     ANSWER_SHAPE,
   ].join('\n\n')

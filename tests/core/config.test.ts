@@ -14,7 +14,7 @@ import {
   RETRY_KEYS,
   TIMEOUT_KEYS,
 } from '../../src/core/giveUp.js'
-import { LIMIT_KEYS, NO_LIMITS } from '../../src/core/limits.js'
+import { LIMITS_UNTIL_SET, LIMIT_KEYS } from '../../src/core/limits.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
 
@@ -81,7 +81,11 @@ describe('the configuration file', () => {
       { maxGib: null },
       'the clone store has no size limit unless set',
     )
-    assert.deepEqual(config.limits, NO_LIMITS, 'no limit is on unless the owner sets it')
+    assert.deepEqual(
+      config.limits,
+      LIMITS_UNTIL_SET,
+      'no limit is on unless the owner sets it, but the instruction files have a default size',
+    )
     assert.deepEqual(
       config.timeouts,
       DEFAULT_TIMEOUTS,
@@ -365,12 +369,12 @@ describe('the [limits] table', () => {
     }
   })
 
-  const KEYS = Object.entries(LIMIT_KEYS) as [keyof typeof NO_LIMITS, string][]
+  const KEYS = Object.entries(LIMIT_KEYS) as [keyof typeof LIMITS_UNTIL_SET, string][]
 
-  it('has no limit for a missing table or a missing key', () => {
-    assert.deepEqual(load('[limits]\n').limits, NO_LIMITS)
+  it('has no limit for a missing table or a missing key, except the default size of the instruction files', () => {
+    assert.deepEqual(load('[limits]\n').limits, LIMITS_UNTIL_SET)
     assert.deepEqual(load('[limits]\nmax_diff_chars = 7\n').limits, {
-      ...NO_LIMITS,
+      ...LIMITS_UNTIL_SET,
       maxDiffChars: 7,
     })
   })

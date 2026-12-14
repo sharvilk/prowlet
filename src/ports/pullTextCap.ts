@@ -10,6 +10,7 @@
 //
 // The pre-trust scan never sees the capped text: it is given the full text the caps were made from.
 
+import { headOf } from '../core/gitText.js'
 import type { Limits } from '../core/limits.js'
 
 /** The caps in force; null leaves that text whole. */
@@ -20,13 +21,6 @@ export type PullTextCaps = Pick<
 
 const cutLine = (left: number): string =>
   `\n[PRowlet cut this text here: ${left} more characters were left out and were not checked.]`
-
-/** The first `max` code units of `text`, stepping back one when that would end in half of a surrogate pair. */
-export function headOf(text: string, max: number): string {
-  if (text.length <= max) return text
-  const last = text.charCodeAt(max - 1)
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
-}
 
 function cut(text: string, max: number): { text: string; cut: boolean } {
   if (text.length <= max) return { text, cut: false }

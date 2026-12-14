@@ -16,7 +16,7 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 
 import type { ProcessPort, ProgramFinder, Ran } from '../../src/core/ports.js'
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
-import { NO_LIMITS } from '../../src/core/limits.js'
+import { LIMITS_UNTIL_SET, NO_LIMITS } from '../../src/core/limits.js'
 import type { Limits } from '../../src/core/limits.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
 import { DEFAULT_LIMITS as SCAN } from '../../src/core/pretrust.js'
@@ -1875,7 +1875,10 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, 'checkout-failed')
-    assert.equal(result.failure.detail, 'the default branch could not be fetched for its REVIEW.md')
+    assert.equal(
+      result.failure.detail,
+      'the default branch could not be fetched for its REVIEW.md and instruction files',
+    )
     await assert.rejects(readFile(w.record), 'the engine never ran')
   })
 
@@ -1959,19 +1962,26 @@ describe('the repository’s own instruction files, read from the default branch
     ).exec(prompt)
     return found === null ? null : (found[2] as string)
   }
+  /** The passes that are given the files: the trace, the correctness lens and the intent lens. */
   const finderPrompts = (prompts: string[]): string[] =>
     prompts.filter(
       (p) =>
         p.startsWith('You are the first pass') ||
-        p.startsWith('You are reviewing one pull request') ||
-        p.startsWith('You are checking one pull request for intent') ||
+        p.startsWith('You are reviewing one pull request for correctness') ||
+        p.startsWith('You are checking one pull request for intent'),
+    )
+  /** The passes that look for security problems: never given the files. */
+  const securityPrompts = (prompts: string[]): string[] =>
+    prompts.filter(
+      (p) =>
+        p.startsWith('You are reviewing one pull request for security') ||
         p.startsWith('You are giving a closer look'),
     )
 
   const reviewedWith = async (
     name: string,
     files: Parameters<typeof world>[2],
-    limits: Limits = NO_LIMITS,
+    limits: Limits = LIMITS_UNTIL_SET,
     seen?: ReturnType<typeof recording>,
   ) => {
     const w = await world(name, false, files)
@@ -1989,7 +1999,7 @@ describe('the repository’s own instruction files, read from the default branch
       head: { 'AGENTS.md': 'HEAD-ADDED-AGENTS\n', 'CLAUDE.md': 'HEAD-CHANGED-CLAUDE\n' },
     })
     const blocks = finderPrompts(prompts).map(filesOf)
-    assert.ok(blocks.length >= 4, 'the trace and the lenses')
+    assert.equal(blocks.length, 3, 'the trace, the correctness lens and the intent lens')
     for (const block of blocks) {
       assert.ok(block?.includes('BASE-CLAUDE-TEXT'))
       assert.ok(!block?.includes('HEAD-ADDED-AGENTS'))
@@ -2094,10 +2104,7 @@ describe('the repository’s own instruction files, read from the default branch
     const byDefault = await reviewedWith('mem-default', files)
     const text = filesOf(finderPrompts(byDefault.prompts)[0] as string) as string
     assert.equal((text.match(/q/g) ?? []).length, 24_000)
-    const none = await reviewedWith('mem-none', files, {
-      ...NO_LIMITS,
-      promptRepoMemoryChars: null,
-    })
+    const none = await reviewedWith('mem-none', files, NO_LIMITS)
     assert.equal(
       ((filesOf(finderPrompts(none.prompts)[0] as string) as string).match(/q/g) ?? []).length,
       30_000,
@@ -2135,13 +2142,15 @@ describe('the repository’s own instruction files, read from the default branch
     })
   }
 
-  it('gives the files to the trace and the four lenses only', async () => {
+  it('gives the files to the trace, the correctness lens and the intent lens only, never to a security pass', async () => {
     const { prompts } = await reviewedWith('mem-finders', {
       base: { 'AGENTS.md': 'FINDERS-ONLY\n' },
     })
     const withIt = prompts.filter((p) => p.includes('FINDERS-ONLY'))
-    assert.ok(withIt.length >= 4)
+    assert.equal(withIt.length, 3)
     assert.ok(withIt.every((p) => finderPrompts([p]).length === 1))
+    assert.ok(securityPrompts(prompts).length >= 1, 'the security lens ran')
+    assert.ok(securityPrompts(prompts).every((p) => !p.includes('FINDERS-ONLY')))
   })
 
   it('reads none for a pull request into another branch, and no git read of the tip', async () => {
@@ -2157,15 +2166,136 @@ describe('the repository’s own instruction files, read from the default branch
     assert.equal(other.calls.filter((c) => c.args.includes('ls-tree')).length, 0)
   })
 
-  it('fails the review, with no claude run, when git cannot list the root', async () => {
-    const w = await world('mem-root-fails', false, {})
+  const statusesOf = (result: { panel: { repoMemory?: { files: { status: string }[] } } }) =>
+    result.panel.repoMemory?.files.map((f) => f.status)
+
+  it('goes on when git cannot list the root: its four kinds are unreadable, and .github is still read', async () => {
+    const w = await world('mem-root-fails', false, {
+      base: { 'README.md': 'README-TEXT\n', '.github/CONTRIBUTING.md': 'GITHUB-TEXT\n' },
+    })
     let n = 0
     const seen = recording((call) =>
       call.args.includes('ls-tree') && ++n === 2 ? ran(128) : undefined,
     )
     const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.deepEqual(statusesOf(result), [
+      'unreadable',
+      'unreadable',
+      'unreadable',
+      'used',
+      'unreadable',
+    ])
+    const prompts = await every(w.record)
+    assert.ok(prompts.some((p) => p.includes('GITHUB-TEXT')))
+    assert.ok(prompts.every((p) => !p.includes('README-TEXT')))
+  })
+
+  it('goes on when the .github listing fails, or is past git’s output cap', async () => {
+    const answers = [ran(128), ran(0, { stdout: 'x', truncated: true, stdoutTruncated: true })]
+    for (const [k, answer] of answers.entries()) {
+      const w = await world(`mem-github-fails-${k}`, false, {
+        base: { 'README.md': 'README-TEXT\n', '.github/CONTRIBUTING.md': 'GITHUB-TEXT\n' },
+      })
+      let n = 0
+      const seen = recording((call) =>
+        call.args.includes('ls-tree') && ++n === 3 ? answer : undefined,
+      )
+      const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.deepEqual(statusesOf(result), ['missing', 'missing', 'missing', 'unreadable', 'used'])
+    }
+  })
+
+  it('goes on when the root listing is past git’s output cap', async () => {
+    const w = await world('mem-root-capped', false, { base: { 'README.md': 'README-TEXT\n' } })
+    let n = 0
+    const seen = recording((call) =>
+      call.args.includes('ls-tree') && ++n === 2
+        ? ran(0, { stdout: 'x', truncated: true, stdoutTruncated: true })
+        : undefined,
+    )
+    const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.deepEqual(statusesOf(result), [
+      'unreadable',
+      'unreadable',
+      'unreadable',
+      'missing',
+      'unreadable',
+    ])
+  })
+
+  it('goes on when git cannot read one file: it is unreadable and the others are used', async () => {
+    const w = await world('mem-cat-fails', false, {
+      base: { 'AGENTS.md': 'AGENTS-TEXT\n', 'README.md': 'README-TEXT\n' },
+    })
+    let n = 0
+    const seen = recording((call) =>
+      call.args.includes('cat-file') && call.args.includes('blob') && ++n === 1
+        ? ran(128)
+        : undefined,
+    )
+    const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.deepEqual(statusesOf(result), ['unreadable', 'missing', 'missing', 'missing', 'used'])
+    assert.ok((await every(w.record)).some((p) => p.includes('README-TEXT')))
+  })
+
+  it('names every read at the commit it resolved, not at the ref, so a moving ref cannot mix two trees', async () => {
+    const w = await world('mem-pinned', false, { base: { 'README.md': 'README-TEXT\n' } })
+    const seen = recording()
+    const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    const tip = await git(w.origin, 'rev-parse', 'main')
+    const listings = seen.calls.filter(
+      (c) => c.args.includes('ls-tree') && !c.args.includes('REVIEW.md'),
+    )
+    assert.equal(listings.length, 2)
+    for (const call of listings) {
+      assert.ok(call.args.includes(tip), 'the listing names the commit')
+      assert.ok(!call.args.includes('refs/prowlet/default'), 'and not the ref')
+    }
+    assert.equal(result.panel.repoMemory?.tip, tip)
+  })
+
+  it('refuses the review only when the tip cannot be resolved', async () => {
+    const w = await world('mem-no-tip', false, { base: { 'README.md': 'README-TEXT\n' } })
+    const seen = recording((call) =>
+      call.args.includes('rev-parse') && call.args.some((a) => a.endsWith('^{commit}'))
+        ? ran(128)
+        : undefined,
+    )
+    const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(!result.ok)
-    assert.equal(result.failure.detail, "git could not read the default branch's instruction files")
+    assert.equal(
+      result.failure.detail,
+      "git could not resolve the default branch's tip for its instruction files",
+    )
     await assert.rejects(readFile(w.record), 'the engine never ran')
+  })
+
+  it('returns the aborted failure when a stop lands during the files read', async () => {
+    const w = await world('mem-abort', false, { base: { 'README.md': 'README-TEXT\n' } })
+    const controller = new AbortController()
+    const seen = recording((call) => {
+      if (!call.args.includes('cat-file')) return undefined
+      controller.abort()
+      return ran(0, { aborted: true })
+    })
+    const result = await w.runner({ processes: seen.processes })(
+      w.job(),
+      DEFAULT_PANEL_OPTIONS,
+      controller.signal,
+    )
+    assert.ok(!result.ok)
+    assert.equal(result.failure.kind, 'aborted')
+  })
+
+  it('leaves no record when the tip has none of the five kinds', async () => {
+    const w = await world('mem-none-present', false, { base: { 'NOTES.md': 'x\n' } })
+    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.repoMemory, undefined)
   })
 })

@@ -2,10 +2,11 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it, except `prompt_repo_memory_chars`, which is 24,000 until set; all are whole
-// numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a setting: a limit GitHub or the
-// operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
-// and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as needs-you.
+// Every key here is off until the owner sets it, except `prompt_repo_memory_chars`, which is 24,000 until set; all
+// are whole numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a
+// setting: a limit GitHub or the operating system forces (the review body size, the page size), the pre-trust scan's
+// fixed sizes and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as
+// needs-you.
 // A key says what it holds back:
 //
 //   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
@@ -15,8 +16,8 @@
 //   prompt_commit_chars          each commit message is cut to this many characters in the prompt
 //   prompt_commits_total_chars   all commit messages together are cut to this many characters in the prompt
 //   prompt_review_md_chars       the repository's REVIEW.md is cut to this many characters in the prompt
-//   prompt_repo_memory_chars     the repository's own instruction files together are cut to this many characters in the finders'
-//                                  prompts (24,000 until set; 0 for no limit)
+//   prompt_repo_memory_chars     the repository's own instruction files together are cut to this many characters in
+//                                  the finders' prompts (24,000 until set; 0 for no limit)
 //   footer_files                 the files a review's footer names; the rest are counted ("and N more")
 //
 // And the ones that pace the background work or bound what is kept:
@@ -79,7 +80,7 @@ export const DEFAULT_ASK_SCOPE: AskScope = 'changed_files'
 /** What the repository's instruction files may take in a prompt until the owner sets `prompt_repo_memory_chars`. */
 export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
 
-/** Every limit off, except the one that has a default size. */
+/** Every limit off. */
 export const NO_LIMITS: Limits = {
   maxDiffChars: null,
   maxVerifiedFindings: null,
@@ -88,7 +89,7 @@ export const NO_LIMITS: Limits = {
   promptCommitChars: null,
   promptCommitsTotalChars: null,
   promptReviewMdChars: null,
-  promptRepoMemoryChars: DEFAULT_PROMPT_REPO_MEMORY_CHARS,
+  promptRepoMemoryChars: null,
   footerFiles: null,
   pullsPerPass: null,
   reservedNonApprovalPulls: null,
@@ -103,6 +104,12 @@ export const NO_LIMITS: Limits = {
   askConversationEntries: null,
   askCommentChars: null,
   askScope: DEFAULT_ASK_SCOPE,
+}
+
+/** What every limit is until the owner sets it: none, except the size of the instruction files in a prompt. */
+export const LIMITS_UNTIL_SET: Limits = {
+  ...NO_LIMITS,
+  promptRepoMemoryChars: DEFAULT_PROMPT_REPO_MEMORY_CHARS,
 }
 
 /** The limits that are a count or a size; the others hold a word. */
@@ -168,7 +175,7 @@ export function readCount(
 
 /** The `[limits]` table (already known to be a table), each key checked; keys nobody reads are issues. */
 export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
-  const limits: Limits = { ...NO_LIMITS }
+  const limits: Limits = { ...LIMITS_UNTIL_SET }
   if (table === undefined) return limits
   rejectUnknownKeys(table, [...Object.values(LIMIT_KEYS), ASK_SCOPE_KEY], 'limits', say)
   for (const field of Object.keys(LIMIT_KEYS) as CountLimit[]) {
@@ -197,15 +204,16 @@ export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
   return limits
 }
 
-/** The settings that are set, as `key = value` text for `status` and `doctor`; empty when there is no limit (`ask_scope` shows when it is not the default). */
+/**
+ * The settings that differ from what they are until set, as `key = value` text for `status` and `doctor` (a limit the
+ * owner turned off, where there is a default, shows as 0); empty when none does. `ask_scope` shows when it is not the
+ * default.
+ */
 export function describeLimits(limits: Limits): string[] {
   const set: string[] = []
   for (const field of Object.keys(LIMIT_KEYS) as CountLimit[]) {
     const value = limits[field]
-    if (field === 'promptRepoMemoryChars') {
-      if (value !== DEFAULT_PROMPT_REPO_MEMORY_CHARS)
-        set.push(`${LIMIT_KEYS[field]} = ${value ?? 0}`)
-    } else if (value !== null) set.push(`${LIMIT_KEYS[field]} = ${value}`)
+    if (value !== LIMITS_UNTIL_SET[field]) set.push(`${LIMIT_KEYS[field]} = ${value ?? 0}`)
   }
   if (limits.askScope !== DEFAULT_ASK_SCOPE) set.push(`${ASK_SCOPE_KEY} = "${limits.askScope}"`)
   return set
