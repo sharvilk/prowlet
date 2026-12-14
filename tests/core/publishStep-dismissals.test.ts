@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
-import { build } from '../publishStepRig.js'
+import { finding } from '../findingFixtures.js'
+import { build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
@@ -42,5 +43,40 @@ describe('the dismissals a review relied on, read again before the approval', ()
     await t.step()
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.w.commented().length, 1)
+  })
+})
+
+describe('a finding an owner’s note set aside, through the publish step', () => {
+  const aside = [
+    { finding: finding('F1', { title: 'Column read before it exists' }), noteId: 'm-3f9a1c20' },
+  ]
+
+  it('control: the same review with nothing set aside approves', async () => {
+    const t = build({ ...APPROVE, outcome: outcomeOf({}) })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+  })
+
+  it('posts a Comment and writes no approval, no approval record and no hold, though the gate is a PASS', async () => {
+    const outcome = outcomeOf({ noteAside: aside })
+    assert.equal(outcome.panel.gate, 'PASS')
+    const t = build({ ...APPROVE, outcome })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0, 'no approval record')
+    assert.equal(t.w.commented().length, 1)
+    assert.ok(
+      (step.notification?.summary ?? '').includes(NOT_APPROVED_SENTENCES.note_set_aside),
+      step.notification?.summary ?? 'no summary',
+    )
+    assert.equal(step.outcome?.holdsApproval, undefined, 'a hold would approve it again later')
+  })
+
+  it('does not name the note, its text or the finding in what is posted', async () => {
+    const t = build({ ...APPROVE, outcome: outcomeOf({ noteAside: aside }) })
+    await t.step()
+    const posted = JSON.stringify(t.w.commented())
+    assert.ok(!posted.includes('m-3f9a1c20'))
+    assert.ok(!posted.includes('Column read before it exists'))
   })
 })

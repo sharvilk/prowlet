@@ -30,10 +30,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   migrations are applied by hand" does not report that as a blocker to begin with. The first pass, the correctness lens and
   the intent lens may let a note shape what counts as a problem for process and convention, never for anything
   security-related; the security lens and the closer look at risky files take notes as background only. The passes that judge
-  findings are never told them, nothing sets a finding aside because of a note yet, and a finding that repeats a note word
+  findings are never told them, and a finding that repeats a note word
   for word has that text removed before anything is posted. A review is given at most your newest 50 notes of a repository.
   A review whose notes cannot be read still runs, and its history line says so. `prowlet memory` shows when each note was last given to a
   review. PRowlet's state database moves to version 23 to hold that; an older PRowlet will not open it.
+- A note can now set a finding aside. When a finding is about something one of your notes for the repository speaks to,
+  the reviewer names that note, still reports the finding at its true severity, and PRowlet then decides: the finding no
+  longer holds the review and is listed as set aside by that note in `prowlet findings` ("set aside by note m-3f9a1c20"),
+  `prowlet memory` counts it for the note, and the review's history line says so. A note never sets aside a security
+  finding, nor a finding the review tied to one; it only counts for the repository it was written for, never from a
+  personal file; the note must be one the review was given; and a note that names `categories:` or `paths:` in its file
+  (typed by hand, for example `paths: src/models/**`) only covers findings inside them. A note that names the security
+  category is ignored and listed as such. A finding set aside stays set aside at the next review while its note exists
+  and holds again once you remove the note. While this is new, a review in which a note set a finding aside never
+  approves: it posts its short Comment and says why in the history. The state database moves to version 24.
 - Every command that takes a pull request now accepts the link as pasted from GitHub (`prowlet review
   https://github.com/acme/api/pull/7/files`, with or without the scheme, a tab, a `#discussion_r1` fragment, or inside
   `<...>` or quotes), and `prowlet init --repos` accepts a repository link or an SSH remote. A link to an issue and an

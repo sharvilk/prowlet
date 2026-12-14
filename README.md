@@ -783,7 +783,18 @@ applied by hand. The pass that follows each change, the correctness lens and the
 counts as a problem for process and convention (how the project is built, deployed, released and tested) and never for
 anything security-related. The security lens and the closer look at risky files take the notes as background only: a note
 never removes a finding or lowers a severity there. The passes that judge the findings, the cross-examination, the check
-that tries to refute a finding and the tie-break, are never given them. Nothing sets a finding aside because of a note yet.
+that tries to refute a finding and the tie-break, are never given them. **A note can set a finding aside**, under rules
+code checks: the pass that wrote a finding may name the note it concerns (by its id), still at the finding's true
+severity, and PRowlet then sets the finding aside, so it no longer holds the review, only when all of these hold. The note
+is one of yours for this repository that the review was given, never one from a personal file; the finding is not a
+security finding and is not grouped with, or linked as the same problem to, one; the finding still holds after the check
+that tries to refute it (a finding that check refuted is left as it is); and it is inside the categories and file globs the
+note names, when it names any (type `categories: reliability, tests` and `paths: src/models/**, *.sql` under the note in
+its file; a note that names `security` is ignored). The review says which note did it: `prowlet findings` shows "set aside
+by note m-3f9a1c20", `prowlet memory` counts the findings each note has set aside, and the history line says so. A
+finding set aside stays set aside at the next review while its note exists and holds again once you remove the note. A
+note that does not exist, was not given to the review, is for another repository or is malformed does nothing and the
+finding holds. While this is new, a review in which a note set a finding aside never approves.
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.

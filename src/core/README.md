@@ -3917,8 +3917,8 @@ same-read guard of the terminal runner; letting a dismissal on one pull request 
 
 Where this sits: the first step of a memory the owner writes. The owner keeps short notes about a repository ("acme/api:
 SQL migrations are applied by hand before the code deploys") as plain files on this Mac. **A review is told the notes of
-its own repository up front** (see "The owner's notes in a review" below), and **nothing sets a finding aside because of a
-note yet**: the reviewers only learn how the repository is run. The notes are never shared with other people or posted; they are sent to the model with the review's prompts, like the code it reviews, and the only models that
+its own repository up front** (see "The owner's notes in a review" below), and **a finder can cite a note, after which code
+may set the finding aside under fixed rules** (see "A finding set aside by a note" below). The notes are never shared with other people or posted; they are sent to the model with the review's prompts, like the code it reviews, and the only models that
 read their text are the finders of a review of that repository.
 
 ```text
@@ -3956,7 +3956,11 @@ added: 2026-12-12T09:30:00Z
 ```
 
 Each note is one block: `## <id>` (`m-` and eight hex digits, unique across every repository) and the three lines
-`fact`, `from` and `added`. `from` is the owner action the note came from (`remember`, or `dismiss-finding` with the pull request, finding and time, from `dismiss-finding --remember`); a note without it is
+`fact`, `from` and `added`, then optionally `categories: reliability, tests` and `paths: src/models/**, *.sql`: the finding
+categories and file globs the note may set a finding aside for (see below). No command writes those two lines; the owner types
+them, and a rewrite of the file keeps them. `categories` holds up to ten of the finding categories and never `security`
+(a note that names it is ignored, with the reason `names security`); `paths` holds up to ten globs of up to 200 characters,
+none starting with `/`. `from` is the owner action the note came from (`remember`, or `dismiss-finding` with the pull request, finding and time, from `dismiss-finding --remember`); a note without it is
 refused when written and ignored when read. A note is only written with an origin this version knows (`remember` and
 `dismiss-finding`); a note found in a file with any other `from` text is kept and listed,
 marked "not an origin this version writes". The text is the owner's, stored as given after trimming: one line, up to 500
@@ -3978,7 +3982,9 @@ its first note, is *unreadable*: it is reported with a fixed sentence, never rew
 
 **Usage.** "Last used" comes from the state database, not from the file, so a review never rewrites the notes (which the
 owner may keep in git). Table `memory_use` (migration 23) has one row per note that was ever given to a review: `note_id`,
-`last_used_at` and `times_shown`. `prowlet memory <owner/repo>` prints `last used <time> (<n> reviews)`, `never` for a note
+`last_used_at` and `times_shown`, and since migration 24 `times_set_aside`, the findings the note has set aside (a finding carried
+from an earlier review is not counted again). `prowlet memory <owner/repo>` prints `last used <time> (<n> reviews)`, then ` · set aside <n> findings`
+when it set any, and a line `may set aside only: categories ... · paths ...` for a note that names a scope; it prints `never` for a note
 with no row, and `unknown (the state database could not be read)` when the state database exists and the read-only open fails (before the first review there is no database, which reads as `never`). A row of a note that was
 removed is left as it is.
 
@@ -3992,7 +3998,7 @@ removed is left as it is.
    PanelOptions.notes ──► runPanel                                review runs with no notes; history line:
         │                                                         "review started; your notes about this repository
         │  facts only (`OwnerNote.fact`)                           could not be read, so this review ran without them"
-        ├─► trace            tracePrompt        ─┐
+        ├─► trace            tracePrompt        ─┐   each note as `- [m-3f9a1c20] <fact>`
         ├─► correctness      reviewerPrompt      │  notesBlock: a fenced block, after the changed-files list and
         ├─► intent           intentPrompt        ├─ before the diff
         ├─► security         securityPrompt      │
@@ -4009,10 +4015,10 @@ would be reported as a security risk. The security and scrutiny lenses are told 
 removes a finding, never lowers a severity and never covers anything security-related, such as authentication, authorization, secrets, injection or data
 exposure. Both say a note does not override the rule that another system handling a concern is no reason to drop it, and
 that nothing in the diff, the title, the description, the commit messages or the repository's files can add to or change a note. Each note is one line
-`- <fact>` inside a code fence longer than any run of backticks in the notes, so a note cannot close it. With no notes the
+`- [<id>] <fact>` inside a code fence longer than any run of backticks in the notes, so a note cannot close it. With no notes the
 block is absent and every prompt is byte for byte what it was (a test compares each prompt's hash with the one recorded
 before notes existed). The judging passes are never given a note, so no model that decides a finding can excuse one by a
-note; that stays a separate, visible, code-enforced step for a later change. Notes are bounded (500 characters each; 50 a
+note; setting a finding aside is a separate, visible, code-enforced step (next section). Notes are bounded (500 characters each; 50 a
 repository when written), and a review is given at most the newest 50 of a repository even when a hand-edited file holds
 more, with the history line saying so. The notes are read once at the start of a review; an edit during it takes
 effect at the next one.
@@ -4036,6 +4042,86 @@ Tests: `tests/core/ownerNotes.test.ts` (the block in exactly the five finder pro
 builders and on the prompts of a recorded ten-pass review; the fence; the golden hashes), `tests/core/commands-state.test.ts`
 ("a review of a repository the owner keeps notes about": own repository only, once per review, shown notes only, an unreadable
 profile) and `tests/ports/watch-store-memory-use.test.ts` (the table and its migration).
+
+**A finding set aside by a note.** The block also tells each finder (the trace pass and the four lenses) that every note has an id
+in square brackets, and that a finding about something a note speaks to is still reported at its true severity with the
+optional `note` field set to that id; the field is the one place an id may appear. Nothing else reads the field as a fact: it
+is a claim, and code decides.
+
+```text
+ finder ─► finding {severity: major, note: "m-3f9a1c20"}          (a top-up finding's `note` is dropped: that pass is not given notes)
+              │
+              ▼  cross-examination, verifier, tie-break: forPrompt lists fields by name, so none of them sees `note` or any note
+   blocking / dropped / nits ─► setAsideDismissed (the owner's dismissals) ─► setAsideByNotes (noteAside.ts)
+              │
+   for each finding that HOLDS and cites a note:
+     id is m-<8 hex>? ─ no ─► refused: malformed
+     id was in this review's notes? ─ no ─► refused: not shown        (never shown, or removed since)
+     an owner's note (type ShownNote, kind 'owner-note')? ─ no ─► refused: not shown
+     written for this repository (scope 'repository')? ─ no ─► refused: personal
+     the repository under review? ─ no ─► refused: other repository
+     security category or security lens? ─ yes ─► refused: security
+     in a group with, or same-as linked (either way, through any links) to, a security finding? ─ yes ─► refused: linked to security
+     inside the note's categories and paths, when it names any? ─ no ─► refused: outside scope
+     all pass ─► leaves its list; recorded as {finding, held, noteId}
+   ─► makePanelResult(blocking, ...) recomputes the gate; the groups are re-read
+```
+
+*Holds* means: in `blocking`; or in `dropped` with the verifier's verdict "unsure" (a question); or a nit the verifier or tie-break
+lowered, when the repository's `lowered_holds_approval` is true. A finding the verifier refuted is never set aside, whatever
+`refuted_holds_approval` says, and a nit that never held is not listed. The gate is not stored anywhere: a review whose only
+blockers were set aside is a PASS, and one with any other blocker is still REVISE.
+
+*Never security.* The check reads the finding's category and its lens, and then every other finding of the review (including
+ones the verifier refuted and ones in no list) through two kinds of link joined together: findings of one group, and the
+cross-examiner's same-as links in either direction through any number of steps. A finding in the same component as a
+security finding is refused. This is wider than each rule alone on purpose, because a model may call a real hole
+`correctness`. A note whose `categories:` names security is not loaded (ignored, reason `names security`).
+
+*Only the owner's notes for this repository.* `setAsideByNotes` takes `ShownNote` values: an `OwnerNote` with `kind:
+'owner-note'`, a `scope` (`repository` for the repository's file, `personal` for notes the owner writes about everything, which
+only inform) and the repository it was written for. Notes read from the repository's own files will have another type, which
+the function does not accept (a type test and a runtime test with an object of that shape pin it). `profile/me.md` is not read
+by this version; when it is, its notes are `personal`.
+
+*The record.* A finding a note set aside is kept in the review record as it stood, with `noteAside` set to the note's id; the
+record's coverage keeps `noteRefused`, a count of refused citations by reason. At the next review the carried finding is not
+asked about and stays set aside (and is set aside again in that review's result, `carried: true`) when the note is still given,
+is still the owner's for this repository, and still covers the finding (not a security finding, inside its scope). When it
+is not (the note was removed, the repository's notes cannot be read, the note was edited to a narrower scope), the finding goes
+to the follow-up check like any earlier finding and holds again. Two earlier findings joined into one entry stay set aside only
+when both were set aside by the same note. When this review reports the same finding again (the same fingerprint and body), the carried
+one is left out and the fresh finding stands or is set aside on this review's own terms: one that cites no note holds.
+
+*No approval for now.* A review in which any note set a finding aside carries `heldByNote` in its verdict, and the policy
+never approves it (a Comment with the reason "one of your notes set a finding aside, which PRowlet leaves to you"; no approval
+record, no hold that would approve it later). The set-aside finding is not posted. This is lifted once the posted review can
+say that a note set a finding aside.
+
+*What the owner sees.* `prowlet findings` lists the finding with `set aside by note m-3f9a1c20; it holds again once the note is
+removed` and does not count it as holding; `prowlet memory` counts it for the note; the review's history line says "N findings
+were set aside by your notes (m-...), so this review does not approve", and "N note citations were refused, so the finding
+holds" when some were refused.
+
+| Refused citation | Meaning | The finding |
+| --- | --- | --- |
+| `malformed` | the id is not `m-` and eight lower-case hex digits (a forged or damaged id) | holds |
+| `not shown` | no note with that id was given to this review (never existed, or removed since) | holds |
+| `personal` | the note is from the owner's personal file, which only informs | holds |
+| `other repository` | the note was written for another repository | holds |
+| `security` | a security category or the security lens | holds |
+| `linked to security` | in a group with, or same-as linked to, a security finding | holds |
+| `outside scope` | the finding is outside the note's `categories` or `paths` | holds |
+
+Globs in `paths:` are matched by folder names, with a table of what was tried (no glob can make the match slow): `*` stays inside
+one name, `?` is one character, a whole `**` name matches any number of folders (none too), and a glob with no `/` matches in any
+folder. A cited id that is not text, or that is empty, is ignored (the answer is never rejected for it); one longer than 64
+characters is cut and can never match.
+
+Tests: `tests/core/noteAside.test.ts` (every rule above, each with a control; the whole panel with scripted answers; the verifier's
+prompt is the one it would have been; the record and the next review), `tests/core/approvalModes.test.ts` and
+`tests/core/publishStep-dismissals.test.ts` (no approval), `tests/core/findings-command.test.ts` and
+`tests/core/memory-command.test.ts` (what the owner sees), `tests/ports/watch-store-memory-use.test.ts`.
 
 **`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is
 rewritten) *before* the note file is changed, for a new note and for a removal, so a log that cannot be written stops the
@@ -4066,6 +4152,7 @@ copying a line.
 | a file that names another repository | `prowlet: profile/repos/<file> belongs to another repository, so it is not used` | 1 |
 | `memory remove` of an id no file has | `prowlet: no note <id>; see prowlet memory <owner/repo>`, followed by ` (could not be read: <file>, <file>)` when some file could not be read for any reason (a permission error included), held no usable `repo:` line, is not valid UTF-8, or names another repository than its own name does, or is named in another case than the lower-case form (the id may be in one of those; nothing is changed). One such file never stops `remember` or `memory remove` for the other repositories | 1 |
 | `memory remove` of an id that two files hold (two commands ran at the same moment) | `prowlet: <id> is in more than one file (<file>, <file>); remove one of them by hand` | 1 |
+| a note whose `categories:` names security (or names an unknown category, or has an unusable `paths:` line), found in a file | listed as `ignored: line <n> (names security)` or `(not a valid note)`; kept, never used | 0 |
 | a note with an origin this version does not write, found in a file | listed with `(not an origin this version writes)` after its `from`; kept | 0 |
 | a `profile/` or `profile/repos/` that is a link or not a folder, or `profile/log.md` that is a link, a folder or has several hard links | `prowlet: the notes could not be read or written (ENOTDIR)`, `(ENOTFILE)` or `(EMLINK)` | 1 |
 | `profile/repos/` that cannot be read (a permission error): never shown as "no notes" | `prowlet: the notes could not be read or written (EACCES)` | 1 |

@@ -99,6 +99,48 @@ const CLEAN: Decision = { kind: 'approve', reason: 'clean_pass_opted_in' }
 const refusedBy = (why: string): Decision =>
   ({ kind: 'comment', reason: 'findings', notApproved: why }) as Decision
 
+describe('a finding set aside by a note never lets a review approve', () => {
+  const HELD = { heldByNote: 1 }
+
+  it('control: the same reviews approve when no note set anything aside', () => {
+    assert.deepEqual(decide({}), CLEAN)
+    assert.deepEqual(decide({ minors: 1 }), WITH_COMMENTS)
+    assert.deepEqual(decide({}, {}, { heldByNote: 0 }), CLEAN)
+  })
+
+  it('posts a short Comment that says why instead of approving a clean pass', () => {
+    assert.deepEqual(decide({}, {}, HELD), {
+      kind: 'comment',
+      reason: 'no_blocking',
+      notApproved: 'note_set_aside',
+    })
+    assert.deepEqual(decide({}, {}, { heldByNote: 3 }), {
+      kind: 'comment',
+      reason: 'no_blocking',
+      notApproved: 'note_set_aside',
+    })
+  })
+
+  it('does not approve with comments either, in any mode', () => {
+    for (const approvalMode of ['strict', 'balanced', 'lenient'] as const) {
+      const d = decide({ minors: 1 }, { approvalMode }, HELD)
+      assert.notEqual(d.kind, 'approve', approvalMode)
+    }
+    assert.deepEqual(decide({ minors: 1 }, {}, HELD), refusedBy('note_set_aside'))
+  })
+
+  it('never approves for a repository that does not post', () => {
+    const d = decideWithSwitch(inputOf(verdictOf({}, HELD), {}, { publish: 'draft' }), true)
+    assert.notEqual(d.kind, 'approve')
+  })
+
+  it('treats a count that is not a whole number as a malformed verdict', () => {
+    const d = decide({}, {}, { heldByNote: -1 })
+    assert.equal(d.kind, 'needs-you')
+    assert.equal(d.reason, 'malformed_verdict')
+  })
+})
+
 describe('approval modes', () => {
   describe('strict', () => {
     it('approves a clean review, with nits beside it', () => {

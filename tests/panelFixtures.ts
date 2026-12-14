@@ -58,6 +58,14 @@ export type PanelRunSpec = {
   earlier?: EarlierOutcome
   /** Findings of this review the owner had dismissed: set aside, in none of the lists, each with the time it was dismissed. */
   dismissed?: { finding: Finding; at: number; lens?: LensName }[]
+  /** Findings of this review an owner's note set aside: in none of the lists, each with the id of the note. */
+  noteAside?: {
+    finding: Finding
+    noteId: string
+    held?: 'blocking' | 'dropped' | 'nit'
+    carried?: boolean
+    lens?: LensName
+  }[]
   /** Findings of this review the owner dismissed earlier that the dismissal no longer reaches; also give them in `kept`. */
   raised?: {
     finding: Finding
@@ -179,6 +187,16 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
             finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
             held: 'blocking' as const,
             at: d.at,
+          })),
+        }),
+    ...(spec.noteAside === undefined
+      ? {}
+      : {
+          noteAside: spec.noteAside.map((d) => ({
+            finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
+            held: d.held ?? ('blocking' as const),
+            noteId: d.noteId,
+            carried: d.carried ?? false,
           })),
         }),
     ...(spec.raised === undefined

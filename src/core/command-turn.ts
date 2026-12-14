@@ -80,6 +80,7 @@ import {
 } from './command-common.js'
 import type { State } from './command-common.js'
 import { notesForReview } from './memoryStore.js'
+import { shownNote, splitNoteAsideEarlier } from './noteAside.js'
 import { attemptGate } from './stopGate.js'
 
 const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
@@ -112,6 +113,27 @@ export const NOTES_CAPPED =
 /** What a review's history line says when a finding repeated one of the owner's notes. */
 export const NOTE_QUOTED =
   'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
+/** What a review's history line says about the owner's notes that set findings aside, and the citations that did not. */
+export function noteAsideSentence(panel: {
+  noteAside?: readonly { carried: boolean; noteId: string }[]
+  noteRefused?: readonly unknown[]
+}): string {
+  const aside = panel.noteAside ?? []
+  const refused = panel.noteRefused ?? []
+  const parts: string[] = []
+  if (aside.length > 0) {
+    const ids = [...new Set(aside.map((one) => one.noteId))].join(', ')
+    parts.push(
+      `${aside.length} ${aside.length === 1 ? 'finding was' : 'findings were'} set aside by your ${aside.length === 1 ? 'note' : 'notes'} (${ids}), so this review does not approve`,
+    )
+  }
+  if (refused.length > 0) {
+    parts.push(
+      `${refused.length} ${refused.length === 1 ? 'note citation was' : 'note citations were'} refused, so the finding holds`,
+    )
+  }
+  return parts.join('; ')
+}
 export const DRY_NOTE = 'dry run: nothing posted'
 
 /** The closing words about a pass that did not finish and that the review went on without. */
@@ -830,7 +852,9 @@ export async function claimAndReview(
   }
   const ticket = scheduling.recordStart()
   const owned = await notesForReview(context.ports.app.profile, target.repo)
-  const notes = owned.ok ? owned.notes : []
+  const notes = owned.ok
+    ? owned.notes.map((note) => shownNote(note, 'repository', target.repo))
+    : []
   log({
     kind: 'review_started',
     ...target,
@@ -855,7 +879,9 @@ export async function claimAndReview(
     }),
     dismissed,
   )
-  const earlier = split.open
+  // A finding an earlier review's note set aside stays set aside while that note is still given to reviews.
+  const noteSplit = splitNoteAsideEarlier(split.open, notes, target.repo)
+  const earlier = noteSplit.open
   let noteQuoted = false
   const result = await app.reviewer(config)(
     job,
@@ -863,7 +889,10 @@ export async function claimAndReview(
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
-      ...(notes.length === 0 ? {} : { notes, onNoteQuoted: () => void (noteQuoted = true) }),
+      ...(notes.length === 0
+        ? {}
+        : { notes, noteRepo: target.repo, onNoteQuoted: () => void (noteQuoted = true) }),
+      ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
@@ -911,6 +940,14 @@ export async function claimAndReview(
         now,
       ),
     )
+  }
+
+  // Each finding a note set aside in this review counts for that note (one carried from an earlier review is not counted again).
+  if (record.ok && !stop.aborted) {
+    const fresh = (record.panel.noteAside ?? [])
+      .filter((one) => !one.carried)
+      .map((one) => one.noteId)
+    if (fresh.length > 0) settle(() => store.markNotesSetAside(fresh, now))
   }
 
   if (record.ok) {
@@ -1014,7 +1051,8 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
-      (noteQuoted ? `; ${NOTE_QUOTED}` : '')
+      (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
+      (noteAsideSentence(record.panel) === '' ? '' : `; ${noteAsideSentence(record.panel)}`)
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

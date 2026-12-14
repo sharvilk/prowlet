@@ -196,6 +196,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.earlierStill) ||
     !count(v.earlierUnsure) ||
     !count(v.lowered) ||
+    (v.heldByNote !== undefined && !count(v.heldByNote)) ||
     !count(v.unreadFiles) ||
     typeof v.deletionsUnsearched !== 'boolean' ||
     !count(v.redactions) ||
@@ -280,6 +281,8 @@ const hasFindings = (v: ReviewVerdict): boolean =>
 
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
+  // Lifted when the posted review can say that a note set a finding aside: until then a set-aside never approves.
+  if ((input.verdict.heldByNote ?? 0) > 0) return 'note_set_aside'
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
   try {

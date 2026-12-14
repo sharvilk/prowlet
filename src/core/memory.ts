@@ -9,11 +9,17 @@
 //                                               from: remember
 //                                               added: 2026-12-11T18:02:11Z
 //
+// A note may also carry `categories: correctness, reliability` and `paths: src/models/**, *.sql`: the finding
+// categories and file globs it may set a finding aside for (see noteAside.ts). Neither is written by a command; the
+// owner types them. A note whose categories name security is not used.
+//
 // A file the owner edits by hand never crashes a command: a note that does not parse, or has no `from` line, is
 // set aside as "ignored" and its text kept (it moves after the notes); a file without its `repo:` first line is "unreadable" and
 // never rewritten.
 
 import { REPO_NAME } from './config.js'
+import { CATEGORIES } from './findings.js'
+import type { Category } from './findings.js'
 
 /** A note holds up to this many characters. */
 export const NOTE_MAX_CHARS = 500
@@ -33,13 +39,17 @@ export type OwnerNote = {
   from: string
   /** When it was written, as `2026-12-11T18:02:11Z`. */
   added: string
+  /** The finding categories the note may set aside; absent means any category but security. Never holds `security`. */
+  categories?: readonly Category[]
+  /** The file globs (`*` within a folder, `**` across folders) the note may set aside findings in; absent means any file. */
+  paths?: readonly string[]
 }
 
 /** An entry in the file the program does not use and writes back as it found it. */
 export type IgnoredEntry = {
   /** The line of the file its `## ` heading is on, from 1. */
   line: number
-  why: 'no provenance' | 'not a valid note'
+  why: 'no provenance' | 'not a valid note' | 'names security'
   /** The entry's own text, kept so a rewrite loses nothing. */
   raw: string
 }
@@ -54,13 +64,50 @@ export type ParsedNotes =
   | { kind: 'other-repo'; repo: string }
 
 const NOTE_ID = /^m-[0-9a-f]{8}$/
-const FIELD = /^(fact|from|added):[ \t]*(.*)$/
+const FIELD = /^(fact|from|added|categories|paths):[ \t]*(.*)$/
 const ADDED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 // What a note and a `from` line cannot hold, because it is invisible or looks like something else: control characters
 // (line breaks included), format characters (zero-width and bidirectional marks), line and paragraph separators, any
 // space but the plain one, variation selectors, the combining grapheme joiner and the blank Hangul and braille fillers.
 const HIDDEN =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u034F\u115F\u1160\u3164\uFFA0\u2800]|(?!\u0020)\p{Zs}/u
+/** How many categories and path globs a note may name, and how long a glob may be. */
+export const SCOPE_MAX_ITEMS = 10
+export const GLOB_MAX_CHARS = 200
+
+/** The categories a scope line names, or why it is not usable: it holds one that is unknown, or `security`. */
+function readCategories(
+  text: string,
+): { ok: true; list: Category[] } | { ok: false; why: IgnoredEntry['why'] } {
+  const words = text
+    .split(',')
+    .map((word) => word.trim())
+    .filter((word) => word !== '')
+  if (words.length === 0 || words.length > SCOPE_MAX_ITEMS)
+    return { ok: false, why: 'not a valid note' }
+  if (words.includes('security')) return { ok: false, why: 'names security' }
+  const list: Category[] = []
+  for (const word of words) {
+    const category = CATEGORIES.find((candidate) => candidate === word)
+    if (category === undefined) return { ok: false, why: 'not a valid note' }
+    if (!list.includes(category)) list.push(category)
+  }
+  return { ok: true, list }
+}
+
+/** The globs a paths line names, or null when it is empty, too long or holds a character a note cannot. */
+function readPaths(text: string): string[] | null {
+  const globs = text
+    .split(',')
+    .map((glob) => glob.trim())
+    .filter((glob) => glob !== '')
+  if (globs.length === 0 || globs.length > SCOPE_MAX_ITEMS) return null
+  for (const glob of globs) {
+    if (glob.length > GLOB_MAX_CHARS || HIDDEN.test(glob) || glob.startsWith('/')) return null
+  }
+  return [...new Set(globs)]
+}
+
 /** Where a note may come from: the first word of its `from` line. */
 export const KNOWN_ORIGINS: readonly string[] = ['remember', 'dismiss-finding']
 
@@ -237,7 +284,20 @@ function readEntry(
   if (!fact.ok || fact.fact !== fields.get('fact') || !ADDED.test(added)) {
     return { why: 'not a valid note' }
   }
-  return { note: { id, fact: fact.fact, from, added } }
+  const note: OwnerNote = { id, fact: fact.fact, from, added }
+  const categories = fields.get('categories')
+  if (categories !== undefined) {
+    const read = readCategories(categories)
+    if (!read.ok) return { why: read.why }
+    note.categories = read.list
+  }
+  const paths = fields.get('paths')
+  if (paths !== undefined) {
+    const read = readPaths(paths)
+    if (read === null) return { why: 'not a valid note' }
+    note.paths = read
+  }
+  return { note }
 }
 
 /**
@@ -282,7 +342,19 @@ export function parseRepoNotes(text: string, expected: string | null): ParsedNot
 export function serializeRepoNotes(file: RepoNotes): string {
   const parts = [`repo: ${file.repo}`]
   for (const note of file.notes) {
-    parts.push(`## ${note.id}\nfact: ${note.fact}\nfrom: ${note.from}\nadded: ${note.added}`)
+    const scope = [
+      ...(note.categories === undefined ? [] : [`categories: ${note.categories.join(', ')}`]),
+      ...(note.paths === undefined ? [] : [`paths: ${note.paths.join(', ')}`]),
+    ]
+    parts.push(
+      [
+        `## ${note.id}`,
+        `fact: ${note.fact}`,
+        `from: ${note.from}`,
+        `added: ${note.added}`,
+        ...scope,
+      ].join('\n'),
+    )
   }
   for (const entry of file.ignored) parts.push(entry.raw)
   return `${parts.join('\n\n')}\n`

@@ -1,0 +1,263 @@
+// A finding set aside by one of the owner's notes, under fixed rules that code checks and a model never decides.
+//
+//   finder reports a finding at its true severity and cites the note's id in `note`
+//        │
+//        ▼  verifier, cross-examination and tie-break run as always and never see the citation
+//   blocking / dropped / nits ──setAsideByNotes──► each finding that holds and cites a note is checked:
+//        id well formed ─► id was shown to this review ─► an owner's note (never the repository's files)
+//        ─► written for this repository (never the personal file) ─► not security, and not linked to security
+//        ─► inside the note's own categories and paths
+//        every check passes ─► the finding leaves its list and is recorded with the note's id
+//        any check fails    ─► the finding holds as it did, and the refusal is counted
+//
+// The next review reads the record: a finding marked with a note that still exists stays set aside without being asked
+// about; once the note is removed (or no longer fits) it holds again (`splitNoteAsideEarlier`).
+//
+// What a note can never do is in the types as well as the checks: the function takes only `ShownNote` values, which
+// only an owner's note can be, so the repository's own files cannot be passed to it.
+
+import { carriedFinding, HELD_OF_KIND } from './earlierFindings.js'
+import type { EarlierFinding, ReviewLists } from './earlierFindings.js'
+import { isSecurityFinding } from './findings.js'
+import { NOTE_ID_PATTERN } from './memory.js'
+import type { OwnerNote } from './memory.js'
+import type {
+  FindingGroup,
+  NoteAsideFinding,
+  NoteRefusal,
+  NoteRefusalReason,
+  PanelFinding,
+} from './panelResult.js'
+import { loweredNitsHold } from './publication-policy.js'
+
+/**
+ * One of the owner's notes as a review was given it. `scope` says where the note was written: `repository` is the
+ * owner's notes for this repository, `personal` is the owner's notes about everything, which only inform. Only
+ * a `ShownNote` can set a finding aside: a note read from the repository's own files has a different type.
+ */
+export type ShownNote = OwnerNote & {
+  readonly kind: 'owner-note'
+  readonly scope: 'repository' | 'personal'
+  /** The repository the note was written for, as `owner/name` in lower case. */
+  readonly repo: string
+}
+
+/** An owner's note given to a review, made at the one place notes are loaded. */
+export function shownNote(note: OwnerNote, scope: ShownNote['scope'], repo: string): ShownNote {
+  return { ...note, kind: 'owner-note', scope, repo }
+}
+
+/** Whether one name (no `/`) matches a pattern in which `*` is any run of characters and `?` is one character. */
+function nameMatches(pattern: string, name: string): boolean {
+  let p = 0
+  let n = 0
+  let star = -1
+  let resume = 0
+  while (n < name.length) {
+    const c = pattern.charAt(p)
+    if (p < pattern.length && c === '*') {
+      star = p
+      resume = n
+      p += 1
+    } else if (p < pattern.length && (c === '?' || c === name.charAt(n))) {
+      p += 1
+      n += 1
+    } else if (star >= 0) {
+      p = star + 1
+      resume += 1
+      n = resume
+    } else return false
+  }
+  while (pattern.charAt(p) === '*') p += 1
+  return p === pattern.length
+}
+
+/**
+ * Whether a file path matches a glob a note names: `*` stays inside one folder name, `?` is one character, a whole
+ * `**` folder name matches any number of folders (none included), and a glob with no `/` matches in any folder. Works
+ * on folder names with a table of what was already tried, so no path or glob can make it slow.
+ */
+export function globMatches(glob: string, path: string): boolean {
+  const pattern = (glob.includes('/') ? glob : `**/${glob}`).split('/')
+  const names = path.split('/')
+  const memo = new Map<number, boolean>()
+  const from = (i: number, j: number): boolean => {
+    const key = i * (names.length + 1) + j
+    const known = memo.get(key)
+    if (known !== undefined) return known
+    let result: boolean
+    const part = pattern[i]
+    if (part === undefined) result = j === names.length
+    else if (part === '**') result = from(i + 1, j) || (j < names.length && from(i, j + 1))
+    else result = j < names.length && nameMatches(part, names[j] as string) && from(i + 1, j + 1)
+    memo.set(key, result)
+    return result
+  }
+  return from(0, 0)
+}
+
+/** Whether a note's own categories and paths (when it names any) cover a finding. */
+export function noteCovers(
+  note: Pick<OwnerNote, 'categories' | 'paths'>,
+  finding: { category: string; path: string },
+): boolean {
+  if (note.categories !== undefined && !note.categories.some((c) => c === finding.category)) {
+    return false
+  }
+  return note.paths === undefined || note.paths.some((glob) => globMatches(glob, finding.path))
+}
+
+/**
+ * The ids of every finding that is a security finding or is tied to one: in the same group, or linked by the
+ * cross-examiner's same-as (either way, and through any number of links). Reading links through groups too is wider than
+ * each rule alone, on purpose: a model may label a real hole `correctness`.
+ */
+export function securityLinked(
+  all: readonly PanelFinding[],
+  groups: readonly FindingGroup[],
+): Set<string> {
+  const parent = new Map<string, string>()
+  const find = (id: string): string => {
+    let root = id
+    while (parent.get(root) !== root) root = parent.get(root) ?? root
+    parent.set(id, root)
+    return root
+  }
+  const join = (a: string, b: string): void => {
+    for (const id of [a, b]) if (!parent.has(id)) parent.set(id, id)
+    parent.set(find(a), find(b))
+  }
+  for (const finding of all) join(finding.id, finding.id)
+  for (const group of groups) {
+    for (const member of group.members.slice(1)) join(group.members[0] as string, member)
+  }
+  for (const finding of all) {
+    const other = finding.examiner?.sameAs
+    if (typeof other === 'string') join(finding.id, other)
+  }
+  const tainted = new Set(
+    all
+      .filter((finding) => isSecurityFinding(finding.category, finding.lens))
+      .map((finding) => find(finding.id)),
+  )
+  return new Set(
+    all.filter((finding) => tainted.has(find(finding.id))).map((finding) => finding.id),
+  )
+}
+
+/**
+ * Whether a finding in the dropped list holds the approval and so can be set aside: only one the verifier could not
+ * settle (a question). A finding the verifier refuted is never listed as set aside, whatever the repository's settings
+ * say about refuted findings holding an approval.
+ */
+const droppedHolds = (finding: PanelFinding): boolean => finding.verdict === 'unsure'
+
+export type NoteAsideInput = {
+  lists: ReviewLists
+  /** Every finding of this review, whatever became of it: the findings a finding may be linked to. */
+  all: readonly PanelFinding[]
+  groups: readonly FindingGroup[]
+  /** The notes this review was given. */
+  notes: readonly ShownNote[]
+  /** The repository under review, as `owner/name` in lower case. */
+  repo: string
+  /** The repository's `lowered_holds_approval`: a nit the verifier lowered holds an approval only when it is true. */
+  loweredHoldsApproval: unknown
+}
+
+/**
+ * Sets aside the findings that hold and cite a note that may set them aside, and counts each citation that did nothing.
+ * Never a security finding, never one linked to a security finding, never by a personal note, a note for another
+ * repository or a note this review was not given; always inside the note's own categories and paths.
+ */
+export function setAsideByNotes(input: NoteAsideInput): {
+  lists: ReviewLists
+  aside: NoteAsideFinding[]
+  refused: NoteRefusal[]
+} {
+  const aside: NoteAsideFinding[] = []
+  const refused: NoteRefusal[] = []
+  const linked = securityLinked(input.all, input.groups)
+  const byId = new Map(input.notes.map((note) => [note.id, note]))
+
+  const why = (finding: PanelFinding, cited: string): NoteRefusalReason | NoteShown => {
+    if (!NOTE_ID_PATTERN.test(cited)) return 'malformed'
+    const note = byId.get(cited)
+    if (note === undefined || note.kind !== 'owner-note') return 'not shown'
+    if (note.scope !== 'repository') return 'personal'
+    if (note.repo !== input.repo) return 'other repository'
+    if (isSecurityFinding(finding.category, finding.lens)) return 'security'
+    if (linked.has(finding.id)) return 'linked to security'
+    if (!noteCovers(note, finding)) return 'outside scope'
+    return { note }
+  }
+
+  const walk = (
+    list: readonly PanelFinding[],
+    held: NoteAsideFinding['held'],
+    holds: (finding: PanelFinding) => boolean,
+  ): PanelFinding[] =>
+    list.filter((finding) => {
+      const cited = finding.note
+      if (cited === undefined || !holds(finding)) return true
+      const verdict = why(finding, cited)
+      if (typeof verdict === 'string') {
+        refused.push({ findingId: finding.id, noteId: cited, reason: verdict })
+        return true
+      }
+      aside.push({ finding, held, noteId: verdict.note.id, carried: false })
+      return false
+    })
+
+  return {
+    lists: {
+      blocking: walk(input.lists.blocking, 'blocking', () => true),
+      dropped: walk(input.lists.dropped, 'dropped', droppedHolds),
+      nits: walk(
+        input.lists.nits,
+        'nit',
+        (f) => f.lowered === true && loweredNitsHold(input.loweredHoldsApproval),
+      ),
+    },
+    aside,
+    refused,
+  }
+}
+
+type NoteShown = { note: ShownNote }
+
+/**
+ * Splits the earlier findings into the ones to ask about and the ones a note set aside that it still does: the note is
+ * given to this review, is the owner's note for this repository, and still covers the finding (not a security finding,
+ * inside its categories and paths). The others, including every one whose note is gone, stay open and hold again.
+ */
+export function splitNoteAsideEarlier(
+  earlier: readonly EarlierFinding[],
+  notes: readonly ShownNote[],
+  repo: string,
+): { open: EarlierFinding[]; aside: NoteAsideFinding[] } {
+  const byId = new Map(notes.map((note) => [note.id, note]))
+  const open: EarlierFinding[] = []
+  const aside: NoteAsideFinding[] = []
+  for (const finding of earlier) {
+    const note = finding.asideNote === undefined ? undefined : byId.get(finding.asideNote)
+    const stands =
+      note !== undefined &&
+      note.kind === 'owner-note' &&
+      note.scope === 'repository' &&
+      note.repo === repo &&
+      !isSecurityFinding(finding.category, finding.lens) &&
+      noteCovers(note, finding)
+    if (!stands) {
+      open.push(finding)
+      continue
+    }
+    aside.push({
+      finding: { ...carriedFinding(finding, false), id: `N${aside.length + 1}` },
+      held: HELD_OF_KIND[finding.kind],
+      noteId: note.id,
+      carried: true,
+    })
+  }
+  return { open: open.map((finding, index) => ({ ...finding, id: `E${index + 1}` })), aside }
+}

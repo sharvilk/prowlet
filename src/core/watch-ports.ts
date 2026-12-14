@@ -132,6 +132,8 @@ export type KeptFinding = {
   kept: boolean
   /** Set when the owner had dismissed this finding when the review was kept: the review does not list it, count it or hold anything for it. A record made before the mark is matched against the pull request's dismissals by fingerprint. */
   dismissed?: true
+  /** Set to a note's id when that note of the owner's set this finding aside when the review was kept: it holds nothing while the note exists, and holds again at the next review once the note is gone. */
+  noteAside?: string
   lens: string
   verdict: string
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent. */
@@ -155,6 +157,8 @@ export type KeptCoverage = {
   foldDuplicates?: boolean
   /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */
   redactionKinds?: Record<string, number>
+  /** How many citations of a note were refused, by reason (`not shown`, `security`, ...). Absent when none. */
+  noteRefused?: Record<string, number>
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */
@@ -358,8 +362,13 @@ export type NotificationStore = {
   deferTouchCheck(id: number, at: number): void
 }
 
-/** When one of the owner's notes was last given to a review, and how many reviews it was given to. */
-export type NoteUse = { noteId: string; lastUsedAt: number; timesShown: number }
+/** When one of the owner's notes was last given to a review, how many reviews it was given to, and how many findings it set aside. */
+export type NoteUse = {
+  noteId: string
+  lastUsedAt: number
+  timesShown: number
+  timesSetAside: number
+}
 
 /** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
 export type WatchStore = NotificationStore & {
@@ -481,6 +490,8 @@ export type WatchStore = NotificationStore & {
   listNoteUse(): NoteUse[]
   /** Records that the notes with these ids were given to one review at `now`: last used becomes `now` and each count goes up by one. */
   markNotesShown(ids: readonly string[], now: number): void
+  /** Records that each note set aside one more finding in a review at `now` (an id given twice counts twice); last used becomes `now`. */
+  markNotesSetAside(ids: readonly string[], now: number): void
   /**
    * The repository ids PRowlet's own records carry for `repo`: `all` from its finished reviews' outcomes and its
    * approval holds, `approvalBacked` from the approval holds and the outcomes that are approvals only. Only those

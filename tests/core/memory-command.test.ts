@@ -106,10 +106,14 @@ describe('prowlet memory', () => {
     const noted = await run(first.ports, 'remember', 'acme/api', 'a fact')
     const id = /noted (m-[0-9a-f]{8})/.exec(noted.out)?.[1] as string
     const T1 = Date.parse('2026-12-12T09:30:00Z')
-    const used = commandPorts(CONFIG, first.rig, [{ noteId: id, lastUsedAt: T1, timesShown: 3 }])
+    const used = commandPorts(CONFIG, first.rig, [
+      { noteId: id, lastUsedAt: T1, timesShown: 3, timesSetAside: 0 },
+    ])
     const listed = await run(used.ports, 'memory', 'acme/api')
     assert.match(listed.out, / · last used 2026-12-12T09:30:00Z \(3 reviews\)\n$/)
-    const one = commandPorts(CONFIG, first.rig, [{ noteId: id, lastUsedAt: T1, timesShown: 1 }])
+    const one = commandPorts(CONFIG, first.rig, [
+      { noteId: id, lastUsedAt: T1, timesShown: 1, timesSetAside: 0 },
+    ])
     assert.match((await run(one.ports, 'memory', 'acme/api')).out, /\(1 review\)\n$/)
     const broken = commandPorts(CONFIG, first.rig, 'unreadable')
     const unknown = await run(broken.ports, 'memory', 'acme/api')
@@ -123,6 +127,39 @@ describe('prowlet memory', () => {
     const result = await run(first.ports, 'memory', 'acme/api')
     assert.equal(result.code, 0)
     assert.match(result.out, / · last used never\n$/)
+  })
+
+  it('shows how many findings a note has set aside, and the scope a note was written with', async () => {
+    const text =
+      'repo: acme/api\n\n## m-3f9a1c20\nfact: has scope\nfrom: remember\nadded: 2026-12-11T18:02:11Z\ncategories: reliability, tests\npaths: src/models/**\n\n## m-11111111\nfact: plain\nfrom: remember\nadded: 2026-12-11T18:02:11Z\n'
+    const first = commandPorts(CONFIG, notesRig({ [`${PROFILE}/repos/acme__api.md`]: text }))
+    const T1 = Date.parse('2026-12-12T09:30:00Z')
+    const used = commandPorts(CONFIG, first.rig, [
+      { noteId: 'm-3f9a1c20', lastUsedAt: T1, timesShown: 3, timesSetAside: 2 },
+      { noteId: 'm-11111111', lastUsedAt: T1, timesShown: 3, timesSetAside: 1 },
+    ])
+    const out = (await run(used.ports, 'memory', 'acme/api')).out
+    assert.ok(out.includes('(3 reviews) · set aside 2 findings\n'))
+    assert.ok(out.includes('(3 reviews) · set aside 1 finding\n'))
+    assert.ok(
+      out.includes('    may set aside only: categories reliability, tests · paths src/models/**\n'),
+    )
+    const never = (await run(first.ports, 'memory', 'acme/api')).out
+    assert.ok(!never.includes('· set aside'))
+  })
+
+  it('says a note whose categories name security is ignored, and leaves it in the file', async () => {
+    const text =
+      'repo: acme/api\n\n## m-3f9a1c20\nfact: no\nfrom: remember\nadded: 2026-12-11T18:02:11Z\ncategories: security\n'
+    const { ports, rig } = commandPorts(
+      CONFIG,
+      notesRig({ [`${PROFILE}/repos/acme__api.md`]: text }),
+    )
+    const result = await run(ports, 'memory', 'acme/api')
+    assert.ok(
+      result.out.includes('ignored: line 3 (names security); it stays in the file as it is\n'),
+    )
+    assert.equal(rig.files.files.get(`${PROFILE}/repos/acme__api.md`)?.text, text)
   })
 
   it('says there are none, and lists an unwatched repository without asking for the settings', async () => {

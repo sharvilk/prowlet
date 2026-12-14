@@ -63,10 +63,12 @@ import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
 import type { FollowupAnswer } from './passOutput.js'
+import { setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
   DismissedFinding,
   Examiner,
+  NoteAsideFinding,
   FindingGroup,
   LensName,
   LensRecord,
@@ -100,7 +102,7 @@ import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
-import type { OwnerNote } from './memory.js'
+import type { ShownNote } from './noteAside.js'
 import { withoutQuotedNotes } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -173,7 +175,14 @@ export type PanelOptions = {
    * The owner's notes about this repository. The trace and the four lenses are told them up front; no pass that judges
    * findings is, so a note never excuses a finding there. Empty or absent leaves every prompt as it was.
    */
-  notes?: readonly OwnerNote[]
+  notes?: readonly ShownNote[]
+  /**
+   * The earlier findings one of the owner's notes set aside that the note still covers (see `splitNoteAsideEarlier`).
+   * They are not asked about; they are set aside in `noteAside` when this review did not report them again.
+   */
+  noteAsideEarlier?: readonly NoteAsideFinding[]
+  /** The repository under review as `owner/name` in lower case: a note written for another one never sets anything aside. Absent means no note does. */
+  noteRepo?: string
   /** Called once for each finding whose text held a note word for word; the note was taken out of the finding first. */
   onNoteQuoted?: (findings: number) => void
 }
@@ -540,6 +549,9 @@ export async function runPanel(
         ...((options.dismissedEarlier ?? []).length === 0
           ? {}
           : { dismissed: [...(options.dismissedEarlier ?? [])] }),
+        ...((options.noteAsideEarlier ?? []).length === 0
+          ? {}
+          : { noteAside: [...(options.noteAsideEarlier ?? [])] }),
       }),
     }
   }
@@ -809,10 +821,11 @@ async function runPasses(
     commitsCut: request.commitsCut === true,
   }
 
-  const noteFacts = (options.notes ?? []).map((n) => n.fact)
+  const noteFacts = (options.notes ?? []).map((n) => ({ id: n.id, fact: n.fact }))
+  const quotable = noteFacts.map((n) => n.fact)
   /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
   const keepNotesPrivate = (findings: readonly Finding[]): Finding[] => {
-    const cleaned = withoutQuotedNotes(findings, noteFacts)
+    const cleaned = withoutQuotedNotes(findings, quotable)
     if (cleaned.changed > 0) options.onNoteQuoted?.(cleaned.changed)
     return cleaned.findings
   }
@@ -929,7 +942,9 @@ async function runPasses(
     if (topUp !== null) {
       signals = addSignals(signals, topUp.answer.signals)
       coverageCalls.push(...topUp.ran.value.toolCalls)
-      found.push({ lens: 'top-up', findings: topUp.answer.findings })
+      // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
+      const uncited = topUp.answer.findings.map(({ note: _unused, ...finding }) => finding)
+      found.push({ lens: 'top-up', findings: uncited })
       lensRecords.push({
         lens: 'top-up',
         ran: true,
@@ -1182,10 +1197,29 @@ async function runPasses(
   const aside = setAsideDismissed(carried, options.dismissed)
   const unmet = unmetDismissedEarlier(options.dismissedEarlier ?? [], aside.lists, aside.aside)
   const setAside = [...aside.aside, ...unmet]
-  blocking = aside.lists.blocking
-  dropped = aside.lists.dropped
-  // A group that held only because of a dismissed finding no longer holds.
-  if (setAside.length > 0) groups = restatusGroups(groups, { blocking, dropped })
+  // After the owner's dismissals, the owner's notes: a finding that holds and cites a note that may set it aside.
+  const byNotes = setAsideByNotes({
+    lists: aside.lists,
+    all,
+    groups,
+    notes: options.notes ?? [],
+    repo: options.noteRepo ?? '',
+    loweredHoldsApproval: options.loweredHoldsApproval,
+  })
+  const unmetByNotes = unmetDismissedEarlier(
+    options.noteAsideEarlier ?? [],
+    byNotes.lists,
+    [...setAside.map((one) => one.finding), ...byNotes.aside.map((one) => one.finding)].map(
+      (finding) => ({ finding }),
+    ),
+  )
+  const noteAside = [...byNotes.aside, ...unmetByNotes]
+  blocking = byNotes.lists.blocking
+  dropped = byNotes.lists.dropped
+  // A group that held only because of a set-aside finding no longer holds.
+  if (setAside.length > 0 || noteAside.length > 0) {
+    groups = restatusGroups(groups, { blocking, dropped })
+  }
   const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
@@ -1194,7 +1228,7 @@ async function runPasses(
       ...gateFacts,
       head: request.commit,
       blocking,
-      nits: aside.lists.nits,
+      nits: byNotes.lists.nits,
       dropped,
       groups,
       coverage,
@@ -1214,6 +1248,8 @@ async function runPasses(
       ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
       ...(setAside.length === 0 ? {} : { dismissed: setAside }),
       ...(aside.raised.length === 0 ? {} : { dismissedRaised: aside.raised }),
+      ...(noteAside.length === 0 ? {} : { noteAside }),
+      ...(byNotes.refused.length === 0 ? {} : { noteRefused: byNotes.refused }),
     }),
   }
 }

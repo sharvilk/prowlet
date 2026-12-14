@@ -53,6 +53,11 @@ export type ReviewVerdict = {
   earlierUnsure: number
   /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and like a dropped finding they keep a review from being approved. */
   lowered: number
+  /**
+   * Findings the owner's notes set aside in this review (absent counts as none). They hold nothing, and the review is
+   * still never approved while there are any: the posted review cannot yet say that a note set a finding aside.
+   */
+  heldByNote?: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */
   notOpened: string[]
   /** Required changed files no Read covered in full, and files no Read can open (links, submodules, binaries): reported, and the reason an approval can be held back. */

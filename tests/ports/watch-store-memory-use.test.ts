@@ -33,8 +33,8 @@ describe('the use of the owner’s notes', () => {
     store.markNotesShown(['m-00000001'], 250)
     const rows = store.listNoteUse().sort((a, b) => a.noteId.localeCompare(b.noteId))
     assert.deepEqual(rows, [
-      { noteId: 'm-00000001', lastUsedAt: 250, timesShown: 2 },
-      { noteId: 'm-00000002', lastUsedAt: 100, timesShown: 1 },
+      { noteId: 'm-00000001', lastUsedAt: 250, timesShown: 2, timesSetAside: 0 },
+      { noteId: 'm-00000002', lastUsedAt: 100, timesShown: 1, timesSetAside: 0 },
     ])
     store.close()
   })
@@ -45,7 +45,9 @@ describe('the use of the owner’s notes', () => {
     store.markNotesShown(['m-00000001'], 7)
     store.close()
     const reader = await openWatchStateReadOnly(path)
-    assert.deepEqual(reader.listNoteUse(), [{ noteId: 'm-00000001', lastUsedAt: 7, timesShown: 1 }])
+    assert.deepEqual(reader.listNoteUse(), [
+      { noteId: 'm-00000001', lastUsedAt: 7, timesShown: 1, timesSetAside: 0 },
+    ])
     reader.close()
 
     const { DatabaseSync } = await loadSqlite()
@@ -76,5 +78,41 @@ describe('the use of the owner’s notes', () => {
     assert.equal(store.listNoteUse().length, 1)
     store.close()
     assert.equal(MIGRATIONS.length >= 23, true)
+  })
+
+  it('counts each finding a note set aside, writes a row for a note never shown, and leaves the shown count alone', async () => {
+    const store = await openWatchStore(':memory:')
+    store.markNotesSetAside([], 5)
+    assert.deepEqual(store.listNoteUse(), [])
+    store.markNotesShown(['m-00000001'], 100)
+    store.markNotesSetAside(['m-00000001', 'm-00000001', 'm-00000002'], 200)
+    store.markNotesSetAside(['m-00000001'], 300)
+    const rows = store.listNoteUse().sort((a, b) => a.noteId.localeCompare(b.noteId))
+    assert.deepEqual(rows, [
+      { noteId: 'm-00000001', lastUsedAt: 300, timesShown: 1, timesSetAside: 3 },
+      { noteId: 'm-00000002', lastUsedAt: 200, timesShown: 0, timesSetAside: 1 },
+    ])
+    store.close()
+  })
+
+  it('reads a version 23 file, which has no count of findings set aside, as zero', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v23.db')
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 23)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 23')
+    raw.exec(
+      "INSERT INTO memory_use (note_id, last_used_at, times_shown) VALUES ('m-00000001', 9, 2)",
+    )
+    raw.close()
+    const reader = await openWatchStateReadOnly(path)
+    assert.deepEqual(reader.listNoteUse(), [
+      { noteId: 'm-00000001', lastUsedAt: 9, timesShown: 2, timesSetAside: 0 },
+    ])
+    reader.close()
+    const store = await openWatchStore(path)
+    store.markNotesSetAside(['m-00000001'], 10)
+    assert.equal(store.listNoteUse()[0]?.timesSetAside, 1)
+    store.close()
   })
 })

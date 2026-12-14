@@ -83,6 +83,7 @@ const PANEL_ONLY = [
   'split',
   'lowered',
   'tiebreak',
+  'note',
 ] as const
 
 function plain(finding: PanelFinding): Finding {
@@ -321,6 +322,9 @@ export function panelVerdict(
       earlierStill: counts.still,
       earlierUnsure: counts.unsure,
       lowered: panel.nits.filter((finding) => finding.lowered).length,
+      ...((panel.noteAside ?? []).length === 0
+        ? {}
+        : { heldByNote: (panel.noteAside ?? []).length }),
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
       deletionsUnsearched:
