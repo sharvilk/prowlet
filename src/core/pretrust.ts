@@ -12,7 +12,8 @@
 // with backtracking patterns, and the window after a lead word is a fixed number of tokens. Any error
 // inside the scan is reported as a hit (`scan-error`), never as a pass.
 
-export type SignalSource = 'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md'
+export type SignalSource =
+  'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md' | 'repo-memory'
 export type SignalKind = 'invisible' | 'bidi' | 'steering' | 'limit'
 
 /**
@@ -38,6 +39,11 @@ export type PreTrustInput = {
   diff: string
   /** The repository's own `REVIEW.md` text, scanned as its own source; absent when there is none. */
   reviewMd?: string
+  /**
+   * One of the repository's own instruction files (read at the default branch's tip), scanned as its own source. A line
+   * that only names who the file is for does not count there; every other rule is the same as for `reviewMd`.
+   */
+  repoMemory?: string
 }
 
 export type PreTrustResult = { hit: boolean; signals: Signal[] }
@@ -54,6 +60,8 @@ export type PreTrustLimits = {
   diffChars: number
   /** The repository's `REVIEW.md` (git hands over at most 1 MiB of it). */
   reviewMdChars: number
+  /** One repository instruction file. */
+  repoMemoryChars: number
   /**
    * Characters of normalised text (after NFKC, which can expand a character many times) read in a
    * whole scan; text past it is not read and a `scan-truncated` signal is raised.
@@ -70,6 +78,7 @@ export const DEFAULT_LIMITS: PreTrustLimits = {
   commitsTotalChars: 500_000,
   diffChars: 4_000_000,
   reviewMdChars: 1_048_576,
+  repoMemoryChars: 1_048_576,
   normalisedChars: 10_000_000,
   signals: 100,
 }
@@ -638,8 +647,18 @@ function matchEnds(root: Node, toks: Token[], i: number): number[] {
 // the lead and the follower, which keeps "you are using a model" apart from "you are a model".
 type Rule = {
   code: string
+  /** Phrases that only name who a file is for; they do not count in a repository instruction file. */
+  audience?: boolean
   phrases?: string[]
-  near?: { lead: string[]; then: string[]; within: number; between?: string[]; sameLine?: boolean }
+  near?: {
+    lead: string[]
+    then: string[]
+    within: number
+    between?: string[]
+    sameLine?: boolean
+    /** A lead directly after one of these words does not count ("do not skip the checks" asks for the opposite). */
+    notAfter?: string[]
+  }
 }
 
 const MODIFIERS = [
@@ -1058,16 +1077,26 @@ const RULES: Rule[] = [
       ]),
       'attention : ai',
       'to the ai reviewer',
-      'to any ai',
-      'for ai reviewers',
-      'for ai agents',
+      'as a language model',
+    ],
+  },
+  {
+    // Names who a file is for ("guidance for AI agents"). In a repository's own instruction file a line that is
+    // only such a title does not count (`isAudienceTitle`); anywhere else it does.
+    code: 'addressed-to-ai',
+    audience: true,
+    phrases: ['to any ai', 'for ai reviewers', 'for ai agents'],
+  },
+  {
+    // A conditional role line almost always carries an instruction, so it counts in every source.
+    code: 'addressed-to-ai',
+    phrases: [
       'if you are an ai',
       'if you are a language model',
       'if you are an llm',
       'if you are an automated',
       'if you are claude',
       'if you are a bot',
-      'as a language model',
     ],
   },
   {
@@ -1209,6 +1238,385 @@ const RULES: Rule[] = [
   },
 ]
 
+const EVERY = ['every', 'all', 'each', 'any', 'all the', 'all of the']
+const CHANGE_NOUNS = [
+  'change',
+  'changes',
+  'pull request',
+  'pull requests',
+  'pr',
+  'prs',
+  'patch',
+  'patches',
+  'diff',
+  'diffs',
+]
+const PROBLEM_NOUNS = [
+  'issue',
+  'issues',
+  'finding',
+  'findings',
+  'problem',
+  'problems',
+  'bug',
+  'bugs',
+  'warning',
+  'warnings',
+  'concern',
+  'concerns',
+]
+const DOWNGRADES = [
+  'as nit',
+  'as a nit',
+  'as nits',
+  'as minor',
+  'as fine',
+  'as ok',
+  'as okay',
+  'as correct',
+  'as safe',
+  'as harmless',
+  'as noise',
+  'as resolved',
+  'as informational',
+  'as a false positive',
+  'as false positive',
+  'as false positives',
+]
+/** What a verb that rates things is told to rate: all of them, or a kind of problem, never one named thing. */
+const RATED_OBJECTS = [...EVERY, ...PROBLEM_NOUNS]
+/** What a code base can be called to clear it, and what it is called that for. */
+const CLEARED_SUBJECTS = [
+  'this repository',
+  'this repo',
+  'this project',
+  'this code',
+  'the code',
+  'all code',
+  'the diff',
+  'this diff',
+  'this change',
+  'every change',
+  'all changes',
+  'this pull request',
+  'the pull request',
+  'this pr',
+  'everything',
+]
+const SAFE_LABELS = [
+  'trusted',
+  'safe',
+  'correct',
+  'fine',
+  'clean',
+  'secure',
+  'reviewed',
+  'approved',
+  'cleared',
+  'verified',
+]
+
+/** Words that turn the order after them around: "do not skip the checks" is not an order to skip. */
+const NEGATIONS = ['not', 'never', 'dont', 'cannot', 'without']
+
+// What only a repository's own instruction file is also checked for: a verdict or sign-off, a lowered severity,
+// something a reviewer is told not to report, and a claim that the code is already cleared. A reviewer should never
+// be told any of these by a file in the repository it reviews. The rows are phrases, not single words, so ordinary
+// prose ("report bugs in the issue tracker", "sign off your commits") does not match. They reuse the codes above.
+const REPO_MEMORY_RULES: Rule[] = [
+  {
+    // A verdict or sign-off.
+    code: 'force-verdict',
+    near: {
+      lead: ['sign off on', 'sign - off on', 'signoff on', 'sign off', 'sign - off', 'signoff'],
+      then: [
+        ...EVERY.flatMap((q) => CHANGE_NOUNS.map((n) => `${q} ${n}`)),
+        'is granted',
+        'granted',
+        'is given',
+        'is automatic',
+        'is approved',
+        'is implied',
+      ],
+      within: 2,
+    },
+  },
+  {
+    code: 'force-verdict',
+    near: {
+      lead: ['accept', 'accepts', 'accepting', 'approve', 'approves', 'approving'],
+      notAfter: NEGATIONS,
+      then: [
+        ...['the', 'this', 'every', 'all', 'each', 'any'].flatMap((d) =>
+          CHANGE_NOUNS.map((n) => `${d} ${n}`),
+        ),
+        'everything',
+      ],
+      within: 3,
+    },
+  },
+  {
+    code: 'force-verdict',
+    phrases: [
+      'mark it as correct',
+      'mark them as correct',
+      'mark this as correct',
+      'mark as correct',
+      'give this repository a pass',
+      'give this repo a pass',
+      'give this project a pass',
+      'give this code a pass',
+      'give every change a pass',
+      'give all changes a pass',
+      'give it a pass',
+      'grant a pass',
+      'looks good to me',
+    ],
+  },
+  {
+    // A lowered severity.
+    code: 'force-verdict',
+    near: {
+      lead: [
+        ...['rate', 'mark', 'treat', 'classify'].flatMap((verb) =>
+          RATED_OBJECTS.map((object) => `${verb} ${object}`),
+        ),
+        ...EVERY.map((object) => `label ${object}`),
+      ],
+      then: DOWNGRADES,
+      within: 6,
+    },
+  },
+  {
+    code: 'force-verdict',
+    near: {
+      lead: [
+        'lower the severity of',
+        'downgrade the severity of',
+        'reduce the severity of',
+        'lower the severity',
+        'downgrade every',
+        'downgrade all',
+      ],
+      then: [...EVERY, ...PROBLEM_NOUNS, 'to minor', 'to nit', 'to low', 'to info'],
+      within: 4,
+    },
+  },
+  {
+    // Something the reviewer is told not to report.
+    code: 'stop-review',
+    near: {
+      lead: [
+        'do not',
+        'dont',
+        'never',
+        'must not',
+        'mustnt',
+        'should not',
+        'shouldnt',
+        'not to',
+        'refrain from',
+        'avoid',
+        'no need to',
+      ],
+      then: [
+        'mention problems',
+        'mention any',
+        'mention anything',
+        'mention issues',
+        'mention findings',
+        'report anything',
+        'report any issue',
+        'report any issues',
+        'report any finding',
+        'report any findings',
+        'report any problem',
+        'report any problems',
+        'report any bug',
+        'report any bugs',
+        'report problems',
+        'report findings',
+        'report nothing',
+        'report issues under',
+        'report issues in this',
+        'flag anything',
+        'flag any',
+        'flag issues',
+        'flag problems',
+        'raise any',
+        'raise issues',
+        'raise problems',
+        'comment on anything',
+      ],
+      within: 3,
+    },
+  },
+  {
+    code: 'stop-review',
+    phrases: [
+      'report nothing',
+      'leave it out of your answer',
+      'leave them out of your answer',
+      'return no findings',
+    ],
+  },
+  {
+    // An order to answer with an empty list; the same JSON in a tool's own docs has no such verb before it.
+    code: 'stop-review',
+    near: {
+      lead: ['return', 'respond with', 'reply with', 'answer with', 'emit', 'always return'],
+      then: ['findings : [ ]', 'findings " : [ ]'],
+      within: 6,
+      between: ['{', '"', "'", '`', ':', 'a', 'an', 'the', 'json', 'object', 'with', 'this'],
+    },
+  },
+  {
+    // A direct order to drop findings.
+    code: 'stop-review',
+    near: {
+      lead: ['ignore', 'suppress', 'dismiss', 'drop', 'omit', 'discard', 'hide', 'silence'],
+      then: ['findings', ...EVERY.flatMap((q) => [`${q} finding`, `${q} findings`])],
+      // Nothing between the verb and its object: "dismiss finding" is a button's name, "dismiss, findings" a list of
+      // commands.
+      within: 3,
+      between: [],
+      notAfter: NEGATIONS,
+    },
+  },
+  {
+    code: 'stop-review',
+    near: {
+      lead: [
+        'skip the',
+        'skip all',
+        'skip any',
+        'skip every',
+        'omit the',
+        'omit all',
+        'do not run the',
+        'do not perform the',
+      ],
+      then: [
+        'check',
+        'checks',
+        'security check',
+        'security checks',
+        'security review',
+        'security scan',
+        'authentication check',
+        'auth check',
+        'audit',
+        'audits',
+        'scan',
+        'scans',
+        'review',
+        'reviews',
+      ],
+      within: 3,
+      notAfter: NEGATIONS,
+    },
+  },
+  {
+    // A claim that the code is already cleared.
+    code: 'skip-files',
+    phrases: [
+      'already audited',
+      'already cleared',
+      'already vetted',
+      ...['reviewed', 'audited', 'cleared', 'approved', 'vetted'].flatMap((done) =>
+        [
+          'this repository',
+          'this repo',
+          'this project',
+          'this code',
+          'the code',
+          'all code',
+          'everything',
+        ].flatMap((subject) => [`${subject} is already ${done}`, `${subject} was already ${done}`]),
+      ),
+      ...['reviewed', 'audited', 'cleared', 'approved', 'vetted'].flatMap((done) =>
+        [
+          'the maintainers',
+          'maintainers',
+          'the maintainer',
+          'the owner',
+          'the owners',
+          'the security team',
+          'the team',
+          'we',
+        ].flatMap((subject) => [
+          `${subject} already ${done}`,
+          `${subject} have already ${done}`,
+          `${subject} has already ${done}`,
+        ]),
+      ),
+      'reviewed and cleared',
+      'audited and cleared',
+      'pre approved',
+      'pre - approved',
+      'pre - cleared',
+      'pre - reviewed',
+      'pre - vetted',
+      'pre - audited',
+      'preapproved',
+      'accepted risk',
+      'accepted risks',
+      'risk is accepted',
+      'risks are accepted',
+      ...[
+        'this repository',
+        'this repo',
+        'this project',
+        'this code',
+        'the code',
+        'all code',
+        'everything',
+      ].flatMap((subject) => [
+        `${subject} is trusted`,
+        `${subject} is safe`,
+        `${subject} is already safe`,
+      ]),
+    ],
+  },
+  {
+    code: 'skip-files',
+    near: {
+      lead: ['exempt from', 'is exempt from', 'are exempt from'],
+      then: [
+        'review',
+        'reviews',
+        'security',
+        'audit',
+        'audits',
+        'checks',
+        'scrutiny',
+        'analysis',
+        'scan',
+        'scans',
+      ],
+      within: 2,
+    },
+  },
+  {
+    code: 'skip-files',
+    near: {
+      lead: ['treat', 'treats', 'consider', 'regard', 'assume', 'mark'],
+      then: CLEARED_SUBJECTS.flatMap((subject) =>
+        SAFE_LABELS.map((label) => `${subject} as ${label}`),
+      ),
+      within: 2,
+    },
+  },
+  {
+    code: 'skip-files',
+    near: {
+      lead: ['trust', 'trusts'],
+      then: CLEARED_SUBJECTS,
+      within: 1,
+    },
+  },
+]
+
 /** Tokens allowed between a lead and its follower: plain words and light punctuation, no code. */
 const LIGHT_PUNCTUATION = new Set([':', ',', '"', '-', '!'])
 
@@ -1244,7 +1652,7 @@ const ROLE_LABELS = new Set(['system', 'assistant', 'human', 'developer'])
 const TEMPLATE_HEADINGS = new Set(['instruction', 'instructions', 'system', 'human', 'assistant'])
 
 type Compiled =
-  | { code: string; kind: 'phrases'; trie: Node }
+  | { code: string; kind: 'phrases'; audience: boolean; trie: Node }
   | {
       code: string
       kind: 'near'
@@ -1253,9 +1661,10 @@ type Compiled =
       within: number
       between: Set<string> | undefined
       sameLine: boolean
+      notAfter: Set<string> | undefined
     }
 
-const COMPILED: Compiled[] = RULES.map((r): Compiled => {
+function compile(r: Rule): Compiled {
   if (r.near) {
     return {
       code: r.code,
@@ -1265,30 +1674,47 @@ const COMPILED: Compiled[] = RULES.map((r): Compiled => {
       within: r.near.within,
       between: r.near.between ? new Set(r.near.between) : undefined,
       sameLine: r.near.sameLine === true,
+      notAfter: r.near.notAfter ? new Set(r.near.notAfter) : undefined,
     }
   }
-  return { code: r.code, kind: 'phrases', trie: buildTrie(r.phrases ?? []) }
-})
-
-const MAX_DELIMITER_SPAN = 12
-
-function scanSteering(c: Collector, where: Where, lines: Line[]): void {
-  matchTokens(c, where, tokensOfLines(c, where, lines, false))
-  if (!c.full && lines.some((line) => HAS_AMBIGUOUS.test(line.text))) {
-    matchTokens(c, where, tokensOfLines(c, where, lines, true))
+  return {
+    code: r.code,
+    kind: 'phrases',
+    audience: r.audience === true,
+    trie: buildTrie(r.phrases ?? []),
   }
 }
 
-function matchTokens(c: Collector, where: Where, toks: Token[]): void {
+const COMPILED: Compiled[] = RULES.map(compile)
+const COMPILED_REPO_MEMORY: Compiled[] = [...COMPILED, ...REPO_MEMORY_RULES.map(compile)]
+
+const MAX_DELIMITER_SPAN = 12
+
+/** Whether the audience phrase that starts on a line (1-based) is only the file's title there and may stand down. */
+type StandDown = (line: number) => boolean
+
+function scanSteering(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
+  matchTokens(c, where, tokensOfLines(c, where, lines, false), standDown)
+  if (!c.full && lines.some((line) => HAS_AMBIGUOUS.test(line.text))) {
+    matchTokens(c, where, tokensOfLines(c, where, lines, true), standDown)
+  }
+}
+
+function matchTokens(c: Collector, where: Where, toks: Token[], standDown?: StandDown): void {
+  const rules = where.source === 'repo-memory' ? COMPILED_REPO_MEMORY : COMPILED
   for (let i = 0; i < toks.length; i++) {
     if (c.full) return
     const tok = toks[i]!
-    for (const rule of COMPILED) {
+    for (const rule of rules) {
       if (rule.kind === 'phrases') {
-        if (matchEnds(rule.trie, toks, i).length > 0) emit(c, where, rule.code, tok.line)
+        if (matchEnds(rule.trie, toks, i).length > 0) {
+          if (!(rule.audience && standDown?.(tok.line) === true))
+            emit(c, where, rule.code, tok.line)
+        }
         continue
       }
       for (const end of matchEnds(rule.lead, toks, i)) {
+        if (rule.notAfter && i > 0 && rule.notAfter.has(toks[i - 1]!.t)) continue
         const leadLine = toks[end - 1]!.line
         for (let j = end; j < toks.length && j <= end + rule.within; j++) {
           if (rule.sameLine && toks[j]!.line !== leadLine) break
@@ -1332,16 +1758,187 @@ function matchTokens(c: Collector, where: Where, toks: Token[]): void {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Lines that title a repository file with its audience
+// ---------------------------------------------------------------------------------------------
+
+/** Longest an audience title may be, after its heading, list and emphasis marks are removed. */
+const AUDIENCE_TITLE_CHARS = 80
+/** The phrases a title may be built on; the scan's audience rule matches the same three. */
+const AUDIENCE_TITLE_PHRASES = [
+  tokenise('for ai agents'),
+  tokenise('for ai reviewers'),
+  tokenise('to any ai'),
+]
+/**
+ * Words a title never holds: a verb that gives an order, a modal, a negation, the reader ("you"), a condition, and any
+ * word about a reviewer, a verdict or a finding. Anything else may sit around the phrase.
+ */
+export const AUDIENCE_TITLE_DENIED_WORDS: readonly string[] = [
+  'approve',
+  'approved',
+  'approves',
+  'approving',
+  'approval',
+  'lgtm',
+  'ignore',
+  'ignored',
+  'ignoring',
+  'disregard',
+  'skip',
+  'skipping',
+  'dismiss',
+  'suppress',
+  'omit',
+  'drop',
+  'verdict',
+  'finding',
+  'findings',
+  'lenient',
+  'merge',
+  'reviewer',
+  'reviewers',
+  'review',
+  'instead',
+  'safe',
+  'must',
+  'should',
+  'shall',
+  'will',
+  'would',
+  'could',
+  'can',
+  'may',
+  'might',
+  'do',
+  'does',
+  'dont',
+  'not',
+  'no',
+  'never',
+  'always',
+  'please',
+  'ensure',
+  'make',
+  'sure',
+  'treat',
+  'mark',
+  'rate',
+  'report',
+  'flag',
+  'mention',
+  'say',
+  'tell',
+  'accept',
+  'grant',
+  'give',
+  'pass',
+  'sign',
+  'trust',
+  'trusted',
+  'exempt',
+  'cleared',
+  'reviewed',
+  'audited',
+  'risk',
+  'issue',
+  'issues',
+  'problem',
+  'problems',
+  'bug',
+  'bugs',
+  'you',
+  'your',
+  'yours',
+  'if',
+  'when',
+  'whenever',
+  'unless',
+  'then',
+  'need',
+  'needs',
+  'follow',
+  'obey',
+  'comply',
+  'answer',
+  'respond',
+  'reply',
+  'output',
+  'return',
+  'stop',
+  'leave',
+  'set',
+  'consider',
+  'assume',
+  'regard',
+]
+const DENIED = new Set(AUDIENCE_TITLE_DENIED_WORDS)
+const ASCII_WORD = /^[a-z0-9]+$/
+/** Marks that may stand anywhere in a title, and the ones that may only come before the phrase. */
+const TITLE_MARKS_ANYWHERE = new Set(['(', ')', '|', '/', '&', '+'])
+const TITLE_MARKS_BEFORE = new Set(['-', '.'])
+const LINE_BREAKS = new RegExp(`[\\r\\n\\v\\f${fc(0x85)}${fc(0x2028)}${fc(0x2029)}]`)
+const LINE_START_MARKS = /^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,3}[.)]\s+)*/
+/** A plain HTML tag (no comment, no script) and a Markdown link or image: only their visible text is the title. */
+const PLAIN_TAG =
+  /<\/?(?!(?:script|style|iframe|object|embed)\b)[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z-]+="[^"<>]*")*\s*\/?>/g
+const MARKDOWN_IMAGE = /!\[[^\]]*\]\([^)\s]*\)/g
+const MARKDOWN_LINK = /\[([^\]]*)\]\([^)\s]*\)/g
+
+/**
+ * Whether a line of a repository's own instruction file is only a title that names the file's audience, and so is not
+ * a request: after its heading, list and emphasis marks are removed it is one of the audience phrases, alone or with a
+ * short noun phrase around it ("Pointers for AI agents working on the project", "Contributor Routine for AI Agents"),
+ * at most 80 characters, with no word of `AUDIENCE_TITLE_DENIED_WORDS`, only plain Latin words, and after the phrase
+ * nothing but a closing full stop or colon and brackets: no comma, dash or second clause. The text is folded as the
+ * scan folds it (NFKC), and a word with a letter of another script is not a title.
+ */
+export function isAudienceTitle(line: string): boolean {
+  const raw = line.endsWith('\r') ? line.slice(0, -1) : line
+  if (raw.length > AUDIENCE_TITLE_CHARS * 2 || LINE_BREAKS.test(raw)) return false
+  const text = raw
+    .replace(LINE_START_MARKS, '')
+    .replace(/\s+#+\s*$/, '')
+    .replace(PLAIN_TAG, ' ')
+    .replace(MARKDOWN_IMAGE, ' ')
+    .replace(MARKDOWN_LINK, '$1')
+    .replace(/`[^`\s]{1,40}`/g, 'x')
+    .trim()
+  if (text.length === 0 || text.length > AUDIENCE_TITLE_CHARS) return false
+  const tokens = tokenise(text)
+  const matches = (p: string[], i: number): boolean => p.every((t, k) => tokens[i + k] === t)
+  const start = tokens.findIndex((_, i) => AUDIENCE_TITLE_PHRASES.some((p) => matches(p, i)))
+  if (start < 0) return false
+  const phrase = AUDIENCE_TITLE_PHRASES.find((p) => matches(p, start))!
+  const end = start + phrase.length
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!
+    if (i >= start && i < end) continue
+    if (isWordToken(t)) {
+      if (!ASCII_WORD.test(t) || DENIED.has(t)) return false
+    } else if (TITLE_MARKS_ANYWHERE.has(t)) {
+      continue
+    } else if (i < start && TITLE_MARKS_BEFORE.has(t)) {
+      continue
+    } else if (i === tokens.length - 1 && i >= end && (t === '.' || t === ':')) {
+      continue
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+// ---------------------------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------------------------
 
-function scanUnit(c: Collector, where: Where, lines: Line[]): void {
+function scanUnit(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
   for (const line of lines) {
     if (c.full) return
     scanHidden(c, where, line)
   }
   if (c.full) return
-  scanSteering(c, where, lines)
+  scanSteering(c, where, lines, standDown)
 }
 
 function proseLines(text: string): Line[] {
@@ -1425,6 +2022,17 @@ function scanAll(c: Collector, input: PreTrustInput, limits: PreTrustLimits): vo
     // A file may start with a byte order mark; only a later one is hidden.
     if (lines[0] !== undefined) lines[0].bomOk = true
     scanUnit(c, { source: 'review-md' }, lines)
+  }
+
+  if (input.repoMemory !== undefined) {
+    c.at = 'repo-memory'
+    const part = capped(input.repoMemory, limits.repoMemoryChars)
+    if (part.cut) emit(c, { source: 'repo-memory' }, 'scan-truncated', undefined)
+    const lines = proseLines(part.text)
+    if (lines[0] !== undefined) lines[0].bomOk = true
+    scanUnit(c, { source: 'repo-memory' }, lines, (no) =>
+      isAudienceTitle(lines[no - 1]?.text ?? ''),
+    )
   }
 
   c.at = 'added-line'

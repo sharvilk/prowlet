@@ -73,6 +73,7 @@ import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from '
 import type { State } from './command-common.js'
 import { notesForReview } from './memoryStore.js'
 import { noteAsideSentence, shownNote, splitNoteAsideEarlier } from './noteAside.js'
+import { repoMemorySentence } from './repoMemory.js'
 import { attemptGate } from './stopGate.js'
 
 const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
@@ -1018,11 +1019,13 @@ export async function claimAndReview(
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
     const asideSentence = noteAsideSentence(record.panel)
+    const memorySentence = repoMemorySentence(record.panel.repoMemory)
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
-      (asideSentence === '' ? '' : `; ${asideSentence}`)
+      (asideSentence === '' ? '' : `; ${asideSentence}`) +
+      (memorySentence === '' ? '' : `; ${memorySentence}`)
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

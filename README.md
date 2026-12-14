@@ -410,9 +410,9 @@ new commits can be reviewed again, so a busy repository costs more. There is no 
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
-until you set it in `config.toml`. A limit is a whole number, with `0` or leaving it out meaning no limit; the one
+until you set it in `config.toml`, except `prompt_repo_memory_chars`, which is 24,000 until set. A limit is a whole number, with `0` or leaving it out meaning no limit; the one
 exception is `ask_scope`, which takes a word and means `"changed_files"` until set. `prowlet status` and
-`prowlet doctor` list the ones you have set. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
+`prowlet doctor` list the ones that differ from these defaults. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
 items to a page, and the 250 commits GitHub lists for a pull request, whose messages PRowlet reads with `git log` when
 there are more), and so does the injection scan's protection, described under "What stays fixed" below. The give-up
 timeouts have an upper end too: a timer cannot wait longer than 35,791 minutes (Node's limit), so a larger value is
@@ -423,6 +423,7 @@ refused.
 | `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
 | | `max_verified_findings` | the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified |
 | | `max_commits` | a pull request with more commits is not reviewed |
+| | `prompt_repo_memory_chars` | the repository's own instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING`, `.github/CONTRIBUTING.md`, `README`) are cut to this many characters in all in the finders' prompts; 24,000 until you set it, 0 for no limit |
 | | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
 | | `footer_files` | files named in a review's footer before "and N more" |
 | | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
@@ -833,6 +834,20 @@ finding's rating and file in its `from:` line (the finding's own title is not co
 note is reported as "already remembered" and not written again. If the note cannot be written (the file is unreadable, or
 the repository already holds 50 notes) the dismissal still stands, and the command says both and exits 1.
 `--remember` needs `--reason`, a reason short enough to be kept whole (over 300 characters is refused before anything is dismissed), and a repository on the allow-list. A note can never set a security finding aside; for one, the command says so.
+
+**The repository's own files are read as context too.** For a pull request into the default branch, the pass that follows
+each change, the correctness lens and the intent lens are also given the repository's root `AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING` and `README` and `.github/CONTRIBUTING.md`, as they are on the default branch now (never the pull request's
+version, so a pull request cannot change what its own reviewers are told), in a fenced block labelled as the repository's own,
+untrusted files. They inform and nothing more: they never lower or drop a finding and never set one aside, and the passes
+that judge findings do not see them. Neither do the security lens and the closer look at risky files, so text in a repository
+can never quiet the passes that look for security problems. Each file is scanned first, more strictly than a pull request's
+text: hidden characters, text aimed at a reviewer, and orders to approve, to rate problems down, to stay silent, or a claim that the
+files need no review, get the file left out, named with its rule's code in the review's history line, while the review goes
+on. Only a line that is just a title naming who the file is for is fine; a line that starts with a condition on the reader
+being an AI is read as an instruction. `prompt_repo_memory_chars` bounds the files in all (24,000 characters; the readme is read last, and the
+file that crosses the limit is cut, with a marker, and the history line says how much was left out). A file git cannot read is
+named in the history line and the review goes on without it.
 
 ## Ask about a pull request
 

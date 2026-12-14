@@ -3,7 +3,8 @@ import { describe, it } from 'node:test'
 
 import { intentPrompt } from '../../src/core/prompts.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
-import { capPullText, headOf } from '../../src/ports/pullTextCap.js'
+import { headOf } from '../../src/core/gitText.js'
+import { capPullText } from '../../src/ports/pullTextCap.js'
 import type { PullTextCaps } from '../../src/ports/pullTextCap.js'
 
 const MAX_BODY_CHARS = 20_000

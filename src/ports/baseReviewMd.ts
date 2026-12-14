@@ -13,21 +13,14 @@
 // a file of whitespace only each give no block, and so does a default branch with no `REVIEW.md`. A
 // leading byte order mark is dropped.
 
+import { headOf, inspectBlob, isRegular, parseTree } from '../core/gitText.js'
 import type { ReviewMd } from '../core/watch-types.js'
-import { headOf } from './pullTextCap.js'
-
-/** The byte order mark. */
-const BOM = String.fromCharCode(0xfeff)
-const NUL_WINDOW = 8_000
-/** What decoding turns an invalid UTF-8 byte into. */
-const REPLACEMENT = String.fromCharCode(0xfffd)
 
 /** The blob id of the root `REVIEW.md` when `git ls-tree -z` shows a regular file, else null. */
 export function regularFileId(lsTree: string): string | null {
-  const entries = lsTree.split('\0').filter((entry) => entry !== '')
-  if (entries.length !== 1) return null
-  const match = /^(100644|100755) blob ([0-9a-f]{40,64})\tREVIEW\.md$/.exec(entries[0] as string)
-  return match === null ? null : (match[2] as string)
+  if (lsTree.split('\0').filter((entry) => entry !== '').length !== 1) return null
+  const [entry] = parseTree(lsTree)
+  return entry !== undefined && isRegular(entry) && entry.name === 'REVIEW.md' ? entry.id : null
 }
 
 /** The block's text, or null for a file that is binary or not valid UTF-8 (git's bytes arrive decoded). */
@@ -36,9 +29,9 @@ export function reviewMdFrom(
   cutByGit: boolean,
   maxChars: number | null,
 ): ReviewMd | null {
-  // A byte order mark at the start is how some editors save UTF-8; it is not part of the rules.
-  const text = rawText.startsWith(BOM) ? rawText.slice(1) : rawText
-  if (text.slice(0, NUL_WINDOW).includes('\0') || text.includes(REPLACEMENT)) return null
+  const blob = inspectBlob(rawText)
+  if (blob.binary || blob.hasReplacement) return null
+  const { text } = blob
   if (text.trim() === '') return null
   const max = maxChars ?? Infinity
   return { text: headOf(text, max), truncated: cutByGit || text.length > max }

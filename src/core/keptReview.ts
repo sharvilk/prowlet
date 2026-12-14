@@ -119,6 +119,7 @@ function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): Ke
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
     ...refusedCoverage(panel),
+    ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),
   }
 }
 

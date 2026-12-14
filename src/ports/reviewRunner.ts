@@ -20,7 +20,9 @@
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
 //        └► pull request into the default branch only: git fetch the default branch's tip, then ls-tree / cat-file its REVIEW.md
 //        │     (the correctness lens's repository rules, see baseReviewMd.ts); a failed fetch ─► checkout-failed;
-//        │     steering or hidden text in it ends the review here, before any claude run
+//        │     steering or hidden text in it ends the review here, before any claude run;
+//        │     then the repository's instruction files from the same tip (repoMemoryRead.ts): a file the scan refuses, or git
+//        │     cannot read, is left out and named in the review's record, never a reason to end the review
 
 //        └► runPanel(..)  ─► PanelReviewResult
 //
@@ -47,6 +49,8 @@ import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
 import { regularFileId, reviewMdFrom } from './baseReviewMd.js'
+import { readRepoMemory } from './repoMemoryRead.js'
+import type { RepoMemory } from '../core/repoMemory.js'
 import { capPullText } from './pullTextCap.js'
 import { HEX40, createRepoAccess } from './repoAccess.js'
 
@@ -296,13 +300,14 @@ export function gitReviewRunner(deps: {
       if (commitsPastScan(commitMessages)) return commitsPastScanFailure()
     }
 
-    // The repository's own review rules, from the default branch's current tip: the head is the
-    // author's, so a REVIEW.md the pull request adds or changes is never read here, and a pull request
-    // into any other branch gets none because its author can have written that branch. The tip is
-    // fetched each time, not the job's base commit, so a fixed file counts when the review is asked for
-    // again. A base name at the length cap may be a longer name cut to it, so it cannot vouch for the
-    // default branch.
+    // The repository's own review rules (`REVIEW.md`) and instruction files (AGENTS, CLAUDE, CONTRIBUTING, the
+    // readme), from the default branch's current tip: the head is the author's, so a file the pull request adds or
+    // changes is never read here, and a pull request into any other branch gets none because its author can have
+    // written that branch. The tip is fetched each time, not the job's base commit, so a fixed file counts when the
+    // review is asked for again. A base name at the length cap may be a longer name cut to it, so it cannot vouch
+    // for the default branch.
     let reviewMd: ReviewMd | null = null
+    let repoMemory: RepoMemory | null = null
     if (job.baseRef === job.defaultBranch && job.baseRef.length < MAX_BASE_REF_CHARS) {
       const tip = await access.fetchInto(
         dir,
@@ -311,7 +316,10 @@ export function gitReviewRunner(deps: {
       )
       if ('refusal' in tip) return refuse(tip.refusal)
       if (tip.aborted || signal?.aborted) return cancelled()
-      if (tip.code !== 0) return refuse('the default branch could not be fetched for its REVIEW.md')
+      if (tip.code !== 0)
+        return refuse(
+          'the default branch could not be fetched for its REVIEW.md and instruction files',
+        )
       const tree = await git(dir, ['ls-tree', '-z', DEFAULT_TIP_REF, '--', 'REVIEW.md'], {
         ...(signal ? { signal } : {}),
       })
@@ -335,6 +343,16 @@ export function gitReviewRunner(deps: {
           }
         }
       }
+      // The instruction files, from the same tip: a file the scan refuses, or git cannot read, is left out, not the review.
+      const memory = await readRepoMemory(
+        git,
+        dir,
+        DEFAULT_TIP_REF,
+        deps.limits.promptRepoMemoryChars,
+        signal,
+      )
+      if (!memory.ok) return memory.kind === 'aborted' ? cancelled() : refuse(memory.detail)
+      repoMemory = memory.memory
     }
 
     const capped = capPullText(text.body, commitMessages, deps.limits)
@@ -361,6 +379,7 @@ export function gitReviewRunner(deps: {
         diff: diff.value,
         changedFiles,
         reviewMd,
+        repoMemory,
         ...(signal === undefined ? {} : { signal }),
       },
       options,

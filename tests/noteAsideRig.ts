@@ -108,6 +108,7 @@ export const request: PanelRequest = {
 export async function scriptedReview(
   script: Script,
   options: Partial<PanelOptions> = {},
+  requestOver: Partial<PanelRequest> = {},
 ): Promise<{ result: PanelReviewResult; seen: Record<string, string> }> {
   const seen: Record<string, string> = {}
   const read = ['src/a.ts', 'src/b.ts']
@@ -195,12 +196,16 @@ export async function scriptedReview(
     claudeFile: '/opt/bin/claude',
     rng: { next: () => 0 },
   }
-  const result = await runPanel(deps, request, {
-    ...DEFAULT_PANEL_OPTIONS,
-    trace: true,
-    lensesDisagree: 'tiebreak',
-    topup: 'always',
-    ...options,
-  })
+  const result = await runPanel(
+    deps,
+    { ...request, ...requestOver },
+    {
+      ...DEFAULT_PANEL_OPTIONS,
+      trace: true,
+      lensesDisagree: 'tiebreak',
+      topup: 'always',
+      ...options,
+    },
+  )
   return { result, seen }
 }

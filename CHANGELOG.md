@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- For a pull request into the default branch, a review's trace pass, correctness lens and intent lens are given the
+  repository's own `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README` (and `.github/CONTRIBUTING.md`) as context, read
+  from the default branch's tip and never from the pull request; a pull request into any other branch reads none. They
+  never lower or drop a finding, and the security lens and the closer look at risky files are never given them. A file
+  with text aimed at a reviewer (including orders to approve, to rate problems down, to stay silent or that the code is
+  already cleared) or hidden characters is left out; only a line that is just a title naming the file's audience is not
+  counted as steering. The review's history line names a file that was left out (with the rule's code), cut
+  (with how much was left out) or that git could not read, and the review goes on. The new
+  `[limits] prompt_repo_memory_chars` bounds the files in all (24,000 until set).
 - `prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet
   has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
   files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
