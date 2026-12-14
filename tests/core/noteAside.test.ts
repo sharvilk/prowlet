@@ -13,6 +13,8 @@ import { parseRepoNotes, serializeRepoNotes } from '../../src/core/memory.js'
 import type { OwnerNote } from '../../src/core/memory.js'
 import {
   globMatches,
+  holdAgainBySecurity,
+  mayCover,
   securityLinked,
   setAsideByNotes,
   shownNote,
@@ -214,13 +216,15 @@ describe('a note setting a finding aside', () => {
     assert.equal(none.refused[0]?.reason, 'not shown')
   })
 
-  it('does nothing for an id that is not the shape of a note id', () => {
+  it('does nothing for an id that is not exactly the shape of a note id (the answer parser has already trimmed padding)', () => {
     for (const forged of [
       'M-3F9A1C20',
       'm-3f9a1c2',
       'm-3f9a1c200',
       `${ID} `,
       `${ID}\n`,
+      `see ${ID}`,
+      `${ID}x`,
       'm-3f9a1c2g',
       '../m-3f9a1c20',
       '',
@@ -326,12 +330,12 @@ describe('a note setting a finding aside', () => {
     assert.ok(!globMatches('src/**/*.ts', 'lib/a.ts'))
   })
 
-  it('answers a glob built to make a matcher slow at once', () => {
-    const started = Date.now()
+  it('answers a glob built to make a matcher slow, and gets it right (a matcher that backtracks would not finish)', () => {
     const evil = `${'**/'.repeat(60)}x`
     assert.equal(globMatches(evil, `${'a/'.repeat(250)}y`), false)
+    assert.equal(globMatches(evil, `${'a/'.repeat(250)}x`), true)
     assert.equal(globMatches(`${'*a'.repeat(40)}b`, 'a'.repeat(400)), false)
-    assert.ok(Date.now() - started < 1000)
+    assert.equal(globMatches(`${'*a'.repeat(40)}b`, `${'a'.repeat(400)}b`), true)
   })
 })
 
@@ -447,12 +451,18 @@ describe('a finding set aside by a note in the record and the next review', () =
     assert.equal(held([noteFor()]), 0)
   })
 
-  it('holds again when an earlier finding turns out to be a security finding', () => {
-    const run = panelRun({
-      noteAside: [{ finding: baseFinding('F1', { category: 'security' }), noteId: ID }],
-    })
-    const earlier = earlierFindingsOf(recordOf(run))
-    assert.equal(splitNoteAsideEarlier(earlier, [noteFor()], REPO).open.length, 1)
+  it('holds again when an earlier finding turns out to be a security finding, by category or by lens', () => {
+    for (const run of [
+      panelRun({
+        noteAside: [{ finding: baseFinding('F1', { category: 'security' }), noteId: ID }],
+      }),
+      panelRun({
+        noteAside: [{ finding: baseFinding('F1'), noteId: ID, lens: 'security' }],
+      }),
+    ]) {
+      const earlier = earlierFindingsOf(recordOf(run))
+      assert.equal(splitNoteAsideEarlier(earlier, [noteFor()], REPO).open.length, 1)
+    }
   })
 
   it('does not keep a finding set aside when the entry it joined holds a finding no note set aside, whichever came first', () => {
@@ -504,7 +514,7 @@ describe('a finding set aside by a note in the record and the next review', () =
 })
 
 describe('the whole panel with a note cited by a finder', () => {
-  const shown = (notes: ShownNote[] = [noteFor()]) => ({ notes, noteRepo: REPO })
+  const shown = (list: ShownNote[] = [noteFor()]) => ({ notes: { list, repo: REPO } })
 
   it('sets the finding aside, recomputes the gate, and lists the note that did it', async () => {
     const { result } = await scriptedReview(
@@ -637,7 +647,7 @@ describe('the whole panel with a note cited by a finder', () => {
       { correctness: [raw('Column read before it exists')] },
       shown(),
     )
-    for (const finder of ['trace', 'correctness', 'intent']) {
+    for (const finder of ['trace', 'correctness', 'intent', 'security']) {
       assert.ok(seen[finder]?.includes(`- [${ID}] ${FACT}`), finder)
       assert.match(seen[finder] ?? '', /set the finding's optional "note" field to that note's id/)
     }
@@ -745,5 +755,351 @@ describe('what the publishing step is told', () => {
     assert.ok(out.ok)
     assert.equal(out.findings.blocking.length, 1)
     assert.ok(!JSON.stringify(out.findings).includes('m-00000000'))
+  })
+})
+
+describe('a finding on a file of an attack kind', () => {
+  const REFUSED: Record<string, string> = {
+    secrets: '.env',
+    access_policy: 'policies/prod/boundary/deploy-boundary.json',
+    ci: '.github/workflows/ci.yml',
+    auto_run: '.vscode/tasks.json',
+    repo_settings: 'CODEOWNERS',
+    agent_instructions: 'REVIEW.md',
+  }
+  const ELIGIBLE: Record<string, string> = {
+    migration: 'db/migrations/0001_init.sql',
+    dependency_manifest: 'package.json',
+    lockfile: 'pnpm-lock.yaml',
+    infrastructure: 'infra/main.tf',
+  }
+
+  it('is never set aside, whatever its category or lens, and the refusal says security', () => {
+    for (const [kind, path] of Object.entries(REFUSED)) {
+      const a = pf('F1', { note: ID, path, category: 'reliability', lens: 'correctness' })
+      const out = aside(lists([a]))
+      assert.deepEqual(out.lists.blocking, [a], kind)
+      assert.deepEqual(out.refused, [{ findingId: 'F1', noteId: ID, reason: 'security' }], kind)
+    }
+  })
+
+  it('is set aside when the file is a migration, a dependency file, a lock file or infrastructure', () => {
+    for (const [kind, path] of Object.entries(ELIGIBLE)) {
+      const a = pf('F1', { note: ID, path })
+      const out = aside(lists([a]))
+      assert.equal(out.aside.length, 1, kind)
+      assert.deepEqual(out.refused, [], kind)
+    }
+  })
+
+  it('ties a finding grouped with one on such a file to security', () => {
+    const plain = pf('F1', { note: ID, group: 'G1' })
+    const onCi = pf('F2', { path: '.github/workflows/ci.yml', group: 'G1' })
+    const out = aside(lists([plain]), { all: [plain, onCi], groups: [group('G1', ['F1', 'F2'])] })
+    assert.equal(out.aside.length, 0)
+    assert.equal(out.refused[0]?.reason, 'linked to security')
+  })
+
+  it('is not stayed set aside from an earlier review either', () => {
+    for (const path of Object.values(REFUSED)) {
+      const run = panelRun({
+        noteAside: [{ finding: baseFinding('F1', { path }), noteId: ID }],
+      })
+      const earlier = earlierFindingsOf(
+        buildReviewRecord({
+          job: {
+            jobId: 1,
+            repo: { owner: 'acme', name: 'api' },
+            number: 7,
+            headSha: 'c'.repeat(40),
+            baseSha: 'b'.repeat(40),
+          } as never,
+          panel: run.panel,
+          passUsage: [],
+          step: {},
+          now: 0,
+        }),
+      )
+      assert.equal(splitNoteAsideEarlier(earlier, [noteFor()], REPO).open.length, 1, path)
+    }
+  })
+})
+
+describe('the one rule for what a note may cover', () => {
+  it('answers the same for a finding of this review and one carried from an earlier one', () => {
+    const note = noteFor({ categories: ['reliability'] })
+    const cases: [Record<string, string>, string | null][] = [
+      [{ id: 'F1', path: 'src/a.ts', category: 'reliability' }, null],
+      [{ id: 'F1', path: 'src/a.ts', category: 'performance' }, 'outside scope'],
+      [{ id: 'F1', path: 'src/a.ts', category: 'security' }, 'security'],
+      [{ id: 'F1', path: '.env', category: 'reliability' }, 'security'],
+    ]
+    for (const [found, why] of cases) {
+      assert.equal(mayCover(note, found as never, REPO, {}), why, JSON.stringify(found))
+    }
+    assert.equal(
+      mayCover(note, { id: 'F1', path: 'src/a.ts', category: 'reliability' }, 'acme/web', {}),
+      'other repository',
+    )
+  })
+})
+
+describe('a finding carried from an earlier review is checked again against this one', () => {
+  const carried = (path: string, over: Partial<PanelFinding> = {}) => ({
+    finding: pf('N1', { path, ...over }),
+    held: 'blocking' as const,
+    noteId: ID,
+    carried: true,
+  })
+  const review = (findings: PanelFinding[], notes: readonly ShownNote[] = [noteFor()]) => ({
+    findings,
+    groups: [] as FindingGroup[],
+    notes,
+    repo: REPO,
+  })
+
+  it('stays set aside when this review has no security finding on its path', () => {
+    const other = pf('F1', { path: 'src/b.ts', category: 'security' })
+    const same = pf('F2', { path: 'src/a.ts', category: 'correctness' })
+    const out = holdAgainBySecurity([carried('src/a.ts')], review([other, same]))
+    assert.equal(out.stands.length, 1)
+    assert.equal(out.again.length, 0)
+  })
+
+  it('holds again when this review has a security finding on the same path, new or carried, by category or lens', () => {
+    for (const found of [
+      pf('F1', { path: 'src/a.ts', category: 'security' }),
+      pf('F1', { path: 'src/a.ts', lens: 'security' }),
+      pf('E1', { path: 'src/a.ts', category: 'security', verdict: 'refuted' }),
+    ]) {
+      const out = holdAgainBySecurity([carried('src/a.ts')], review([found]))
+      assert.equal(out.again.length, 1, JSON.stringify(found.lens))
+      assert.equal(out.stands.length, 0)
+    }
+  })
+
+  it('holds again when a finding on its path is tied to a security finding by a group or a link', () => {
+    const tied = pf('F1', { path: 'src/a.ts', group: 'G1' })
+    const sec = pf('F2', { path: 'src/c.ts', category: 'security', group: 'G1' })
+    const out = holdAgainBySecurity([carried('src/a.ts')], {
+      ...review([tied, sec]),
+      groups: [group('G1', ['F1', 'F2'])],
+    })
+    assert.equal(out.again.length, 1)
+  })
+
+  it('holds again when its note is gone, and each kept one is told apart from the rest', () => {
+    const out = holdAgainBySecurity([carried('src/a.ts'), carried('src/b.ts')], review([], []))
+    assert.equal(out.again.length, 2)
+    const mixed = holdAgainBySecurity(
+      [carried('src/a.ts'), carried('src/b.ts')],
+      review([pf('F1', { path: 'src/b.ts', category: 'security' })]),
+    )
+    assert.deepEqual(
+      mixed.stands.map((x) => x.finding.path),
+      ['src/a.ts'],
+    )
+    assert.deepEqual(
+      mixed.again.map((x) => x.finding.path),
+      ['src/b.ts'],
+    )
+  })
+
+  describe('in a whole panel run', () => {
+    const earlierOf = () =>
+      earlierFindingsOf(
+        buildReviewRecord({
+          job: {
+            jobId: 1,
+            repo: { owner: 'acme', name: 'api' },
+            number: 7,
+            headSha: 'c'.repeat(40),
+            baseSha: 'b'.repeat(40),
+          } as never,
+          panel: panelRun({
+            noteAside: [
+              {
+                finding: baseFinding('F1', { title: 'Column read before it exists' }),
+                noteId: ID,
+              },
+            ],
+          }).panel,
+          passUsage: [],
+          step: {},
+          now: 0,
+        }),
+      )
+    const run = async (script: Parameters<typeof scriptedReview>[0]) => {
+      const kept = splitNoteAsideEarlier(earlierOf(), [noteFor()], REPO)
+      return scriptedReview(script, {
+        notes: { list: [noteFor()], repo: REPO },
+        earlier: kept.open,
+        noteAsideEarlier: kept.aside,
+      })
+    }
+
+    it('keeps it set aside while a security finding is on another file', async () => {
+      const { result } = await run({
+        security: [raw('Token in a log line', { category: 'security', path: 'src/b.ts', line: 2 })],
+      })
+      assert.ok(result.ok)
+      assert.equal(result.panel.noteAside?.length, 1)
+      assert.equal(result.panel.noteAside?.[0]?.carried, true)
+      assert.equal(result.panel.blocking.length, 1, 'only the security finding')
+    })
+
+    it('holds it again, in the list it came from, when a security finding is on the same file', async () => {
+      const { result } = await run({
+        security: [
+          raw('Token in a log line', { category: 'security', path: 'src/a.ts', line: 20 }),
+        ],
+      })
+      assert.ok(result.ok)
+      assert.equal(result.panel.noteAside, undefined)
+      assert.equal(result.panel.blocking.length, 2)
+      assert.equal(result.panel.gate, 'REVISE')
+      assert.deepEqual(inconsistencies(result.panel), [])
+    })
+  })
+})
+
+describe('findings tied to security through both a group and a link', () => {
+  const sameAs = (id: string) => ({
+    stance: 'agree' as const,
+    severity: 'major' as const,
+    reason: '',
+    sameAs: id,
+  })
+
+  it('is never set aside when it is grouped with a finding linked to a security finding, in either order', () => {
+    const sec = pf('F3', { category: 'security' })
+    // F1 grouped with F2; F2 linked to F3 (security)
+    const cited = pf('F1', { note: ID, group: 'G1' })
+    const mate = pf('F2', { group: 'G1', examiner: sameAs('F3') })
+    const first = aside(lists([cited]), {
+      all: [cited, mate, sec],
+      groups: [group('G1', ['F1', 'F2'])],
+    })
+    assert.equal(first.aside.length, 0)
+    assert.equal(first.refused[0]?.reason, 'linked to security')
+    // F1 linked to F2; F2 grouped with F3 (security)
+    const linkedFirst = pf('F1', { note: ID, examiner: sameAs('F2') })
+    const grouped = pf('F2', { group: 'G1' })
+    const secGrouped = pf('F3', { category: 'security', group: 'G1' })
+    const reverse = aside(lists([linkedFirst]), {
+      all: [linkedFirst, grouped, secGrouped],
+      groups: [group('G1', ['F2', 'F3'])],
+    })
+    assert.equal(reverse.aside.length, 0)
+    assert.equal(reverse.refused[0]?.reason, 'linked to security')
+  })
+
+  it('is set aside when the same chain ends in no security finding', () => {
+    const cited = pf('F1', { note: ID, group: 'G1' })
+    const mate = pf('F2', { group: 'G1', examiner: sameAs('F3') })
+    const end = pf('F3')
+    const out = aside(lists([cited]), {
+      all: [cited, mate, end],
+      groups: [group('G1', ['F1', 'F2'])],
+    })
+    assert.equal(out.aside.length, 1)
+  })
+
+  it('tolerates an id nobody registered, in a link or a group, without looping', () => {
+    const cited = pf('F1', { note: ID, examiner: sameAs('F99') })
+    const out = aside(lists([cited]), { all: [cited], groups: [group('G1', ['F98', 'F99'])] })
+    assert.equal(out.aside.length, 1)
+  })
+})
+
+describe('a review that was given no notes', () => {
+  it('is the same review whether or not a finder wrote a note field: the same result, record and no refusal', async () => {
+    const plain = await scriptedReview({ correctness: [raw('Column read before it exists')] })
+    const cited = await scriptedReview({
+      correctness: [raw('Column read before it exists', { note: ID })],
+      trace: [raw('Column read before it exists', { note: 'm-00000000', line: 12 })],
+    })
+    const sameWithout = await scriptedReview({
+      correctness: [raw('Column read before it exists')],
+      trace: [raw('Column read before it exists', { line: 12 })],
+    })
+    assert.ok(plain.result.ok && cited.result.ok && sameWithout.result.ok)
+    assert.equal(cited.result.panel.noteRefused, undefined)
+    assert.equal(cited.result.panel.noteAside, undefined)
+    assert.equal(JSON.stringify(cited.result.panel), JSON.stringify(sameWithout.result.panel))
+    const recordFor = (panel: typeof plain.result.panel) =>
+      buildReviewRecord({
+        job: {
+          jobId: 1,
+          repo: { owner: 'acme', name: 'api' },
+          number: 7,
+          headSha: 'c'.repeat(40),
+          baseSha: 'b'.repeat(40),
+        } as never,
+        panel,
+        passUsage: [],
+        step: {},
+        now: 0,
+      })
+    assert.equal(
+      JSON.stringify(recordFor(cited.result.panel)),
+      JSON.stringify(recordFor(sameWithout.result.panel)),
+    )
+    assert.equal(
+      JSON.stringify(panelVerdict(cited.result.panel)),
+      JSON.stringify(panelVerdict(sameWithout.result.panel)),
+    )
+  })
+})
+
+describe('the follow-up and the tie-break', () => {
+  it('are never given a note id or the citation field, though an earlier finding carries the note it was set aside by', async () => {
+    const earlier = earlierFindingsOf(
+      buildReviewRecord({
+        job: {
+          jobId: 1,
+          repo: { owner: 'acme', name: 'api' },
+          number: 7,
+          headSha: 'c'.repeat(40),
+          baseSha: 'b'.repeat(40),
+        } as never,
+        panel: panelRun({
+          noteAside: [
+            { finding: baseFinding('F1', { title: 'Column read before it exists' }), noteId: ID },
+          ],
+        }).panel,
+        passUsage: [],
+        step: {},
+        now: 0,
+      }),
+    )
+    // the note is gone, so the earlier finding is open and asked about, still carrying where it was set aside
+    const open = splitNoteAsideEarlier(earlier, [], REPO).open
+    assert.equal(open[0]?.asideNote, ID)
+    const { seen } = await scriptedReview({}, { earlier: open })
+    const text = seen['followup'] ?? ''
+    assert.ok(text.length > 0, 'the follow-up ran')
+    assert.ok(!text.includes(ID))
+    assert.ok(!text.includes('asideNote'))
+    assert.ok(!text.includes('"note"'))
+  })
+
+  it('are never given the citation when two lenses split on a finding that cites a note', async () => {
+    const { seen } = await scriptedReview(
+      {
+        correctness: [raw('Column read before it exists', { severity: 'nit', note: ID })],
+        intent: [raw('Column read before it exists again', { note: ID })],
+        sameAs: (title) =>
+          title === 'Column read before it exists again'
+            ? 'Column read before it exists'
+            : undefined,
+      },
+      { notes: { list: [noteFor()], repo: REPO } },
+    )
+    const text = seen['tiebreak'] ?? ''
+    assert.ok(text.length > 0, 'the tie-break ran')
+    assert.ok(!text.includes(ID))
+    assert.ok(!text.includes('"note"'))
+    assert.ok(!text.includes(FACT))
   })
 })

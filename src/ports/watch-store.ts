@@ -2005,6 +2005,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    // Counts are kept by note id alone: two hand-edited files that reuse one id share a row (the counts are only a
+    // convenience for the owner, so that is left as it is).
     markNotesSetAside(ids, now) {
       if (ids.length === 0) return
       const counts = new Map<string, number>()

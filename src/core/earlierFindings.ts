@@ -543,6 +543,24 @@ export function restatusGroups(
 }
 
 /**
+ * Walks the three lists of a review, each finding with where it stands. A finding is taken out of its list when
+ * `holds` says it holds an approval there and `take` accepts it (`take` is where the caller records what it took).
+ */
+export function filterLists(
+  lists: ReviewLists,
+  holds: (finding: PanelFinding, held: DismissedFinding['held']) => boolean,
+  take: (finding: PanelFinding, held: DismissedFinding['held']) => boolean,
+): ReviewLists {
+  const keep = (list: readonly PanelFinding[], held: DismissedFinding['held']): PanelFinding[] =>
+    list.filter((finding) => !(holds(finding, held) && take(finding, held)))
+  return {
+    blocking: keep(lists.blocking, 'blocking'),
+    dropped: keep(lists.dropped, 'dropped'),
+    nits: keep(lists.nits, 'nit'),
+  }
+}
+
+/**
  * Takes out of the lists the findings whose fingerprint the owner dismissed on this pull request and whose dismissal
  * reaches them (`dismissed` maps a fingerprint to what was dismissed): a standing finding, a refuted or question finding
  * that holds, and a nit the correction lowered (the ones that can hold an approval). They no longer hold it; they are
@@ -557,28 +575,23 @@ export function setAsideDismissed(
   if (dismissed === undefined || dismissed.size === 0) return { lists, aside: [], raised: [] }
   const aside: DismissedFinding[] = []
   const raised: RaisedDismissal[] = []
-  const keep = (list: readonly PanelFinding[], held: DismissedFinding['held']): PanelFinding[] =>
-    list.filter((finding) => {
+  const kept = filterLists(
+    lists,
+    (finding, held) => held !== 'nit' || finding.lowered === true,
+    (finding, held) => {
       const facts = dismissed.get(fingerprintOfFinding(finding))
-      if (facts === undefined || (held === 'nit' && finding.lowered !== true)) return true
+      if (facts === undefined) return false
       const reach = dismissalReach(facts, {
         severity: finding.severity,
         security: isSecurityFinding(finding.category, finding.lens),
       })
       if (reach === 'covers') {
         aside.push({ finding, held, at: facts.at })
-        return false
+        return true
       }
       raised.push({ finding, at: facts.at, why: reach, was: facts.severity })
-      return true
-    })
-  return {
-    lists: {
-      blocking: keep(lists.blocking, 'blocking'),
-      dropped: keep(lists.dropped, 'dropped'),
-      nits: keep(lists.nits, 'nit'),
+      return false
     },
-    aside,
-    raised,
-  }
+  )
+  return { lists: kept, aside, raised }
 }

@@ -63,6 +63,13 @@ export function isAboveNit(severity: Severity): boolean {
   return severity !== 'nit'
 }
 
+/** A finding without its `note` citation: the citation belongs to the pass that was shown the notes and to nothing after it. */
+export function withoutNote<T extends { note?: string }>(finding: T): Omit<T, 'note'> {
+  const rest: { note?: string } = { ...finding }
+  delete rest.note
+  return rest as Omit<T, 'note'>
+}
+
 /** Whether a finding is a security finding: its category is security, or a security lens reported it. */
 export function isSecurityFinding(category: string, lens: string | undefined): boolean {
   return category === 'security' || lens === 'security'

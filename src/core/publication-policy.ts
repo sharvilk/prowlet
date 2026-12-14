@@ -286,6 +286,9 @@ const hasFindings = (v: ReviewVerdict): boolean =>
  */
 const heldByNote = (v: ReviewVerdict): boolean => (v.heldByNote ?? 0) > 0
 
+/** What the history line says follows from a note setting a finding aside; changes together with the rule above. */
+export const HELD_BY_NOTE_CONSEQUENCE = 'so this review does not approve'
+
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
   if (heldByNote(input.verdict)) return 'note_set_aside'

@@ -2450,7 +2450,7 @@ describe('a review of a repository the owner keeps notes about', () => {
     })
     const options = await optionsOf(h)
     assert.deepEqual(
-      options.notes?.map((n) => [n.id, n.fact]),
+      options.notes?.list.map((n) => [n.id, n.fact]),
       [[ids['acme/api']?.[0], 'migrations are applied by hand']],
     )
   })
@@ -2528,9 +2528,9 @@ describe('a review of a repository the owner keeps notes about', () => {
     enqueue(1)
     const { h } = await notedHarness({ 'acme/api': ['first fact'] })
     const options = await optionsOf(h)
-    assert.equal(options.noteRepo, 'acme/api')
-    assert.ok(options.notes?.every((n) => n.kind === 'owner-note' && n.scope === 'repository'))
-    assert.ok(options.notes?.every((n) => n.repo === 'acme/api'))
+    assert.equal(options.notes?.repo, 'acme/api')
+    assert.ok(options.notes?.list.every((n) => n.kind === 'owner-note' && n.scope === 'repository'))
+    assert.ok(options.notes?.list.every((n) => n.repo === 'acme/api'))
   })
 
   it('counts each finding a note set aside for that note, says so in the history, and keeps the marker in the record', async () => {
@@ -2686,8 +2686,8 @@ describe('a review of a repository the owner keeps notes about', () => {
       [`${PROFILE}/repos/acme__api.md`]: `repo: acme/api\n\n${blocks.join('\n\n')}\n`,
     })
     const options = await optionsOf(harness(NOTES_CONFIG, rig.profile))
-    assert.equal(options.notes?.length, 50)
-    const facts = new Set(options.notes?.map((n) => n.fact))
+    assert.equal(options.notes?.list.length, 50)
+    const facts = new Set(options.notes?.list.map((n) => n.fact))
     assert.ok(!facts.has('fact 0') && !facts.has('fact 1'), 'the two oldest are left out')
     assert.ok(facts.has('fact 51'))
     assert.ok(

@@ -54,16 +54,16 @@ import {
   settleEarlier,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
-import type { DismissedFacts, EarlierFinding } from './earlierFindings.js'
+import type { DismissedFacts, EarlierFinding, ReviewLists } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
+import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit, withoutNote } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
 import type { FollowupAnswer } from './passOutput.js'
-import { setAsideByNotes } from './noteAside.js'
+import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
   DismissedFinding,
@@ -172,19 +172,26 @@ export type PanelOptions = {
    */
   dismissedEarlier?: readonly DismissedFinding[]
   /**
-   * The owner's notes about this repository. The trace and the four lenses are told them up front; no pass that judges
-   * findings is, so a note never excuses a finding there. Empty or absent leaves every prompt as it was.
-   */
-  notes?: readonly ShownNote[]
-  /**
    * The earlier findings one of the owner's notes set aside that the note still covers (see `splitNoteAsideEarlier`).
    * They are not asked about; they are set aside in `noteAside` when this review did not report them again.
    */
   noteAsideEarlier?: readonly NoteAsideFinding[]
-  /** The repository under review as `owner/name` in lower case: a note written for another one never sets anything aside. Absent means no note does. */
-  noteRepo?: string
   /** Called once for each finding whose text held a note word for word; the note was taken out of the finding first. */
   onNoteQuoted?: (findings: number) => void
+  /** The owner's notes for this review; see `PanelNotes`. */
+  notes?: PanelNotes
+}
+
+/**
+ * The owner's notes about this repository together with the repository the review is of, so a note is never checked
+ * against a repository nobody named. The trace and the four lenses are told the notes up front; no pass that judges
+ * findings is, so a note never excuses a finding there. Absent or empty leaves every prompt as it was and takes no
+ * step to set a finding aside. A note written for another repository never sets anything aside.
+ */
+export type PanelNotes = {
+  list: readonly ShownNote[]
+  /** The repository under review as `owner/name` in lower case. */
+  repo: string
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -569,6 +576,51 @@ type GateFacts = {
   changedFiles: number
 }
 
+/**
+ * The owner's notes setting findings aside in one review: the findings this review cites a note on, and the ones an
+ * earlier review's note set aside that this review did not report again. A carried one holds again (goes back to the
+ * list it came from) when this review has a security finding on the same path or the note no longer covers it.
+ */
+function noteStep(
+  { list: notes, repo }: PanelNotes,
+  lists: ReviewLists,
+  all: readonly PanelFinding[],
+  groups: readonly FindingGroup[],
+  options: PanelOptions,
+  dismissedAside: readonly { finding: PanelFinding }[],
+): ReturnType<typeof setAsideByNotes> & { carried: NoteAsideFinding[] } {
+  const byNotes = setAsideByNotes({
+    lists,
+    all,
+    groups,
+    notes,
+    repo,
+    loweredHoldsApproval: options.loweredHoldsApproval,
+  })
+  const unmet = unmetDismissedEarlier(
+    options.noteAsideEarlier ?? [],
+    byNotes.lists,
+    [...dismissedAside, ...byNotes.aside].map(({ finding }) => ({ finding })),
+  )
+  const checked = holdAgainBySecurity(unmet, {
+    findings: [...all, ...byNotes.lists.blocking, ...byNotes.lists.dropped, ...byNotes.lists.nits],
+    groups,
+    notes,
+    repo,
+  })
+  const holding = (held: NoteAsideFinding['held']): PanelFinding[] =>
+    checked.again.filter((one) => one.held === held).map((one) => one.finding)
+  return {
+    ...byNotes,
+    lists: {
+      blocking: [...byNotes.lists.blocking, ...holding('blocking')],
+      dropped: [...byNotes.lists.dropped, ...holding('dropped')],
+      nits: [...byNotes.lists.nits, ...holding('nit')],
+    },
+    carried: checked.stands,
+  }
+}
+
 async function runPasses(
   deps: PanelDeps,
   request: PanelRequest,
@@ -821,10 +873,12 @@ async function runPasses(
     commitsCut: request.commitsCut === true,
   }
 
-  const noteFacts = (options.notes ?? []).map((n) => ({ id: n.id, fact: n.fact }))
+  const noteFacts = (options.notes?.list ?? []).map((n) => ({ id: n.id, fact: n.fact }))
   const quotable = noteFacts.map((n) => n.fact)
   /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
   const keepNotesPrivate = (findings: readonly Finding[]): Finding[] => {
+    // With no notes there is nothing to cite: whatever a finder wrote in `note` is dropped.
+    if (noteFacts.length === 0) return findings.map((finding) => withoutNote(finding) as Finding)
     const cleaned = withoutQuotedNotes(findings, quotable)
     if (cleaned.changed > 0) options.onNoteQuoted?.(cleaned.changed)
     return cleaned.findings
@@ -943,7 +997,7 @@ async function runPasses(
       signals = addSignals(signals, topUp.answer.signals)
       coverageCalls.push(...topUp.ran.value.toolCalls)
       // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
-      const uncited = topUp.answer.findings.map(({ note: _unused, ...finding }) => finding)
+      const uncited = topUp.answer.findings.map((finding) => withoutNote(finding) as Finding)
       found.push({ lens: 'top-up', findings: uncited })
       lensRecords.push({
         lens: 'top-up',
@@ -1198,22 +1252,12 @@ async function runPasses(
   const unmet = unmetDismissedEarlier(options.dismissedEarlier ?? [], aside.lists, aside.aside)
   const setAside = [...aside.aside, ...unmet]
   // After the owner's dismissals, the owner's notes: a finding that holds and cites a note that may set it aside.
-  const byNotes = setAsideByNotes({
-    lists: aside.lists,
-    all,
-    groups,
-    notes: options.notes ?? [],
-    repo: options.noteRepo ?? '',
-    loweredHoldsApproval: options.loweredHoldsApproval,
-  })
-  const unmetByNotes = unmetDismissedEarlier(
-    options.noteAsideEarlier ?? [],
-    byNotes.lists,
-    [...setAside.map((one) => one.finding), ...byNotes.aside.map((one) => one.finding)].map(
-      (finding) => ({ finding }),
-    ),
-  )
-  const noteAside = [...byNotes.aside, ...unmetByNotes]
+  // A review with no notes takes no such step.
+  const byNotes =
+    options.notes === undefined || options.notes.list.length === 0
+      ? { lists: aside.lists, aside: [], refused: [], carried: [] }
+      : noteStep(options.notes, aside.lists, all, groups, options, setAside)
+  const noteAside = [...byNotes.aside, ...byNotes.carried]
   blocking = byNotes.lists.blocking
   dropped = byNotes.lists.dropped
   // A group that held only because of a set-aside finding no longer holds.

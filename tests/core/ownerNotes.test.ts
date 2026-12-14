@@ -415,8 +415,10 @@ async function recordedReview(
     ...(notes === undefined
       ? {}
       : {
-          notes: notes.map((note) => shownNote(note, 'repository', 'acme/api')),
-          noteRepo: 'acme/api',
+          notes: {
+            list: notes.map((note) => shownNote(note, 'repository', 'acme/api')),
+            repo: 'acme/api',
+          },
         }),
     ...(leak === undefined ? {} : { onNoteQuoted: leak.onQuoted }),
   })

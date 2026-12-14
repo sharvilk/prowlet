@@ -46,7 +46,7 @@ import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
 import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
-import { SEVERITIES, isSecurityFinding, scrubText } from './findings.js'
+import { SEVERITIES, isSecurityFinding, scrubText, withoutNote } from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -83,13 +83,12 @@ const PANEL_ONLY = [
   'split',
   'lowered',
   'tiebreak',
-  'note',
 ] as const
 
 function plain(finding: PanelFinding): Finding {
   const copy: Record<string, unknown> = { ...finding }
   for (const key of PANEL_ONLY) delete copy[key]
-  return copy as unknown as Finding
+  return withoutNote(copy as unknown as Finding) as Finding
 }
 
 /** The verifier could not disprove it; the cross-examination's stance and the finding's group do not matter. */

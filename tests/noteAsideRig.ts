@@ -83,6 +83,8 @@ const STARTS: [string, string][] = [
   ['topup', 'You are finishing the review'],
   ['cross', 'Below are findings reported'],
   ['verifier', 'Below are numbered claims'],
+  ['followup', 'Below are numbered findings that an earlier review'],
+  ['tiebreak', 'Below are units of findings'],
 ]
 
 type Shown = { id: string; title: string; severity: string }
@@ -147,6 +149,11 @@ export async function scriptedReview(
             ),
           )
         }
+        case 'followup':
+          // answering nothing leaves every earlier finding as it was
+          return ranOf(built(JSON.stringify({ answers: [] }), read))
+        case 'tiebreak':
+          return ranOf(built(JSON.stringify({ units: [] }), read))
         default:
           return ranOf(
             built(

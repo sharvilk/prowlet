@@ -27,6 +27,25 @@ export type FileKind =
 
 export type RiskFile = { path: string; kind: FileKind }
 
+/**
+ * The kinds a change can use to attack the repository or the review itself: who can read a secret, who may do what,
+ * what runs in the pipeline or by itself, the repository's settings and the instructions an agent follows. A finding on
+ * such a file is treated as a security finding wherever a rule is about security. Migrations, dependency files, lock
+ * files and infrastructure are risky but not in this list.
+ */
+export const ATTACK_KINDS: readonly FileKind[] = [
+  'secrets',
+  'access_policy',
+  'ci',
+  'auto_run',
+  'repo_settings',
+  'agent_instructions',
+]
+
+/** Whether a file path is of an attack kind. */
+export const isAttackPath = (path: string): boolean =>
+  classifyPath(path).some((kind) => ATTACK_KINDS.includes(kind))
+
 const KIND_NAMES: Readonly<Record<SensitiveKind, FileKind>> = {
   'ci-workflow': 'ci',
   'dependency-manifest': 'dependency_manifest',
