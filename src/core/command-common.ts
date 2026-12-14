@@ -7,6 +7,7 @@ import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
 import type { PullRef } from './github-parse.js'
+import type { StopSignal } from './ports.js'
 import { HOST_REFUSED, ISSUE_LINK_REFUSED, parsePullReference } from './github-ref.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -18,6 +19,10 @@ export const EXIT_USAGE = 2
 export const EXIT_SIGHUP = 129
 export const EXIT_SIGINT = 130
 export const EXIT_SIGTERM = 143
+
+/** The exit code for a stop request. */
+export const stopCode = (signal: StopSignal): number =>
+  signal === 'SIGINT' ? EXIT_SIGINT : signal === 'SIGHUP' ? EXIT_SIGHUP : EXIT_SIGTERM
 
 export type State = { config: ProwletConfig; store: WatchStore; context: CommandContext }
 

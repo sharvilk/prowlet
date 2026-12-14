@@ -16,8 +16,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
   files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
   GitHub, and every file, finding and comment the answer names is checked before you see it. On a terminal it shows the
-  stage and the seconds while it waits; `--json` prints the record of the question, and `--history` lists a pull request's
-  questions and answers, oldest first. Ctrl-C cancels the question. It exits 0 when answered, 1 when it failed or was
+  stage and the seconds while it waits; under the answer it says when something was cut, left out or could not be checked,
+  and a question that met Claude's usage limit says when the limit lifts. `--json` prints the record of the question (ten
+  fields, `notes` among them; standard output carries only records, whatever the exit code), and `--history` lists a pull
+  request's questions and answers, oldest first. A one-off command that holds the lock (`prowlet run --once`) is not taken
+  for the background service: the question is refused and nothing is written. Ctrl-C cancels the question. It exits 0 when answered, 1 when it failed or was
   refused (not reviewed yet, a question already running, the service not running or on another version), 2 for a usage
   mistake and 3 when the wait ran out and the question is still running. One question makes at most 21 GitHub reads; no
   spending cap is set unless you set `ask_budget_usd`. `prowlet status` shows the questions asked today and `prowlet usage`

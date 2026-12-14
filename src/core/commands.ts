@@ -249,7 +249,7 @@ export const COMMANDS: readonly Command[] = [
     options: {
       synopsis: '--history | --json',
       summary:
-        "the pull request's questions and answers, oldest first · print the record as JSON: { id, state, answer, sources, cost_usd, model, seconds, failure, asked_at }, with cost_usd null when none was reported. Exit codes of this command: 0 answered · 1 failed or refused · 2 a usage mistake · 3 still working (it keeps running: see it with --history) · 130 cancelled with Ctrl-C",
+        "the pull request's questions and answers, oldest first · print the record as JSON, ten fields: { id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }, with cost_usd null when none was reported and standard output holding only records. Exit codes of this command: 0 answered · 1 failed or refused · 2 a usage mistake · 3 still working (it keeps running: see it with --history) · 130 cancelled with Ctrl-C",
     },
     handler: askCommand,
   },

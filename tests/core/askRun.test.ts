@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 
 import { askFailureSentence, ASK_FAILURE_REASONS } from '../../src/core/askFailures.js'
 import type { AskFailureReason } from '../../src/core/askFailures.js'
+import { limitLiftsAt, readNotes } from '../../src/core/askNotes.js'
 import { ASK_RETRY_REMINDER } from '../../src/core/askPrompt.js'
 import {
   CANNOT_TELL_LEAD,
@@ -16,9 +17,11 @@ import {
   NO_SOURCE_NOTE,
   answerTurn,
   cleanQuestion,
+  failedResult,
   isSafeFolder,
 } from '../../src/core/askRun.js'
 import type { AskResult } from '../../src/core/askRun.js'
+import { formatLocal } from '../../src/core/zonedTime.js'
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
 import { readDenyRules } from '../../src/core/engineArgs.js'
 import {
@@ -184,6 +187,7 @@ describe('what a question runs', () => {
     assert.ok(!prompt.includes(token))
     assert.ok(!prompt.includes(ZW))
     assert.equal(cleanQuestion(`a${ZW}b ${token}`).includes(token), false)
+    assert.equal(cleanQuestion('one\r\ntwo\rthree'), 'one\ntwothree')
   })
 })
 
@@ -359,6 +363,106 @@ describe('a tool the sandbox does not allow, and a read outside', () => {
     ].join('\n')
     const { result } = await ask({ replies: [{ stdout: partial, over: { timedOut: true } }] })
     failed(result, 'outside_read')
+  })
+})
+
+describe('the notes an answer is stored with', () => {
+  it('has one for each thing left out: sources that were dropped, no source, a cut answer and part of the pull request', async () => {
+    const dropped = answered(
+      (
+        await ask({
+          replies: [
+            stream(
+              answerText('It does.', [
+                { kind: 'finding', id: 'f1' },
+                { kind: 'finding', id: 'f99' },
+                { kind: 'comment', id: 'c-99' },
+              ]),
+            ),
+          ],
+        })
+      ).result,
+    )
+    assert.deepEqual(readNotes(dropped.outcome.notes), [{ kind: 'sources_dropped', count: 2 }])
+
+    const bare = answered((await ask({ replies: [stream(answerText('It is fine.', []))] })).result)
+    assert.deepEqual(readNotes(bare.outcome.notes), [{ kind: 'no_source' }])
+
+    const paragraph = 'word '.repeat(1_800).trim()
+    const long = answered(
+      (
+        await ask({
+          replies: [
+            stream(
+              answerText([paragraph, paragraph, paragraph].join('\n\n'), [{ kind: 'review' }]),
+            ),
+          ],
+        })
+      ).result,
+    )
+    assert.deepEqual(readNotes(long.outcome.notes), [{ kind: 'answer_cut' }])
+
+    const empty = answered(
+      (
+        await ask({
+          replies: [stream(OK)],
+          repos: { prepare: { ok: false, failure: { kind: 'refused', detail: 'x' } } },
+        })
+      ).result,
+    )
+    assert.deepEqual(readNotes(empty.outcome.notes), [{ kind: 'left_out' }])
+  })
+
+  it('has none for a clean answer, and a head that moved is not a gap in what the model was given', async () => {
+    const clean = answered((await ask({ replies: [stream(OK)] })).result)
+    assert.equal(clean.outcome.notes, null)
+    const moved = answered(
+      (await ask({ replies: [stream(OK)], setup: { head: 'f'.repeat(40) } })).result,
+    )
+    assert.equal(moved.outcome.notes, null)
+  })
+})
+
+describe('a failed question that was stopped by a usage limit keeps when it lifts', () => {
+  it('keeps the instant a limit already in force lifts, and no note for any other failure', async () => {
+    const until = Date.parse('2026-12-02T15:00:00Z')
+    const world = rig({ state: { usageLimit: pausedUntil(until) } })
+    const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
+    assert.deepEqual(readNotes(done.outcome.notes), [{ kind: 'limit_lifts', at: until }])
+    const other = failed(
+      (await ask({ replies: [{ stdout: '', over: { timedOut: true } }] })).result,
+      'timed_out',
+    )
+    assert.equal(other.outcome.notes, null)
+  })
+
+  it('keeps the instant a limit met during the run lifts, in the zone its wording names, and none when it names no time', async () => {
+    const hit = { stdout: resultLine(LIMIT, { is_error: true }), over: FAILED_EXIT }
+    const done = failed((await ask({ replies: [hit] })).result, 'usage_limit')
+    const at = limitLiftsAt(readNotes(done.outcome.notes))
+    assert.ok(at !== null)
+    assert.match(formatLocal(at, 'America/Los_Angeles'), / 15:00$/)
+    const none = {
+      stdout: resultLine("You've hit your usage limit", { is_error: true }),
+      over: FAILED_EXIT,
+    }
+    assert.equal(failed((await ask({ replies: [none] })).result, 'usage_limit').outcome.notes, null)
+  })
+
+  it('builds a failed result with nothing but its reason and how long it ran', () => {
+    const done = failedResult('internal_error', 1500)
+    assert.equal(done.sentence, 'PRowlet could not answer because of an internal error; ask again.')
+    assert.deepEqual(
+      [
+        done.outcome.state,
+        done.outcome.failure,
+        done.outcome.durationMs,
+        done.outcome.costUsd,
+        done.outcome.notes,
+      ],
+      ['failed', 'internal_error', 1500, null, null],
+    )
+    assert.equal(failedResult('internal_error', -5).outcome.durationMs, 0)
   })
 })
 

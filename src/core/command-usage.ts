@@ -23,8 +23,7 @@
 // wraps or scrolls a row; the model name is last because it is the one field with no fixed width. The attempt's own
 // passes and models are in `--json`.
 
-import { askTotals, describeAsks } from './askUsage.js'
-import type { AskUsageRow } from './chatTurns.js'
+import { asksIn, describeAsks } from './askUsage.js'
 import type { CommandContext } from './commands.js'
 import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'
 import type { UsageTotals } from './usage.js'
@@ -173,19 +172,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
           ? all.filter((a) => localDay(a.at, zone) === today)
           : all.filter((a) => a.at >= now - window.days * DAY_MS)
 
-    let askRows: AskUsageRow[] = []
-    try {
-      askRows = store.listAskUsage()
-    } catch {
-      // a file that predates the questions has none to show
-    }
-    const asks = askTotals(
-      window.kind === 'all'
-        ? askRows
-        : window.kind === 'today'
-          ? askRows.filter((r) => localDay(r.endedAt, zone) === today)
-          : askRows.filter((r) => r.endedAt >= now - window.days * DAY_MS),
-    )
+    const asks = asksIn(store.listAskUsage(), window, zone, now)
     const asksLine = `  asks: ${describeAsks(asks)}`
 
     if (json) {

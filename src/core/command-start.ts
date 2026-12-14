@@ -216,12 +216,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   forgetIdentity(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
+  // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the
+  // process that recorded itself here: a one-off command that holds the lock runs no worker.
+  const own = await app.lock.inspect()
   store.patchState({
     startedWith: {
       version: setup.version,
       nodePath: setup.nodePath,
       cliPath: setup.cliPath,
       at: clock.now(),
+      ...(own.held ? { pid: own.pid } : {}),
     },
   })
   // A dry run records its notifications and sends none, so it has no sender at all.
@@ -263,6 +267,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
     stop: askStop.signal,
     store,
+    log: say,
     askTimeoutMs: () => state.config.timeouts.askMs,
     answer: async (turn, signal, stage) => {
       // The settings are read again for each question; a file that does not read leaves the ones in force.

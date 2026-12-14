@@ -37,7 +37,7 @@ import { channelName } from './notifyEvent.js'
 import { windowSentence } from './localApi.js'
 import { lockHolderKind, serviceFacts } from './service.js'
 import { compareVersions, isVersion } from './versionOrder.js'
-import { asksView, describeAsks } from './askUsage.js'
+import { asksIn, describeAsks } from './askUsage.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
@@ -163,13 +163,9 @@ async function report({ config, store, context }: State): Promise<number> {
     ),
   )
 
-  let askRows: ReturnType<typeof store.listAskUsage> = []
-  try {
-    askRows = store.listAskUsage()
-  } catch {
-    // a file that predates the questions has none to show
-  }
-  lines.push(row('asks today', describeAsks(asksView(askRows, zone, now).today)))
+  lines.push(
+    row('asks today', describeAsks(asksIn(store.listAskUsage(), { kind: 'today' }, zone, now))),
+  )
   if (
     config.limits.askDiffChars === null &&
     config.limits.askConversationEntries === null &&

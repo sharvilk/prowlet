@@ -838,12 +838,13 @@ $0.10 API-equivalent · claude-opus-5-5 · 12.3 s
 
 On a terminal the command shows only the stage and the seconds while it waits, then prints the answer once, whole. Output that is
 not a terminal, and `--json`, show only the final result; `--json` prints the record of the question:
-`{ id, state, answer, sources, cost_usd, model, seconds, failure, asked_at }`, with `cost_usd` null (never 0) when no figure was
-reported and `failure` the reason code when the question failed. `prowlet ask acme/api#412 --history` lists this pull
+`{ id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }` (ten fields), with `cost_usd` null (never 0) when no figure was
+reported, `failure` the reason code when the question failed and `notes` a list of the answer's notes (what was cut, left out or could not be checked) as `{ kind }` objects. Under an answer
+the command prints each note as a sentence, and a question that met Claude's usage limit says when it lifts, as a time on your clock. `prowlet ask acme/api#412 --history` lists this pull
 request's questions and answers, oldest first. Ctrl-C cancels the question.
 
 Only the background service answers, so `prowlet start` or the service must be running and on this version (`prowlet restart`
-after an update). A pull request PRowlet has not reviewed is refused, and so is a second question while one is still being
+after an update); while only a one-off command such as `prowlet run --once` holds the lock, the question is refused and nothing is written. A pull request PRowlet has not reviewed is refused, and so is a second question while one is still being
 answered for the same pull request. Exit codes of this command: 0 answered; 1 failed or refused (the sentence says why); 2 a
 usage mistake (a bad reference, a missing question, a repository not on the allow-list); 3 still working (the wait ran out;
 the question keeps running, so see it later with `--history`); 130 cancelled with Ctrl-C.

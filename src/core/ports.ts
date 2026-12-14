@@ -1,7 +1,7 @@
 // What the core needs from the outside world, as types. The implementations live in the ports folder and
 // are handed in by the shell (the index module); tests hand in fakes.
 
-import type { AskDeps } from './askRun.js'
+import type { AskIo } from './askRun.js'
 import type { NotifySettings, ProwletConfig } from './config.js'
 import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LocalApiHandle, PageFiles } from './localApi.js'
@@ -511,19 +511,8 @@ export type AppletFiles = {
   lock(stateFolder: string): Promise<(() => Promise<void>) | null>
 }
 
-/** The parts of `AskDeps` that are effects on this machine (`AppPorts.askIo`); the rest is settings, the store and GitHub. */
-export type AskIo = Pick<
-  AskDeps,
-  | 'processes'
-  | 'workspace'
-  | 'env'
-  | 'programs'
-  | 'stateFolder'
-  | 'stateFolderReal'
-  | 'repos'
-  | 'lines'
-  | 'emptyFolder'
->
+/** Re-exported where the ports are listed: what `AppPorts.askIo` returns. */
+export type { AskIo }
 
 /** Everything a command may use from outside the process. */
 export type Ports = {

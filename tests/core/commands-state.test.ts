@@ -2641,9 +2641,6 @@ describe('chat questions in status and usage', () => {
     assert.match(out, /\n {2}asks today {3}3, \$0\.75 \(1 did not report its cost\)\n/)
     // a question is not an attempt: the review usage row is untouched
     assert.match(out, /\n {2}usage {8}today 0 attempts · - output tokens · - API-equivalent;/)
-    const none = harness()
-    store.listAskUsage = () => []
-    assert.match((await none.run('status')).out, /\n {2}asks today {3}0\n/)
   })
 
   it('the asks today row says "cost not reported" when no question reported a cost, and leaves out a question that never ran', async () => {
@@ -2708,6 +2705,27 @@ describe('chat questions in status and usage', () => {
     assert.equal(json.totals.allTime.costUsd, 3)
     const week = JSON.parse((await h.run('usage', '--json')).out) as { asks: { count: number } }
     assert.equal(week.asks.count, 0)
+  })
+
+  it("counts a question by the day it ended in the owner's zone: the status row and each usage window leave out yesterday and last week", async () => {
+    // pinned, so a machine in Pacific time and one in UTC agree
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}time_zone = "America/Los_Angeles"\n` })
+    ask(1, ended({ costUsd: 0.25 }), T0 - 5 * MIN)
+    // 19:00 the evening before in Los Angeles, which is already the same date in UTC
+    ask(2, ended({ costUsd: 0.5 }), Date.parse('2026-11-25T03:00:00Z'))
+    ask(3, ended({ costUsd: null }), T0 - 8 * 24 * 60 * MIN)
+    assert.match((await h.run('status')).out, /\n {2}asks today {3}1, \$0\.25\n/)
+    const asks = async (...flags: string[]): Promise<{ count: number; costUsd: number | null }> => {
+      const json = JSON.parse((await h.run('usage', ...flags, '--json')).out) as {
+        asks: { count: number; costUsd: number | null }
+      }
+      return { count: json.asks.count, costUsd: json.asks.costUsd }
+    }
+    assert.deepEqual(await asks('--today'), { count: 1, costUsd: 0.25 })
+    assert.deepEqual(await asks(), { count: 2, costUsd: 0.75 })
+    assert.deepEqual(await asks('--days', '7'), { count: 2, costUsd: 0.75 })
+    assert.deepEqual(await asks('--days', '9'), { count: 3, costUsd: 0.75 })
+    assert.deepEqual(await asks('--all'), { count: 3, costUsd: 0.75 })
   })
 
   it('usage with no review attempts yet still says what the questions cost', async () => {

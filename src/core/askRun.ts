@@ -16,6 +16,8 @@
 //   answered | failed(reason) | aborted             each with the cost the runs reported, never a made-up zero
 
 import { buildAskPrompt } from './askPrompt.js'
+import { CUT_NOTE, NO_SOURCE_NOTE, writeNotes } from './askNotes.js'
+import type { AnswerNote } from './askNotes.js'
 import { buildAskContext } from './askContext.js'
 import type { AskContext, AskContextDeps } from './askContext.js'
 import { askFailureSentence } from './askFailures.js'
@@ -27,6 +29,7 @@ import {
   droppedNote,
   readAnswerShape,
   redactionCount,
+  withoutCarriageReturns,
 } from './askAnswer.js'
 import type { CheckedSource, FileLines, SourceFacts } from './askAnswer.js'
 import type { ChatTurn, TurnOutcome, TurnStage } from './chatTurns.js'
@@ -41,7 +44,8 @@ import type { StreamRun } from './streamRun.js'
 import { outsideTouches } from './tripwire.js'
 import { NO_USAGE, readUsage, sumUsage } from './usage.js'
 import type { RunUsage } from './usage.js'
-import { readUsagePause } from './usageLimit.js'
+import { readUsagePause, resolveReset } from './usageLimit.js'
+import type { ResetClause } from './usageLimit.js'
 import { localParts } from './zonedTime.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -68,6 +72,20 @@ export type AskDeps = Omit<AskContextDeps, 'store'> &
     /** Told how far the question has got: `reading` as `claude` starts, `writing` once it has answered. The first stage, `gathering`, is the row's own at the claim. */
     stage?: (stage: TurnStage) => void
   }
+
+/** The parts of `AskDeps` that are effects on this machine (`AppPorts.askIo`); the rest is settings, the store and GitHub. */
+export type AskIo = Pick<
+  AskDeps,
+  | 'processes'
+  | 'workspace'
+  | 'env'
+  | 'programs'
+  | 'stateFolder'
+  | 'stateFolderReal'
+  | 'repos'
+  | 'lines'
+  | 'emptyFolder'
+>
 
 /** The part of a stored turn the engine reads. */
 export type AskTurn = Pick<ChatTurn, 'repo' | 'number' | 'question'>
@@ -107,15 +125,14 @@ export type AskResult = AskAnswered | AskFailed | AskAborted
 /** Shown ahead of an answer the model said the context does not hold. */
 export const CANNOT_TELL_LEAD = 'I cannot tell from the review, the diff or GitHub.'
 export const NO_FILES_NOTE = 'The files at the reviewed commit are not available.'
-export const NO_SOURCE_NOTE = 'No source was given for this answer.'
-export const CUT_NOTE = 'The answer was cut at 20,000 characters.'
+export { CUT_NOTE, NO_SOURCE_NOTE }
 
 const MIN_RETRY_MS = 1_000
 const MIN_BUDGET_USD = 0.01
 
-/** The question as it may be used: hidden characters out, then secrets. */
+/** The question as it may be used: hidden characters out, then secrets, and no carriage return left to rewrite a line on a terminal. */
 export function cleanQuestion(question: string): string {
-  return redactSecrets(stripHidden(question).text).text
+  return withoutCarriageReturns(redactSecrets(stripHidden(question).text).text)
 }
 
 /** A reset wording as a time to read after "after": the wording's own lead word is left off. */
@@ -188,7 +205,11 @@ function usageOf(ran: Result<StreamRun>): RunUsage {
 }
 
 /** The reason a run that did not finish ends the question for. */
-function reasonOf(failure: EngineFailure, askMs: number): Converse {
+function reasonOf(
+  failure: EngineFailure,
+  askMs: number,
+  limitLifts: (reset: ResetClause) => number | null,
+): Converse {
   switch (failure.kind) {
     case 'aborted':
       return { kind: 'aborted' }
@@ -211,6 +232,10 @@ function reasonOf(failure: EngineFailure, askMs: number): Converse {
             failure.limit?.reset === null || failure.limit?.reset === undefined
               ? null
               : whenOf(failure.limit.reset.text),
+          liftsAt:
+            failure.limit?.reset === null || failure.limit?.reset === undefined
+              ? null
+              : limitLifts(failure.limit.reset),
         },
       }
     case 'truncated':
@@ -342,7 +367,11 @@ async function converseInner(
     if (!ran.ok && calls.some((c) => c.forbidden === true && c.ok !== false)) {
       return { kind: 'fail', reason: 'forbidden_tool' }
     }
-    if (!ran.ok) return reasonOf(ran.failure, deps.timeoutMs)
+    if (!ran.ok) {
+      return reasonOf(ran.failure, deps.timeoutMs, (reset) =>
+        resolveReset(reset, deps.clock.now(), deps.timeZone),
+      )
+    }
     deps.stage?.('writing')
     const answer = await useText(ran.value.text, facts, lineCount)
     if (answer !== null) return { kind: 'answer', answer }
@@ -426,6 +455,35 @@ async function inFolder(deps: AskDeps, setting: Setting, notes: string[]): Promi
   }
 }
 
+/** What an outcome holds before anything is known: no answer, no figures. */
+const NO_FIGURES: AskOutcome = {
+  state: 'failed',
+  answer: null,
+  sources: null,
+  cannotTell: null,
+  failure: null,
+  model: null,
+  costUsd: null,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  durationMs: null,
+  redactions: null,
+  notes: null,
+  costPartial: false,
+}
+
+/** A question that failed with nothing to report but its reason and how long it ran; for a failure outside the engine. */
+export function failedResult(reason: AskFailureReason, durationMs: number): AskFailed {
+  return {
+    kind: 'failed',
+    reason,
+    sentence: askFailureSentence(reason),
+    outcome: { ...NO_FIGURES, failure: reason, durationMs: Math.max(0, durationMs) },
+  }
+}
+
 /**
  * Answers one stored question. `signal` is the stop request: it ends the clone's git calls, every GitHub read that has
  * not been sent and the `claude` run. Never rejects: every failure of the question, and an unexpected error such as a
@@ -441,11 +499,8 @@ export async function answerTurn(
   const outcomeOf = (state: TurnOutcome['state'], rest: Partial<TurnOutcome> = {}): AskOutcome => {
     const total = sumUsage(spent)
     return {
+      ...NO_FIGURES,
       state,
-      answer: null,
-      sources: null,
-      cannotTell: null,
-      failure: null,
       // The model asked for, or when the owner's default ran, the one the run reported.
       model: deps.model ?? total.models[0] ?? null,
       costUsd: total.costUsd,
@@ -454,7 +509,6 @@ export async function answerTurn(
       cacheReadTokens: total.cacheReadTokens,
       cacheWriteTokens: total.cacheWriteTokens,
       durationMs: deps.clock.now() - startedAt,
-      redactions: null,
       costPartial: spent.some((u) => u.costUsd === null),
       ...rest,
     }
@@ -463,7 +517,15 @@ export async function answerTurn(
     kind: 'failed',
     reason,
     sentence: askFailureSentence(reason, detail),
-    outcome: outcomeOf('failed', { failure: reason }),
+    outcome: outcomeOf('failed', {
+      failure: reason,
+      // A usage limit is kept with the question as the instant it lifts, so it can be told later without asking the service.
+      notes: writeNotes(
+        reason === 'usage_limit' && detail.liftsAt != null
+          ? [{ kind: 'limit_lifts', at: detail.liftsAt }]
+          : [],
+      ),
+    }),
   })
   const aborted = (): AskAborted => ({ kind: 'aborted', outcome: outcomeOf('cancelled') })
 
@@ -473,6 +535,7 @@ export async function answerTurn(
     if (pause !== null && pause.until > startedAt) {
       // The limit's own wording only when the pause came from a stated reset; a back-off has no such time.
       return failed('usage_limit', {
+        liftsAt: pause.until,
         resetAt:
           pause.source === 'reset' && pause.resetText !== null
             ? whenOf(pause.resetText)
@@ -511,6 +574,11 @@ export async function answerTurn(
     if (dropped !== null) notes.push(dropped)
     if (cut.cut) notes.push(CUT_NOTE)
     if (!answer.cannotTell && !answer.givenAny) notes.push(NO_SOURCE_NOTE)
+    const kept: AnswerNote[] = []
+    if (context.incomplete || notes.includes(NO_FILES_NOTE)) kept.push({ kind: 'left_out' })
+    if (answer.dropped > 0) kept.push({ kind: 'sources_dropped', count: answer.dropped })
+    if (cut.cut) kept.push({ kind: 'answer_cut' })
+    if (!answer.cannotTell && !answer.givenAny) kept.push({ kind: 'no_source' })
     return {
       kind: 'answered',
       notes,
@@ -524,6 +592,7 @@ export async function answerTurn(
         sources: answer.sources.length === 0 ? null : JSON.stringify(answer.sources),
         cannotTell: answer.cannotTell,
         redactions: redactionCount(answer.signals),
+        notes: writeNotes(kept),
       }),
     }
   } catch {

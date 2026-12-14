@@ -47,6 +47,7 @@ import {
   emptyProfile,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
+import { ASK_POLL_MS } from '../../src/core/askWorker.js'
 import { FAILURE_RESTART } from '../../src/core/chatTurns.js'
 import type { Ran } from '../../src/core/ports.js'
 import {
@@ -95,6 +96,8 @@ import {
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
+/** The process id the fake lock reports for the process that took it. */
+const OWN_PID = 4242
 const configFor = (login: string): string =>
   `[github]\naccount = "${login}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 const CONFIG = configFor(OWNER)
@@ -215,7 +218,14 @@ function rig() {
     openStateReadOnly: () => Promise.resolve({ ...store, close: () => undefined }),
     lock: {
       inspect: () =>
-        Promise.resolve(state.held ? { held: true as const, pid: 77 } : { held: false as const }),
+        Promise.resolve(
+          state.held
+            ? { held: true as const, pid: 77 }
+            : // this process, once `acquire` has taken the lock for it
+              state.acquired > state.released
+              ? { held: true as const, pid: OWN_PID }
+              : { held: false as const },
+        ),
       acquire: () => {
         if (state.held) return Promise.resolve({ ok: false as const, heldBy: 77 })
         state.acquired++
@@ -803,6 +813,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
         nodePath: fakeSetup().nodePath,
         cliPath: fakeSetup().cliPath,
         at: 0,
+        pid: OWN_PID,
       },
     )
   })
@@ -5311,7 +5322,7 @@ describe('the local API beside the loop', () => {
       error: null,
       pid: r.window.pid,
     })
-    assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
+    assert.deepEqual((seen as { service: unknown }).service, { running: true, pid: OWN_PID })
     assert.equal(r.window.closed, 1)
     assert.equal(store.getState().windowStatus, null)
     assert.equal(out.includes('window'), false)
@@ -5663,28 +5674,42 @@ describe('the record kept of a finished review', () => {
 })
 
 describe('the chat worker inside prowlet start', () => {
-  /** A deadline timer that really waits, a few milliseconds a look, and ends at once when aborted. */
-  const quickDeadlines: Sleeper = {
-    sleep(_ms, signal) {
-      return new Promise((resolve) => {
-        if (signal.aborted) return resolve()
-        const timer = setTimeout(resolve, 5)
-        signal.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer)
+  /**
+   * A deadline timer driven by the test: `tick` ends the short waits (the worker's looks), a long one (its deadline)
+   * stays until the signal aborts it, and no real time passes.
+   */
+  const handDeadlines = () => {
+    const pending = new Map<() => void, number>()
+    const sleeper: Sleeper = {
+      sleep(ms, signal) {
+        return new Promise((resolve) => {
+          if (signal.aborted) return resolve()
+          const end = (): void => {
+            pending.delete(end)
             resolve()
-          },
-          { once: true },
-        )
-      })
-    },
+          }
+          pending.set(end, ms)
+          signal.addEventListener('abort', end, { once: true })
+        })
+      },
+    }
+    return {
+      sleeper,
+      tick: (): void => {
+        for (const [end, ms] of [...pending]) if (ms <= ASK_POLL_MS) end()
+      },
+    }
   }
-  const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-  const waitFor = async (ready: () => boolean, what: string): Promise<void> => {
-    for (let i = 0; i < 400; i += 1) {
+  const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+  const until = async (
+    hand: ReturnType<typeof handDeadlines>,
+    ready: () => boolean,
+    what: string,
+  ): Promise<void> => {
+    for (let round = 0; round < 400; round += 1) {
       if (ready()) return
-      await pause(10)
+      await settle()
+      hand.tick()
     }
     assert.fail(`never happened: ${what}`)
   }
@@ -5723,11 +5748,12 @@ describe('the chat worker inside prowlet start', () => {
     enqueue(1)
     const a = askRig({ replies: [stream(answerText('It stops after three tries.'))] })
     r.state.askIo = async () => ioOf(a)
-    r.state.deadlines = quickDeadlines
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
     let answeredDuringReview = false
     r.state.reviewer = async () => {
       store.enqueueTurn(question())
-      await waitFor(() => turnRow()?.state === 'answered', 'the question is answered')
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
       answeredDuringReview = true
       return ok(1)
     }
@@ -5767,11 +5793,12 @@ describe('the chat worker inside prowlet start', () => {
         }),
     }
     r.state.askIo = async () => ioOf(a, waiting)
-    r.state.deadlines = quickDeadlines
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
     r.state.onSleep = async (call) => {
       if (call !== 1) return
       store.enqueueTurn(question())
-      await waitFor(() => turnRow()?.stage === 'reading', 'claude has started')
+      await until(hand, () => turnRow()?.stage === 'reading', 'claude has started')
       r.send('SIGTERM')
     }
     const { code } = await r.run('start')
@@ -5810,11 +5837,12 @@ describe('the chat worker inside prowlet start', () => {
     const before = watched()
     const a = askRig()
     r.state.askIo = async () => ioOf(a)
-    r.state.deadlines = quickDeadlines
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
     r.state.onSleep = async (call) => {
       if (call !== 1) return
       store.enqueueTurn(question())
-      await waitFor(() => turnRow()?.state === 'failed', 'the question fails')
+      await until(hand, () => turnRow()?.state === 'failed', 'the question fails')
       r.send('SIGTERM')
     }
     const { code } = await r.run('start')
@@ -5830,12 +5858,13 @@ describe('the chat worker inside prowlet start', () => {
     store.saveReviewRecord(askRecord())
     const a = askRig({ replies: [stream(answerText('ok'))] })
     r.state.askIo = async () => ioOf(a)
-    r.state.deadlines = quickDeadlines
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
     r.state.onSleep = async (call) => {
       if (call !== 1) return
       r.state.config = `${CONFIG}ask_model = "sonnet"\n`
       store.enqueueTurn(question())
-      await waitFor(() => turnRow()?.state === 'answered', 'the question is answered')
+      await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
       r.send('SIGTERM')
     }
     const { code } = await r.run('start')

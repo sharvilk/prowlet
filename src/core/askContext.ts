@@ -134,6 +134,8 @@ export type AskContext = {
   conversation: ConversationEntry[] | null
   /** One sentence for everything cut, left out or unreadable, in the order they happen. */
   notes: string[]
+  /** Something the model was not given in full: a read failed or a cut was made (not a head that moved or a closed pull request). */
+  incomplete: boolean
   /** The pre-trust scan over the uncut texts. */
   scan: AskScan
 }
@@ -405,6 +407,7 @@ export async function buildAskContext(
     }
   }
 
+  const incomplete = notes.length > 0
   const headMoved = live === null ? null : live.headSha !== record.headSha
   if (headMoved === true) {
     notes.push(
@@ -445,6 +448,7 @@ export async function buildAskContext(
         changedPaths === null ? { kind: 'none' } : { kind: 'changed_files', only: changedPaths },
       conversation,
       notes,
+      incomplete,
       scan,
     },
   }

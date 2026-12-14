@@ -521,9 +521,10 @@ export type WatchStore = NotificationStore & {
   finishTurn(id: number, outcome: TurnOutcome, now: number): TurnOutcome['state'] | null
   /**
    * Cancels the pull request's pending turn: an `asked` one becomes `cancelled` ('cancelled'), a `running` one gets
-   * its cancel flag set ('flagged') for the worker to act on; 'nothing_pending' when neither exists.
+   * its cancel flag set ('flagged') for the worker to act on; 'nothing_pending' when neither exists. With `id`, only
+   * that turn is cancelled, so a command that asked a question never cancels a newer one on the same pull request.
    */
-  requestTurnCancel(repo: string, number: number, now: number): CancelResult
+  requestTurnCancel(repo: string, number: number, now: number, id?: number): CancelResult
   /** Whether a cancel was requested for the turn (the flag, or the turn already `cancelled`); false for an unknown id. */
   turnCancelRequested(id: number): boolean
   /**
@@ -543,8 +544,9 @@ export type WatchStore = NotificationStore & {
   listPendingTurns(): ChatTurn[]
   /**
    * The turns that ran to an end (answered, failed or cancelled after a worker took them), newest first, with the cost
-   * their runs reported. A turn that never ran (cancelled while `asked`, `expired`, or `restart` after its worker was
-   * gone) is not among them. Kept apart from `listUsage`: asks are never mixed into a review attempt's figures.
+   * their runs reported. A turn that never ran (cancelled while `asked`, `expired`, or failed as `restart` by a service
+   * start, which leaves no duration) is not among them; one a stop of the service ended while it ran has a duration and
+   * is. Kept apart from `listUsage`: asks are never mixed into a review attempt's figures.
    */
   listAskUsage(): AskUsageRow[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */

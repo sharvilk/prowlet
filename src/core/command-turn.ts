@@ -69,15 +69,7 @@ import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
-import {
-  EXIT_FAILED,
-  EXIT_OK,
-  EXIT_SIGHUP,
-  EXIT_SIGINT,
-  EXIT_SIGTERM,
-  lockFailureSentence,
-  withState,
-} from './command-common.js'
+import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from './command-common.js'
 import type { State } from './command-common.js'
 import { notesForReview } from './memoryStore.js'
 import { attemptGate } from './stopGate.js'
@@ -89,9 +81,6 @@ export const EXIT_BUSY = 75
 
 /** Returned by a turn when a stop request ended it; the command turns it into 130, 143 or 129. */
 export const STOPPED = -1
-
-export const stopCode = (signal: StopSignal): number =>
-  signal === 'SIGINT' ? EXIT_SIGINT : signal === 'SIGHUP' ? EXIT_SIGHUP : EXIT_SIGTERM
 
 /** How far back the check for an already-written history line looks. */
 const RECENT_EVENTS = 1000

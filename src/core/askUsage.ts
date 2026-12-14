@@ -1,7 +1,7 @@
 // What chat questions cost, as the `asks` line of `prowlet status` and `prowlet usage` shows it. Kept apart from a
 // review attempt's figures: a question is not an attempt, and no total here is added into one of theirs.
 //
-//   rows that ran ──asksView──► today (owner's calendar day) · last 7 days · all time, each { count, costUsd, unreported }
+//   rows that ran ──asksIn(window)──► { count, costUsd, unreported } for today (owner's calendar day), the last n days or all time
 //
 // A question's cost is what its runs reported. One that reported none is counted as a question and adds nothing to
 // the dollars, and the line says how many such questions there were instead of showing them as free.
@@ -20,7 +20,8 @@ export type AskTotals = {
   unreported: number
 }
 
-export type AsksView = { today: AskTotals; last7Days: AskTotals; allTime: AskTotals }
+/** The window a command asks about: the owner's calendar day, the last n days, or everything. */
+export type AskWindow = { kind: 'today' } | { kind: 'days'; days: number } | { kind: 'all' }
 
 export function askTotals(rows: readonly AskUsageRow[]): AskTotals {
   let costUsd: number | null = null
@@ -32,12 +33,22 @@ export function askTotals(rows: readonly AskUsageRow[]): AskTotals {
   return { count: rows.length, costUsd, unreported }
 }
 
-export function asksView(rows: readonly AskUsageRow[], zone: string, now: number): AsksView {
-  const day = localDay(now, zone)
-  return {
-    today: askTotals(rows.filter((r) => localDay(r.endedAt, zone) === day)),
-    last7Days: askTotals(rows.filter((r) => r.endedAt >= now - 7 * DAY_MS)),
-    allTime: askTotals(rows),
+/** The totals of the questions that ended inside `window`. */
+export function asksIn(
+  rows: readonly AskUsageRow[],
+  window: AskWindow,
+  zone: string,
+  now: number,
+): AskTotals {
+  switch (window.kind) {
+    case 'all':
+      return askTotals(rows)
+    case 'today': {
+      const day = localDay(now, zone)
+      return askTotals(rows.filter((r) => localDay(r.endedAt, zone) === day))
+    }
+    case 'days':
+      return askTotals(rows.filter((r) => r.endedAt >= now - window.days * DAY_MS))
   }
 }
 
