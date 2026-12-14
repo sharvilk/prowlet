@@ -20,7 +20,8 @@
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
 //        └► pull request into the default branch only: git fetch the default branch's tip, then ls-tree / cat-file its REVIEW.md
 //        │     (the correctness lens's repository rules, see baseReviewMd.ts); a failed fetch ─► checkout-failed;
-//        │     steering or hidden text in it ends the review here, before any claude run
+//        │     steering or hidden text in it ends the review here, before any claude run;
+//        │     then the repository's instruction files from the same tip (repoMemoryRead.ts): a file the scan refuses is left out
 
 //        └► runPanel(..)  ─► PanelReviewResult
 //
@@ -47,6 +48,8 @@ import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
 import { regularFileId, reviewMdFrom } from './baseReviewMd.js'
+import { readRepoMemory } from './repoMemoryRead.js'
+import type { RepoMemory } from '../core/repoMemory.js'
 import { capPullText } from './pullTextCap.js'
 import { HEX40, createRepoAccess } from './repoAccess.js'
 
@@ -303,6 +306,7 @@ export function gitReviewRunner(deps: {
     // again. A base name at the length cap may be a longer name cut to it, so it cannot vouch for the
     // default branch.
     let reviewMd: ReviewMd | null = null
+    let repoMemory: RepoMemory | null = null
     if (job.baseRef === job.defaultBranch && job.baseRef.length < MAX_BASE_REF_CHARS) {
       const tip = await access.fetchInto(
         dir,
@@ -335,6 +339,16 @@ export function gitReviewRunner(deps: {
           }
         }
       }
+      // The repository's other instruction files, from the same tip: a file the scan refuses is left out, not the review.
+      const memory = await readRepoMemory(
+        git,
+        dir,
+        DEFAULT_TIP_REF,
+        deps.limits.promptRepoMemoryChars,
+        signal,
+      )
+      if (!memory.ok) return memory.kind === 'aborted' ? cancelled() : refuse(memory.detail)
+      repoMemory = memory.memory
     }
 
     const capped = capPullText(text.body, commitMessages, deps.limits)
@@ -361,6 +375,7 @@ export function gitReviewRunner(deps: {
         diff: diff.value,
         changedFiles,
         reviewMd,
+        repoMemory,
         ...(signal === undefined ? {} : { signal }),
       },
       options,

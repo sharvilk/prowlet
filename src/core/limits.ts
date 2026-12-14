@@ -2,8 +2,8 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it; all are whole numbers (0 is no limit) except `ask_scope`, a word that
-// means "changed_files" until set. What is not a setting: a limit GitHub or the
+// Every key here is off until the owner sets it, except `prompt_repo_memory_chars`, which is 24,000 until set; all are whole
+// numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a setting: a limit GitHub or the
 // operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
 // and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as needs-you.
 // A key says what it holds back:
@@ -15,6 +15,8 @@
 //   prompt_commit_chars          each commit message is cut to this many characters in the prompt
 //   prompt_commits_total_chars   all commit messages together are cut to this many characters in the prompt
 //   prompt_review_md_chars       the repository's REVIEW.md is cut to this many characters in the prompt
+//   prompt_repo_memory_chars     the repository's own instruction files together are cut to this many characters in the finders'
+//                                  prompts (24,000 until set; 0 for no limit)
 //   footer_files                 the files a review's footer names; the rest are counted ("and N more")
 //
 // And the ones that pace the background work or bound what is kept:
@@ -51,6 +53,8 @@ export type Limits = {
   promptCommitChars: number | null
   promptCommitsTotalChars: number | null
   promptReviewMdChars: number | null
+  /** All of the repository's own instruction files together; null for no limit. */
+  promptRepoMemoryChars: number | null
   footerFiles: number | null
   pullsPerPass: number | null
   reservedNonApprovalPulls: number | null
@@ -72,6 +76,10 @@ export const ASK_SCOPES = ['changed_files', 'whole_tree'] as const
 export type AskScope = (typeof ASK_SCOPES)[number]
 export const DEFAULT_ASK_SCOPE: AskScope = 'changed_files'
 
+/** What the repository's instruction files may take in a prompt until the owner sets `prompt_repo_memory_chars`. */
+export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
+
+/** Every limit off, except the one that has a default size. */
 export const NO_LIMITS: Limits = {
   maxDiffChars: null,
   maxVerifiedFindings: null,
@@ -80,6 +88,7 @@ export const NO_LIMITS: Limits = {
   promptCommitChars: null,
   promptCommitsTotalChars: null,
   promptReviewMdChars: null,
+  promptRepoMemoryChars: DEFAULT_PROMPT_REPO_MEMORY_CHARS,
   footerFiles: null,
   pullsPerPass: null,
   reservedNonApprovalPulls: null,
@@ -108,6 +117,7 @@ export const LIMIT_KEYS: Readonly<Record<CountLimit, string>> = {
   promptCommitChars: 'prompt_commit_chars',
   promptCommitsTotalChars: 'prompt_commits_total_chars',
   promptReviewMdChars: 'prompt_review_md_chars',
+  promptRepoMemoryChars: 'prompt_repo_memory_chars',
   footerFiles: 'footer_files',
   pullsPerPass: 'pulls_per_pass',
   reservedNonApprovalPulls: 'reserved_non_approval_pulls',
@@ -192,7 +202,10 @@ export function describeLimits(limits: Limits): string[] {
   const set: string[] = []
   for (const field of Object.keys(LIMIT_KEYS) as CountLimit[]) {
     const value = limits[field]
-    if (value !== null) set.push(`${LIMIT_KEYS[field]} = ${value}`)
+    if (field === 'promptRepoMemoryChars') {
+      if (value !== DEFAULT_PROMPT_REPO_MEMORY_CHARS)
+        set.push(`${LIMIT_KEYS[field]} = ${value ?? 0}`)
+    } else if (value !== null) set.push(`${LIMIT_KEYS[field]} = ${value}`)
   }
   if (limits.askScope !== DEFAULT_ASK_SCOPE) set.push(`${ASK_SCOPE_KEY} = "${limits.askScope}"`)
   return set

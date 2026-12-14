@@ -422,6 +422,7 @@ refused.
 | `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
 | | `max_verified_findings` | the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified |
 | | `max_commits` | a pull request with more commits is not reviewed |
+| | `prompt_repo_memory_chars` | the repository's own instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING`, `README`) are cut to this many characters in all in the finders' prompts; 24,000 until you set it, 0 for no limit |
 | | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
 | | `footer_files` | files named in a review's footer before "and N more" |
 | | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
@@ -804,6 +805,15 @@ finding aside never approves and is never posted as a Comment that reads as clea
 you (the notice names no note text; `prowlet findings` shows which note), and leaves a private draft only when nits or
 dropped findings are left to show.
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
+**The repository's own files are read as context too.** For a pull request into the default branch, the pass that follows
+each change and the four lenses are also given the repository's root `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README`
+and `.github/CONTRIBUTING.md`, as they are on the default branch now (never the pull request's version, so a pull request
+cannot change what its own reviewers are told), in a fenced block labelled as the repository's own, untrusted files. They
+inform and nothing more: they never lower or drop a finding and never set one aside, and the passes that judge findings do
+not see them. Each file is scanned for text aimed at a reviewer or hidden characters first; a line that only says who the
+file is for ("Guidance for AI agents") is fine, and a file that fails the scan is left out, named with its rule code in the
+review's history line, while the review goes on. `prompt_repo_memory_chars` bounds them in all (24,000 characters; the
+README is read last and the file that crosses the limit is cut, with a marker).
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.

@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- A review's trace pass and four lenses are given the repository's own `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README`
+  (and `.github/CONTRIBUTING.md`) as context, read from the default branch's tip and never from the pull request. They
+  never lower or drop a finding. A file with text aimed at a reviewer or hidden characters is left out (the review says
+  which, with the rule's code), and a heading that only says who the file is for is not counted as steering. The new
+  `[limits] prompt_repo_memory_chars` bounds them in all (24,000 until set).
 - The window has a Backlog list (`#/backlog`) of the pull requests PRowlet held back at the first start, oldest first,
   with why each is there and how long it has waited. Review now on a row queues it (the same as `prowlet review`). The
   Queue figure on Home ("N in the backlog") and the sidebar link to it.

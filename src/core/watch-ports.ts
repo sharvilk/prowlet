@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { RepoMemoryRecord } from './repoMemory.js'
 import type {
   PendingCheck,
   PendingInput,
@@ -159,6 +160,8 @@ export type KeptCoverage = {
   redactionKinds?: Record<string, number>
   /** How many citations of a note were refused, by reason (`not shown`, `security`, ...). Absent when none. */
   noteRefused?: Record<string, number>
+  /** The default branch's tip and what happened to each of the repository's own instruction files (status and rule code, never text). Absent when the review read none. */
+  repoMemory?: RepoMemoryRecord
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

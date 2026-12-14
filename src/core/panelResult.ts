@@ -18,6 +18,7 @@
 // and `severity_split` is listed beside `surviving_finding` as information. A split whose above-nit side did not
 // survive the verifier leaves nothing above a nit, so it lists nothing.
 
+import type { RepoMemoryRecord } from './repoMemory.js'
 import type { Coverage } from './coverage.js'
 import type { PassName } from './budget.js'
 import type { Verdict } from './engineTypes.js'
@@ -245,6 +246,8 @@ export type PanelResult = {
   noteAside?: NoteAsideFinding[]
   /** The citations of a note that were refused, so the finding holds. Absent when there were none. */
   noteRefused?: NoteRefusal[]
+  /** What happened to each of the repository's own instruction files this review read: status and rule codes, never text. Absent when the review read none. */
+  repoMemory?: RepoMemoryRecord
 }
 
 export type { FileKind, RiskFile }

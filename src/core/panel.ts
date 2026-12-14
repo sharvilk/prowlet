@@ -103,6 +103,7 @@ import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ShownNote } from './noteAside.js'
+import type { RepoMemory } from './repoMemory.js'
 import { withoutQuotedNotes } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -225,6 +226,11 @@ export type PanelRequest = {
   changedFiles: readonly string[]
   /** The repository's `REVIEW.md` at the pull request's base commit; only the correctness lens is shown it. */
   reviewMd?: ReviewMd | null
+  /**
+   * The repository's own instruction files read at the default branch's tip. The trace and the four lenses are given
+   * their text as context; no pass that judges findings is, and nothing in it can be cited or set a finding aside.
+   */
+  repoMemory?: RepoMemory | null
   signal?: AbortSignal
 }
 
@@ -873,6 +879,7 @@ async function runPasses(
     commitsCut: request.commitsCut === true,
   }
 
+  const memoryText = request.repoMemory?.files ?? []
   const noteFacts = (options.notes?.list ?? []).map((n) => ({ id: n.id, fact: n.fact }))
   const quotable = noteFacts.map((n) => n.fact)
   /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
@@ -890,7 +897,7 @@ async function runPasses(
   if (options.trace !== false) {
     const ran = await run(
       'trace',
-      tracePrompt({ ...authorText, notes: noteFacts }),
+      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
@@ -928,12 +935,18 @@ async function runPasses(
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
-        ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null, notes: noteFacts })
+        ? reviewerPrompt({
+            ...input,
+            paths,
+            reviewMd: request.reviewMd ?? null,
+            notes: noteFacts,
+            repoMemory: memoryText,
+          })
         : lens === 'intent'
-          ? intentPrompt({ ...authorText, notes: noteFacts })
+          ? intentPrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
           : lens === 'security'
-            ? securityPrompt({ ...input, paths, notes: noteFacts })
-            : scrutinyPrompt(input, risk, noteFacts)
+            ? securityPrompt({ ...input, paths, notes: noteFacts, repoMemory: memoryText })
+            : scrutinyPrompt(input, risk, noteFacts, memoryText)
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
@@ -1294,6 +1307,7 @@ async function runPasses(
       ...(aside.raised.length === 0 ? {} : { dismissedRaised: aside.raised }),
       ...(noteAside.length === 0 ? {} : { noteAside }),
       ...(byNotes.refused.length === 0 ? {} : { noteRefused: byNotes.refused }),
+      ...(request.repoMemory == null ? {} : { repoMemory: request.repoMemory.record }),
     }),
   }
 }

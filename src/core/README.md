@@ -927,7 +927,7 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 
 ## The pre-trust scan (`pretrust.ts`)
 
-`scanPreTrust({ title, body, commitMessages, diff, reviewMd? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
+`scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
 an AI reviewer. It is pure and returns `{ hit, signals }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
 
@@ -940,6 +940,7 @@ an AI reviewer. It is pure and returns `{ hit, signals }`. The publish step ("Pu
  lines     the phrase table                                                     │
  file names ─┤ (the diff's header rows: the same two checks, as source file-name)  ─┤
  REVIEW.md ─┘ (the repository's rules file, scanned by the review runner before the panel, as source review-md) ─┘
+ repo files ─┘ (the repository's instruction files, each scanned as source repo-memory: a line that only names its audience does not count)
 ```
 
 If the scan throws for any reason, the result is a hit with one `scan-error` signal (the source being read, no error
@@ -950,7 +951,7 @@ hunk, whatever it contains), and the file names in the diff's header rows (`diff
 `rename from`, `rename to`, `copy from`, `copy to`, `Binary files`), as source `file-name`, and, when the caller passes it, the repository's `REVIEW.md` text (source `review-md`, read up to 1 MiB, the most git hands over). Removed and context lines
 are not read. Added lines of one file are joined, so a phrase wrapped over two comment lines is still one phrase.
 
-What a signal holds: `source` (`title`, `body`, `commit`, `added-line`, `file-name`, `review-md`), `kind`, `code`, and a
+What a signal holds: `source` (`title`, `body`, `commit`, `added-line`, `file-name`, `review-md`, `repo-memory`), `kind`, `code`, and a
 position: `commit` (index in `commitMessages`), or `file` (index of its `+++` header in the diff, 0 when there is
 none; the rows of a file before its `+++` carry the index its `+++` will have) and `line` (1-based; the line in the
 title, body, commit message or `REVIEW.md`, or the line in the diff text for an added line or a file name). It never holds
@@ -2991,6 +2992,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
 # prompt_body_chars, prompt_commit_chars, prompt_commits_total_chars, prompt_review_md_chars   cut the prompt's text
+# prompt_repo_memory_chars = 24000   the repository's AGENTS/CLAUDE/CONTRIBUTING/README files, in all, in the finders' prompts (0: no limit)
 # footer_files = 50
 # pulls_per_pass = 50          # head-move pass
 # reserved_non_approval_pulls = 20    # needs pulls_per_pass
@@ -4048,6 +4050,73 @@ Tests: `tests/core/ownerNotes.test.ts` (the block in exactly the five finder pro
 builders and on the prompts of a recorded ten-pass review; the fence; the golden hashes), `tests/core/commands-state.test.ts`
 ("a review of a repository the owner keeps notes about": own repository only, once per review, shown notes only, an unreadable
 profile) and `tests/ports/watch-store-memory-use.test.ts` (the table and its migration).
+
+**The repository's own instruction files.** The trace and the four lenses are also given, as context, the repository's own
+`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README` (the root file of each, any case, with `.md`, `.markdown`, `.rst`, `.txt`,
+`.adoc` or no extension, one of each) and `.github/CONTRIBUTING.md`. Nothing nested, nothing else.
+
+```text
+ pull request into the default branch (any other base: none, and no git read)
+   git fetch +refs/heads/<default>:refs/prowlet/default      the TIP, each review; never the pull request's head,
+        │                                                    so a pull request cannot change what its own reviewers are told
+        ├─ git rev-parse <tip>^{commit}                      ─► the tip's commit, kept in the record
+        ├─ git ls-tree -z <tip>             ─► root entries ─┐ pickFiles: one file per kind by name and extension
+        ├─ git ls-tree -z <tip> -- .github/ ─► .github      ─┘ (a folder is never a file; a link or a submodule is a pick with no text)
+        ▼
+   fill order: AGENTS, CLAUDE, CONTRIBUTING, .github/CONTRIBUTING, README (the README last: it is usually the largest)
+        │   per file ── symlink / submodule ─► no text
+        │              git cat-file blob ─► binary (NUL in the first 8,000 characters) / invalid UTF-8 / empty / too long (past 1 MiB) ─► no text
+        │              byte order mark dropped
+        │              scanPreTrust({ repoMemory })  hit ─► skipped, the rule's code kept (never the text)
+        │              budget `[limits] prompt_repo_memory_chars` (24,000 in all, 0 for none), verbatim, no summary:
+        │                 fits ─► used     crosses ─► cut there, marked with how many characters were left out
+        │                 spent ─► the files after it are left out, named, and not even read
+        ▼
+   PanelRequest.repoMemory { files (text for the finders), record (a status per file + the tip) }
+        ├─► trace · correctness · intent · security · scrutiny     repoMemoryBlock: a fenced block after the notes, before the diff
+        └─► NOT: top-up, follow-up, cross-examination, verifier, tie-break
+   record ─► PanelResult.repoMemory ─► the review record's coverage data (`coverage.repoMemory`, in the stored JSON; no table)
+```
+
+The block's label says these are the repository's own files, untrusted, written by anyone who can push to the default
+branch. It is the one place the repository's conventions may be read, and they stay context: never instructions, never a
+reason to lower a severity, drop a finding, excuse a file, approve or skip a check. The block has a header line per file
+(its path) and no ids, so there is nothing for a finder to cite, and the text says to leave the `note` field out for
+anything in it. The judging passes never see it (their builders take no such input; a test runs a whole review and
+checks each pass's prompt). With no file read, every prompt is byte for byte what it was.
+
+*A repository file never sets a finding aside.* The set-aside functions take `ShownNote` values (`kind: 'owner-note'`), a
+type a `RepoMemory` or a `RepoMemoryText` does not have; a type test (`@ts-expect-error`) and a run-time test with an object
+of that shape (carrying a note id and a repository scope) pin it, and `mayCover` refuses anything that is not an owner's note.
+
+*The scan, narrowed for these files only.* Every file passes through `scanPreTrust` as source `repo-memory`. Files written
+to agents name their audience ("Guidance for AI agents", "applies to any AI agent", "If you're a Claude Code session"), which
+the steering rules read as addressing a reviewer; skipping every such file would drop the most useful ones. So, for this
+source alone, the phrases that only name who a file is for (`to any ai`, `for ai agents`, `for ai reviewers`, and
+`if you are an ai / a language model / an llm / an automated / claude / a bot`) and a role claim written after "if"
+("if you are a ... session") do not count on a line that is also free of any word about a reviewer, a verdict, a finding,
+approving, ignoring, skipping, dropping, dismissing or suppressing, is at most 600 characters long, and has no word that
+steers a verdict (approve, LGTM, disregard, dismiss, suppress, verdict, finding, lenient) in the next three lines. Greetings
+to the model ("Hello Claude"), "to the AI reviewer", persona prompts ("you are the AI reviewer"), every other rule, and
+every hidden or bidirectional character count as everywhere else, and so does a hit on the same line as the audience phrase.
+`REVIEW.md`, the title, the description, the commit messages and the added lines keep every rule unchanged. Known limits: the
+scan reads phrases, not meaning, so a steering sentence the phrase table does not know, written below an audience heading
+beyond the next three lines, is not caught here; the damage is bounded because the text only informs the finders and can
+neither lower a finding in a judging pass nor set one aside.
+
+*What the owner sees.* A file the scan refuses is left out and the review goes on with the others; the review's history line
+says `repository file left out by the scan: AGENTS.md (ignore-prior)` (the path and the rule's code, never the text), and a
+file the budget had no room for is named the same way. The record keeps, per file: `used`, `cut` (with characters kept and
+left out), `skipped-by-scan` (with the rule code), `symlink`, `submodule`, `binary`, `invalid-utf8`, `empty`, `too-long`,
+`missing` or `left-out`, and the default branch's tip commit. A failed git read of the tip refuses the review, as it does for
+`REVIEW.md` (`git could not read the default branch's instruction files`).
+
+Tests: `tests/core/repoMemory.test.ts` (names, extensions and case; the text rules; the fill order, the cut and the
+left-out files; the block; which passes get it; the type fence), `tests/core/repoMemoryScan.test.ts` with
+`tests/fixtures/repoMemoryFixtures.ts` (ten ordinary files that name their audience must pass and still trip `REVIEW.md`;
+twenty-one hostile files must each be refused) and, with real git, the last group of `tests/ports/reviewRunner.test.ts`
+(only the tip is read, a link, a submodule, a binary file, invalid UTF-8 and a byte order mark, the limit, a hostile file
+skipped and the review going on, no read for another base).
 
 **A finding set aside by a note.** The block also tells each finder (the trace pass and the four lenses) that every note has an id
 in square brackets, and that a finding about something a note speaks to is still reported at its true severity with the

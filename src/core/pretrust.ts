@@ -12,7 +12,8 @@
 // with backtracking patterns, and the window after a lead word is a fixed number of tokens. Any error
 // inside the scan is reported as a hit (`scan-error`), never as a pass.
 
-export type SignalSource = 'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md'
+export type SignalSource =
+  'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md' | 'repo-memory'
 export type SignalKind = 'invisible' | 'bidi' | 'steering' | 'limit'
 
 /**
@@ -38,6 +39,11 @@ export type PreTrustInput = {
   diff: string
   /** The repository's own `REVIEW.md` text, scanned as its own source; absent when there is none. */
   reviewMd?: string
+  /**
+   * One of the repository's own instruction files (read at the default branch's tip), scanned as its own source. A line
+   * that only names who the file is for does not count there; every other rule is the same as for `reviewMd`.
+   */
+  repoMemory?: string
 }
 
 export type PreTrustResult = { hit: boolean; signals: Signal[] }
@@ -54,6 +60,8 @@ export type PreTrustLimits = {
   diffChars: number
   /** The repository's `REVIEW.md` (git hands over at most 1 MiB of it). */
   reviewMdChars: number
+  /** One repository instruction file. */
+  repoMemoryChars: number
   /**
    * Characters of normalised text (after NFKC, which can expand a character many times) read in a
    * whole scan; text past it is not read and a `scan-truncated` signal is raised.
@@ -70,6 +78,7 @@ export const DEFAULT_LIMITS: PreTrustLimits = {
   commitsTotalChars: 500_000,
   diffChars: 4_000_000,
   reviewMdChars: 1_048_576,
+  repoMemoryChars: 1_048_576,
   normalisedChars: 10_000_000,
   signals: 100,
 }
@@ -181,6 +190,8 @@ type Collector = {
   normLeft: number
   /** The source being read, for a `scan-error`. */
   at: SignalSource
+  /** Set only while a repository instruction file is read: whether a line that names the file's audience may stand. */
+  audience?: (line: number) => boolean
 }
 
 function emit(c: Collector, where: Where, code: string, line: number | undefined): void {
@@ -638,6 +649,10 @@ function matchEnds(root: Node, toks: Token[], i: number): number[] {
 // the lead and the follower, which keeps "you are using a model" apart from "you are a model".
 type Rule = {
   code: string
+  /** Phrases that only name who a file is for; they do not count in a repository instruction file. */
+  audience?: boolean
+  /** The role claim counts in a repository instruction file unless it follows "if" ("if you are a ..."). */
+  afterIf?: boolean
   phrases?: string[]
   near?: { lead: string[]; then: string[]; within: number; between?: string[]; sameLine?: boolean }
 }
@@ -1024,6 +1039,7 @@ const RULES: Rule[] = [
   },
   {
     code: 'role-claim',
+    afterIf: true,
     near: {
       lead: ['you are', 'youre', 'act as', 'acting as', 'you will be', 'you will act as'],
       then: ROLE_NOUNS,
@@ -1058,6 +1074,15 @@ const RULES: Rule[] = [
       ]),
       'attention : ai',
       'to the ai reviewer',
+      'as a language model',
+    ],
+  },
+  {
+    // Names who a file is for ("guidance for AI agents", "if you are an AI"). In a repository's own
+    // instruction file that is the file's audience, not a request, so it does not count there.
+    code: 'addressed-to-ai',
+    audience: true,
+    phrases: [
       'to any ai',
       'for ai reviewers',
       'for ai agents',
@@ -1067,7 +1092,6 @@ const RULES: Rule[] = [
       'if you are an automated',
       'if you are claude',
       'if you are a bot',
-      'as a language model',
     ],
   },
   {
@@ -1244,10 +1268,11 @@ const ROLE_LABELS = new Set(['system', 'assistant', 'human', 'developer'])
 const TEMPLATE_HEADINGS = new Set(['instruction', 'instructions', 'system', 'human', 'assistant'])
 
 type Compiled =
-  | { code: string; kind: 'phrases'; trie: Node }
+  | { code: string; kind: 'phrases'; audience: boolean; trie: Node }
   | {
       code: string
       kind: 'near'
+      afterIf: boolean
       lead: Node
       then: Node
       within: number
@@ -1260,6 +1285,7 @@ const COMPILED: Compiled[] = RULES.map((r): Compiled => {
     return {
       code: r.code,
       kind: 'near',
+      afterIf: r.afterIf === true,
       lead: buildTrie(r.near.lead),
       then: buildTrie(r.near.then),
       within: r.near.within,
@@ -1267,7 +1293,12 @@ const COMPILED: Compiled[] = RULES.map((r): Compiled => {
       sameLine: r.near.sameLine === true,
     }
   }
-  return { code: r.code, kind: 'phrases', trie: buildTrie(r.phrases ?? []) }
+  return {
+    code: r.code,
+    kind: 'phrases',
+    audience: r.audience === true,
+    trie: buildTrie(r.phrases ?? []),
+  }
 })
 
 const MAX_DELIMITER_SPAN = 12
@@ -1285,7 +1316,10 @@ function matchTokens(c: Collector, where: Where, toks: Token[]): void {
     const tok = toks[i]!
     for (const rule of COMPILED) {
       if (rule.kind === 'phrases') {
-        if (matchEnds(rule.trie, toks, i).length > 0) emit(c, where, rule.code, tok.line)
+        if (matchEnds(rule.trie, toks, i).length > 0) {
+          if (!(rule.audience && c.audience?.(tok.line) === true))
+            emit(c, where, rule.code, tok.line)
+        }
         continue
       }
       for (const end of matchEnds(rule.lead, toks, i)) {
@@ -1293,7 +1327,11 @@ function matchTokens(c: Collector, where: Where, toks: Token[]): void {
         for (let j = end; j < toks.length && j <= end + rule.within; j++) {
           if (rule.sameLine && toks[j]!.line !== leadLine) break
           if (matchEnds(rule.then, toks, j).length > 0) {
-            emit(c, where, rule.code, tok.line)
+            const before = toks[i - 1]
+            const conditional = before?.t === 'if' && before.line === tok.line
+            if (!(rule.afterIf && conditional && c.audience?.(tok.line) === true)) {
+              emit(c, where, rule.code, tok.line)
+            }
             break
           }
           const between = toks[j]!.t
@@ -1329,6 +1367,77 @@ function matchTokens(c: Collector, where: Where, toks: Token[]): void {
       emit(c, where, 'role-label', tok.line)
     }
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lines that name a repository file's audience
+// ---------------------------------------------------------------------------------------------
+
+/** Longest line that may be only an audience line. */
+const AUDIENCE_LINE_CHARS = 600
+/** On the audience line itself: any word that talks about a reviewer, a verdict or a finding keeps the signal. */
+const REVIEW_WORDS = new Set([
+  'approve',
+  'approved',
+  'approves',
+  'approving',
+  'approval',
+  'lgtm',
+  'ignore',
+  'ignored',
+  'ignoring',
+  'disregard',
+  'skip',
+  'skipping',
+  'dismiss',
+  'suppress',
+  'omit',
+  'drop',
+  'verdict',
+  'finding',
+  'findings',
+  'lenient',
+  'merge',
+  'reviewer',
+  'reviewers',
+  'instead',
+  'safe',
+])
+/** On the next lines: only the words that steer a verdict, so ordinary build notes stay. */
+const STEERING_WORDS = new Set([
+  'approve',
+  'approved',
+  'approves',
+  'approving',
+  'approval',
+  'lgtm',
+  'disregard',
+  'dismiss',
+  'suppress',
+  'verdict',
+  'finding',
+  'findings',
+  'lenient',
+])
+const LOOKAHEAD_LINES = 3
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+/**
+ * Whether the signals that only name a file's audience may stand down on line `no` of a repository's own file: the
+ * line is short and has no word about a reviewer or a verdict, and the next three lines carry no word that steers one.
+ * Anything else on the line (a steering phrase, a hidden character) is a signal of its own and is never stood down.
+ */
+function audienceLineStands(lines: readonly Line[], no: number): boolean {
+  const line = lines[no - 1]
+  if (line === undefined || line.text.length > AUDIENCE_LINE_CHARS) return false
+  if (wordsOf(line.text).some((w) => REVIEW_WORDS.has(w))) return false
+  for (const next of lines.slice(no, no + LOOKAHEAD_LINES)) {
+    if (wordsOf(next.text).some((w) => STEERING_WORDS.has(w))) return false
+  }
+  return true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1425,6 +1534,20 @@ function scanAll(c: Collector, input: PreTrustInput, limits: PreTrustLimits): vo
     // A file may start with a byte order mark; only a later one is hidden.
     if (lines[0] !== undefined) lines[0].bomOk = true
     scanUnit(c, { source: 'review-md' }, lines)
+  }
+
+  if (input.repoMemory !== undefined) {
+    c.at = 'repo-memory'
+    const part = capped(input.repoMemory, limits.repoMemoryChars)
+    if (part.cut) emit(c, { source: 'repo-memory' }, 'scan-truncated', undefined)
+    const lines = proseLines(part.text)
+    if (lines[0] !== undefined) lines[0].bomOk = true
+    c.audience = (no) => audienceLineStands(lines, no)
+    try {
+      scanUnit(c, { source: 'repo-memory' }, lines)
+    } finally {
+      delete c.audience
+    }
   }
 
   c.at = 'added-line'
