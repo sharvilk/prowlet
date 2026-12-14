@@ -36,6 +36,7 @@ import type {
   NewJob,
   NewOutcome,
   NewReviewRecord,
+  NoteUse,
   OutcomeKind,
   PostedKind,
   PullRetention,
@@ -517,6 +518,15 @@ export const MIGRATIONS: readonly string[] = [
   // so two processes can never both queue a question for the same pull request.
   `
   CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE state IN ('asked', 'running');
+  `,
+  // Version 23: when the owner's notes were last given to a review, and how many reviews were given them. The notes
+  // themselves stay in plain files; this table holds only the two numbers, so the files do not change on every review.
+  `
+  CREATE TABLE memory_use (
+    note_id TEXT PRIMARY KEY,
+    last_used_at INTEGER NOT NULL,
+    times_shown INTEGER NOT NULL
+  );
   `,
 ]
 
@@ -1027,6 +1037,14 @@ function toNotification(row: Row): StoredNotification {
   }
 }
 
+function toNoteUse(row: Row): NoteUse {
+  return {
+    noteId: row['note_id'] as string,
+    lastUsedAt: row['last_used_at'] as number,
+    timesShown: row['times_shown'] as number,
+  }
+}
+
 function toCheck(row: Row): StoredCheck {
   return {
     repo: row['repo'] as string,
@@ -1051,6 +1069,8 @@ export type StateReader = {
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The pinned repository ids; none when the file predates the table. */
   listPins(): RepoPin[]
+  /** The notes ever given to a review, with when and how often; none when the file predates the table. */
+  listNoteUse(): NoteUse[]
   /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
   listRecordedRepositoryIds(repo: string): RecordedRepositoryIds
   close(): void
@@ -1116,6 +1136,17 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         ).map(toPin)
       } catch (error) {
         // A file from before version 9 has no such table: no pins, not a failure.
+        if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listNoteUse() {
+      try {
+        return (
+          db.prepare('SELECT note_id, last_used_at, times_shown FROM memory_use').all() as Row[]
+        ).map(toNoteUse)
+      } catch (error) {
+        // A file from before version 23 has no such table: no note has been used.
         if (/no such table/i.test((error as Error).message)) return []
         throw new StoreError('the state database could not be read')
       }
@@ -1867,6 +1898,24 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     listRecordedRepositoryIds(repo) {
       checkRepo(repo)
       return recordedIds(all, repo)
+    },
+
+    listNoteUse() {
+      return all('SELECT note_id, last_used_at, times_shown FROM memory_use').map(toNoteUse)
+    },
+
+    markNotesShown(ids, now) {
+      if (ids.length === 0) return
+      transaction(() => {
+        for (const id of new Set(ids)) {
+          run(
+            `INSERT INTO memory_use (note_id, last_used_at, times_shown) VALUES (?, ?, 1)
+             ON CONFLICT (note_id) DO UPDATE SET last_used_at = excluded.last_used_at, times_shown = times_shown + 1`,
+            id,
+            now,
+          )
+        }
+      })
     },
 
     listRereviews() {
