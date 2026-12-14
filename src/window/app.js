@@ -1,6 +1,8 @@
 // The PRowlet window's shell: connects the page to the local API (read-only apart from seven actions) and to the pure
 // functions in render.js (which screen an address names, what to announce, the banner, the stale-reply counter). It
-// shows one screen at a time and reads again every 10 seconds while the window is visible. Around the screen it keeps
+// shows one screen at a time. While the window is visible it asks the service every 2 seconds whether anything changed
+// (a cheap poll that also carries the status bar's figures) and reads the screen's documents again only when something
+// did, or after 10 seconds at the latest. Around the screen it keeps
 // the frame drawn from the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes
 // nothing by itself: the only writes are the seven buttons (pause, resume, review again, dismiss, post the draft, dismiss a finding, undo a dismissal), each
 // behind a confirmation dialog that names what will happen, each one request to the service's own endpoint, built from
@@ -25,6 +27,7 @@ import {
   checkAnswers,
   closeTab,
   comesNextView,
+  FULL_READ_MS,
   fetchJson,
   fitTabs,
   frameErrorView,
@@ -35,6 +38,7 @@ import {
   messageView,
   newActionGate,
   newNavigationFocus,
+  newPoll,
   newRefreshState,
   newRequestCounter,
   nextTab,
@@ -46,6 +50,13 @@ import {
   parseClose,
   parseRoute,
   parseTab,
+  PULSE_MS,
+  PULSE_TIMEOUT_MS,
+  pulseFailed,
+  pulseSucceeded,
+  readFailed,
+  readPulse,
+  readSucceeded,
   refreshFailed,
   refreshSucceeded,
   sidebarView,
@@ -89,7 +100,6 @@ import {
   visibleRows,
 } from './lists.js'
 
-const REFRESH_MS = 10000
 const NEEDS_OPEN =
   'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
 const COPIED_LIFETIME_MS = 5000
@@ -139,6 +149,10 @@ let listsUi = newListsUi(null)
 let activityUi = newActivityUi()
 let last = null
 let state = newRefreshState()
+// What the cheap poll and the full reads have told the page: the store's change mark, when each last worked, and the health block the status bar shows.
+let poll = newPoll()
+let health = null
+let statusShown = null
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
@@ -169,7 +183,7 @@ async function load(route) {
   return [own.value, inbox.status === 'fulfilled' ? inbox.value : null]
 }
 
-const api = (path) => fetchJson(fetch, path)
+const api = (path, options) => fetchJson(fetch, path, options)
 
 /** Removes the code from the address, then posts it to the service as a form; the page is replaced by the answer. */
 function signIn(code) {
@@ -267,6 +281,36 @@ function drawOwl(inbox, unreachable = false) {
   owlWord.textContent = owlWords(inbox, unreachable)
 }
 
+/** The status bar, drawn from the latest health (the poll's or the last full read's) and how fresh it is; again only when its words changed. */
+function drawStatus(now) {
+  if (health === null) return
+  const view = statusBarView(health, {
+    now,
+    readAt: poll.readAt,
+    fullReadAt: poll.fullReadAt,
+    stale: poll.pulseFailedSince !== null,
+    readFailed: poll.pulseFailedSince === null && state.failedSince !== null,
+  })
+  const key = JSON.stringify(view)
+  if (key === statusShown) return
+  statusShown = key
+  redraw(statusbar, view, () => document.getElementById('title'))
+  fitStatusBar()
+}
+
+/** Drops the zone, then the last GitHub check, only as far as the status bar needs room; the freshness and the rest stay. */
+function fitStatusBar() {
+  const drop = [
+    ...statusbar.querySelectorAll('.sb-zone'),
+    ...statusbar.querySelectorAll('.sb-checked'),
+  ]
+  for (const seg of drop) seg.hidden = false
+  for (const seg of drop) {
+    if (statusbar.scrollWidth <= statusbar.clientWidth) return
+    seg.hidden = true
+  }
+}
+
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
 function drawFrame(inbox, now) {
   lastInbox = inbox
@@ -280,9 +324,12 @@ function drawFrame(inbox, now) {
     fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
-    redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
+    if (health === null) redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
+    else drawStatus(now)
     return
   }
+  health = inbox.health
+  drawStatus(now)
   const signature = signatureOf(inbox, now) + location.hash + open
   if (signature === frameShown) return
   frameShown = signature
@@ -291,7 +338,6 @@ function drawFrame(inbox, now) {
   fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
   redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
-  redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))
 }
 
 function say(sentences) {
@@ -331,13 +377,27 @@ function stop(message) {
   live.textContent = message
 }
 
+/** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
+async function markBefore() {
+  try {
+    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    return body === null ? null : body.mark
+  } catch (error) {
+    if (error instanceof NeedsOpen) throw error
+    return null
+  }
+}
+
 /** Loads the screen the address names and draws it; `manual` is the Refresh button. */
-async function render({ moveFocus, manual, quiet = false }) {
+async function render({ moveFocus, manual, quiet = false, mark }) {
   if (!signedIn) return
   const hash = location.hash
   const route = parseRoute(hash)
   const id = requests.next()
   try {
+    // the change mark just before the read: the first read after load and a manual Refresh take one themselves, a
+    // read the poll asked for passes the mark it just saw
+    const before = mark === undefined ? await markBefore() : mark
     const [data, inbox] = await load(route)
     if (!requests.isCurrent(id)) return
     const now = Date.now()
@@ -362,6 +422,8 @@ async function render({ moveFocus, manual, quiet = false }) {
     drawFrame(inbox, now)
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
+    poll = readSucceeded(poll, now, before)
+    drawStatus(now)
     if (!quiet) say(result.say)
     showBanner()
   } catch (error) {
@@ -377,17 +439,49 @@ async function render({ moveFocus, manual, quiet = false }) {
     // the owl says so too, and the frame is drawn again once a read works
     drawOwl(null, true)
     frameShown = null
+    poll = readFailed(poll, Date.now())
+    drawStatus(Date.now())
   }
 }
 
-/** Reads again after 10 seconds, unless the window is hidden (it starts again when it is shown). */
+/**
+ * One tick of the poll: asks whether the store changed and reads the screen again only when it did (or when 10 seconds
+ * went by without a read). A poll that fails is shown as stale in the status bar; the read that follows after 10
+ * seconds is what raises the banner.
+ */
+async function tick() {
+  let reread
+  try {
+    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    if (body === null) throw new Error('not a pulse')
+    const step = pulseSucceeded(poll, body.mark, Date.now())
+    poll = step.poll
+    reread = step.reread
+    health = body.health
+    if (setShownZone(body.health.zone)) {
+      shown = null
+      frameShown = null
+    }
+  } catch (error) {
+    if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
+    poll = pulseFailed(poll, Date.now())
+    reread = poll.fullAt === null || Date.now() - poll.fullAt >= FULL_READ_MS
+  }
+  drawStatus(Date.now())
+  if (reread) await render({ moveFocus: false, manual: false, mark: poll.mark })
+}
+
+/** Polls every 2 seconds while the window is visible (it starts again when it is shown); a tick that throws never ends the chain. */
 function schedule() {
   clearTimeout(timer)
   if (document.visibilityState !== 'visible' || !signedIn) return
   timer = setTimeout(async () => {
-    await render({ moveFocus: false, manual: false })
-    schedule()
-  }, REFRESH_MS)
+    try {
+      await tick()
+    } finally {
+      schedule()
+    }
+  }, PULSE_MS)
 }
 
 async function navigate() {
@@ -608,6 +702,12 @@ tabbar.addEventListener('click', (event) => {
   }
 })
 window.addEventListener('resize', fitTabBar)
+window.addEventListener('resize', fitStatusBar)
+// the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
+document.fonts?.ready.then(() => {
+  fitTabBar()
+  fitStatusBar()
+})
 
 const palette = document.getElementById('palette')
 const paletteInput = document.getElementById('palette-input')

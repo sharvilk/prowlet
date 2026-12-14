@@ -258,3 +258,33 @@ describe('waitingDraft', () => {
     )
   })
 })
+
+describe('a finding with a diagram', () => {
+  const diagram = 'a \\/ b\n  \\_ c'
+  const withDiagram = (over: Partial<KeptFinding> = {}): KeptFinding =>
+    finding({
+      text: `The retry runs after the upload\nA retry runs once the file is gone\\.\n${diagram}`,
+      diagram,
+      ...over,
+    })
+
+  it('undoes the escaping in the title and the explanation and leaves the diagram as it was kept', () => {
+    const detail = pullDetail({ record: record({ findings: [withDiagram()] }), usage: [] })
+    const card = detail?.findings[0]
+    assert.equal(card?.body, `A retry runs once the file is gone.\n${diagram}`)
+  })
+
+  it('keeps a diagram under a finding that has no explanation', () => {
+    const only = withDiagram({ text: `Only a title\n\n${diagram}` })
+    const card = pullDetail({ record: record({ findings: [only] }), usage: [] })?.findings[0]
+    assert.equal(card?.title, 'Only a title')
+    assert.equal(card?.body, diagram)
+  })
+
+  it('reads a record made before the field as it did', () => {
+    const old = withDiagram()
+    delete old.diagram
+    const card = pullDetail({ record: record({ findings: [old] }), usage: [] })?.findings[0]
+    assert.equal(card?.body.includes('\\'), false)
+  })
+})

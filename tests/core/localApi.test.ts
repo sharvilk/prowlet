@@ -15,6 +15,7 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import {
   ACTIVITY_ROWS,
   INBOX_CACHE_MS,
+  PULSE_CACHE_MS,
   PULL_JOBS,
   MAX_RESPONSE_CHARS,
   MAX_FINDING_BODY_BYTES,
@@ -92,8 +93,8 @@ beforeEach(async () => {
 })
 afterEach(() => store.close())
 
-function config(): ProwletConfig {
-  const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
+function config(extra = ''): ProwletConfig {
+  const resolved = resolveConfig(`[github]\naccount = "octo-owner"\n${extra}`, 'UTC')
   assert.ok(resolved.ok)
   return resolved.config
 }
@@ -121,13 +122,15 @@ type Rig = {
 }
 
 /** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
-function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPort } = {}): Rig {
+function rig(
+  options: { login?: boolean; pages?: PageFiles | null; lock?: LockPort; toml?: string } = {},
+): Rig {
   const pagesFor = options.pages
   let codesMade = 0
   const refusals: RefusalKind[] = []
   const spentCodes: string[] = []
   const reads: string[] = []
-  let settings = config()
+  let settings = config(options.toml)
   const clock = fixedClock(T0)
   let actionResult = { exit: 0, message: 'done' }
   const recorded = recordingActions()
@@ -886,7 +889,7 @@ describe('the guards', () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
-      for (const target of ['/api/inbox', '/api/health', '/api/pull/acme/api/1']) {
+      for (const target of ['/api/inbox', '/api/health', '/api/pulse', '/api/pull/acme/api/1']) {
         const answer = await r.handle(request({ method, target, origin }))
         assert.equal(answer.status, 405, `${method} ${target}`)
       }
@@ -907,7 +910,7 @@ describe('the Sec-Fetch-Site guard', () => {
       'same-site, cross-site',
       '',
     ]) {
-      for (const target of ['/', '/api/health', '/app.js', '/api/code']) {
+      for (const target of ['/', '/api/health', '/api/pulse', '/app.js', '/api/code']) {
         const answer = await r.handle(
           request({
             target,
@@ -1051,6 +1054,7 @@ describe('the page', () => {
     for (const target of [
       '/api/inbox',
       '/api/health',
+      '/api/pulse',
       '/api/usage',
       '/api/activity',
       '/api/settings',
@@ -1796,7 +1800,8 @@ describe('the list cache', () => {
     await get(r, NEEDS)
     await get(r, '/api/lists/needs-you/majors')
     await get(r, FAILED)
-    assert.equal(times(r, 'listNotificationsOfKindSince'), 1)
+    // the inbox behind Needs you reads the newest rows of each of the four kinds, and the failed list reads its own once
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 5)
     const scans = times(r, 'listInboxCandidates')
     await get(r, NEEDS)
     await get(r, '/api/lists/needs-you/majors')
@@ -1805,13 +1810,13 @@ describe('the list cache', () => {
 
     r.setZone('Asia/Tokyo')
     await get(r, FAILED)
-    assert.equal(times(r, 'listNotificationsOfKindSince'), 2, 'another zone is another answer')
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 6, 'another zone is another answer')
 
     const other = await openWatchStore(':memory:')
     try {
       r.setStore(other)
       await get(r, FAILED)
-      assert.equal(times(r, 'listNotificationsOfKindSince'), 3, 'another store is another answer')
+      assert.equal(times(r, 'listNotificationsOfKindSince'), 7, 'another store is another answer')
     } finally {
       other.close()
     }
@@ -1841,6 +1846,432 @@ describe('the list cache', () => {
     await get(r, FAILED)
     assert.ok(times(r, 'getLatestRecordFindings') > records, 'Needs you is read again')
     assert.ok(times(r, 'listNotificationsOfKindSince') > finished, 'a finished list is read again')
+  })
+})
+
+describe('one number, one meaning: both sides of each pair come from one seeded store', () => {
+  const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  type Home = {
+    outcomes24h: { commented: number; approved: number; noFindings: number; failed: number }
+    finished: Record<
+      'commented' | 'approved' | 'noFindings' | 'failed',
+      { id: number; kind: string }[]
+    >
+    doneToday: {
+      commented: number
+      approved: number
+      draftsLeft: number
+      noFindings: number
+      yourCall: number
+      failed: number
+    }
+    endedToday: Home['doneToday']
+    kpis: { needsYou: { total: number; drafts: number; yourCall: number } }
+    repos: { repo: string; waiting: number; finished: number }[]
+  }
+  type InboxBody = {
+    home: Home
+    needsYou: { id: number; repo: string | null }[]
+    health: { queue: { failed: number } }
+  }
+  type ListBody = { total: number; rows: { id: number; review: unknown }[]; truncated: boolean }
+  /** Twelve approved, three commented, one failed, in two repositories, and two items waiting on the owner. */
+  const seed = (): void => {
+    for (let n = 1; n <= 12; n++) {
+      sent(
+        {
+          kind: 'approved',
+          number: 100 + n,
+          repo: n <= 8 ? 'acme/api' : 'acme/web',
+          counts: null,
+          createdAt: T0 - n * 10 * MIN,
+        },
+        T0 - n * 10 * MIN,
+      )
+    }
+    for (let n = 1; n <= 3; n++) {
+      sent(
+        { kind: 'posted', number: 200 + n, counts: { minor: 1 }, createdAt: T0 - n * MIN },
+        T0 - n * MIN,
+      )
+    }
+    sent({ kind: 'failed', number: 300, counts: null, createdAt: T0 - 5 * MIN }, T0 - 5 * MIN)
+    sent({ kind: 'draft_ready', number: 400 }, T0 - 30 * MIN)
+    sent({ kind: 'needs_you', number: 401, repo: 'acme/web', counts: null }, T0 - 40 * MIN)
+  }
+  const bothSides = async (
+    r: Rig,
+  ): Promise<{ inbox: InboxBody; lists: Record<string, ListBody> }> => {
+    const inbox = parse(await get(r, '/api/inbox')) as InboxBody
+    const lists: Record<string, ListBody> = {}
+    for (const name of ['changes', 'approved', 'no-findings', 'failed']) {
+      lists[name] = parse(await get(r, `/api/lists/${name}`)) as ListBody
+    }
+    return { inbox, lists }
+  }
+
+  it("Home's tab count, the sidebar count and the list screen's total are one number per kind", async () => {
+    seed()
+    const { inbox, lists } = await bothSides(rig())
+    const day = inbox.home.outcomes24h
+    assert.deepEqual(day, { commented: 3, approved: 12, noFindings: 0, failed: 1 })
+    assert.equal(lists['changes']?.total, day.commented)
+    assert.equal(lists['approved']?.total, day.approved)
+    assert.equal(lists['no-findings']?.total, day.noFindings)
+    assert.equal(lists['failed']?.total, day.failed)
+  })
+
+  it('a finished tab lists rows from the notifications its count counts: never a count over "nothing here"', async () => {
+    seed()
+    const { inbox, lists } = await bothSides(rig())
+    const finished = inbox.home.finished
+    // 12 approved, only the newest ten kept on Home: the same ten the list screen starts with
+    assert.equal(finished.approved.length, 10)
+    assert.deepEqual(
+      finished.approved.map((r) => r.id),
+      lists['approved']?.rows.slice(0, 10).map((r) => r.id),
+    )
+    assert.deepEqual(
+      finished.commented.map((r) => r.id),
+      lists['changes']?.rows.map((r) => r.id),
+    )
+    assert.deepEqual(
+      finished.failed.map((r) => r.id),
+      lists['failed']?.rows.map((r) => r.id),
+    )
+    for (const [key, count] of Object.entries(inbox.home.outcomes24h) as [
+      keyof Home['finished'],
+      number,
+    ][]) {
+      assert.equal(
+        count > 0,
+        finished[key].length > 0,
+        `${key}: a count above zero has rows, a zero has none`,
+      )
+      assert.equal(finished[key].length, Math.min(10, count), key)
+    }
+    assert.equal(
+      finished.approved.every((r) => r.kind === 'approved'),
+      true,
+    )
+  })
+
+  it('"Finished today" and the 24-hour counts agree when everything finished today, and waiting items are counted apart', async () => {
+    seed()
+    const { inbox } = await bothSides(rig())
+    const { draftsLeft, yourCall, ...finished } = inbox.home.doneToday
+    assert.deepEqual(finished, inbox.home.outcomes24h)
+    assert.equal(typeof draftsLeft, 'number')
+    assert.equal(typeof yourCall, 'number')
+    assert.equal(inbox.home.kpis.needsYou.total, inbox.needsYou.length)
+    assert.equal(
+      inbox.home.kpis.needsYou.drafts + inbox.home.kpis.needsYou.yourCall,
+      inbox.needsYou.length,
+    )
+  })
+
+  it('every review that ended today is in one row of the day: a notice left to the owner counts even after its pull request was merged and it stopped waiting', async () => {
+    const approved = sent({ kind: 'approved', number: 1, counts: null }, T0 - 50 * MIN)
+    const left = sent({ kind: 'needs_you', number: 2, counts: null }, T0 - 40 * MIN)
+    sent({ kind: 'draft_ready', number: 3 }, T0 - 30 * MIN)
+    sent({ kind: 'posted', number: 4, counts: { minor: 1 } }, T0 - 20 * MIN)
+    assert.notEqual(approved, left)
+    store.markTouched(left, T0 - 10 * MIN)
+    const { inbox } = await bothSides(rig())
+    const day = inbox.home.doneToday
+    assert.deepEqual(
+      { ...day },
+      { commented: 1, approved: 1, draftsLeft: 1, noFindings: 0, yourCall: 1, failed: 0 },
+    )
+    assert.equal(inbox.home.kpis.needsYou.total, 1, 'the merged one no longer waits')
+    assert.equal(
+      Object.values(day).reduce((sum, n) => sum + n, 0),
+      4,
+      'the four reviews that ended',
+    )
+  })
+
+  it('a notice raised later about a review that already ended is not a second review: a held approval and a push', async () => {
+    const approved = sent({ kind: 'approved', number: 1, jobId: 11, counts: null }, T0 - 50 * MIN)
+    sent(
+      {
+        kind: 'needs_you',
+        number: 1,
+        jobId: 11,
+        summary: 'The approval is held',
+        episode: 'approval:11:5',
+      },
+      T0 - 40 * MIN,
+    )
+    sent({ kind: 'posted', number: 2, jobId: 12, counts: { minor: 1 } }, T0 - 30 * MIN)
+    sent(
+      { kind: 'needs_you', number: 2, jobId: 12, summary: 'A push', episode: 'head_move:12' },
+      T0 - 20 * MIN,
+    )
+    sent({ kind: 'needs_you', number: 3, jobId: 13, summary: 'Left to you' }, T0 - 10 * MIN)
+    assert.notEqual(approved, null)
+    const { inbox } = await bothSides(rig())
+    // the contract's count is of notices; the window's is of reviews
+    assert.equal(inbox.home.doneToday.yourCall, 3)
+    assert.deepEqual(
+      { ...inbox.home.endedToday },
+      { commented: 1, approved: 1, draftsLeft: 0, noFindings: 0, yourCall: 1, failed: 0 },
+    )
+  })
+
+  it('"Finished today" stops at the owner\'s midnight while the 24-hour counts do not', async () => {
+    sent({ kind: 'approved', number: 1, counts: null, createdAt: T0 - 22 * HOUR }, T0 - 22 * HOUR)
+    sent({ kind: 'approved', number: 2, counts: null, createdAt: T0 - 20 * MIN }, T0 - 20 * MIN)
+    const { inbox, lists } = await bothSides(rig())
+    // T0 is 21:00 in the harness zone: 22 hours ago is yesterday evening, inside the last 24 hours but not today
+    assert.equal(inbox.home.outcomes24h.approved, 2)
+    assert.equal(lists['approved']?.total, 2)
+    assert.equal(inbox.home.doneToday.approved, 1)
+  })
+
+  it('each repository row counts what waits there and what finished there, and the rows add up to the totals', async () => {
+    seed()
+    const { inbox } = await bothSides(rig())
+    const byRepo = Object.fromEntries(inbox.home.repos.map((r) => [r.repo, r]))
+    assert.deepEqual(byRepo['acme/api'], { repo: 'acme/api', waiting: 1, finished: 8 + 3 + 1 })
+    assert.deepEqual(byRepo['acme/web'], { repo: 'acme/web', waiting: 1, finished: 4 })
+    const waiting = inbox.home.repos.reduce((sum, r) => sum + r.waiting, 0)
+    const finished = inbox.home.repos.reduce((sum, r) => sum + r.finished, 0)
+    assert.equal(waiting, inbox.needsYou.length)
+    assert.equal(
+      finished,
+      Object.values(inbox.home.outcomes24h).reduce((a, b) => a + b, 0),
+    )
+  })
+
+  it('lists a repository the settings name even when nothing waits or finished there', async () => {
+    const r = rig({ toml: '[repos."acme/quiet"]\n[repos."acme/*"]\n' })
+    const inbox = parse(await get(r, '/api/inbox')) as InboxBody
+    assert.deepEqual(inbox.home.repos, [{ repo: 'acme/quiet', waiting: 0, finished: 0 }])
+  })
+
+  it("the status bar's failed count is the jobs in the failed state, which is not the 24-hour Failed list", async () => {
+    seed()
+    enqueue(500)
+    const claimed = store.claimNext(T0 - 3 * HOUR)
+    assert.ok(claimed)
+    store.releaseClaim(claimed.id, T0 - 2 * 24 * HOUR, 'engine:timeout', 1)
+    const { inbox, lists } = await bothSides(rig())
+    assert.equal(inbox.health.queue.failed, 1, 'a job that failed two days ago is a failed job')
+    assert.equal(
+      lists['failed']?.total,
+      1,
+      'the Failed list counts the one failed review of the last day',
+    )
+    assert.notEqual(inbox.health.queue.failed, 0)
+  })
+
+  it('a list row says when its pull request is queued again, with its place, and when it is being reviewed again', async () => {
+    seed()
+    enqueue(101)
+    enqueue(102)
+    const claimed = store.claimNext(T0 - MIN)
+    assert.ok(claimed)
+    const { lists, inbox } = await bothSides(rig())
+    const review = (n: number): unknown =>
+      lists['approved']?.rows.find((row) => (row as { id: number; number?: number }).number === n)
+        ?.review
+    const reviews = (lists['approved']?.rows ?? []).map((row) => ({
+      number: (row as unknown as { number: number }).number,
+      review: row.review,
+    }))
+    assert.equal(review(101) !== undefined, true)
+    assert.deepEqual(
+      reviews
+        .filter((x) => x.review !== null)
+        .map((x) => [x.number, x.review])
+        .sort(),
+      [
+        [101, { state: 'reviewing' }],
+        [102, { state: 'queued', place: 1 }],
+      ],
+    )
+    const home = inbox.home.finished.approved as unknown as { number: number; review: unknown }[]
+    assert.deepEqual(
+      home
+        .filter((x) => x.review !== null)
+        .map((x) => x.number)
+        .sort(),
+      [101, 102],
+    )
+  })
+})
+
+describe('the pulse and the pull request cache', () => {
+  const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  const act = (target: string): LocalApiRequest =>
+    request({
+      method: 'POST',
+      target,
+      origin: `http://127.0.0.1:${PORT}`,
+      secFetchSite: 'same-origin',
+      secFetchMode: 'cors',
+      secFetchDest: 'empty',
+      fetchMetadata: true,
+      contentType: 'application/json',
+      body: () => Promise.resolve('{}'),
+    })
+  const times = (r: Rig, name: string): number => r.reads.filter((n) => n === name).length
+  type Pulse = {
+    mark: string
+    generatedAt: string
+    health: { queue: { queued: number }; lastFailure: unknown }
+  }
+
+  it('answers with the store change mark and the health block, and nothing heavy', async () => {
+    const r = rig()
+    const body = parse(await get(r, '/api/pulse')) as Pulse
+    assert.equal(body.mark, store.changeMark())
+    assert.equal(body.health.queue.queued, 0)
+    assert.equal(body.generatedAt, new Date(T0).toISOString())
+    assert.equal(times(r, 'listInboxCandidates'), 0, 'no inbox read')
+    assert.equal(times(r, 'listRecent'), 0)
+  })
+
+  it('has a mark that changes with any write to the store', async () => {
+    const r = rig()
+    const before = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    sent({ title: 'Arrived after the first poll' })
+    const after = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    assert.notEqual(after, before)
+    const same = (parse(await get(r, '/api/pulse')) as Pulse).mark
+    assert.equal(same, after, 'a read changes nothing')
+  })
+
+  it('carries the last failed GitHub check and the time the oldest review began', async () => {
+    store.patchState({ lastFailure: { kind: 'rate_limited', message: 'x', at: T0 - 1000 } })
+    enqueue(7)
+    const claimed = store.claimNext(T0 - 5000)
+    assert.ok(claimed)
+    const health = (
+      parse(await get(rig(), '/api/pulse')) as {
+        health: {
+          lastFailure: { sentence: string; at: string } | null
+          reviewingSince: string | null
+        }
+      }
+    ).health
+    assert.equal(health.lastFailure?.at, new Date(T0 - 1000).toISOString())
+    assert.match(health.lastFailure?.sentence ?? '', /rate-limiting/i)
+    assert.equal(health.reviewingSince, new Date(T0 - 5000).toISOString())
+  })
+
+  it('is served from the cache inside the window, and read again after a change or when the window ends', async () => {
+    const r = rig()
+    const first = await get(r, '/api/pulse')
+    const reads = times(r, 'listJobs')
+    r.clock.set(T0 + PULSE_CACHE_MS - 1)
+    assert.equal((await get(r, '/api/pulse')).body, first.body)
+    assert.equal(times(r, 'listJobs'), reads, 'inside the window: from the cache')
+    sent({ title: 'Changed' })
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > reads, 'a change: read again')
+    const after = times(r, 'listJobs')
+    r.clock.set(T0 + 2 * PULSE_CACHE_MS)
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > after, 'the window ended: read again')
+  })
+
+  it("over an idle minute at the window's cadence (a poll every 2 s, the heavy read every 10 s), 20 of 30 polls are served from the cache", async () => {
+    const r = rig()
+    await get(r, '/api/pulse')
+    await get(r, '/api/inbox')
+    r.reads.length = 0
+    let hits = 0
+    let polls = 0
+    let pollReads = 0
+    for (let at = 2000; at <= 60_000; at += 2000) {
+      r.clock.set(T0 + at)
+      const before = r.reads.length
+      await get(r, '/api/pulse')
+      polls++
+      const used = r.reads.length - before
+      pollReads += used
+      // a poll served from the cache reads only the store's change mark
+      if (used === 1) hits++
+      if (at % 10_000 === 0) await get(r, '/api/inbox')
+    }
+    assert.equal(polls, 30)
+    assert.equal(hits, 20)
+    assert.equal(pollReads, 70, '20 polls read the mark once, 10 read the whole health block')
+  })
+
+  it('keeps no pulse for a failed read', async () => {
+    const r = rig()
+    store.getState = () => {
+      throw new Error('the disk said no')
+    }
+    assert.equal((await get(r, '/api/pulse')).status, 500)
+  })
+
+  it('reads a pull request once for calls inside the window, and again after a change, an action or the end of the window', async () => {
+    const r = rig()
+    enqueue(412)
+    const target = '/api/pull/acme/api/412'
+    const first = await get(r, target)
+    assert.equal(first.status, 200)
+    const reads = times(r, 'listPullNotifications')
+    assert.equal(reads, 1)
+    r.clock.set(T0 + INBOX_CACHE_MS - 1)
+    assert.equal((await get(r, target)).body, first.body)
+    assert.equal(times(r, 'listPullNotifications'), reads, 'inside the window: from the cache')
+
+    sent({ number: 412, title: 'A change to this pull request' })
+    await get(r, target)
+    assert.equal(times(r, 'listPullNotifications'), reads + 1, 'a change in the store: read again')
+
+    r.clock.set(T0 + 2 * INBOX_CACHE_MS)
+    await get(r, target)
+    assert.equal(times(r, 'listPullNotifications'), reads + 2, 'the window ended: read again')
+  })
+
+  it('reads the pulse and a pull request again after an action that changed nothing in the store, inside the window', async () => {
+    const r = rig()
+    enqueue(412)
+    const target = '/api/pull/acme/api/412'
+    await get(r, '/api/pulse')
+    await get(r, target)
+    const jobs = times(r, 'listJobs')
+    const pulls = times(r, 'listPullNotifications')
+    await get(r, '/api/pulse')
+    await get(r, target)
+    assert.equal(times(r, 'listJobs'), jobs, 'primed: both come from their caches')
+    assert.equal(times(r, 'listPullNotifications'), pulls)
+    assert.equal((await r.handle(act('/api/pause'))).status, 200)
+    const afterAction = times(r, 'listJobs')
+    await get(r, '/api/pulse')
+    assert.ok(times(r, 'listJobs') > afterAction, 'the pulse is read again after an action')
+    await get(r, target)
+    assert.equal(
+      times(r, 'listPullNotifications'),
+      pulls + 1,
+      'the pull request is read again after an action',
+    )
+  })
+
+  it('keeps each pull request apart, reads again for another zone and caches no 404', async () => {
+    const r = rig()
+    enqueue(412)
+    enqueue(413)
+    await get(r, '/api/pull/acme/api/412')
+    await get(r, '/api/pull/acme/api/413')
+    assert.equal(times(r, 'listPullNotifications'), 2)
+    await get(r, '/api/pull/acme/api/412')
+    await get(r, '/api/pull/ACME/API/413')
+    assert.equal(
+      times(r, 'listPullNotifications'),
+      2,
+      'each address and its spellings share one answer',
+    )
+    r.setZone('Asia/Tokyo')
+    await get(r, '/api/pull/acme/api/412')
+    assert.equal(times(r, 'listPullNotifications'), 3, 'another zone is another answer')
+    assert.equal((await get(r, '/api/pull/acme/api/0')).status, 404)
   })
 })
 

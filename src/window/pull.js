@@ -71,8 +71,31 @@ const SEVERITY_WORDS = {
   question: 'Question',
 }
 
+/** The severity a finding was written up with (a question, or the set's highest); the finding's own when the write-up is not given. */
+const findingSeverity = (finding) => finding.postedSeverity ?? finding.severity
+
+/** A refuted finding: the write-up says so, or, without one, the verifier's keep flag. */
+const isRefuted = (finding) =>
+  finding.posted === undefined ? finding.kept === false : finding.posted === 'refuted'
+
+/** A finding the write-up folded into another is shown once, under that one. */
+const isFolded = (finding) => finding.posted === 'folded'
+
+/** A finding the owner dismissed: the review did not list it, so it is drawn only as its own dismissed card. */
+const isDismissed = (finding) => finding.posted === 'dismissed'
+
+/** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
+function alsoAtWords(finding) {
+  const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
+  if (places.length === 0) return null
+  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : p.file))
+  const last = where.length > 1 ? where.pop() : null
+  return `Also found at ${last === null ? where[0] : `${where.join(', ')} and ${last}`}`
+}
+
 /** What the verifier said of a finding, in words. */
 export function verdictWords(finding) {
+  if (finding.posted === 'question' || finding.verdict === 'unsure') return 'checked, not sure'
   if (finding.kept === false) return 'checked and ruled out'
   if (finding.verdict === 'confirmed') return 'checked and confirmed'
   if (finding.verdict === 'unsure') return 'checked, not sure'
@@ -100,7 +123,9 @@ export function firstSentence(text) {
  * when it is dismissed) and what happened to a dismissal.
  */
 export function findingCard(finding, hold = null) {
-  const severity = Object.hasOwn(SEVERITY_WORDS, finding.severity) ? finding.severity : 'nit'
+  const shown = findingSeverity(finding)
+  const severity = Object.hasOwn(SEVERITY_WORDS, shown) ? shown : 'nit'
+  const refuted = isRefuted(finding)
   const preview = firstSentence(finding.body)
   const dismissed = hold !== null && hold.f.dismissed !== null
   const attrs =
@@ -118,9 +143,9 @@ export function findingCard(finding, hold = null) {
   return h(
     'article',
     {
-      class: `finding sev-${severity}${finding.kept === false ? ' refuted' : ''}${
+      class: `finding sev-${severity}${refuted ? ' refuted' : ''}${
         hold === null ? '' : ' hold'
-      }${dismissed ? ' dismissed' : ''}`,
+      }${dismissed || isDismissed(finding) ? ' dismissed' : ''}`,
       ...attrs,
     },
     h(
@@ -152,6 +177,7 @@ export function findingCard(finding, hold = null) {
           { class: 'finding-note' },
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
+    alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
     hold === null ? null : holdNotes(hold, dismissed),
   )
 }
@@ -166,7 +192,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
           'p',
           { class: 'finding-note' },
           'Dismissed by you ',
-          timeNode(f.dismissed.at, now, undefined, true),
+          timeNode(f.dismissed.at, now, true),
           `: ${f.dismissed.reason}`,
         )
       : null,
@@ -239,7 +265,7 @@ function goneCard(g, doc, head, now) {
       'p',
       { class: 'finding-note' },
       'Dismissed by you ',
-      timeNode(g.at, now, undefined, true),
+      timeNode(g.at, now, true),
       `: ${g.reason}. The newest review did not report it again.`,
     ),
     h(
@@ -483,7 +509,9 @@ function severityGroups(kept, card) {
   const known = Object.keys(GROUP_WORDS)
   return known
     .map((severity) => {
-      const own = kept.filter((f) => (known.includes(f.severity) ? f.severity : 'nit') === severity)
+      const own = kept.filter(
+        (f) => (known.includes(findingSeverity(f)) ? findingSeverity(f) : 'nit') === severity,
+      )
       if (own.length === 0) return null
       const [, word] = GROUP_WORDS[severity]
       if (OPEN_SEVERITIES.includes(severity))
@@ -529,8 +557,9 @@ export function summaryLine(detail) {
 function reviewBlock(doc, detail, now, shown) {
   const draft = doc.draft ?? null
   const story = doc.story?.review ?? null
-  const kept = detail.findings.filter((f) => f.kept)
-  const refuted = detail.findings.filter((f) => !f.kept)
+  const kept = detail.findings.filter((f) => !isRefuted(f) && !isFolded(f) && !isDismissed(f))
+  const refuted = detail.findings.filter((f) => isRefuted(f))
+  const dismissed = detail.findings.filter((f) => isDismissed(f))
   const holds = new Map((doc.findings?.holding ?? []).map((f) => [f.id, f]))
   const head = doc.findings?.head
   const card = (f) => {
@@ -580,6 +609,18 @@ function reviewBlock(doc, detail, now, shown) {
     kept.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
       : severityGroups(kept, card),
+    dismissed.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'dismissed-list' },
+          h(
+            'p',
+            { class: 'panel-text quiet' },
+            `Dismissed by you, left out of the review: ${dismissed.length}`,
+          ),
+          fileGroups(dismissed, card),
+        ),
     refuted.length === 0
       ? null
       : h(
@@ -756,7 +797,7 @@ function timelinePanel(doc, now) {
     h(
       'li',
       { class: 'tl-row' },
-      timeNode(m.iso, now, undefined, true),
+      timeNode(m.iso, now, true),
       h('span', { class: 'tl-text' }, m.parts.join(' · ')),
     )
   const shown = rows.slice(0, TIMELINE_SHOWN)
@@ -862,7 +903,7 @@ function detailPanels(doc, now, empty, waiting) {
         { class: 'pull-main' },
         panel(
           'why-h',
-          'Why it needs you',
+          waiting.length === 0 ? 'Status' : 'Why it needs you',
           null,
           waiting.length === 0
             ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
@@ -915,6 +956,14 @@ function detailPanels(doc, now, empty, waiting) {
   ]
 }
 
+/** The pull request's end, when the head-move pass saw one ("Merged 2 hours ago"), else the newest job's state. */
+function headerWord(doc, now) {
+  const ended = doc.story?.ended ?? null
+  if (ended === null) return jobWord(doc.jobs[0], doc)
+  const when = agoWords(doc.story.endedAt, now)
+  return `${ended === 'merged' ? 'Merged' : 'Closed'}${when === '' ? '' : ` (seen ${when})`}`
+}
+
 /** The tag under the title: where the review stands in words, with what happens next; else the review in progress. */
 function stateTag(doc) {
   const state = doc.story?.state ?? null
@@ -946,7 +995,7 @@ export function pullView(doc, now, tab = 'detail') {
   const facts = compact([
     typeof doc.author === 'string' && doc.author !== '' ? doc.author : null,
     head === undefined || head === '' ? null : `head ${short(head)}`,
-    doc.jobs.length === 0 || doc.story?.state ? null : jobWord(doc.jobs[0], doc),
+    doc.jobs.length === 0 || doc.story?.state ? null : headerWord(doc, now),
   ])
   // an item that waits and a review state are two messages: the chip says what waits, the sentence where the review stands
   const split = (doc.story?.state ?? null) !== null && waiting.length > 0

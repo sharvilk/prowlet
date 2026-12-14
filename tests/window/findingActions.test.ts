@@ -236,6 +236,7 @@ describe('the findings that hold the approval, on the pull request page', () => 
       createElement: () => {
         const el = {
           attributes: [] as [string, string][],
+          style: { setProperty() {} },
           setAttribute(n: string, v: string) {
             this.attributes.push([n, v])
           },

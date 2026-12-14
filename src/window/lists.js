@@ -3,6 +3,8 @@
 // (`/api/lists/...`), which read PRowlet's own records; a column the records cannot fill is left out. The shared helpers
 // and the frame are in render.js, the row menu and the age words in home.js.
 import {
+  againTag,
+  compact,
   mascot,
   absoluteTime,
   FINISHED_ROUTES,
@@ -64,9 +66,18 @@ const severityWord = (severity) =>
  * open, and the groups of Needs you folded to their heading (`folded`). Needs you starts on the part its address names.
  */
 export function newListsUi(route) {
-  const preset =
-    route !== undefined && route !== null && route.name === 'needs' ? route.preset : null
-  return { group: preset ?? 'all', repo: null, selected: null, menu: null, folded: [] }
+  const onNeeds = route !== undefined && route !== null && route.name === 'needs'
+  const preset = onNeeds ? route.preset : null
+  // a repository the address names (a sidebar row) stays chosen even when nothing waits in it
+  const repo = onNeeds && typeof route.repo === 'string' ? route.repo : null
+  return {
+    group: preset ?? 'all',
+    repo,
+    pinned: repo !== null,
+    selected: null,
+    menu: null,
+    folded: [],
+  }
 }
 
 const isGroupChip = (value) =>
@@ -94,7 +105,10 @@ export function chooseChip(ui, value, doc) {
  */
 export function settleUi(ui, doc) {
   if (!Array.isArray(doc.repos)) return ui
-  const repo = ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo) ? null : ui.repo
+  const repo =
+    ui.repo !== null && ui.pinned !== true && !doc.repos.some((r) => r.repo === ui.repo)
+      ? null
+      : ui.repo
   const group = Array.isArray(doc.groups) && !groupListed(ui.group, doc) ? 'all' : ui.group
   return repo === ui.repo && group === ui.group ? ui : { ...ui, repo, group }
 }
@@ -228,9 +242,13 @@ function chip(label, count, value, on) {
 
 /** The repository chips, owner left out when every repository shares one. */
 function repoChips(doc, ui) {
-  const owners = new Set(doc.repos.map((r) => r.repo.split('/')[0]))
+  const listed =
+    ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo)
+      ? [...doc.repos, { repo: ui.repo, count: 0 }]
+      : doc.repos
+  const owners = new Set(listed.map((r) => r.repo.split('/')[0]))
   const owner = owners.size === 1 ? [...owners][0] : null
-  return doc.repos.map((r) =>
+  return listed.map((r) =>
     chip(
       owner === null ? r.repo : r.repo.slice(owner.length + 1),
       r.count,
@@ -281,6 +299,7 @@ function waitingRow(row, now, ui) {
       { class: 'lmain' },
       h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
       subLine(row),
+      againTag(row.review),
     ),
     h('span', { class: 'who cut' }, row.author ?? ''),
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
@@ -342,7 +361,13 @@ function partPanel(part, doc, rows, now, ui) {
   const sections = groups.flatMap((key) => {
     const mine = rows.filter((r) => r.group === key)
     if (mine.length === 0) return []
-    return [groupSection(key, mine, doc.groups.find((g) => g.key === key).count, now, ui)]
+    // With a repository chosen the count is of that repository's rows, so it agrees with the rows under it; a plus
+    // says the page holds fewer rows than there are items.
+    const count =
+      ui.repo === null
+        ? doc.groups.find((g) => g.key === key).count
+        : `${number(mine.length)}${doc.rows.length < doc.total ? '+' : ''}`
+    return [groupSection(key, mine, count, now, ui)]
   })
   if (sections.length === 0) return null
   const draft = part === 'draft'
@@ -364,10 +389,61 @@ function partPanel(part, doc, rows, now, ui) {
   )
 }
 
+/**
+ * The number in the heading: what the chosen chips leave. The count of a chosen repository or group is the true one;
+ * both together are counted from the rows the page holds (a plus when the document holds fewer rows than items).
+ */
+function filteredTotal(doc, ui, rows) {
+  const cut = doc.truncated ? '+' : ''
+  if (ui.repo === null && ui.group === 'all') return `${number(doc.total)}${cut}`
+  if (ui.repo !== null && ui.group === 'all') {
+    const own = doc.repos.find((r) => r.repo === ui.repo)
+    return number(own === undefined ? 0 : own.count)
+  }
+  if (ui.repo === null) {
+    if (ui.group === 'draft') return number(doc.drafts)
+    if (ui.group === 'call') return number(doc.yourCall)
+    const own = doc.groups.find((g) => g.key === ui.group)
+    return number(own === undefined ? 0 : own.count)
+  }
+  return `${number(rows.length)}${doc.rows.length < doc.total ? '+' : ''}`
+}
+
+/** The sentence under the heading; with a repository chosen its numbers are that repository's. */
+function introWords(doc, ui) {
+  const whose =
+    ui.repo === null ? 'Everything waiting on you' : `Everything waiting on you in ${ui.repo}`
+  let drafts = number(doc.drafts)
+  let call = number(doc.yourCall)
+  if (ui.repo !== null) {
+    const cut = doc.rows.length < doc.total ? '+' : ''
+    const own = doc.rows.filter((r) => r.repo === ui.repo)
+    const part = (name) =>
+      own.filter((r) => doc.groups.some((g) => g.key === r.group && g.part === name)).length
+    drafts = `${number(part('draft'))}${cut}`
+    call = `${number(part('call'))}${cut}`
+  }
+  return `${whose}. PRowlet wrote a private draft for ${drafts} and left ${call} for you to review yourself. Nothing here was posted or approved.`
+}
+
+/** "Showing acme/api · Show all": said under the heading while one repository is chosen, with the way back. */
+function showingLine(ui) {
+  if (ui.repo === null) return null
+  return h(
+    'p',
+    { class: 'showing' },
+    `Showing ${ui.repo} · `,
+    h(
+      'button',
+      { type: 'button', class: 'btn small', 'data-chip': 'repo:', 'data-key': 'show-all' },
+      'Show all',
+    ),
+  )
+}
+
 /** The Needs you screen from `/api/lists/needs-you`: chips, then Drafts ready and Your call, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
-  const cut = doc.truncated ? '+' : ''
   const chips = [
     chip('All', doc.total, 'group:all', ui.group === 'all'),
     chip('Drafts ready', doc.drafts, 'group:draft', ui.group === 'draft'),
@@ -381,22 +457,25 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     partPanel('draft', doc, rows, now, ui),
     partPanel('call', doc, rows, now, ui),
   ].filter((p) => p !== null)
-  return [
-    heading('Needs you', `${number(doc.total)}${cut}`, 'amber'),
+  return compact([
+    heading('Needs you', filteredTotal(doc, ui, rows), 'amber'),
+    showingLine(ui),
     h(
       'div',
       { class: 'lists-screen' },
       empty
         ? [
             mascot('watching'),
-            h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.'),
-          ]
-        : [
             h(
               'p',
-              { class: 'lintro' },
-              `Everything waiting on you. PRowlet wrote a private draft for ${number(doc.drafts)} and left ${number(doc.yourCall)} for you to review yourself. Nothing here was posted or approved.`,
+              { class: 'panel-text quiet' },
+              ui.repo === null
+                ? 'Nothing needs you right now.'
+                : `Nothing needs you in ${ui.repo} right now.`,
             ),
+          ]
+        : [
+            h('p', { class: 'lintro' }, introWords(doc, ui)),
             h(
               'div',
               { class: 'chips', role: 'group', 'aria-label': 'Filter by group and repository' },
@@ -408,7 +487,13 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
               repoChips(doc, ui),
             ),
             parts.length === 0
-              ? h('p', { class: 'panel-text quiet' }, 'Nothing matches these filters.')
+              ? h(
+                  'p',
+                  { class: 'panel-text quiet' },
+                  ui.repo !== null && ui.group === 'all'
+                    ? `Nothing needs you in ${ui.repo} right now.`
+                    : 'Nothing matches these filters.',
+                )
               : parts,
             cutLine(doc.rows.length, doc.total),
             doc.truncated
@@ -420,7 +505,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
               : null,
           ],
     ),
-  ]
+  ])
 }
 
 function findingBlock(finding) {
@@ -515,6 +600,7 @@ function groupRow(row, now, selected, ui) {
       { class: 'lmain' },
       h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
       subLine(row),
+      againTag(row.review),
     ),
     h('span', { class: 'sevs' }, severityParts(row.counts)),
     h('span', { class: 'who cut' }, row.author ?? ''),
@@ -619,6 +705,7 @@ function postedCell(row) {
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
     row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, row.why),
+    againTag(row.review),
   )
 }
 

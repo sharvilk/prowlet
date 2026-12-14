@@ -16,9 +16,9 @@
 import { breakerHold, readBreaker } from './breaker.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
-import { failureSentence } from './history.js'
-import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
-import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
+import { failureSentence, watchFailureDetail } from './history.js'
+import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS } from './homeView.js'
+import type { FinishedLists, HomeDocument, HomeFinished, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
@@ -86,12 +86,26 @@ export function cleanText(text: unknown, max: number): string {
   return cleanLine(redactHomePaths(redactSecrets(first).text).text, max)
 }
 
-/** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. */
+const ENTITIES: Readonly<Record<string, string>> = { lt: '<', gt: '>', amp: '&', quot: '"' }
+
+/**
+ * Stored finding text carries the escaping GitHub's Markdown needs (a backslash before punctuation, `&lt;`, `&gt;`,
+ * `&amp;`, `&quot;`). The window shows text, not Markdown, so the escaping is undone once for display; the result is
+ * only ever drawn as a text node.
+ */
+export function unescapeMarkdown(text: string): string {
+  return text
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    .replace(/&(lt|gt|amp|quot);/g, (_all, name: string) => ENTITIES[name] ?? '')
+}
+
+/** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. The Markdown escaping in it is undone for display. */
 export function splitFirstLine(text: string, max: number): { first: string; rest: string } {
-  const at = text.indexOf('\n')
+  const plain = unescapeMarkdown(text)
+  const at = plain.indexOf('\n')
   return at < 0
-    ? { first: cleanText(text, max), rest: '' }
-    : { first: cleanText(text.slice(0, at), max), rest: text.slice(at + 1).trim() }
+    ? { first: cleanText(plain, max), rest: '' }
+    : { first: cleanText(plain.slice(0, at), max), rest: plain.slice(at + 1).trim() }
 }
 
 /**
@@ -124,7 +138,7 @@ export type HealthInput = {
   lock: { held: false } | { held: true; pid: number }
   /** The jobs in the states `reviewing`, `queued`, `backlog` and `failed` (others are ignored). */
   jobs: readonly QueuedJob[]
-  /** Reviews finished today, in the owner's time zone. */
+  /** Reviews started today (claimed), in the owner's time zone. */
   reviewsToday: number
   /** Pass rows that include today's (older ones are ignored). */
   usage: readonly StoredPassUsage[]
@@ -136,6 +150,10 @@ export type HealthView = {
   service: { running: boolean; pid: number | null }
   /** When the last watch pass ran (ms); null before any. */
   lastCheckAt: number | null
+  /** What went wrong in the last watch pass (a rate limit, a sign-in that GitHub refused, no network), in PRowlet's own sentence, and when; null when the last pass worked. */
+  lastFailure: { sentence: string; at: number } | null
+  /** When the oldest review now running was claimed (ms); null when none is running. */
+  reviewingSince: number | null
   /** Reviewing is paused: by the owner, or by PRowlet because the usage limit kept coming back. */
   paused: { by: 'you' | 'prowlet'; since: number | null } | null
   /** An administrator switched Claude off for the account. */
@@ -183,6 +201,16 @@ export function healthView(input: HealthInput): HealthView {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
     zone: input.zone,
     lastCheckAt: state.lastPassAt,
+    lastFailure:
+      state.lastFailure === null
+        ? null
+        : { sentence: watchFailureDetail(state.lastFailure), at: state.lastFailure.at },
+    reviewingSince: jobs
+      .filter((j) => j.state === 'reviewing')
+      .reduce<number | null>(
+        (oldest, j) => (oldest === null ? j.updatedAt : Math.min(oldest, j.updatedAt)),
+        null,
+      ),
     paused: state.paused
       ? { by: state.pausedFor === 'usage-limit' ? 'prowlet' : 'you', since: state.pausedAt }
       : null,
@@ -337,7 +365,15 @@ export type HomeSource = {
   /** The reviews finished in the last day, dry runs left out. */
   reviewed: readonly { at: number; waitMs: number | null }[]
   outcomes24h: NotificationCounts
+  /** The newest finished reviews of each kind in the last day, from the same rows `outcomes24h` counts (`HOME_FINISHED_ROWS` of each). */
+  finished: Record<'posted' | 'approved' | 'no_findings' | 'failed', readonly StoredNotification[]>
+  /** Finished reviews in the last day by repository. */
+  finishedByRepo: readonly { repo: string; n: number }[]
+  /** The repositories the settings name, listed even when nothing is waiting or finished there. */
+  watched: readonly string[]
   today: NotificationCounts
+  /** The reviews that ended since the owner's day began, one per review. */
+  endedToday: NotificationCounts
   dailyCap: number | null
   /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
   authorOf: (repo: string, number: number) => string | null
@@ -469,6 +505,37 @@ function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNoti
   })
 }
 
+/** The finished reviews Home lists, each as the pull request's review stands now. */
+function finishedOf(
+  source: HomeSource | undefined,
+  now: number,
+  jobs: readonly QueuedJob[],
+  hold: 'paused' | 'usage_limit' | null,
+): FinishedLists {
+  const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
+    (source?.finished[kind] ?? []).slice(0, HOME_FINISHED_ROWS).map((n) => {
+      const item = itemOf(n, now, jobs, hold)
+      return {
+        id: item.id,
+        kind: item.kind,
+        repo: item.repo,
+        number: item.number,
+        title: item.title,
+        why: item.why,
+        counts: item.counts,
+        at: item.at,
+        url: item.url,
+        review: item.review,
+      }
+    })
+  return {
+    commented: rows('posted'),
+    approved: rows('approved'),
+    noFindings: rows('no_findings'),
+    failed: rows('failed'),
+  }
+}
+
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
   const hold = reviewHold(state, now)
@@ -506,7 +573,14 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
+    finished: finishedOf(source, now, jobs, hold),
+    finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
+      repo: cleanRepo(r.repo) ?? r.repo,
+      n: r.n,
+    })),
+    watched: source?.watched ?? [],
     today: source?.today ?? NO_NOTIFICATIONS,
+    endedToday: source?.endedToday ?? NO_NOTIFICATIONS,
     cost: {
       reviews: health.today.reviews,
       costUsd: health.today.costUsd,
@@ -545,6 +619,9 @@ export type InboxStore = HealthStore &
     | 'listArrivals'
     | 'listFinishedReviews'
     | 'countNotificationsSince'
+    | 'countReviewsEndedSince'
+    | 'countFinishedByRepoSince'
+    | 'listNotificationsOfKindSince'
     | 'listPullJobs'
   >
 
@@ -561,6 +638,8 @@ export function readInbox(
   dailyCap: number | null = null,
   /** The newest `INBOX_ROWS` notification rows when the caller has read them already. */
   rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
+  /** The repositories the settings name (`owner/name`), so the sidebar lists them even when they are quiet. */
+  watched: readonly string[] = [],
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -579,7 +658,32 @@ export function readInbox(
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
         reviewed: store.listFinishedReviews(now - HOME_WINDOW_MS),
         outcomes24h: store.countNotificationsSince(now - HOME_WINDOW_MS),
+        finished: {
+          posted: store.listNotificationsOfKindSince(
+            'posted',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          approved: store.listNotificationsOfKindSince(
+            'approved',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          no_findings: store.listNotificationsOfKindSince(
+            'no_findings',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          failed: store.listNotificationsOfKindSince(
+            'failed',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+        },
+        finishedByRepo: store.countFinishedByRepoSince(now - HOME_WINDOW_MS),
+        watched,
         today: store.countNotificationsSince(dayStart),
+        endedToday: store.countReviewsEndedSince(dayStart),
         dailyCap,
         authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,
       },
@@ -595,9 +699,18 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : is
 /** `HealthView` with every absolute time as ISO 8601 text. */
 export type HealthDocument = Omit<
   HealthView,
-  'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
+  | 'lastCheckAt'
+  | 'lastFailure'
+  | 'reviewingSince'
+  | 'paused'
+  | 'breaker'
+  | 'usageLimit'
+  | 'throttle'
+  | 'reserve'
 > & {
   lastCheckAt: string | null
+  lastFailure: { sentence: string; at: string } | null
+  reviewingSince: string | null
   paused: { by: 'you' | 'prowlet'; since: string | null } | null
   breaker: { until: string | null } | null
   usageLimit: { until: string } | null
@@ -609,6 +722,11 @@ export function healthDocument(health: HealthView): HealthDocument {
   return {
     ...health,
     lastCheckAt: isoOrNull(health.lastCheckAt),
+    lastFailure:
+      health.lastFailure === null
+        ? null
+        : { sentence: health.lastFailure.sentence, at: iso(health.lastFailure.at) },
+    reviewingSince: isoOrNull(health.reviewingSince),
     paused:
       health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
     breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
@@ -696,6 +814,10 @@ export type PullView = {
     attempts: number
     /** The review that finished it was a dry run: nothing was posted. */
     dry: boolean
+    /** How many findings the review that finished it kept, as the job row records it; null until one finished. */
+    findings: number | null
+    /** How the job was found: by the first-start search or by a notification. */
+    source: QueuedJob['source']
   }[]
   /** What the finished reviews did, newest first. */
   outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
@@ -736,6 +858,8 @@ export function pullView(input: PullInput): PullView {
       failure: j.state === 'failed' || j.state === 'dropped' ? failureSentence(j.failure) : null,
       attempts: j.attempts,
       dry: j.dry,
+      findings: j.findings,
+      source: j.source,
     })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
