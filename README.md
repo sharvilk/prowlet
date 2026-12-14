@@ -776,15 +776,25 @@ finding** button, on the pull request page, asks for the reason in its dialog an
 You can keep short notes about a repository, such as "SQL migrations are applied by hand before the code deploys".
 `prowlet remember acme/api "<fact>"` adds one (the repository must be on the allow-list), `prowlet memory acme/api` lists
 them with their ids, when each was written, where it came from and when it was last used, and `prowlet memory remove
-m-3f9a1c20` removes one. **Notes are stored and listed but not yet used in reviews**: for now a review ignores them.
+m-3f9a1c20` removes one. **A review is told your notes up front**: before it starts, the pass that follows each change and
+the four lenses (correctness, intent, security and the closer look at risky files) are given the notes of the pull
+request's own repository, so they do not report "the migration has not run" as a blocker when a note says migrations are
+applied by hand. The pass that follows each change, the correctness lens and the intent lens may let a note shape what
+counts as a problem for process and convention (how the project is built, deployed, released and tested) and never for
+anything security-related. The security lens and the closer look at risky files take the notes as background only: a note
+never removes a finding or lowers a severity there. The passes that judge the findings, the cross-examination, the check
+that tries to refute a finding and the tie-break, are never given them. Nothing sets a finding aside because of a note yet.
+The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
+repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
+of a repository. If your notes cannot be read, the review runs without them and its history line says so.
 
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
-noted m-3f9a1c20 for acme/api; notes are stored and listed, and reviews do not use them yet
+noted m-3f9a1c20 for acme/api; the next review of a pull request in it is told about it
 $ prowlet memory acme/api
 acme/api: 1 note
 m-3f9a1c20  SQL migrations are applied by hand before the code deploys
-    written 2026-12-11T18:02:11Z · from remember · last used never
+    written 2026-12-11T18:02:11Z · from remember · last used 2026-12-12T09:30:00Z (3 reviews)
 ignored: line 8 (no provenance); it stays in the file as it is
 ```
 
@@ -794,6 +804,13 @@ stay on this Mac and nothing is uploaded. You can edit them by hand: an entry PR
 line) is listed as ignored and its text is kept, and a file it cannot read at all is reported and never overwritten. A note
 is one line of up to 500 characters with no control or invisible characters (a pasted no-break space becomes a plain one, and an emoji's own selectors and joiners are fine; the refusal says which character and where), and a repository holds up to 50 (ignored entries do not count). Removing a note takes it
 out of the file; `profile/log.md` keeps a line with its text and the time. `prowlet reset` leaves your notes alone.
+
+`prowlet dismiss-finding acme/api#412 F2 --reason "SQL migrations are applied by hand before the code deploys"
+--remember` dismisses the finding as usual and then keeps your reason, as cleaned (one line, secrets and home paths replaced), as a note for `acme/api`, with the
+finding's rating and file in its `from:` line (the finding's own title is not copied). The same reason already kept as a
+note is reported as "already remembered" and not written again. If the note cannot be written (the file is unreadable, or
+the repository already holds 50 notes) the dismissal still stands, and the command says both and exits 1.
+`--remember` needs `--reason`, a reason short enough to be kept whole (over 300 characters is refused before anything is dismissed), and a repository on the allow-list. A note can never set a security finding aside; for one, the command says so.
 
 ## The terminal UI
 
