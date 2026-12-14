@@ -103,15 +103,21 @@ describe('Activity', () => {
     detail: 'x',
   })
 
-  it('says its chips count only the newest rows when older ones were left out, and only then', () => {
+  it('says what its chips count, and that only the newest rows were read when older ones were left out', () => {
     const cut = said(
       screens.activityView({ zone: 'UTC', activity: [act(1), act(2)], truncated: true }, NOW),
     )
-    assert.match(cut, /Only the newest 2 rows are read, and the chips count those\./)
+    assert.match(
+      cut,
+      /Only the newest 2 rows are read, and each chip counts its rows among those\./,
+    )
     const whole = said(
       screens.activityView({ zone: 'UTC', activity: [act(1)], truncated: false }, NOW),
     )
-    assert.doesNotMatch(whole, /chips count/)
+    assert.match(whole, /Each chip counts its rows among the 1 read\./)
+    assert.match(whole, /A dropped review counts under Notices\./)
+    assert.match(cut, /A dropped review counts under Notices\./)
+    assert.doesNotMatch(whole, /Only the newest/)
   })
 })
 
@@ -212,6 +218,25 @@ describe('a pull request reference in a list', () => {
     toDom(fake, render.h('span', { 'data-keep': 'calc(1px)' }))
     toDom(fake, render.h('span', { 'data-keep': '0' }))
     assert.deepEqual(set, [])
+  })
+
+  it('keeps data-from only when it names the Backlog, and drops any other value', () => {
+    const kept = (value: string): string | undefined => {
+      const attrs: Record<string, string> = {}
+      const fake = {
+        createElement: () => ({
+          style: { setProperty: () => undefined },
+          setAttribute: (name: string, text: string) => void (attrs[name] = text),
+          appendChild: () => undefined,
+        }),
+      }
+      render.toDom(fake, render.h('button', { 'data-from': value }))
+      return attrs['data-from']
+    }
+    assert.equal(kept('backlog'), 'backlog')
+    assert.equal(kept('backlog-later'), 'backlog-later')
+    for (const value of ['javascript:1', 'Backlog', 'backlog ', 'home', '', '1'])
+      assert.equal(kept(value), undefined, `data-from="${value}"`)
   })
 
   it('draws a reference with no repository as plain text', () => {

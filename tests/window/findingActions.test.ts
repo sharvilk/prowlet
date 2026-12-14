@@ -169,6 +169,14 @@ describe('the findings that hold the approval, on the pull request page', () => 
     assert.equal(card.attrs['data-dismissed'], 'yes')
     assert.ok(textOf(card).includes('Dismissed by you'))
     assert.ok(textOf(card).includes('by design'))
+    const notes = nodesOf(card.children as Node[], (n) => n.attrs['class'] === 'finding-note').map(
+      textOf,
+    )
+    assert.equal(notes[1], 'Reason: by design', 'the reason is on its own line, labelled')
+    assert.ok(
+      notes.every((n) => !n.startsWith(':')),
+      'no note starts with a stray colon',
+    )
     const [button] = buttons(nodes)
     assert.equal(button?.attrs['data-action'], 'undismiss-finding')
     assert.ok(textOf(button as Node).startsWith('Undo dismissal'))
@@ -196,7 +204,13 @@ describe('the findings that hold the approval, on the pull request page', () => 
       [button?.attrs['data-action'], button?.attrs['data-finding']],
       ['undismiss-finding', 'D1'],
     )
-    assert.ok(textOf(cards(nodes)[0] as Node).includes('fixed elsewhere'))
+    const card = cards(nodes)[0] as Node
+    const notes = nodesOf(card.children as Node[], (n) => n.attrs['class'] === 'finding-note').map(
+      textOf,
+    )
+    assert.equal(notes[1], 'Reason: fixed elsewhere')
+    assert.equal(notes[2], 'The newest review did not report it again.')
+    assert.ok(notes.every((n) => !n.startsWith(':')))
   })
 
   it('draws nothing when the pull request has no findings view, or one with nothing in it, or a malformed one', () => {

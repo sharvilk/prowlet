@@ -49,6 +49,20 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - Chrome is started through the process port in its own process group and is stopped, with the server and the profile
   folder, when the run ends or fails; the run does not leave a process behind.
 
+Seed rows added for the Backlog and Activity work: one repository with a long invented name
+(`acme-payments-platform/settlement-api`) that has a waiting item, a finished review and a backlog job (so the middle cut
+of a long name is on screen in the sidebar, the lists and Home); two backlog jobs, one the first start's search listed and one a
+notification found later; a routine-check history (six, one that queued, three, each a `found:` row) and a "Dropped" row for a review
+the owner asked for.
+
+Flows for them: `backlog` (Home's Queue figure opens the list, the sidebar marks it, Review now asks first and moves
+the job to the queue); `activity checks` (the hidden checks and how many, the dropped row's reason, Show them with a
+count and times, Hide them, the Checks chip, each step ending with the row it names scrolled into view for its
+picture); `window sizes` (Backlog, Activity, Home and the sidebar at 1024, 1440 and 1920); `the Backlog list and a long
+repository name` (every heading over its cells and the reason whole at 1280, 1440 and 1920; the sidebar's legend in view
+unscrolled at 1280 by 800; the row menu's button reading only "Actions" at 1024; the long name cut in the middle, with its end
+kept and the full name in the title, in the sidebar, the Backlog, Needs you and Home at 1024, 1440 and 1920).
+
 Measured flows: `references` draws reference rows through the page's own render code and measures what is cut at 1024,
 1440 and 1920 (the number whole, two long names under one owner told apart, a short name never cut, the Usage attempts
 and the sidebar the same); `tabs at 1024` checks a tab that does not fit is counted in a visible button; `screens at

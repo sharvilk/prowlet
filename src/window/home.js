@@ -16,6 +16,7 @@ import {
   kindTag,
   LIST_HREF,
   marker,
+  severityParts,
   number,
   plural,
   pullActions,
@@ -161,7 +162,13 @@ export function kpiStrip(inbox, now) {
       'Queue',
       number(k.queue.queued),
       null,
-      k.queue.backlog > 0 ? `${number(k.queue.backlog)} in the backlog` : null,
+      k.queue.backlog > 0
+        ? h(
+            'a',
+            { class: 'kpi-link', href: LIST_HREF.backlog, 'data-key': 'kpi-backlog' },
+            `${number(k.queue.backlog)} in the backlog`,
+          )
+        : null,
       oldest === null
         ? 'nothing is waiting'
         : `oldest waiting ${compactDuration(now - Date.parse(oldest))}`,
@@ -255,7 +262,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-export function rowMenu(repo, num, id, { dismiss, menu }) {
+export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(
@@ -271,7 +278,12 @@ export function rowMenu(repo, num, id, { dismiss, menu }) {
       'div',
       { class: 'menu-pop' },
       link,
-      pullActions(repo, num, { review: `review-${id}`, dismiss: `dismiss-${id}` }, { dismiss }),
+      pullActions(
+        repo,
+        num,
+        { review: `review-${id}`, dismiss: `dismiss-${id}` },
+        { dismiss, backlog },
+      ),
     ),
   )
 }
@@ -387,6 +399,8 @@ function needsBody(inbox, now, ui) {
 }
 
 function finishedRow(item, now, menu) {
+  const severities = item.kind === 'draft_ready' ? [] : severityParts(item.counts)
+  const again = againTag(item.review)
   const when = timeNode(item.at, now)
   if (when !== null) when.attrs.title = absoluteTime(item.at)
   return h(
@@ -394,10 +408,10 @@ function finishedRow(item, now, menu) {
     { class: 'recent-row' },
     pullTag(item.repo, item.number),
     h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
-    kindTag(item.kind, item.counts),
-    againTag(item.review),
+    h('span', { class: 'kind-cell' }, kindTag(item.kind, item.counts), severities),
     h('span', { class: 'when' }, when),
     rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
+    again === null ? null : h('span', { class: 'again-line' }, again),
   )
 }
 

@@ -182,20 +182,20 @@ export function findingCard(finding, hold = null) {
   )
 }
 
+/** Who dismissed a finding and when, then the reason on its own line. */
+function dismissedNotes(at, reason, now) {
+  return [
+    h('p', { class: 'finding-note' }, 'Dismissed by you ', timeNode(at, now, true)),
+    h('p', { class: 'finding-note' }, `Reason: ${reason}`),
+  ]
+}
+
 /** What the owner did to a holding finding, a raised severity, and the button that dismisses it or undoes that. */
 function holdNotes({ f, doc, head, now }, dismissed) {
   const pull = { repo: doc.repo, number: doc.number }
   const seen = { id: f.id, head, ref: f.ref }
   return [
-    dismissed
-      ? h(
-          'p',
-          { class: 'finding-note' },
-          'Dismissed by you ',
-          timeNode(f.dismissed.at, now, true),
-          `: ${f.dismissed.reason}`,
-        )
-      : null,
+    dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
     h(
       'div',
@@ -261,13 +261,8 @@ function goneCard(g, doc, head, now) {
       'data-dismissed': 'yes',
     },
     h('h3', { class: 'finding-title' }, g.title),
-    h(
-      'p',
-      { class: 'finding-note' },
-      'Dismissed by you ',
-      timeNode(g.at, now, true),
-      `: ${g.reason}. The newest review did not report it again.`,
-    ),
+    dismissedNotes(g.at, g.reason, now),
+    h('p', { class: 'finding-note' }, 'The newest review did not report it again.'),
     h(
       'div',
       { class: 'finding-actions' },

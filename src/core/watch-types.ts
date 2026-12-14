@@ -303,6 +303,7 @@ export type EventKind =
   | 'circuit_breaker'
   | 'notification'
   | 'requested'
+  | 'dropped'
   | 'paused'
   | 'resumed'
   | 'approvals'

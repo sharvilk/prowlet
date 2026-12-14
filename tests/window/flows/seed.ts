@@ -2,7 +2,7 @@
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
 import { keyOfKept } from '../../../src/core/earlierFindings.js'
-import { engineReason, failureSentence } from '../../../src/core/history.js'
+import { droppedSentence, engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
@@ -44,6 +44,9 @@ export type Seeded = {
   /** Drafts the fake GitHub knows a pending review for, by number. */
   drafts: number[]
 }
+
+/** A repository with a long name (invented): it has a waiting item, a finished review and a backlog job. */
+export const LONG_REPO = 'acme-payments-platform/settlement-api'
 
 /** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
 export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143, dismissedOut: 144 }
@@ -153,6 +156,8 @@ type Spec = {
   title: string
   author: string
   ageMin: number
+  /** How the job was found; a notification when absent. */
+  source?: 'notification' | 'search'
 }
 
 /**
@@ -189,7 +194,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     author: spec.author,
     via: 'user' as const,
     state,
-    source: 'notification' as const,
+    source: spec.source ?? ('notification' as const),
   })
   const enqueue = (spec: Spec, state: 'queued' | 'backlog' = 'queued'): void => {
     store.saveCheck(checkOf(spec), jobOf(spec, state))
@@ -424,7 +429,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     'posted',
     'posted',
     null,
-    [finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9)],
+    [
+      finding('c3', 'blocker', 'The timeout never fires on a retry', 'src/client.ts', 31),
+      finding('c4', 'major', 'The client keeps the socket after a timeout', 'src/client.ts', 17),
+      finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9),
+    ],
   )
   finished(
     { n: 125, repo: 'acme/web', title: 'Add the export button', author: 'ash-w', ageMin: 25 },
@@ -481,6 +490,30 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       })
     }
   }
+  // One repository whose name is long (invented): a waiting item, a finished review and a backlog job, so the middle cut
+  // of a long name is on screen in the sidebar, the lists and Home.
+  const longRepo = LONG_REPO
+  needsYou(
+    { n: 151, repo: longRepo, title: 'Settle the day’s payments', author: 'ola-p', ageMin: 55 },
+    NEEDS_YOU_SUMMARIES.too_big,
+  )
+  finished(
+    { n: 152, repo: longRepo, title: 'Round the fees the same way', author: 'ola-p', ageMin: 42 },
+    'approved',
+    'approved',
+    null,
+  )
+  enqueue(
+    {
+      n: 153,
+      repo: longRepo,
+      title: 'Retry a settlement that timed out',
+      author: 'ola-p',
+      ageMin: 1500,
+      source: 'search',
+    },
+    'backlog',
+  )
   // Running now, queued, and in the backlog.
   const runningSpec: Spec = {
     n: 131,
@@ -493,7 +526,23 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   claim(runningSpec)
   enqueue({ n: 132, title: 'Group the settings screen', author: 'lee-t', ageMin: 8 })
   enqueue(
-    { n: 133, title: 'An old pull request found at the first start', author: 'sam-r', ageMin: 600 },
+    {
+      n: 133,
+      title: 'An old pull request a notification found later',
+      author: 'sam-r',
+      ageMin: 600,
+    },
+    'backlog',
+  )
+  enqueue(
+    {
+      n: 134,
+      repo: 'acme/web',
+      title: 'Rework the invoice export',
+      author: 'ana-k',
+      ageMin: 2900,
+      source: 'search',
+    },
     'backlog',
   )
 
@@ -568,6 +617,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+  // Routine checks between them, as the service writes one every pass, and a review the owner asked for that was dropped.
+  event('dropped', 127, droppedSentence('not_requested'), 35 * MIN)
+  for (let i = 0; i < 6; i++) event('pass', null, 'found: 1 skipped', (50 + i) * MIN)
+  event('pass', null, 'found: 1 queued, 1 skipped', 80 * MIN)
+  for (let i = 0; i < 3; i++) event('pass', null, 'found: 1 skipped', (100 + i) * MIN)
 
   // The daily counter agrees with the reviews that ended today (in the harness's zone), so "Started today" never reads
   // less than what ended; it is what the claim path would have counted.
@@ -582,6 +636,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')
   store.noteHeadSeen('acme/web', 122, headOf(122), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/api', 124, headOf(1124), now - 5 * MIN, 'open')
+  store.noteHeadSeen(LONG_REPO, 152, headOf(152), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/web', 125, headOf(125), now - 5 * MIN, 'closed')
 
   // What the notifications still to send do not matter here: mark every row sent.

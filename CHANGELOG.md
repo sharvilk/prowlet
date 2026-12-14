@@ -12,6 +12,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window has a Backlog list (`#/backlog`) of the pull requests PRowlet held back at the first start, oldest first,
+  with why each is there and how long it has waited. Review now on a row queues it (the same as `prowlet review`). The
+  Queue figure on Home ("N in the backlog") and the sidebar link to it.
+- A review you asked for that is dropped (the pull request is closed, or your review is no longer requested) now writes
+  a history row, "Dropped: <reason>", shown in Activity and `prowlet log`.
+- Activity has a Checks chip, hides the routine checks that found nothing new from All (with a link that shows them) and
+  folds repeated identical rows into one with a count and a time span.
 - `prowlet dismiss-finding ... --remember` dismisses a finding and also keeps your reason as a note for the repository.
   If the note cannot be written, the dismissal still stands and the command says both.
 - `prowlet remember <owner/repo> "<fact>"` keeps a note about a repository, `prowlet memory <owner/repo>` lists a
@@ -40,6 +47,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Home's finished rows show a Comment's severities beside its tag, and "Queued again" has its own full-width line under
+  the row instead of wrapping in a narrow column. The sidebar says once, above the repository rows, what the two figures
+  after a name are, and cuts a long repository name in the middle so its end stays readable.
 - The window is live. It asks the service every 2 seconds whether anything changed and reads again at once when it did,
   so a finished review, a new request or something you did in the terminal shows within a couple of seconds instead of
   up to ten. If the service stops answering, the status bar says "Stale: last read N s ago" instead of going quiet.
