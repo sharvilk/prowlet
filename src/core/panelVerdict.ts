@@ -175,7 +175,8 @@ const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
 function sinceOf(panel: PanelResult): Since | null | undefined {
   const entries = panel.earlier?.entries ?? []
   const dismissed = dismissedNotes(panel)
-  if (entries.length === 0 && dismissed.length === 0) return null
+  const noteAside = (panel.noteAside ?? []).length
+  if (entries.length === 0 && dismissed.length === 0 && noteAside === 0) return null
   const fixed: { title: string; cited: string }[] = []
   const open: { title: string; status: 'still' | 'unsure' }[] = []
   for (const entry of entries) {
@@ -207,6 +208,7 @@ function sinceOf(panel: PanelResult): Since | null | undefined {
           dismissed: listedDismissed,
           moreDismissed: dismissed.length - listedDismissed.length,
         }),
+    ...(noteAside === 0 ? {} : { noteAside }),
   }
 }
 

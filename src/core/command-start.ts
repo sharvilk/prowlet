@@ -39,6 +39,7 @@ import type { ProwletConfig } from './config.js'
 import { answerTurn } from './askRun.js'
 import { createAskWorker } from './askWorker.js'
 import { passCounts, passEvents, watchFailureDetail } from './history.js'
+import { notesForReview } from './memoryStore.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
@@ -336,6 +337,10 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
             readState: (repo, number) =>
               readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
             readSettings: (repo) => postSettingsNow(state, repo),
+            readNoteIds: async (repo) => {
+              const owned = await notesForReview(app.profile, repo)
+              return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
+            },
             sleep: (ms) => sleeper.sleep(ms, stop),
           },
           ...(context.ports.approvalSwitchOverride === undefined

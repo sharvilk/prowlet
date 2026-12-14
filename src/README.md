@@ -589,7 +589,7 @@ adds one (the repository must be on the allow-list; one line, up to 500 characte
 repository's notes with their ids, when each was written, where it came from and when it was last given to a review
 (`never` before the first one; `unknown` when the state database cannot be read), and `memory remove <id>` takes one out,
 leaving a line with its text in `profile/log.md`. They read `config.toml` (`remember` only) and the notes folder; `memory
-<owner/repo>` also opens the state database read-only for the last-used times. They take no lock, write no database row and call neither GitHub nor `claude`. The file format, the limits and every refusal are in [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
+<owner/repo>` also opens the state database read-only for the last-used times. `remember`, `memory remove` and `dismiss-finding --remember` also leave one `prowlet log` row (the note's id and the repository, never its text), written best effort after the note itself. They take no lock and call neither GitHub nor `claude`. The file format, the limits and every refusal are in [core/README.md](core/README.md#prowlet-remember-and-prowlet-memory-command-memoryts-memorystorets).
 
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"

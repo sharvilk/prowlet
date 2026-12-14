@@ -127,6 +127,7 @@ approve = false                      # true: PRowlet may approve here, behind ev
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
+note_aside_holds_approval = true     # true (default): a review in which one of the owner's notes set a finding aside never approves (a Comment that says so, or a notice); false: it may approve behind every other gate, and the approval says so (not allowed as false on owner/*)
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve, and a lens minor does not stop the top-up; true: it holds the approval, and any lens finding above a nit stops the top-up (allowed on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
 approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question or a holding dropped finding (an owner/* entry accepts only "strict"; an exact entry does not inherit it)
@@ -1203,8 +1204,8 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
-| 24c | A note set a finding aside in this review (`heldByNote` above zero) and nothing else stands (no blocker, no question), so the review would have been a clean PASS, one with nits or one with only dropped findings. Taken before row 24, in every mode (posting with approval on or off, not posting, paused, a dry run) | needs-you | `note_set_aside` | with findings (nits or dropped findings left to show): a private draft is written for them, never a post and never an approval. Otherwise the notice stands alone. The notice names no note text; `prowlet findings` shows which note set what aside |
-| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, no finding a note set aside (`heldByNote`, row 24c), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default) and nothing else stands (no blocker, no question), so the review would have been a clean PASS, one with nits or one with only dropped findings. Taken before row 24, in every mode | a repository that posts and is not paused: comment; otherwise (not posting, paused, a dry run): needs-you | comment: `no_blocking` with the not-approved reason `note_set_aside`; needs-you: `note_set_aside` | comment: the posted Comment says a note set a finding aside and why it is not approved. Needs-you: with findings (nits or dropped findings left to show) a private draft is written for them (it says a note set a finding aside), never a post and never an approval; otherwise the notice stands alone. Neither names a note's text or id; `prowlet findings` shows which note set what aside. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside |
+| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`, row 24c), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -1649,7 +1650,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
         (added by the publish step, right before the write:)
         a note set a finding aside        note_set_aside            approving is left to the reviewer                      one of your notes set a finding aside, which PRowlet leaves to you
         in this review (`heldByNote`)
-        (first gate of all: checked before the others, so a review with a note set-aside never approves)
+        and `note_aside_holds_approval`
+        is not `false`
+        (first gate of all: checked before the others, so with the setting at its default a review with a note set-aside never approves; with `false` this gate does not exist and every other gate still applies)
         every finding the review set     dismissal_undone          approving is left to the reviewer                      a finding you dismissed is no longer dismissed, so it holds the approval
         aside is still dismissed
         (also, added by the policy and the publisher:)
@@ -2671,7 +2674,7 @@ What each decision does:
 | `needs_you` | one `needs_you` notification, marked dry in a dry run | one history line: `the head moved and PRowlet could not act on its own: it needs you` |
 | `wait`, `none` | nothing | nothing |
 | `withdraw` | one dismissal (`head moved`, `told to stop`, `closed` message, fixed sentences); a closed pull request is then forgotten. In a dry run only counted | one history line (`the head moved after PRowlet approved: its approval was dismissed`, `you told PRowlet to stop approving this pull request: its approval was dismissed`, `the pull request was closed without merging: PRowlet dismissed its approval`); a failure: `PRowlet could not dismiss its approval on this pull request; it tries again at the next pass` and one needs-you notice |
-| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request, or when its review set aside a finding the owner dismissed and that dismissal is gone or no longer reaches the finding | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit` (or `the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again`); a failed post or an unconfirmed record: one needs-you notice |
+| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request, or when its review set aside a finding the owner dismissed and that dismissal is gone or no longer reaches the finding, or set aside a finding by a note that is gone or by one while the repository's `note_aside_holds_approval` is true now (notes that cannot be read leave the hold as it is for the next pass) | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit` (or `the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again`, or `the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again`, or `the held approval ended: a finding was set aside by a note, and this repository now holds an approval for that`); a held approval whose review set findings aside by notes carries the count sentence in its body; a failed post or an unconfirmed record: one needs-you notice |
 
 Every `needs_you` has a fixed sentence by reason, and none carries text from GitHub or the model; the notification's
 title field carries the pull request's title, as every pull request notification does. The sentences:
@@ -2956,6 +2959,7 @@ accept_stale_approval = false  # true accepts a base branch that keeps an approv
 hold_for_others = true         # false lets PRowlet approve over another reviewer's standing request for changes
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
 lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false)
+note_aside_holds_approval = true  # false: a review whose findings one of your notes set aside may approve, and the approval says so (default true)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
 approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
 sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
@@ -4108,6 +4112,7 @@ read their text are the finders of a review of that repository.
                                               │                    └─ memory.ts (pure):           └─ log.md              what was added and removed
                                               │                       the format, the checks,
                                               │                       the fixed sentences
+                                              ├─ state database: one `note_added` / `note_removed` row for `prowlet log`
                                               └─ config.toml: `remember` needs the repository on the allow-list
 ```
 
@@ -4418,21 +4423,48 @@ note covers it, even when the code was fixed or the file deleted, until the note
 covers the finding. A new finding and a carried one are tied to security the same way: a new finding on a path where this review
 has a security finding (new or carried) is refused as linked to security, as a carried one holds again there.
 
-*No approval for now, and a needs-you notice.* A review in which any note set a finding aside carries `heldByNote` in its
-verdict. The policy never approves it (`note_set_aside` as a reason an approval is not given; no approval record, no hold
-that would approve it later), and it never posts a Comment that reads as clean for it. When nothing else stands (no blocker,
-no question) the decision is needs-you with the reason `note_set_aside`, whether the repository posts, does not post or is
-paused: the owner gets the needs-you notice and an outcome row (Home, the menu bar and the pull page show it), "One of your
-notes set a finding aside, so PRowlet left this pull request to you; prowlet findings shows which.", naming no note text. A
-private draft is written only when nits or dropped findings are left to show (the set-aside finding itself is in no list);
-never a post, never an approval. A question that stands beside it is posted as usual. The notice repeats at every later
-review of the pull request while the carried set-aside stands. Both rules sit together in `publication-policy.ts`
-(`heldByNote`) and are lifted together once the posted review can say that a note set a finding aside.
+*The label, and `note_aside_holds_approval`.* A review in which any note set a finding aside carries `heldByNote` in its
+verdict and the count in its `since` facts (`Since.noteAside`). Whatever PRowlet writes to GitHub for such a review, a posted
+Comment, an approval's body or a private draft, says so in one fixed sentence with that count (`noteAsideLine`: "1 finding
+was set aside by the owner's note." or "N findings were set aside by the owner's note."), below the earlier-findings
+section. It is a count only: never the note's text, never its id, and never the set-aside finding's own text. The note's
+text and id stay on the owner's Mac: the local notice, the history line, `prowlet findings`, `prowlet memory` and the window
+may show the id, and the local notice the text. A count that is not a positive whole number is refused by the publisher as
+a malformed input, like every other field of `since`.
+
+```text
+ heldByNote > 0 ──► note_aside_holds_approval (per repository; true until set)
+        │
+        ├─ true  ─► never approves (`note_set_aside` is the not-approved reason, the first gate of all)
+        │            nothing else stands, repository posts and is not paused ─► Comment `no_blocking`, notApproved note_set_aside,
+        │                                                                        the Comment carries the count sentence
+        │            nothing else stands, otherwise (drafts, paused, dry run)  ─► needs-you `note_set_aside` (a draft only
+        │                                                                        when nits or dropped findings are left to show)
+        │            something else stands                                      ─► the usual row, a Comment or draft with the sentence
+        └─ false ─► the review is decided as if no note had set anything aside: it may approve (clean pass, or with
+                     comments in the modes that allow them) when every other gate passes; the approval's body carries
+                     the sentence. A set-aside never bypasses any other gate.
+```
+
+Any value but an explicit `false` holds (`noteAsideHolds`). The key is refused as `false` on an `owner/*` entry, because
+`true` is the stricter value. A held approval (a Comment whose approval only the pull request's state held back) follows the
+same setting: when the head-move pass gives it later, the approval's fixed body carries the same sentence, counted from the
+review record of the review that made the hold (the findings with a `noteAside` mark). The hold ends instead, with a settled
+history line in the style of the dismissal one, when a note that set a finding aside is gone (the notes of the repository
+are read again at the pass, `readNoteIds`; a hand edit or `prowlet memory remove` both end it), or when the repository now
+holds an approval for a set-aside finding (`note_aside_holds_approval` became true). Notes that cannot be read leave the
+hold as it is for the next pass; a dry pass settles nothing. A finding a note set aside is not counted by `dismissalUndone`:
+it rests on its note, which this check looks at. The notice repeats at every later review of the pull request while the
+carried set-aside stands.
 
 *What the owner sees.* `prowlet findings` lists the finding with `set aside by note m-3f9a1c20; it holds again once the note is
 removed` and does not count it as holding; `prowlet memory` counts it for the note; the review's history line says "N findings
-were set aside by your notes (m-...), so this review does not approve", and "N note citations were refused, so the finding
-holds" when some were refused. Every other reader treats the finding as set aside as well: the posted view (`postedView`) takes
+were set aside by your notes (m-...), so this review does not approve" (with `note_aside_holds_approval = false`: "..., and the
+review says so"), and "N note citations were refused, so the finding
+holds" when some were refused. `prowlet log` shows a row when a note is kept (`remember`, `dismiss-finding --remember`) or
+removed (`memory remove`): "you kept note m-..." or "you removed note m-...", with the repository and never the text, written
+best effort after the note's own file (a state database that cannot be opened never undoes a note). `prowlet approvals status`
+shows `note_aside_holds_approval off` for a repository that turned it off. Every other reader treats the finding as set aside as well: the posted view (`postedView`) takes
 it out of the counts and gives it the role `set-aside` (never folded into a standing finding), the page lists it apart ("Set
 aside by one of your notes, left out of the review"), the lists never name it as a pull request's top finding or in a preview,
 the chat is told "set aside by the owner's note m-..., so it holds nothing" (the id only, never the note's text), and the
@@ -4461,7 +4493,7 @@ characters is cut and can never match.
 Tests: `tests/core/noteAside.test.ts` (every rule above, each with a control; the whole panel with scripted answers; the prompts of
 the verifier, cross-examiner, follow-up and tie-break are never given a note; the record and the next review),
 `tests/core/noteAsideViews.test.ts` (the page, lists, chat and terminal read a set-aside finding as set aside), `tests/core/approvalModes.test.ts` and
-`tests/core/publishStep-dismissals.test.ts` (no approval), `tests/core/findings-command.test.ts` and
+`tests/core/publishStep-dismissals.test.ts` (the label in every kind of review, both setting values, no approval or approval), `tests/core/headMovePass-approval.test.ts` (a held approval and a removed note), `tests/core/dismiss-remember.test.ts` (the log rows), `tests/core/findings-command.test.ts` and
 `tests/core/memory-command.test.ts` (what the owner sees), `tests/ports/watch-store-memory-use.test.ts`.
 
 **`log.md`** is append-only text, a line per change. A line is added to the end of the file (nothing already there is

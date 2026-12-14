@@ -1448,7 +1448,7 @@ describe('prowlet pause and resume', () => {
 })
 
 describe('prowlet approvals', () => {
-  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\nhold_for_others = false\nlowered_holds_approval = true\nrefuted_holds_approval = "all"\napproval_mode = "lenient"\nsensitive_files = "hold"\nunusual_files = "hold"\n[repos."acme/docs"]\npublish = "post"\n`
+  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\nhold_for_others = false\nlowered_holds_approval = true\nnote_aside_holds_approval = false\nrefuted_holds_approval = "all"\napproval_mode = "lenient"\nsensitive_files = "hold"\nunusual_files = "hold"\n[repos."acme/docs"]\npublish = "post"\n`
 
   it('turns the switch off and on in the database, says so once, and records both changes', async () => {
     const h = harness()
@@ -1508,6 +1508,8 @@ describe('prowlet approvals', () => {
     )
     assert.match(on.out, /repository acme\/web: .*lowered_holds_approval on/)
     assert.match(on.out, /repository acme\/web: .*refuted_holds_approval all/)
+    assert.match(on.out, /repository acme\/web: .*note_aside_holds_approval off/)
+    assert.doesNotMatch(on.out, /repository acme\/api: .*note_aside_holds_approval/)
     assert.match(on.out, /repository acme\/web: .*approval_mode lenient/)
     assert.doesNotMatch(on.out, /repository acme\/api: .*approval_mode/)
     assert.match(on.out, /repository acme\/web: .*sensitive_files hold/)
@@ -2575,6 +2577,35 @@ describe('a review of a repository the owner keeps notes about', () => {
       saved?.findings.map((f) => f.noteAside),
       [id, id, id],
     )
+  })
+
+  it('says in the history that the review says so, not that it does not approve, when the repository lets a set-aside approve', async () => {
+    enqueue(1)
+    const rig = notesRig()
+    const kept = notesStore({ profile: rig.profile, clock: rig.clock, rng: lcg() })
+    const added = await kept.add('acme/api', 'first fact', 'remember')
+    assert.ok(added.ok)
+    const h = harness(
+      {
+        kind: 'text' as const,
+        text: `${WATCH_ALL}[repos."acme/api"]\nnote_aside_holds_approval = false\n`,
+      },
+      rig.profile,
+    )
+    h.setReviewer(() =>
+      Promise.resolve(
+        panelReview({ noteAside: [{ finding: finding('f0'), noteId: added.note.id }] }),
+      ),
+    )
+    await h.run('run', '--once')
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    assert.ok(
+      (done?.detail ?? '').includes(
+        `; 1 finding was set aside by your note (${added.note.id}), and the review says so`,
+      ),
+      done?.detail,
+    )
+    assert.ok(!(done?.detail ?? '').includes('does not approve'))
   })
 
   it('counts a refused citation in the history and in the record, and no set-aside for the note', async () => {

@@ -48,6 +48,13 @@ export type RepoSettings = {
    */
   loweredHoldsApproval: boolean
   /**
+   * A review in which one of the owner's notes set a finding aside never approves while this is true (the default): it
+   * is left to the owner, as a Comment that says a note set a finding aside, or as a notice when the repository does
+   * not post. When false, such a review may approve when every other gate passes, and the approval says a finding
+   * was set aside by the owner's note.
+   */
+  noteAsideHoldsApproval: boolean
+  /**
    * Which findings the verifier refuted keep an approval back: `lens` (the default) only those a lens reported,
    * `all` also the trace pass's candidates. A finding the verifier was unsure of always holds.
    */
@@ -88,6 +95,8 @@ export type PostSettings = {
   approveRequiresFullRead: boolean
   /** The repository's `lowered_holds_approval`: which earlier findings held an approval back (read again for a held approval). */
   loweredHoldsApproval: boolean
+  /** The repository's `note_aside_holds_approval` (default true): a held approval whose review set a finding aside by a note ends while it is true. */
+  noteAsideHoldsApproval: boolean
   /** The repository's `refuted_holds_approval`. */
   refutedHoldsApproval: RefutedHolds
   skipLabels: readonly string[]
@@ -102,6 +111,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   publish: 'draft',
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
+  noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   approvalMode: 'balanced',
   sensitiveFiles: 'post',
@@ -140,6 +150,7 @@ const KNOWN = {
     'hold_for_others',
     'approve_requires_full_read',
     'lowered_holds_approval',
+    'note_aside_holds_approval',
     'refuted_holds_approval',
     'approval_mode',
     'sensitive_files',
@@ -231,18 +242,21 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['hold_for_others', 'holdForOthers'],
         ['approve_requires_full_read', 'approveRequiresFullRead'],
         ['lowered_holds_approval', 'loweredHoldsApproval'],
+        ['note_aside_holds_approval', 'noteAsideHoldsApproval'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]
         if (v === undefined) continue
         // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
-        // value is refused on a pattern: lowered_holds_approval = true is the stricter one.
+        // value is refused on a pattern: lowered_holds_approval = true is the stricter one, and so is
+        // note_aside_holds_approval = true (its default).
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||
             (key === 'approve' && v === true) ||
             (key === 'hold_for_others' && v === false) ||
-            (key === 'approve_requires_full_read' && v === false))
+            (key === 'approve_requires_full_read' && v === false) ||
+            (key === 'note_aside_holds_approval' && v === false))
         ) {
           return fail(
             `'repos.${pattern}.${key}' is not allowed on an owner/* entry: approval is a choice for one named repository`,

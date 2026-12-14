@@ -33,7 +33,7 @@ import type {
   PanelFinding,
   PanelResult,
 } from './panelResult.js'
-import { HELD_BY_NOTE_CONSEQUENCE, loweredNitsHold } from './publication-policy.js'
+import { heldByNoteConsequence, loweredNitsHold } from './publication-policy.js'
 
 /**
  * One of the owner's notes as a review was given it. `scope` says where the note was written: `repository` is the
@@ -323,15 +323,21 @@ export function holdAgainBySecurity(
   return { stands, again }
 }
 
-/** What a review's history line says about the owner's notes that set findings aside, and the citations that did nothing. */
-export function noteAsideSentence(panel: Pick<PanelResult, 'noteAside' | 'noteRefused'>): string {
+/**
+ * What a review's history line says about the owner's notes that set findings aside, and the citations that did
+ * nothing. `holds` is the repository's `note_aside_holds_approval`: what follows for the approval depends on it.
+ */
+export function noteAsideSentence(
+  panel: Pick<PanelResult, 'noteAside' | 'noteRefused'>,
+  holds: boolean,
+): string {
   const aside = panel.noteAside ?? []
   const refused = panel.noteRefused ?? []
   const parts: string[] = []
   if (aside.length > 0) {
     const ids = [...new Set(aside.map((one) => one.noteId))].join(', ')
     parts.push(
-      `${aside.length} ${aside.length === 1 ? 'finding was' : 'findings were'} set aside by your ${aside.length === 1 ? 'note' : 'notes'} (${ids}), ${HELD_BY_NOTE_CONSEQUENCE}`,
+      `${aside.length} ${aside.length === 1 ? 'finding was' : 'findings were'} set aside by your ${aside.length === 1 ? 'note' : 'notes'} (${ids}), ${heldByNoteConsequence(holds)}`,
     )
   }
   if (refused.length > 0) {

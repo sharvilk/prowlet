@@ -137,7 +137,8 @@ export function holdingFindingsOf(
 /**
  * Whether a review record has a finding that holds the approval and that no live dismissal reaches now. A review that
  * approved (or would have) because the owner dismissed every finding it holds leaves a record like that once one of
- * the dismissals is undone, or no longer reaches its finding.
+ * the dismissals is undone, or no longer reaches its finding. A finding one of the owner's notes set aside is not
+ * counted: it rests on its note, which the held approval is checked against separately.
  */
 export function holdsWithoutDismissal(
   record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
@@ -145,7 +146,7 @@ export function holdsWithoutDismissal(
   dismissals: readonly StoredDismissal[],
 ): boolean {
   return holdingFindingsOf(record, settings, dismissals).some(
-    (finding) => finding.dismissed === null,
+    (finding) => finding.dismissed === null && finding.setAsideByNote === null,
   )
 }
 

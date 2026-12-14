@@ -38,7 +38,7 @@ export async function logCommand(context: CommandContext): Promise<number> {
       const what =
         e.repo === null
           ? ''
-          : `${`${e.repo}#${e.number ?? 0}`}${e.headSha === null ? '' : `  ${shortSha(e.headSha)}`}  `
+          : `${e.number === null ? e.repo : `${e.repo}#${e.number}`}${e.headSha === null ? '' : `  ${shortSha(e.headSha)}`}  `
       return `${formatLocal(e.at, config.schedule.timeZone)}  ${what}${e.detail}`
     })
     context.io.out(`${lines.join('\n')}\n`)

@@ -133,6 +133,8 @@ export type Setup = {
   requireFullReadLater?: boolean
   /** The repository's `lowered_holds_approval` when the review was decided (absent counts as false). */
   loweredHoldsApproval?: boolean
+  /** The repository's `note_aside_holds_approval` when the review was decided (absent counts as true). */
+  noteAsideHoldsApproval?: boolean
   /** The repository's `approval_mode` when the review was decided (absent counts as "balanced"). */
   approvalMode?: ApprovalMode
   /** The repository's `sensitive_files` and `unusual_files` when the review was decided (absent counts as "post"). */
@@ -260,6 +262,9 @@ export function build(over: Setup = {}) {
       ...(over.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: over.loweredHoldsApproval }),
+      ...(over.noteAsideHoldsApproval === undefined
+        ? {}
+        : { noteAsideHoldsApproval: over.noteAsideHoldsApproval }),
       ...(over.approvalMode === undefined ? {} : { approvalMode: over.approvalMode }),
       ...(over.sensitiveFiles === undefined ? {} : { sensitiveFiles: over.sensitiveFiles }),
       ...(over.unusualFiles === undefined ? {} : { unusualFiles: over.unusualFiles }),
@@ -307,6 +312,7 @@ export function build(over: Setup = {}) {
               holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
               approveRequiresFullRead: over.requireFullReadLater ?? true,
               loweredHoldsApproval: false,
+              noteAsideHoldsApproval: over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],

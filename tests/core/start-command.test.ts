@@ -26,6 +26,7 @@ import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { CreatePendingReview } from '../../src/core/review-writer-types.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
+import { noteAsideLine } from '../../src/core/publisher.js'
 import type { ClearCheck } from '../../src/core/runner.js'
 import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
@@ -4319,6 +4320,34 @@ describe('approval through the real run loop', () => {
     await r.run('run', '--once')
     assert.equal(r.writerDouble.approved().length, 0)
     assert.deepEqual(kinds(), ['posted'])
+  })
+
+  describe('a finding the owner’s note set aside', () => {
+    const aside = (): PanelReviewResult =>
+      panelReview({ noteAside: [{ finding: finding('n1'), noteId: 'm-3f9a1c20' }] })
+    const run = async (extra: string) => {
+      const r = rig()
+      r.state.config = `${APPROVE_CONFIG}${extra}`
+      store.pinRepository('acme/api', '5001', T0)
+      approvable(r)
+      enqueue(1)
+      r.state.reviewer = () => Promise.resolve(aside())
+      await r.run('run', '--once')
+      return r
+    }
+
+    it('by default posts a Comment that says so and does not approve', async () => {
+      const r = await run('')
+      assert.equal(r.writerDouble.approved().length, 0)
+      assert.deepEqual(kinds(), ['posted'])
+      assert.ok(r.writerDouble.commented()[0]?.body.includes(noteAsideLine(1)))
+    })
+
+    it('with note_aside_holds_approval = false approves, and the approval says so', async () => {
+      const r = await run('note_aside_holds_approval = false\n')
+      assert.equal(r.writerDouble.approved().length, 1)
+      assert.ok(r.writerDouble.approved()[0]?.body.includes(noteAsideLine(1)))
+    })
   })
 
   it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {

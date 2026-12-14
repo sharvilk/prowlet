@@ -107,6 +107,8 @@ export type ApprovalStepInput = {
   requireFullRead?: boolean
   /** The repository's `lowered_holds_approval`; absent counts as false. */
   loweredHoldsApproval?: boolean
+  /** The repository's `note_aside_holds_approval`; absent counts as true. */
+  noteAsideHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: RefutedHolds
   /** The repository's `approval_mode`; absent counts as `balanced`. */
@@ -496,6 +498,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: input.approval.loweredHoldsApproval }),
+      ...(input.approval.noteAsideHoldsApproval === undefined
+        ? {}
+        : { noteAsideHoldsApproval: input.approval.noteAsideHoldsApproval }),
       ...(input.approval.refutedHoldsApproval === undefined
         ? {}
         : { refutedHoldsApproval: input.approval.refutedHoldsApproval }),

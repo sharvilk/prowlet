@@ -131,6 +131,8 @@ export type ApprovalInput = {
   requireFullRead?: boolean
   /** The repository's `lowered_holds_approval`; absent counts as false. */
   loweredHoldsApproval?: boolean
+  /** The repository's `note_aside_holds_approval`; absent counts as true, and any value but an explicit false holds. */
+  noteAsideHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: 'lens' | 'all'
   /** The repository's `approval_mode`; absent counts as `balanced`, and any value that is not one of the three counts as `strict`. */

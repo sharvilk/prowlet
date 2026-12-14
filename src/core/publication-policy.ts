@@ -283,21 +283,30 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 const hasFindings = (v: ReviewVerdict): boolean =>
   v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
-/**
- * Whether one of the owner's notes set a finding aside in this review. Until the posted review can say so, such a
- * review never approves (`approvalWhy`) and never posts a Comment that reads as clean (`decideAfterWho` tells the
- * owner it needs him); both are lifted together when the posted review can say that a note set a finding aside.
- */
+/** Whether one of the owner's notes set a finding aside in this review. The posted review always says so. */
 const heldByNote = (v: ReviewVerdict): boolean => (v.heldByNote ?? 0) > 0
 
-/** What the history line says follows from a note setting a finding aside; changes together with the rule above. */
-export const HELD_BY_NOTE_CONSEQUENCE = 'so this review does not approve'
+/**
+ * Whether a review in which a note set a finding aside is kept from approving: with the repository's
+ * `note_aside_holds_approval` true, which is the default, any value but an explicit false takes the same stricter rule.
+ * Held, the review is left to the owner: a posted Comment that says a note set a finding aside when the repository
+ * posts, a notice when it does not. Not held, it may approve when every other gate passes, and the approval says so.
+ */
+export function noteAsideHolds(setting: unknown): boolean {
+  return setting !== false
+}
+
+/** What the history line says follows from a note setting a finding aside. */
+export const heldByNoteConsequence = (holds: boolean): string =>
+  holds ? 'so this review does not approve' : 'and the review says so'
 
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
-  if (heldByNote(input.verdict)) return 'note_set_aside'
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
+  if (heldByNote(input.verdict) && noteAsideHolds(approvalInput?.noteAsideHoldsApproval)) {
+    return 'note_set_aside'
+  }
   try {
     return approvalBlock(gatesOf(input, approvalInput, approvalEnabled))
   } catch {
@@ -469,9 +478,14 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  // A finding a note set aside with nothing else standing is told to the owner: a Comment would read as clean, and
-  // saying nothing would leave the pull request waiting on him unannounced. Lifted together with `approvalWhy`'s check.
-  if (heldByNote(verdict) && !standing) return needsYou('note_set_aside', hasFindings(verdict))
+  // With `note_aside_holds_approval` (the default) a finding a note set aside, with nothing else standing, is never
+  // approved: a repository that posts gets the Comment, which says a note set a finding aside, and one that does not
+  // tells the owner, so the pull request is not left waiting on him unannounced.
+  if (heldByNote(verdict) && !standing && noteAsideHolds(approval?.noteAsideHoldsApproval)) {
+    return posting
+      ? { kind: 'comment', reason: 'no_blocking', notApproved: 'note_set_aside' }
+      : needsYou('note_set_aside', hasFindings(verdict))
+  }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting

@@ -73,6 +73,7 @@ import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from '
 import type { State } from './command-common.js'
 import { notesForReview } from './memoryStore.js'
 import { noteAsideSentence, shownNote, splitNoteAsideEarlier } from './noteAside.js'
+import { noteAsideHolds } from './publication-policy.js'
 import { repoMemorySentence } from './repoMemory.js'
 import { attemptGate } from './stopGate.js'
 
@@ -596,6 +597,7 @@ export async function postSettingsNow(
       holdForOthers: settings.holdForOthers,
       approveRequiresFullRead: settings.approveRequiresFullRead,
       loweredHoldsApproval: settings.loweredHoldsApproval,
+      noteAsideHoldsApproval: settings.noteAsideHoldsApproval,
       refutedHoldsApproval: settings.refutedHoldsApproval,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
@@ -637,6 +639,7 @@ function approvalStepInput(
     holdForOthers: settings.holdForOthers,
     requireFullRead: settings.approveRequiresFullRead,
     loweredHoldsApproval: settings.loweredHoldsApproval,
+    noteAsideHoldsApproval: settings.noteAsideHoldsApproval,
     refutedHoldsApproval: settings.refutedHoldsApproval,
     approvalMode: settings.approvalMode,
     sensitiveFiles: settings.sensitiveFiles,
@@ -1018,7 +1021,10 @@ export async function claimAndReview(
     )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const asideSentence = noteAsideSentence(record.panel)
+    const asideSentence = noteAsideSentence(
+      record.panel,
+      noteAsideHolds(repoSettings.noteAsideHoldsApproval),
+    )
     const memorySentence = repoMemorySentence(record.panel.repoMemory)
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +

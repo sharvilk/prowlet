@@ -15,6 +15,7 @@ import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
 import { readPrState } from '../../src/core/prStateReader.js'
+import { noteAsideLine } from '../../src/core/publisher.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type {
@@ -55,6 +56,7 @@ const SETTINGS: PostSettings = {
   holdForOthers: true,
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
+  noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
@@ -71,6 +73,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
   const mutable = {
     state: clearState(OLD) as PrState | 'throws',
     settings: SETTINGS as PostSettings | null,
+    noteIds: new Set<string>() as ReadonlySet<string> | null,
     writerBuilds: 0,
     stateReads: 0,
     sleeps: [] as number[],
@@ -110,6 +113,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
           : Promise.resolve(mutable.state)
       },
       readSettings: () => Promise.resolve(mutable.settings),
+      readNoteIds: () => Promise.resolve(mutable.noteIds),
       sleep: (ms: number) => {
         mutable.sleeps.push(ms)
         return Promise.resolve()
@@ -665,6 +669,119 @@ describe('re-deciding a review held back by the state alone', () => {
       const done = await headMovePass(r.deps)
       assert.equal(done.approved, 0)
       assert.deepEqual(r.w.approved(), [])
+    })
+  })
+
+  describe('a hold whose review set a finding aside by a note', () => {
+    const NOTE = 'm-3f9a1c20'
+    const OFF: PostSettings = { ...SETTINGS, noteAsideHoldsApproval: false }
+    /** The record of a review that set one finding aside by a note: the finding, kept, with the note's id. */
+    const recordFor = (jobId: number): NewReviewRecord => ({
+      jobId,
+      repo: REPO,
+      number: 2,
+      headSha: OLD,
+      baseSha: sha(0xb1),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [
+        {
+          id: 'f1',
+          severity: 'major',
+          category: 'correctness',
+          file: 'src/a.ts',
+          line: 11,
+          endLine: null,
+          text: 'The loop skips the last row\nThe final page is never shown.',
+          kept: true,
+          noteAside: NOTE,
+          lens: 'correctness',
+          verdict: 'confirmed',
+        },
+      ],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'comment',
+      reviewId: 3131,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 40_000,
+    })
+    const held = (settings: PostSettings, notes: ReadonlySet<string> | null) => {
+      const r = rig()
+      r.mutable.settings = settings
+      r.mutable.noteIds = notes
+      store.saveReviewRecord(recordFor(hold()))
+      r.mutable.state = clearState(OLD)
+      return r
+    }
+    const lines = (): string[] => store.listEvents(20).map((e) => e.detail)
+
+    it('approves once the checks pass while the note stands and the repository lets a set-aside approve; the approval says so, with the count and nothing of the note', async () => {
+      const r = held(OFF, new Set([NOTE]))
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 1)
+      const body = r.w.approved()[0]?.body ?? ''
+      assert.ok(body.includes(noteAsideLine(1)))
+      assert.ok(!body.includes(NOTE))
+      assert.ok(!body.includes('The loop skips the last row'))
+    })
+
+    it('control: a hold whose review set nothing aside says nothing of it', async () => {
+      const r = rig()
+      r.mutable.settings = OFF
+      hold()
+      await headMovePass(r.deps)
+      assert.ok(!(r.w.approved()[0]?.body ?? '').includes('set aside'))
+    })
+
+    it('ends when the note is removed: no approval, the hold is settled and the line says why', async () => {
+      const r = held(OFF, new Set())
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('a note that set a finding aside is gone')))
+    })
+
+    it('ends when another note of the repository stands but the one that set the finding aside is gone', async () => {
+      const r = held(OFF, new Set(['m-00000001']))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+    })
+
+    it('ends when the repository now holds an approval for a set-aside finding (the setting at its default)', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('this repository now holds an approval for that')))
+    })
+
+    it('waits, neither approving nor ending, while the notes cannot be read', async () => {
+      const r = held(OFF, null)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+    })
+
+    it('a dry pass settles nothing and approves nothing, whatever it finds', async () => {
+      const r = rig({ dry: true })
+      r.mutable.settings = OFF
+      r.mutable.noteIds = new Set()
+      store.saveReviewRecord(recordFor(hold()))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
     })
   })
 
