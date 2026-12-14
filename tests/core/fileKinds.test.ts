@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { classifyPath, riskFiles } from '../../src/core/fileKinds.js'
+import { classifyPath, isAttackPath, riskFiles } from '../../src/core/fileKinds.js'
 import type { FileKind } from '../../src/core/fileKinds.js'
 
 describe('classifyPath', () => {
@@ -188,5 +188,24 @@ describe('classifyPath', () => {
       { path: 'package.json', kind: 'dependency_manifest' },
     ])
     assert.deepEqual(riskFiles([]), [])
+  })
+})
+
+describe('isAttackPath', () => {
+  it('judges each kind on its own, so a path of two kinds counts when one of them is an attack kind', () => {
+    for (const path of [
+      'secrets/seed_admin.sql',
+      'config/secrets/db.sql',
+      'db/migrations/credentials.sql',
+      'sql/dcl/grant_app_user.sql',
+    ]) {
+      assert.equal(isAttackPath(path), true, path)
+    }
+  })
+
+  it('leaves a plain migration, a manifest and an ordinary file alone', () => {
+    for (const path of ['db/migrations/001_add_column.sql', 'package.json', 'src/app.ts']) {
+      assert.equal(isAttackPath(path), false, path)
+    }
   })
 })

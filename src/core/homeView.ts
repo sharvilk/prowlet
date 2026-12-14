@@ -121,6 +121,7 @@ const REASON_GROUP: Record<NeedsYouReason, HomeGroupKey> = {
   steered_tool_call: 'forks',
   sensitive_files: 'sensitive',
   files_not_ordinary: 'sensitive',
+  note_set_aside: 'other',
 }
 
 /** The reasons a review never ran for, whose sentence is the engine's: only these three belong to a group. */

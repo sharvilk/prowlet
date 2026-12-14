@@ -1272,3 +1272,54 @@ describe('findings as the write-up counted them', () => {
     assert.ok(text.includes('1 major · 1 question'))
   })
 })
+
+describe('a finding one of the owner’s notes set aside', () => {
+  it('is drawn in its own list, not among the findings that stood', () => {
+    const text = allText(
+      view({
+        detail: detail({
+          postedKind: 'comment',
+          findings: [
+            finding({ id: 'F1', title: 'Stood one', posted: 'listed', postedSeverity: 'major' }),
+            finding({
+              id: 'F2',
+              title: 'Set aside one',
+              file: 'src/b.ts',
+              posted: 'set-aside',
+              postedSeverity: 'blocker',
+            }),
+          ],
+          counts: { major: 1 },
+        }),
+      }),
+    )
+    assert.ok(text.includes('Set aside by one of your notes, left out of the review: 1'))
+    assert.equal(text.split('Set aside one').length - 1, 1, 'drawn once')
+    assert.ok(text.includes('Stood one'))
+    assert.equal(text.includes('No finding stood after the verifier.'), false)
+  })
+
+  it('names the note by its id on the card, and when only that finding held says so instead of "No finding stood"', () => {
+    const text = allText(
+      view({
+        detail: detail({
+          postedKind: 'nothing',
+          findings: [
+            finding({
+              id: 'F2',
+              title: 'Set aside one',
+              file: 'src/b.ts',
+              posted: 'set-aside',
+              postedSeverity: 'blocker',
+              setAsideByNote: 'm-3f9a1c20',
+            }),
+          ],
+          counts: {},
+        }),
+      }),
+    )
+    assert.ok(text.includes('Set aside by your note m-3f9a1c20.'))
+    assert.ok(text.includes('A finding was set aside by one of your notes, so none stands.'))
+    assert.equal(text.includes('No finding stood after the verifier.'), false)
+  })
+})

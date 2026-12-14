@@ -63,6 +63,13 @@ export function isAboveNit(severity: Severity): boolean {
   return severity !== 'nit'
 }
 
+/** A finding without its `note` citation: the citation belongs to the pass that was shown the notes and to nothing after it. */
+export function withoutNote<T extends { note?: string }>(finding: T): Omit<T, 'note'> {
+  const rest: { note?: string } = { ...finding }
+  delete rest.note
+  return rest as Omit<T, 'note'>
+}
+
 /** Whether a finding is a security finding: its category is security, or a security lens reported it. */
 export function isSecurityFinding(category: string, lens: string | undefined): boolean {
   return category === 'security' || lens === 'security'
@@ -138,6 +145,12 @@ export type Finding = {
    */
   claim?: boolean
   /**
+   * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
+   * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the
+   * rules in `noteAside.ts` ever sets the finding aside.
+   */
+  note?: string
+  /**
    * inline: the line (or range) is shown by one hunk of the diff, so a review comment can sit there.
    * general: it cannot be anchored (no line, a line outside the hunks, a deleted, renamed-away or
    * binary file) and goes in the one combined comment.
@@ -179,6 +192,8 @@ export type FindingsResult =
 export const LIMITS = {
   findings: 50,
   id: 64,
+  /** A cited note id is kept up to this many characters; a longer one is cut and can never match a real id. */
+  noteId: 64,
   path: 512,
   title: 200,
   body: 6000,
@@ -525,6 +540,8 @@ export function validateFindings(
 
     const diagram = readDiagram(item.diagram)
     const claim = item.claim === true
+    // A note id is only a claim about which note covers the finding; any other value is ignored, never a rejection.
+    const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
 
     const where = anchorOf(diff, path, line.value, endLine.value)
     if (where === null) {
@@ -599,6 +616,7 @@ export function validateFindings(
         cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
       diagram: diagram.text,
       claim,
+      ...(cited === '' ? {} : { note: cited }),
       anchor: where.anchor,
       source,
       signals,

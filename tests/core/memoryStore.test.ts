@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { REPO_NOTES_MAX, NOTE_MAX_CHARS, SENTENCES } from '../../src/core/memory.js'
-import { notesStore } from '../../src/core/memoryStore.js'
+import { notesForReview, notesStore } from '../../src/core/memoryStore.js'
 import type { ProfilePort } from '../../src/core/ports.js'
 import { PROFILE, lcg, notesRig } from '../memoryRig.js'
 
@@ -403,5 +403,23 @@ describe('one bad file does not stop the others', () => {
     assert.equal(files.files.get(file('Acme__API.md'))?.text, text)
     assert.equal(files.files.has(file('acme__api.md')), false)
     assert.equal(files.files.has(`${PROFILE}/log.md`), false)
+  })
+})
+
+describe('the notes a review is given', () => {
+  const NOTE = '## m-3f9a1c20\nfact: x\nfrom: remember\nadded: 2026-12-11T18:02:11Z\n'
+
+  it('come with the repository the file itself names, as the review will check them against', async () => {
+    const { profile } = build({ [file('acme__api.md')]: `repo: Acme/API\n\n${NOTE}` })
+    const given = await notesForReview(profile, 'acme/api')
+    assert.ok(given.ok)
+    if (!given.ok) return
+    assert.equal(given.repo, 'acme/api')
+    assert.equal(given.notes.length, 1)
+  })
+
+  it('are not given at all from a file that names another repository', async () => {
+    const { profile } = build({ [file('acme__api.md')]: `repo: acme/web\n\n${NOTE}` })
+    assert.deepEqual(await notesForReview(profile, 'acme/api'), { ok: false })
   })
 })

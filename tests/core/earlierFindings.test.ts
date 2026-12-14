@@ -24,6 +24,7 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
+import { shownNote, splitNoteAsideEarlier } from '../../src/core/noteAside.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
@@ -2206,6 +2207,32 @@ describe('a finding the owner dismissed', () => {
       assert.deepEqual(passes, [])
       assert.equal(panel.dismissed?.length, 1)
       assert.equal(recordOf(panel).findings.length, 1)
+    })
+
+    it('keeps a finding a note set aside in the review when it stops early, with no pass run', async () => {
+      const aside = splitNoteAsideEarlier(
+        earlierFindingsOf({
+          findings: [{ ...record.findings[0], noteAside: 'm-3f9a1c20' } as KeptFinding],
+        }),
+        [
+          shownNote(
+            { id: 'm-3f9a1c20', fact: 'x', from: 'remember', added: '2026-12-11T18:02:11Z' },
+            'repository',
+            'acme/api',
+          ),
+        ],
+        'acme/api',
+      )
+      assert.equal(aside.aside.length, 1)
+      const { panel, passes } = await review({
+        earlier: aside.open,
+        followup: { answers: [] },
+        request: { diffTruncated: true },
+        options: { noteAsideEarlier: aside.aside },
+      })
+      assert.deepEqual(passes, [])
+      assert.equal(panel.noteAside?.length, 1)
+      assert.equal(recordOf(panel).findings[0]?.noteAside, 'm-3f9a1c20')
     })
 
     it('holds again at the next review once the dismissal is undone, whichever way the review before it ended', async () => {

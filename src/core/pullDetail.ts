@@ -12,6 +12,7 @@
 
 import type { PassName } from './budget.js'
 import { keyOfKept } from './earlierFindings.js'
+import { NOTE_ID_PATTERN } from './memory.js'
 import type {
   KeptFinding,
   StoredDismissal,
@@ -65,6 +66,8 @@ export type DetailFinding = {
   posted: PostedRole
   /** The severity it was written up with (a question, or the set's highest when it absorbed another). */
   postedSeverity: string
+  /** The id (never the text) of the owner's note that set it aside; null for any other finding. */
+  setAsideByNote: string | null
   /** For a folded finding: the id of the one that was listed in its place. */
   foldedInto: string | null
   /** For a listed finding: where the findings folded into it point. */
@@ -182,6 +185,8 @@ function findingsOf(
         postedSeverity: wrote.severity === '' ? f.severity : wrote.severity,
         foldedInto: wrote.foldedInto,
         alsoAt: wrote.alsoAt,
+        setAsideByNote:
+          f.noteAside !== undefined && NOTE_ID_PATTERN.test(f.noteAside) ? f.noteAside : null,
         id: f.id,
         severity: f.severity,
         category: f.category,

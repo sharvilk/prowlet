@@ -84,6 +84,9 @@ const isFolded = (finding) => finding.posted === 'folded'
 /** A finding the owner dismissed: the review did not list it, so it is drawn only as its own dismissed card. */
 const isDismissed = (finding) => finding.posted === 'dismissed'
 
+/** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
+const isSetAside = (finding) => finding.posted === 'set-aside'
+
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
@@ -145,7 +148,7 @@ export function findingCard(finding, hold = null) {
     {
       class: `finding sev-${severity}${refuted ? ' refuted' : ''}${
         hold === null ? '' : ' hold'
-      }${dismissed || isDismissed(finding) ? ' dismissed' : ''}`,
+      }${dismissed || isDismissed(finding) || isSetAside(finding) ? ' dismissed' : ''}`,
       ...attrs,
     },
     h(
@@ -178,6 +181,9 @@ export function findingCard(finding, hold = null) {
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
+    isSetAside(finding) && typeof finding.setAsideByNote === 'string'
+      ? h('p', { class: 'finding-note' }, `Set aside by your note ${finding.setAsideByNote}.`)
+      : null,
     hold === null ? null : holdNotes(hold, dismissed),
   )
 }
@@ -552,9 +558,12 @@ export function summaryLine(detail) {
 function reviewBlock(doc, detail, now, shown) {
   const draft = doc.draft ?? null
   const story = doc.story?.review ?? null
-  const kept = detail.findings.filter((f) => !isRefuted(f) && !isFolded(f) && !isDismissed(f))
+  const kept = detail.findings.filter(
+    (f) => !isRefuted(f) && !isFolded(f) && !isDismissed(f) && !isSetAside(f),
+  )
   const refuted = detail.findings.filter((f) => isRefuted(f))
   const dismissed = detail.findings.filter((f) => isDismissed(f))
+  const setAside = detail.findings.filter((f) => isSetAside(f))
   const holds = new Map((doc.findings?.holding ?? []).map((f) => [f.id, f]))
   const head = doc.findings?.head
   const card = (f) => {
@@ -602,7 +611,13 @@ function reviewBlock(doc, detail, now, shown) {
       : null,
     elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
-      ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          setAside.length > 0
+            ? 'A finding was set aside by one of your notes, so none stands.'
+            : 'No finding stood after the verifier.',
+        )
       : severityGroups(kept, card),
     dismissed.length === 0
       ? null
@@ -615,6 +630,18 @@ function reviewBlock(doc, detail, now, shown) {
             `Dismissed by you, left out of the review: ${dismissed.length}`,
           ),
           fileGroups(dismissed, card),
+        ),
+    setAside.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'dismissed-list' },
+          h(
+            'p',
+            { class: 'panel-text quiet' },
+            `Set aside by one of your notes, left out of the review: ${setAside.length}`,
+          ),
+          fileGroups(setAside, card),
         ),
     refuted.length === 0
       ? null

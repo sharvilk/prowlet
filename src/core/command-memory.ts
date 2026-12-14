@@ -53,7 +53,7 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     rng: context.ports.rng,
   })
 
-type Used = Map<string, { lastUsedAt: number; timesShown: number }> | null
+type Used = Map<string, { lastUsedAt: number; timesShown: number; timesSetAside: number }> | null
 
 /** When each note was last given to a review; empty before the state database exists, null when it cannot be read. */
 async function noteUse(context: CommandContext): Promise<Used> {
@@ -77,6 +77,12 @@ function lastUsed(used: Used, id: string): string {
   return row === undefined
     ? 'never'
     : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
+}
+
+/** How many findings a note has set aside, as the line that follows a note says it; empty when none. */
+function setAsideCount(used: Used, id: string): string {
+  const count = used?.get(id)?.timesSetAside ?? 0
+  return count === 0 ? '' : ` · set aside ${count} ${count === 1 ? 'finding' : 'findings'}`
 }
 
 /**
@@ -159,8 +165,12 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
     } else {
       context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
       for (const note of notes) {
+        const scope = [
+          ...(note.categories === undefined ? [] : [`categories ${note.categories.join(', ')}`]),
+          ...(note.paths === undefined ? [] : [`paths ${note.paths.join(', ')}`]),
+        ]
         context.io.out(
-          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used ${lastUsed(used, note.id)}\n`,
+          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used ${lastUsed(used, note.id)}${setAsideCount(used, note.id)}\n${scope.length === 0 ? '' : `    may set aside only: ${scope.join(' · ')}\n`}`,
         )
       }
     }

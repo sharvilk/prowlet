@@ -634,6 +634,30 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /dismissed by you 2 h ago: test code/)
   })
 
+  it('shows a finding an owner’s note set aside with the note that did it', () => {
+    const state = detail()
+    const pull = state.snapshot.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const findings = {
+      ...pull.findings,
+      holding: pull.findings.holding.map((f) =>
+        f.id === 'F1' ? { ...f, setAsideByNote: 'm-3f9a1c20' } : f,
+      ),
+    }
+    const rigged: UiState = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        pulls: { ...state.snapshot.pulls, 'acme/api#412': { ...pull, findings } },
+      },
+    }
+    assert.match(
+      text(rigged),
+      /set aside by your note m-3f9a1c20; it holds again once the note is removed/,
+    )
+    assert.doesNotMatch(text(detail()), /set aside by your note/)
+  })
+
   it('a pull request with no record has no such section', () => {
     const none = keys(inbox(), 'enter')
     assert.doesNotMatch(text(none), /what holds the approval/)

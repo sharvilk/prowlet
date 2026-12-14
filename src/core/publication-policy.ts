@@ -71,6 +71,8 @@ export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
     'The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure).',
   files_not_ordinary:
     'The change touches files outside ordinary source, tests and docs, so it needs your own review.',
+  note_set_aside:
+    'One of your notes set a finding aside, so PRowlet left this pull request to you; prowlet findings shows which.',
 }
 
 /**
@@ -101,6 +103,7 @@ export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
   steered_tool_call: false,
   sensitive_files: true,
   files_not_ordinary: false,
+  note_set_aside: false,
 }
 
 /**
@@ -113,6 +116,7 @@ const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
   'fork',
   'teams_not_listable',
   'files_not_ordinary',
+  'note_set_aside',
 ])
 
 const NOTHING_TO_READ_SUMMARY =
@@ -196,6 +200,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.earlierStill) ||
     !count(v.earlierUnsure) ||
     !count(v.lowered) ||
+    (v.heldByNote !== undefined && !count(v.heldByNote)) ||
     !count(v.unreadFiles) ||
     typeof v.deletionsUnsearched !== 'boolean' ||
     !count(v.redactions) ||
@@ -278,8 +283,19 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 const hasFindings = (v: ReviewVerdict): boolean =>
   v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
+/**
+ * Whether one of the owner's notes set a finding aside in this review. Until the posted review can say so, such a
+ * review never approves (`approvalWhy`) and never posts a Comment that reads as clean (`decideAfterWho` tells the
+ * owner it needs him); both are lifted together when the posted review can say that a note set a finding aside.
+ */
+const heldByNote = (v: ReviewVerdict): boolean => (v.heldByNote ?? 0) > 0
+
+/** What the history line says follows from a note setting a finding aside; changes together with the rule above. */
+export const HELD_BY_NOTE_CONSEQUENCE = 'so this review does not approve'
+
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
 function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
+  if (heldByNote(input.verdict)) return 'note_set_aside'
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
   try {
@@ -453,6 +469,9 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
+  // A finding a note set aside with nothing else standing is told to the owner: a Comment would read as clean, and
+  // saying nothing would leave the pull request waiting on him unannounced. Lifted together with `approvalWhy`'s check.
+  if (heldByNote(verdict) && !standing) return needsYou('note_set_aside', hasFindings(verdict))
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting

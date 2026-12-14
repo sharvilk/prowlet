@@ -16,6 +16,7 @@ import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindi
 import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isSecurityFinding } from './findings.js'
+import { NOTE_ID_PATTERN } from './memory.js'
 import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
 import { cleanLine } from './notifyEvent.js'
@@ -66,6 +67,8 @@ export type HoldingFinding = {
   dismissed: { reason: string; at: number } | null
   /** A live dismissal exists but does not reach it: this finding is rated higher than the one dismissed, or is a security finding the dismissed one was not. */
   raised: 'severity' | 'security' | null
+  /** The id of the owner's note that set this finding aside in the newest review, or null. The finding is listed because it holds again once the note is removed. */
+  setAsideByNote: string | null
   /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
   siblings: string[]
 }
@@ -111,6 +114,10 @@ export function holdingFindingsOf(
           ? null
           : { reason: dismissal.reason, at: dismissal.dismissedAt },
       raised: reach === 'covers' ? null : reach,
+      setAsideByNote:
+        finding.asideNote !== undefined && NOTE_ID_PATTERN.test(finding.asideNote)
+          ? finding.asideNote
+          : null,
       siblings: earlier
         .map((other, at) => ({ other, id: `F${at + 1}` }))
         .filter(

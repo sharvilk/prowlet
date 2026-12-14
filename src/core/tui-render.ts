@@ -592,7 +592,7 @@ const labeled = (label: string, value: string, width: number): Line[] => {
   ])
 }
 
-/** The findings that hold the approval, each with its id; the selected one is marked, and a dismissed one shows its reason. */
+/** The findings that hold the approval, each with its id; the selected one is marked, a dismissed one shows its reason and one a note set aside says which note. */
 function findingLines(
   state: UiState,
   findings: NonNullable<PullView['findings']>,
@@ -608,11 +608,13 @@ function findingLines(
       id: f.id,
       what: `${f.severity}  ${f.path}  ${f.title}`,
       dismissed: f.dismissed,
+      setAsideByNote: f.setAsideByNote,
     })),
     ...findings.gone.map((f) => ({
       id: f.id,
       what: `${f.title}  (not in the newest review)`,
       dismissed: { reason: f.reason, at: f.at },
+      setAsideByNote: null,
     })),
   ]
   entries.forEach((entry, index) => {
@@ -621,6 +623,16 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.setAsideByNote !== null) {
+      lines.push(
+        ...paragraph(
+          `set aside by your note ${entry.setAsideByNote}; it holds again once the note is removed`,
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
+    }
     if (entry.dismissed !== null) {
       lines.push(
         ...paragraph(

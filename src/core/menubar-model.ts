@@ -131,6 +131,7 @@ export const SHORT_REASONS: Record<NeedsYouReason, string> = {
   steered_tool_call: 'Review may have been steered',
   sensitive_files: 'Touches sensitive files',
   files_not_ordinary: 'Touches unusual files',
+  note_set_aside: 'A note set a finding aside',
 }
 
 /** The reasons that can come with a private draft, in the shorter words a row with " · draft ready" needs. */
