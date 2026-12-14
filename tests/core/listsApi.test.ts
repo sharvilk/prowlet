@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { resolveConfig } from '../../src/core/config.js'
 import {
+  BACKLOG_ROWS,
+  BACKLOG_WHY,
   FINISHED_ROWS,
   GROUP_PAGE_ROWS,
   HELD_REASONS,
@@ -825,5 +827,87 @@ describe('what happened since, on Changes asked and Approved', () => {
       assert.equal('since' in (doc.rows[0] ?? {}), false)
       assert.equal(doc.tiles, undefined)
     }
+  })
+})
+
+describe('the Backlog list', () => {
+  type Backlog = {
+    version: number
+    total: number
+    truncated: boolean
+    rows: {
+      repo: string
+      number: number
+      title: string
+      author: string | null
+      why: string
+      at: string
+    }[]
+  }
+  const hold = (
+    number: number,
+    source: 'search' | 'notification',
+    at: number,
+    state = 'backlog',
+  ) => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: true,
+        checkedAt: at,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number,
+        headSha: HEAD,
+        baseSha: 'c'.repeat(40),
+        baseRef: 'main',
+        title: `Pull ${number}`,
+        author: 'sam',
+        via: 'user',
+        state: state as 'backlog',
+        source,
+      },
+    )
+  }
+
+  it('lists the backlog oldest first with each one’s number, author and why, and leaves out jobs in any other state', async () => {
+    hold(7, 'notification', T0 - 2 * HOUR)
+    hold(5, 'search', T0 - 5 * HOUR)
+    hold(6, 'search', T0 - 3 * HOUR, 'queued')
+    const doc = await getJson<Backlog>('/api/lists/backlog')
+    assert.equal(doc.version, LISTS_VERSION)
+    assert.equal(doc.total, 2)
+    assert.equal(doc.truncated, false)
+    assert.deepEqual(
+      doc.rows.map((r) => [r.repo, r.number, r.title, r.author, r.why]),
+      [
+        ['acme/api', 5, 'Pull 5', 'sam', BACKLOG_WHY.firstStart],
+        ['acme/api', 7, 'Pull 7', 'sam', BACKLOG_WHY.later],
+      ],
+    )
+    assert.equal(doc.rows[0]?.at, new Date(T0 - 5 * HOUR).toISOString())
+  })
+
+  it('agrees with the Queue figure on Home and says when it was cut', async () => {
+    for (let n = 1; n <= BACKLOG_ROWS + 3; n++) hold(n, 'search', T0 - 10 * HOUR + n)
+    const doc = await getJson<Backlog>('/api/lists/backlog')
+    const inbox = await getJson<{ home: { kpis: { queue: { backlog: number } } } }>('/api/inbox')
+    assert.equal(doc.total, inbox.home.kpis.queue.backlog)
+    assert.equal(doc.rows.length, BACKLOG_ROWS)
+    assert.equal(doc.truncated, true)
+    assert.equal(doc.rows[0]?.number, 1)
+  })
+
+  it('is empty when nothing is held back, and has no page under it', async () => {
+    const doc = await getJson<Backlog>('/api/lists/backlog')
+    assert.deepEqual([doc.total, doc.rows.length, doc.truncated], [0, 0, false])
+    assert.equal((await get('/api/lists/backlog/blockers')).status, 404)
   })
 })

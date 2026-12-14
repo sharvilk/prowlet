@@ -43,6 +43,8 @@
 }
 :root {
   color-scheme: dark;
+  --repo-col: clamp(190px, 20vw, 340px); /* Repository column of a list row */
+  --repo-col-home: clamp(190px, 14vw, 300px); /* The same in Home's narrower panel */
   --bg: #060707; /* Page background */
   --chrome: #030404; /* Top bar */
   --sidebar: #040505; /* Sidebar */
@@ -217,14 +219,6 @@ dialog:focus-visible,
   font: 12px var(--mono);
   color: var(--hd);
 }
-.label {
-  display: flex;
-  min-width: 0;
-  white-space: nowrap;
-}
-.label .cut {
-  flex: 0 1 auto;
-}
 
 /* Top bar */
 .topbar {
@@ -371,7 +365,7 @@ a.tab:focus-visible,
   align-items: center;
   flex: 0 0 auto;
   min-width: 0;
-  max-width: 220px;
+  max-width: 270px;
   color: var(--text-2);
   text-decoration: none;
   border-right: 1px solid var(--line);
@@ -747,7 +741,7 @@ a.ttl:hover {
 }
 .recent-row {
   display: grid;
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) auto 120px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) auto 120px;
   gap: 12px;
   align-items: center;
   padding: 5px 12px;
@@ -923,6 +917,16 @@ tbody tr:last-child td {
 .sb-state.stopped,
 .sb-state.problem {
   color: var(--amber);
+}
+.sb-warn {
+  color: var(--amber);
+}
+.sb-cost,
+.statusbar > .sb-seg:not(.q) {
+  flex: none;
+}
+.statusbar > .sb-seg[hidden] {
+  display: none;
 }
 .sb-cost {
   font: 12px var(--font-mono);
@@ -1303,16 +1307,51 @@ main > .home {
   border-top: 1px solid var(--line-row);
 }
 .grp-row {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .grp-row .repo,
 .now-row .repo {
   display: block;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
+}
+/* A repository name is cut in the middle only when its row has no room: the start gives way first, with an ellipsis; the
+   end of the repository's name and the "#number" keep their room. `--keep` (set from `data-keep`) is the width in
+   characters of what is kept, in the monospace font, so the number is as wide as its own text, never a fixed width.
+   The parts are inline, so the text of a row still reads in one line. */
+.repo,
+.rlabel,
+.label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rhead {
+  display: inline-block;
+  max-width: calc(100% - var(--keep, 0ch));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* A browser that rounds in CSS sizes the start to whole characters, so the ellipsis sits against the kept end instead of
+   leaving the part of a character the box has over as a blank. One that does not keeps the box as it was. */
+@supports (width: round(down, 10px, 1px)) {
+  .rhead {
+    max-width: round(down, calc(100% - var(--keep, 0ch)), 1ch);
+  }
+}
+.tw td .repo {
+  max-width: 320px;
+}
+/* An underline is not drawn through an inline-block, so the start of a name gets its own. */
+.tw a.repo .rhead,
+.grp-row .repo:hover .rhead,
+.now-row .repo:hover .rhead,
+.lrow .repo:hover .rhead {
+  text-decoration: underline;
 }
 .grp-row .repo:hover,
 .now-row .repo:hover {
@@ -1381,10 +1420,31 @@ main > .home {
   color: var(--text-3);
   font-size: 12px;
 }
+/* Home's panel is narrow at 1280: the title keeps its room on the first line, and the kind with its severities has the
+   line under it. */
 .home .recent-row {
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) auto 90px auto;
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) 90px auto;
+  grid-template-areas:
+    'ref ttl when menu'
+    '. kind kind kind';
+  row-gap: var(--space-2);
   border-top: 1px solid var(--line-row);
   padding: var(--space-8) var(--space-16);
+}
+.home .recent-row > :first-child {
+  grid-area: ref;
+}
+.home .recent-row > .ttl {
+  grid-area: ttl;
+}
+.home .recent-row > .kind-cell {
+  grid-area: kind;
+}
+.home .recent-row > .when {
+  grid-area: when;
+}
+.home .recent-row > .row-menu {
+  grid-area: menu;
 }
 .chart {
   display: grid;
@@ -1643,7 +1703,11 @@ main > .home {
   }
   .home .recent-row {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: none;
     gap: var(--space-2) var(--space-12);
+  }
+  .home .recent-row > :is(:first-child, .ttl, .kind-cell, .when, .row-menu) {
+    grid-area: auto;
   }
   .grp-meta {
     display: none;
@@ -1688,6 +1752,10 @@ h1.lh {
 }
 .lintro {
   margin: 0 0 var(--space-14);
+  color: var(--text-2);
+}
+.showing {
+  margin: 0 0 var(--space-12);
   color: var(--text-2);
 }
 .crumb-line {
@@ -1787,12 +1855,11 @@ h1.lh {
   gap: var(--space-12);
   padding: var(--space-10) var(--space-16);
   border-top: 1px solid var(--line-row);
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
 }
 .lrow .repo {
   display: block;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
@@ -1828,7 +1895,9 @@ h1.lh {
   gap: 0 var(--space-4);
 }
 .lrow.grow-row {
-  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) minmax(0, 130px) minmax(0, 110px) 48px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 130px) minmax(0, 110px)
+    48px;
   cursor: default;
 }
 .lrow.sel {
@@ -1838,18 +1907,22 @@ h1.lh {
   color: var(--text-strong);
 }
 .lrow.frow {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px)
+    48px 72px;
 }
 .lrow.frow.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lrow.frow.with-now {
   grid-template-columns:
-    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
     48px 72px;
 }
 .lrow.frow.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px)
+    48px 72px;
 }
 .now {
   font-size: 12px;
@@ -2511,14 +2584,16 @@ dialog h2 {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.track {
+.passbar .track,
+.limit .track {
   display: block;
   height: 6px;
   border-radius: 3px;
   background: var(--line);
   overflow: hidden;
 }
-.track .fill {
+.passbar .track .fill,
+.limit .track .fill {
   display: block;
   height: 100%;
   background: var(--accent);
@@ -2983,17 +3058,6 @@ time .abs {
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 
-@media (max-width: 1199px) {
-  .chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: var(--space-4);
-  }
-  .chips > * {
-    flex: none;
-  }
-}
-
 /* A fold opens with the same small chevron everywhere. */
 .sev-group > summary,
 .refuted-list > summary,
@@ -3125,18 +3189,22 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 110px)
+    48px 72px;
 }
 .lhead.plain {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) 48px 72px;
 }
 .lhead.with-now {
   grid-template-columns:
-    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
     48px 72px;
 }
 .lhead.plain.with-now {
-  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px 72px;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px)
+    48px 72px;
 }
 .frow .sub.cut {
   display: -webkit-box;
@@ -3159,16 +3227,13 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     overflow: visible;
     clip: auto;
   }
-  .chips {
-    padding-right: calc(var(--space-24) + var(--space-8));
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-  }
 }
 
 /* Blockers and every group page: the row menu is the last column, as in the other lists. */
 .lrow.grow-row {
-  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px) 40px auto;
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 120px) minmax(0, 76px)
+    40px auto;
   gap: var(--space-10);
 }
 @media (max-width: 1199px) {
@@ -3209,6 +3274,90 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   padding-bottom: var(--space-24);
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+/* The Backlog list: pull request, title, why, author, wait, menu. The heading and the rows share one track list with a
+   fixed last track, so each heading sits over its cells; the reason wraps to two lines instead of being cut. */
+.lrow.brow,
+.lhead.brow {
+  grid-template-columns:
+    minmax(0, var(--repo-col)) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 110px)
+    56px 76px;
+}
+.lrow.brow .bwhy,
+.lrow.brow .ttl {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-overflow: clip;
+  overflow: hidden;
+}
+@media (max-width: 1199px) {
+  .lrow.brow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lrow.brow > :not(.repo):not(.when):not(.row-menu) {
+    grid-column: 1;
+  }
+  .lrow.brow > .row-menu {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    align-self: center;
+  }
+  .lrow.brow .bwhy .sr,
+  .lrow.brow .who .sr,
+  .lrow.brow .when .sr {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-4);
+    overflow: visible;
+    clip: auto;
+  }
+}
+.kpi-link {
+  color: inherit;
+  text-decoration: underline;
+}
+.kpi-link:hover {
+  color: var(--text-strong);
+}
+
+/* The legend above the sidebar's repository rows is always shown. */
+.side-legend {
+  margin: 0;
+  padding: 0 var(--space-16) var(--space-4);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* Home's finished rows: the kind and its severities share a cell; the "queued again" tag has its own line under the row. */
+.kind-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-8);
+  min-width: 0;
+}
+.recent-row .again-line {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.act-hidden {
+  margin: 0 0 var(--space-8);
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.linkish:hover {
+  color: var(--text-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {

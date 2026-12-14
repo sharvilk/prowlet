@@ -397,7 +397,7 @@ export function describeNextAction(action: NextAction, timeZone: string): string
     case 'quiet-hours':
       return `waiting${until}: quiet hours`
     case 'daily-cap':
-      return `waiting${until}: ${action.done} of ${action.cap} reviews done today`
+      return `waiting${until}: ${action.done} of ${action.cap} reviews started today`
     case 'interactive-session':
       return action.detection === 'open'
         ? `waiting${until}: a Claude Code session is open (checked again soon)`

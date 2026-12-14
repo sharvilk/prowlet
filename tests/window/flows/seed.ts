@@ -1,12 +1,13 @@
 // The synthetic store the flows run over: every kind of item the window draws, all of it made up (acme, invented
 // people, invented titles and figures). Times are relative to the moment of seeding, so the page's ages read normally.
 
-import { engineReason, failureSentence } from '../../../src/core/history.js'
+import { keyOfKept } from '../../../src/core/earlierFindings.js'
+import { droppedSentence, engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
-import { localDay } from '../../../src/core/zonedTime.js'
+import { localDay, startOfLocalDay } from '../../../src/core/zonedTime.js'
 import type { PassUsage } from '../../../src/core/usage.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../../src/core/watch-ports.js'
 import { sha } from '../../fixtures/github.js'
@@ -44,8 +45,11 @@ export type Seeded = {
   drafts: number[]
 }
 
+/** A repository with a long name (invented): it has a waiting item, a finished review and a backlog job. */
+export const LONG_REPO = 'acme-payments-platform/settlement-api'
+
 /** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
-export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143 }
+export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143, dismissedOut: 144 }
 
 export const NUMBERS: Seeded = {
   blockerDraft: 101,
@@ -139,6 +143,11 @@ const FINDINGS: Record<number, KeptFinding[]> = {
     ),
   ],
   143: [finding('d5', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14)],
+  // one finding stands; the other was dismissed before the review was kept, so the review left it out
+  144: [
+    finding('x1', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33),
+    finding('x2', 'major', 'The cache is never cleared', 'src/cache/clear.ts', 14),
+  ],
 }
 
 type Spec = {
@@ -147,6 +156,20 @@ type Spec = {
   title: string
   author: string
   ageMin: number
+  /** How the job was found; a notification when absent. */
+  source?: 'notification' | 'search'
+}
+
+/**
+ * The zone the harness runs the service in: a fixed-offset zone chosen so that it is about noon there when the store is
+ * seeded, so the seeded "today" (reviews 3 to 45 minutes old) never crosses the owner's midnight, whatever the hour the
+ * harness runs at. `Etc/GMT-N` is N hours EAST of UTC (the sign is inverted).
+ */
+export function harnessZone(now: number): string {
+  const utcHour = new Date(now).getUTCHours()
+  const east = 12 - utcHour
+  if (east === 0) return 'UTC'
+  return `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`
 }
 
 export async function seed(store: WatchStore, now: number): Promise<void> {
@@ -171,7 +194,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     author: spec.author,
     via: 'user' as const,
     state,
-    source: 'notification' as const,
+    source: spec.source ?? ('notification' as const),
   })
   const enqueue = (spec: Spec, state: 'queued' | 'backlog' = 'queued'): void => {
     store.saveCheck(checkOf(spec), jobOf(spec, state))
@@ -406,7 +429,11 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     'posted',
     'posted',
     null,
-    [finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9)],
+    [
+      finding('c3', 'blocker', 'The timeout never fires on a retry', 'src/client.ts', 31),
+      finding('c4', 'major', 'The client keeps the socket after a timeout', 'src/client.ts', 17),
+      finding('c1', 'minor', 'The timeout is not configurable', 'src/client.ts', 9),
+    ],
   )
   finished(
     { n: 125, repo: 'acme/web', title: 'Add the export button', author: 'ash-w', ageMin: 25 },
@@ -437,7 +464,10 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     const spec: Spec = { n, title: `Own pull request ${n}`, author: 'sam-r', ageMin: 3 * 24 * 60 }
     enqueue(spec)
     const id = claim(spec)
-    const findings = FINDINGS[n] ?? []
+    const own = FINDINGS[n] ?? []
+    const findings = own.map((f) =>
+      n === OWN_PULLS.dismissedOut && f.id === 'x2' ? { ...f, dismissed: true as const } : f,
+    )
     store.finish(id, 'done', now - spec.ageMin * MIN, findings.length, false, undefined, {
       kind: 'draft',
       reviewId: draftIdOf(n),
@@ -445,7 +475,45 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       repositoryId: '5001',
     })
     store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(n), 0.3))
+    const gone = findings.find((f) => f.dismissed === true)
+    if (gone !== undefined) {
+      store.dismissFinding({
+        repo: 'acme/api',
+        number: n,
+        fingerprint: keyOfKept(gone),
+        title: 'The cache is never cleared',
+        reason: 'The cache is cleared by the caller',
+        severity: 'major',
+        security: false,
+        headSha: headOf(n),
+        now: now - spec.ageMin * MIN + MIN,
+      })
+    }
   }
+  // One repository whose name is long (invented): a waiting item, a finished review and a backlog job, so the middle cut
+  // of a long name is on screen in the sidebar, the lists and Home.
+  const longRepo = LONG_REPO
+  needsYou(
+    { n: 151, repo: longRepo, title: 'Settle the day’s payments', author: 'ola-p', ageMin: 55 },
+    NEEDS_YOU_SUMMARIES.too_big,
+  )
+  finished(
+    { n: 152, repo: longRepo, title: 'Round the fees the same way', author: 'ola-p', ageMin: 42 },
+    'approved',
+    'approved',
+    null,
+  )
+  enqueue(
+    {
+      n: 153,
+      repo: longRepo,
+      title: 'Retry a settlement that timed out',
+      author: 'ola-p',
+      ageMin: 1500,
+      source: 'search',
+    },
+    'backlog',
+  )
   // Running now, queued, and in the backlog.
   const runningSpec: Spec = {
     n: 131,
@@ -458,7 +526,23 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   claim(runningSpec)
   enqueue({ n: 132, title: 'Group the settings screen', author: 'lee-t', ageMin: 8 })
   enqueue(
-    { n: 133, title: 'An old pull request found at the first start', author: 'sam-r', ageMin: 600 },
+    {
+      n: 133,
+      title: 'An old pull request a notification found later',
+      author: 'sam-r',
+      ageMin: 600,
+    },
+    'backlog',
+  )
+  enqueue(
+    {
+      n: 134,
+      repo: 'acme/web',
+      title: 'Rework the invoice export',
+      author: 'ana-k',
+      ageMin: 2900,
+      source: 'search',
+    },
     'backlog',
   )
 
@@ -533,14 +617,26 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+  // Routine checks between them, as the service writes one every pass, and a review the owner asked for that was dropped.
+  event('dropped', 127, droppedSentence('not_requested'), 35 * MIN)
+  for (let i = 0; i < 6; i++) event('pass', null, 'found: 1 skipped', (50 + i) * MIN)
+  event('pass', null, 'found: 1 queued, 1 skipped', 80 * MIN)
+  for (let i = 0; i < 3; i++) event('pass', null, 'found: 1 skipped', (100 + i) * MIN)
 
-  // The daily counter agrees with the one review the usage rows show today (the window's zone is UTC).
-  store.addReviews(localDay(now, 'UTC'), 1)
+  // The daily counter agrees with the reviews that ended today (in the harness's zone), so "Started today" never reads
+  // less than what ended; it is what the claim path would have counted.
+  const zone = harnessZone(now)
+  const endedToday = Object.values(store.countReviewsEndedSince(startOfLocalDay(now, zone))).reduce(
+    (sum, n) => sum + n,
+    0,
+  )
+  store.addReviews(localDay(now, zone), Math.max(1, endedToday))
 
   // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
   store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')
   store.noteHeadSeen('acme/web', 122, headOf(122), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/api', 124, headOf(1124), now - 5 * MIN, 'open')
+  store.noteHeadSeen(LONG_REPO, 152, headOf(152), now - 5 * MIN, 'open')
   store.noteHeadSeen('acme/web', 125, headOf(125), now - 5 * MIN, 'closed')
 
   // What the notifications still to send do not matter here: mark every row sent.

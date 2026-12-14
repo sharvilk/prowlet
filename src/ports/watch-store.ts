@@ -20,6 +20,7 @@ import type {
   TurnState,
 } from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
+import { droppedSentence } from '../core/history.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -37,6 +38,7 @@ import type {
   NewOutcome,
   NewReviewRecord,
   NoteUse,
+  NotificationCounts,
   OutcomeKind,
   PostedKind,
   PullRetention,
@@ -677,6 +679,13 @@ export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revi
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
 export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
+/** The statement behind `countReviewsEndedSince`: the notices a review's own end raised (a notice raised later about the same review, such as a held approval or a push, carries an episode and is left out); exported so a test can read its query plan. */
+export const COUNT_REVIEWS_ENDED_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' GROUP BY kind`
+/** The statement behind `countFinishedByRepoSince`; exported so a test can read its query plan. The index is named because left alone the planner walks the whole repository index to avoid the GROUP BY's sort. */
+export const COUNT_FINISHED_BY_REPO_SQL = `SELECT repo, COUNT(*) AS n FROM notifications INDEXED BY notifications_by_time
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind IN ('approved', 'posted', 'no_findings', 'failed')
+  GROUP BY repo`
 /** The statement behind `listNotificationsOfKindSince`; exported so a test can read its query plan. */
 export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ?
@@ -1194,6 +1203,22 @@ function recordedIds(
   }
 }
 
+function countByKind(rows: readonly Row[]): NotificationCounts {
+  const counts: NotificationCounts = {
+    draft_ready: 0,
+    needs_you: 0,
+    no_findings: 0,
+    approved: 0,
+    posted: 0,
+    failed: 0,
+  }
+  for (const row of rows) {
+    const kind = row['kind'] as keyof NotificationCounts
+    if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
+  }
+  return counts
+}
+
 export async function openWatchStore(path: string): Promise<WatchStore> {
   const { DatabaseSync } = await loadSqlite()
   if (path !== ':memory:') {
@@ -1208,6 +1233,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
     )
     migrate(opened)
+    // The inbox's per-repository count names this index, and a statement is prepared when it is first read: a missing
+    // index is refused here, at start, not at the first read of the inbox.
+    try {
+      opened.prepare(COUNT_FINISHED_BY_REPO_SQL)
+    } catch (error) {
+      if (/no such index/i.test((error as Error).message)) {
+        throw new StoreError(
+          'the state database has no index named notifications_by_time, which the inbox reads by: restore the file or let PRowlet rebuild it',
+        )
+      }
+      throw error
+    }
   } catch (error) {
     // a handle left open would later close over another database's -wal and -shm at the same path
     try {
@@ -1293,6 +1330,30 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     notificationsKept: null,
   }
 
+  /** Writes one history row and trims the history to what is kept; the caller holds the transaction. */
+  const insertEvent = (event: HistoryEvent, now: number): void => {
+    run(
+      `INSERT INTO events (at, kind, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, ?, ?)`,
+      now,
+      event.kind,
+      event.repo,
+      event.number,
+      event.headSha,
+      event.detail,
+    )
+    if (keep.historyRowsKept !== null) {
+      run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyRowsKept)
+    }
+  }
+
+  /** Writes the history row for a review the owner asked for that was dropped: the label and the reason's sentence. */
+  const tellDrop = (repo: string, number: number, reason: string | null, now: number): void => {
+    insertEvent(
+      { kind: 'dropped', repo, number, headSha: null, detail: droppedSentence(reason) },
+      now,
+    )
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
@@ -1349,21 +1410,35 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.verdict === 'skipped' &&
             check.reason !== null &&
             !UNDECIDED_SKIPS.has(check.reason)
+          const waitingWhere = `number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
+                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
+          const waitingParams = [
+            check.number,
+            check.repo,
+            alsoUnder ?? check.repo,
+            check.reason,
+            ...REREVIEW_PASSES,
+          ]
+          // Whether an owner-requested job is about to be dropped: the drop is then told in the history.
+          const asked =
+            decided && check.reason !== null
+              ? get(
+                  `SELECT 1 AS found FROM jobs WHERE ${waitingWhere} AND owner_requested = 1 LIMIT 1`,
+                  ...(waitingParams as (string | number)[]),
+                ) !== undefined
+              : false
           const dropped = decided
             ? run(
                 `UPDATE jobs SET state = 'dropped', failure = ?, updated_at = ?
-                 WHERE number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
-                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`,
+                 WHERE ${waitingWhere}`,
                 check.reason,
                 check.checkedAt,
-                check.number,
-                check.repo,
-                alsoUnder ?? check.repo,
-                check.reason,
-                ...REREVIEW_PASSES,
+                ...(waitingParams as (string | number)[]),
               )
             : 0
-          return { job: 'none', dropped }
+          const told = dropped > 0 && asked
+          if (told) tellDrop(check.repo, check.number, check.reason, check.checkedAt)
+          return { job: 'none', dropped, told }
         }
         const now = check.checkedAt
         const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
@@ -1389,14 +1464,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             existing['id'] as number,
           )
-          return { job: 'inserted', dropped: 0 }
+          return { job: 'inserted', dropped: 0, told: false }
         }
         if (
           existing !== undefined &&
           existing['state'] !== 'superseded' &&
           existing['state'] !== 'dropped'
         )
-          return { job: 'duplicate', dropped: 0 }
+          return { job: 'duplicate', dropped: 0, told: false }
         // A pull request the owner asked for (`prowlet review`) stays asked-for when its head moves
         // before the review has run: the newest earlier job was asked for and never reviewed.
         const earlier = get(
@@ -1437,7 +1512,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             existing['id'] as number,
           )
-          return { job: 'inserted', dropped: 0 }
+          return { job: 'inserted', dropped: 0, told: false }
         }
         run(
           `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, entered_backlog, created_at, updated_at)
@@ -1461,7 +1536,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           now,
         )
-        return { job: 'inserted', dropped: 0 }
+        return { job: 'inserted', dropped: 0, told: false }
       })
     },
 
@@ -1611,14 +1686,20 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       })
     },
 
-    retire(id, state, reason, now) {
-      run(
-        `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
-        state,
-        reason,
-        now,
-        id,
-      )
+    retire(id, state, reason, now, alreadyTold) {
+      transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          state,
+          reason,
+          now,
+          id,
+        )
+        if (changed === 0 || state !== 'dropped') return
+        const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
+        if (job === undefined || job['owner_requested'] !== 1 || alreadyTold === true) return
+        tellDrop(job['repo'] as string, job['number'] as number, reason, now)
+      })
     },
 
     clearAsk(id) {
@@ -2822,23 +2903,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     addEvent(event: HistoryEvent, now: number) {
-      transaction(() => {
-        run(
-          `INSERT INTO events (at, kind, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, ?, ?)`,
-          now,
-          event.kind,
-          event.repo,
-          event.number,
-          event.headSha,
-          event.detail,
-        )
-        if (keep.historyRowsKept !== null) {
-          run(
-            `DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`,
-            keep.historyRowsKept,
-          )
-        }
-      })
+      transaction(() => insertEvent(event, now))
     },
 
     recordUsage(attempt, passes, now) {
@@ -2903,19 +2968,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     countNotificationsSince(since) {
-      const counts = {
-        draft_ready: 0,
-        needs_you: 0,
-        no_findings: 0,
-        approved: 0,
-        posted: 0,
-        failed: 0,
-      }
-      for (const row of all(COUNT_NOTIFICATIONS_SQL, since)) {
-        const kind = row['kind'] as keyof typeof counts
-        if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
-      }
-      return counts
+      return countByKind(all(COUNT_NOTIFICATIONS_SQL, since))
+    },
+
+    countReviewsEndedSince(since) {
+      return countByKind(all(COUNT_REVIEWS_ENDED_SQL, since))
+    },
+
+    countFinishedByRepoSince(since) {
+      return all(COUNT_FINISHED_BY_REPO_SQL, since).map((row) => ({
+        repo: String(row['repo']),
+        n: Number(row['n']),
+      }))
     },
 
     listNotificationsOfKindSince(kind, since, limit) {

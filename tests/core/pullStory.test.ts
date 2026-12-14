@@ -199,6 +199,11 @@ describe('a head that moved during a review', () => {
       story.review?.line,
       'Posted nothing: the author pushed a new commit while PRowlet was reviewing. Not approved: 1 blocker',
     )
+    assert.equal(
+      story.review?.line.includes('2 blockers'),
+      false,
+      'a refuted blocker does not hold the approval',
+    )
   })
 
   it('puts the backlog job in words with what it needs from the owner', () => {
@@ -242,12 +247,19 @@ describe('a newer commit that was not the reason', () => {
 
 describe('the findings', () => {
   it('come worst first, then by file and line, with the counts of those that stood', () => {
-    const detail = detailOf()
+    const detail = detailOf({ postedKind: 'comment' })
     assert.deepEqual(
       detail.findings.map((f) => f.id),
       ['r1', 'x1', 'j1', 'm0', 'm1', 'n1'],
     )
     assert.deepEqual(detail.counts, { blocker: 1, major: 1, minor: 2, nit: 1 })
+    // a private draft lists the refuted finding too, and the owner's notice counts it
+    assert.deepEqual(detailOf({ postedKind: 'draft' }).counts, {
+      blocker: 2,
+      major: 1,
+      minor: 2,
+      nit: 1,
+    })
   })
 })
 
@@ -279,7 +291,7 @@ describe('the outcome line', () => {
   it('names a blocker beside a private draft', () =>
     assert.equal(
       one({ postedKind: 'draft' }),
-      'Not approved: 1 blocker. Kept as a private draft with 5 findings',
+      'Not approved: 1 blocker. Kept as a private draft with 6 findings',
     ))
   it('gives PRowlet’s own reason when it posted nothing and the head did not move', () =>
     assert.equal(
@@ -577,5 +589,124 @@ describe('what the head-move pass saw after the review', () => {
       now: NOW,
     })
     assert.equal(pullStory(view, null).canReview, false)
+  })
+})
+
+describe('a review whose outcome row is gone', () => {
+  const seenAs = (state: 'open' | 'merged' | 'closed', head = A): PullSince => ({
+    seen: { head, lastReadAt: NOW - MIN, state, stateAt: NOW - MIN },
+    jobs: [],
+  })
+  const view = (over: Partial<Parameters<typeof pullView>[0]> = {}) =>
+    pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'needs_you', summary: WHY, lastTouchedAt: NOW - 2 * MIN })],
+      jobs: [job(), job({ id: 2, headSha: B, state: 'backlog', createdAt: NOW - 5 * MIN })],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+      ...over,
+    })
+  const storyOf = (facts: PullSince, jobs?: QueuedJob[]) => {
+    const v = view(jobs === undefined ? {} : { jobs })
+    return pullStory(v, detailOf({ postedKind: 'nothing' }), seenOf(v, facts, undefined, false))
+  }
+
+  it('says what the review did on which commit, and that the pull request was then merged', () => {
+    const story = storyOf(seenAs('merged'))
+    assert.equal(story.ended, 'merged')
+    assert.match(
+      story.happened,
+      /^PRowlet reviewed commit aaaaaaa and left it for you to review\. The pull request was then merged\.$/,
+    )
+    assert.equal(story.happened.includes('has not reviewed'), false)
+  })
+
+  it('says closed when the pass read it closed, never "closed or merged"', () => {
+    const story = storyOf(seenAs('closed'))
+    assert.equal(story.ended, 'closed')
+    assert.match(story.happened, /The pull request was then closed\.$/)
+    assert.equal(/merged/.test(story.happened), false)
+  })
+
+  it('says only what the review did while the pull request is open', () => {
+    const story = storyOf(seenAs('open'))
+    assert.equal(story.ended, null)
+    assert.equal(story.happened, 'PRowlet reviewed commit aaaaaaa and left it for you to review.')
+  })
+
+  it('gives the time of the read that saw it end', () => {
+    assert.equal(storyOf(seenAs('merged')).endedAt, new Date(NOW - MIN).toISOString())
+    assert.equal(storyOf(seenAs('open')).endedAt, null)
+  })
+})
+
+describe('an approval whose review is no longer kept', () => {
+  const approvedJob = job({ findings: 7, state: 'done' })
+  const make = (state: 'open' | 'merged') => {
+    const v = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'approved', summary: null, counts: { minor: 7 } })],
+      jobs: [approvedJob],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const facts: PullSince = {
+      seen: { head: A, lastReadAt: NOW - MIN, state, stateAt: NOW - MIN },
+      jobs: [],
+    }
+    return pullStory(v, null, seenOf(v, facts, undefined, false))
+  }
+
+  it('says the approval had 7 findings, that the review is gone, and that it still stands when the pull request is open at the same commit', () => {
+    const story = make('open')
+    assert.equal(
+      story.pending,
+      'Approved with 7 findings; the review itself is no longer kept. The approval still stands: the pull request was last read open at the same commit.',
+    )
+    assert.equal(story.pending?.includes('kept no findings'), false)
+  })
+
+  it('does not say the approval stands once the pull request ended', () => {
+    const story = make('merged')
+    assert.equal(story.pending, 'Approved with 7 findings; the review itself is no longer kept.')
+  })
+})
+
+describe('a backlog job says how it entered the backlog', () => {
+  const label = (source: 'search' | 'notification'): string =>
+    pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [],
+        jobs: [job({ state: 'backlog', source })],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      }),
+      null,
+    ).state?.label ?? ''
+
+  it('keeps the first-start words for a job the first-start search listed', () => {
+    assert.equal(
+      label('search'),
+      'In the backlog: open at the first start, not reviewed unless asked',
+    )
+  })
+
+  it('says a notification after the first start found a request that was already open', () => {
+    const words = label('notification')
+    assert.match(
+      words,
+      /^In the backlog: found after the first start, but the request was already open before it/,
+    )
+    assert.equal(words.includes('open at the first start'), false)
   })
 })

@@ -106,7 +106,9 @@ version, and says what to do about anything that is not right. A warning is advi
 
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
-`prowlet review owner/repo#123` queues one of them. It also reviews a pull request again at the head PRowlet already
+`prowlet review owner/repo#123` queues one of them. A backlog pull request that listed you as a reviewer
+and that later closes, or stops asking for your review, is dropped, and the window's Activity says so with one
+"Dropped" row. `prowlet review` also reviews a pull request again at the head PRowlet already
 reviewed (after an upgrade, or for an item that needs you), unless PRowlet approved that head.
 
 ## Which GitHub account
@@ -643,8 +645,10 @@ An item of `needsYou` or `recent`:
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |
+| `lastFailure` | object or null | `sentence` and `at` of what went wrong in the last GitHub check (a rate limit, a refused sign-in, no network); null when it worked |
+| `reviewingSince` | string or null | when the oldest review now running was claimed; null when none runs |
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
-| `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
+| `today` | object | `reviews` started today (a review counts when it is claimed, so one in progress is already in it), `attempts` (passes written when a pass ends), `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
 
 `home` (every time is ISO 8601 text; every figure is made from PRowlet's own records, and one that cannot be made is null):
 
@@ -657,7 +661,10 @@ An item of `needsYou` or `recent`:
 | `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
 | `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
 | `outcomes24h` | object | true counts of what ended in the last 24 hours: `commented` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
-| `doneToday` | object | what ended each way since your calendar day began: `commented`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
+| `doneToday` | object | the reviews that ended each way since your calendar day began: `commented`, `approved`, `draftsLeft` (ended leaving you a private draft), `noFindings`, `yourCall` (ended leaving the call to you) and `failed`; the counts are of notices raised today (the contract of version 1) |
+| `endedToday` | object | additive: the same six keys, counted per review: one for each review that ended today, by what it left. A notice raised later about a review that already ended (an approval held, a push) is not counted again. The window's "Ended today" and "Left to you" read this |
+| `finished` | object | the newest ten finished reviews of each kind in the last 24 hours (`commented`, `approved`, `noFindings`, `failed`), the rows behind `outcomes24h` |
+| `repos`, `reposMore` | array, number | per repository: `waiting` now and `finished` in the last 24 hours, for every repository named in the settings and every one with either; at most 50, the rest counted in `reposMore` |
 | `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
 | `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
 | `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
@@ -1161,16 +1168,17 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
-- **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>` and `/api/lists/<changes|approved|no-findings|failed>`)
-  feed the window's list screens. They are new documents with their own `"version": 1`, added without changing
-  `/api/inbox`; their counts are the inbox's (the waiting items, and `home.outcomes24h`), their rows are bounded (300,
-  50 and 200) and a cut is said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
+- **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>`, `/api/lists/backlog` and
+  `/api/lists/<changes|approved|no-findings|failed>`) feed the window's list screens. They are new documents with their
+  own `"version": 1`, added without changing `/api/inbox`; their counts are the inbox's (the waiting items, and
+  `home.outcomes24h`), their rows are bounded (300, 50 and 200; the backlog's 200 are the oldest first) and a cut is
+  said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
 - **Read only, apart from seven actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
-  `review` and `dismiss`; the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
+  `review` and `dismiss` (`review-again` is also what the window's Review now does for a backlog row); the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
   Each needs the session, the page's own origin, the page's own request (`Sec-Fetch-Site: same-origin`) and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
   `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body

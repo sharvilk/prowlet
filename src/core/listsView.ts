@@ -13,9 +13,10 @@ import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
 import { tilesOf } from './sinceNow.js'
+import type { QueuedJob } from './watch-types.js'
 import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
-import type { InboxItem } from './views.js'
+import type { InboxItem, ReviewNow } from './views.js'
 import type { NotificationCounts, RecordFindings } from './watch-ports.js'
 
 /** The version of every list document; it changes only when a field is removed or its meaning changes. */
@@ -26,6 +27,8 @@ export const NEEDS_YOU_ROWS = 300
 export const GROUP_PAGE_ROWS = 50
 /** The most rows a list of finished reviews carries. */
 export const FINISHED_ROWS = 200
+/** The most rows the Backlog list carries; the total counts every pull request waiting there. */
+export const BACKLOG_ROWS = 200
 /** The most findings a preview lists; the rest are counted. */
 export const PREVIEW_FINDINGS = 8
 /** The most repositories a chip row names. */
@@ -147,6 +150,8 @@ export type ListRow = {
   author: string | null
   /** The worst kept finding of a draft, from the pull request's newest review record; null for anything else or when it kept none. */
   top: TopFinding | null
+  /** Where the pull request's review stands now: queued again (with its place) or being reviewed again; null when neither. */
+  review: ReviewNow | null
   at: string
   url: string | null
 }
@@ -217,6 +222,7 @@ function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | 
     counts: item.counts,
     author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
     top: topFor(item, record),
+    review: item.review,
     at: iso(item.at),
     url: item.url,
   }
@@ -293,6 +299,8 @@ export type FinishedRow = {
   author: string | null
   /** Changes asked and Approved only: what happened to the pull request since PRowlet spoke, from what the head-move pass stored; null when it never read the pull request. */
   since?: Since | null
+  /** Where the pull request's review stands now: queued again (with its place) or being reviewed again; null when neither. */
+  review: ReviewNow | null
   at: string
   url: string | null
 }
@@ -369,6 +377,7 @@ export function finishedDocument(
   now: number,
   held?: FinishedDocument['held'],
   sinceOf?: (row: SinceRow & { repo: string; number: number }) => Since | null,
+  reviewOf?: (repo: string, number: number) => ReviewNow | null,
 ): FinishedDocument {
   const total = counts[FINISHED_LISTS[name].count]
   const withSince = sinceOf !== undefined && (name === 'changes' || name === 'approved')
@@ -416,6 +425,10 @@ export function finishedDocument(
         author:
           item.repo !== null && item.number !== null ? authorOf(item.repo, item.number) : null,
         ...(withSince ? { since } : {}),
+        review:
+          reviewOf === undefined || item.repo === null || item.number === null
+            ? null
+            : reviewOf(item.repo, item.number),
         at: iso(item.at),
         url: item.url,
       }
@@ -428,5 +441,60 @@ export function finishedDocument(
         }
       : {}),
     ...(held === undefined ? {} : { held }),
+  }
+}
+
+/** Why a pull request is in the backlog, in the words of its row. */
+export const BACKLOG_WHY = {
+  firstStart: 'Open at the first start',
+  later: 'Found later, but already open before the first start',
+} as const
+
+export type BacklogRow = {
+  id: number
+  repo: string
+  number: number
+  title: string
+  author: string | null
+  /** One of `BACKLOG_WHY`: how the job came to be held back. */
+  why: string
+  /** When PRowlet first held the pull request back. */
+  at: string
+}
+
+export type BacklogDocument = {
+  version: typeof LISTS_VERSION
+  generatedAt: string
+  /** Every pull request in the backlog. */
+  total: number
+  /** More are waiting than `rows` carries. */
+  truncated: boolean
+  /** Oldest first, at most `BACKLOG_ROWS`. */
+  rows: BacklogRow[]
+}
+
+/**
+ * The backlog: the jobs the first start's listing held back, which wait until the owner asks. A job the first search
+ * listed was open at the first start; one that arrived by notification afterwards was found later but was already
+ * open before it.
+ */
+export function backlogDocument(jobs: readonly QueuedJob[], now: number): BacklogDocument {
+  const waiting = jobs
+    .filter((j) => j.state === 'backlog')
+    .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
+  return {
+    version: LISTS_VERSION,
+    generatedAt: iso(now),
+    total: waiting.length,
+    truncated: waiting.length > BACKLOG_ROWS,
+    rows: waiting.slice(0, BACKLOG_ROWS).map((j) => ({
+      id: j.id,
+      repo: j.repo,
+      number: j.number,
+      title: cleanText(j.title, TITLE_MAX),
+      author: j.author === '' ? null : cleanText(j.author, 80),
+      why: j.source === 'search' ? BACKLOG_WHY.firstStart : BACKLOG_WHY.later,
+      at: iso(j.createdAt),
+    })),
   }
 }

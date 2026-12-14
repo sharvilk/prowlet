@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { startChrome } from './chrome.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
-import { NUMBERS, OWN_PULLS, headOf } from './seed.js'
+import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, headOf } from './seed.js'
 import { startServer } from './server.js'
 import type { Server } from './server.js'
 
@@ -128,7 +128,7 @@ flow('open', async ({ page }, step) => {
       'Running',
       '1 reviewing',
       '1 queued',
-      '2 backlog',
+      '4 backlog',
       '1 failed',
       'Usage limit: clear',
       'today',
@@ -197,7 +197,13 @@ flow('open', async ({ page }, step) => {
 flow('home', async ({ page }, step) => {
   await go(page, '#/', title('Home'))
   await step('every figure is there', async () => {
-    for (const label of ['Needs you', 'Queue', 'Reviewed in the last hour', 'Median wait', 'Today'])
+    for (const label of [
+      'Needs you',
+      'Queue',
+      'Reviews run in the last hour',
+      'Median wait',
+      'Today',
+    ])
       await has(page, label)
     await has(page, 'Reviewing now')
     await has(page, 'Arrived vs reviewed')
@@ -213,6 +219,34 @@ flow('home', async ({ page }, step) => {
     assert.ok(reviewed.w > 4, `a Reviewed bar is ${reviewed.w}px wide`)
     assert.notEqual(arrived.bg, reviewed.bg, 'Arrived and Reviewed are one colour')
   })
+  await step('each Ended today bar draws its own tone, none of them the Usage green', async () => {
+    const fills = await page.eval<[string, string][]>(
+      `[...document.querySelectorAll('.done-row')].map((r) => [r.querySelector('.done-l').innerText, getComputedStyle(r.querySelector('.fill')).backgroundColor])`,
+    )
+    const colour = (label: string): string => fills.find(([l]) => l === label)?.[1] ?? ''
+    for (const label of ['Commented', 'Approved', 'No findings', 'Failed', 'Left to you'])
+      assert.notEqual(colour(label), '', `no bar for ${label}`)
+    assert.equal(
+      new Set(fills.map(([, c]) => c)).size,
+      5,
+      `the bars share colours: ${JSON.stringify(fills)}`,
+    )
+  })
+  await step(
+    'the counts agree: Started today covers the reviews run in the hour, and the Ended today rows add up',
+    async () => {
+      const figures = await page.eval<Record<string, number>>(
+        `(() => { const out = {}; for (const k of document.querySelectorAll('.kpi')) out[k.querySelector('.kpi-l').innerText] = Number(k.querySelector('.kpi-v').innerText.replace(/,/g, '')); const t = document.querySelector('#done-h'); out.ended = Number(t.innerText.split('·')[1]); out.endedRows = [...document.querySelectorAll('.done-n')].reduce((a, e) => a + Number(e.innerText), 0); return out })()`,
+      )
+      assert.equal(figures['ended'], figures['endedRows'], 'the rows do not add up to Ended today')
+      const started = figures['Started today'] ?? 0
+      assert.ok(
+        started >= (figures['Reviews run in the last hour'] ?? 0),
+        `Started today ${started} is below the reviews run in the last hour`,
+      )
+      assert.ok(started >= 1, 'nothing started today')
+    },
+  )
   await step('there is no alert while nothing is off', async () => {
     assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
   })
@@ -287,14 +321,14 @@ flow('lists', async ({ page }, step) => {
   await step('chips filter the list', async () => {
     await go(page, '#/needs-you', title('Needs you'))
     const all = await page.count('#screen a.repo')
-    assert.equal(all, 12)
+    assert.equal(all, 13)
     await page.click('button[data-key="chip-group:blockers"]')
     assert.equal(await page.count('#screen a.repo'), 2)
     await page.click('button[data-key="chip-repo:acme/web"]')
     assert.equal(await page.count('#screen a.repo'), 0)
     await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
-    assert.equal(await page.count('#screen a.repo'), 12)
+    assert.equal(await page.count('#screen a.repo'), 13)
   })
   await step(
     'a group page moves with j and k, shows the preview, and Enter opens the pull request',
@@ -393,7 +427,7 @@ flow(
       await confirmAndWait(page)
       await waitNotice(page, 'dismissed')
       await go(page, '#/needs-you', title('Needs you'))
-      assert.equal(await page.count('#screen a.repo'), 11)
+      assert.equal(await page.count('#screen a.repo'), 12)
       await hasNot(page, 'acme/api#105')
     })
     await step(
@@ -462,13 +496,13 @@ flow('what happened since', async ({ page }, step) => {
     'Approved says what became of each approval, with tiles counted from them',
     async () => {
       await go(page, '#/posted/approved', title('Approved'))
-      assert.deepEqual((await nowWords()).sort(), ['merged', 'no change'])
+      assert.deepEqual((await nowWords()).sort(), ['merged', 'no change', 'no change'])
       for (const text of ['Standing', 'Merged', 'Withdrawn', 'Kept'])
         assert.ok(await visible(page, text, '.since-tiles'), `the tile ${text}`)
       const tiles = await page.eval<string[]>(
         `[...document.querySelectorAll('.since-tiles .kpi')].map((n) => n.querySelector('.kpi-v').innerText)`,
       )
-      assert.deepEqual(tiles, ['1', '1', '0', '1'])
+      assert.deepEqual(tiles, ['2', '1', '0', '1'])
       await page.shot('approved-now')
     },
   )
@@ -927,6 +961,213 @@ flow('narrow window', async ({ page }, step) => {
   await page.viewport(1280)
 })
 
+flow('tabs at 1024', async ({ page }, step) => {
+  await page.viewport(1024)
+  for (const n of [121, 101, 102, 111])
+    await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
+  await go(page, '#/', title('Home'))
+  await step('a tab that does not fit is counted in a visible button, on Home too', async () => {
+    const strip = await page.eval<{
+      hidden: number
+      shown: number
+      more: string
+      moreIn: boolean
+      cut: string[]
+    }>(`(() => {
+      const bar = document.getElementById('tabbar').getBoundingClientRect()
+      const tabs = [...document.querySelectorAll('#tabbar .tab')]
+      const more = document.querySelector('#tabbar .tab-more')
+      const m = more ? more.getBoundingClientRect() : null
+      return {
+        hidden: tabs.filter((t) => t.hidden).length,
+        shown: tabs.filter((t) => !t.hidden).length,
+        more: more ? more.innerText : '',
+        moreIn: m !== null && m.width > 0 && m.left >= bar.left - 1 && m.right <= bar.right + 1,
+        cut: tabs.filter((t) => !t.hidden && t.getBoundingClientRect().right > bar.right + 1).map((t) => t.innerText),
+      }
+    })()`)
+    assert.ok(strip.shown >= 1, 'no tab is shown')
+    assert.ok(strip.hidden > 0, `four pull request tabs fit at 1024: ${JSON.stringify(strip)}`)
+    assert.equal(strip.more, `${strip.hidden} more`, JSON.stringify(strip))
+    assert.deepEqual(strip.cut, [], 'a tab is cut at the strip edge with no mark')
+    assert.ok(strip.moreIn, `the more button is not inside the tab bar: ${JSON.stringify(strip)}`)
+  })
+  await page.viewport(1280)
+})
+
+flow('references', async ({ page }, step) => {
+  type Cut = { head: boolean; tail: boolean; num: boolean; numInside: boolean; text: string }
+  /** Draws rows through the page's own render code into the list's own row class, and measures what is cut. */
+  const measure = (refs: [string, number][]): Promise<Cut[]> =>
+    page.eval<Cut[]>(`(async () => {
+      const render = await import('/render.js')
+      document.getElementById('ref-probe')?.remove()
+      const box = document.createElement('ul')
+      box.id = 'ref-probe'
+      box.className = 'lrows'
+      box.style.cssText = 'list-style:none;margin:0;padding:0'
+      for (const [repo, n] of ${JSON.stringify(refs)}) {
+        const row = document.createElement('li')
+        row.className = 'lrow'
+        row.append(render.toDom(document, render.pullName(repo, n, 'probe-' + n)))
+        for (let i = 0; i < 4; i++) row.append(document.createElement('span'))
+        box.append(row)
+      }
+      document.getElementById('screen').prepend(box)
+      const out = [...box.querySelectorAll('.repo')].map((r) => {
+        const cut = (e) => e.scrollWidth > e.clientWidth
+        const num = r.querySelector('.rnum')
+        return {
+          head: cut(r.querySelector('.rhead')),
+          tail: cut(r.querySelector('.rtail')),
+          num: cut(num),
+          numInside: num.getBoundingClientRect().right <= r.getBoundingClientRect().right + 1,
+          text: r.querySelector('.rhead').innerText + '|' + r.querySelector('.rtail').innerText,
+        }
+      })
+      return out
+    })()`)
+  await go(page, '#/', title('Home'))
+  for (const width of [1024, 1440, 1920]) {
+    await page.viewport(width)
+    await sleep(200)
+    await step(
+      `at ${width}: the number is whole, a name is cut only for want of room, two long names differ`,
+      async () => {
+        const [six, shortName, long, mid, apiRow, webRow] = await measure([
+          ['acme/api', 123456],
+          ['acme/api', 12],
+          ['acme-payments-platform/platform-api', 4012],
+          ['acme-payments/platform-api', 4012],
+          ['acme-payments-platform-eu/api', 12],
+          ['acme-payments-platform-eu/web', 12],
+        ])
+        assert.ok(six && shortName && long && mid && apiRow && webRow)
+        for (const r of [six, shortName, long, mid, apiRow, webRow]) {
+          assert.equal(r.num, false, `a number is cut at ${width}`)
+          assert.ok(r.numInside, `a number leaves its reference at ${width}`)
+        }
+        assert.equal(
+          shortName.head || shortName.tail,
+          false,
+          `acme/api is cut at ${width}: ${shortName.text}`,
+        )
+        if (width >= 1440)
+          assert.equal(
+            mid.head || mid.tail,
+            false,
+            `a 26-character name is cut at ${width} with room to spare`,
+          )
+        if (width >= 1920)
+          assert.equal(
+            long.head || long.tail,
+            false,
+            `a 35-character name is cut at ${width} with room to spare`,
+          )
+        assert.notEqual(
+          apiRow.text,
+          webRow.text,
+          'two repositories under one long owner look the same',
+        )
+        assert.equal(apiRow.tail, false)
+        assert.equal(webRow.tail, false)
+        await page.eval(`document.getElementById('ref-probe').remove()`)
+      },
+    )
+    await step(
+      `at ${width}: Usage's attempts do not cut a short repository, and the sidebar keeps a name's end`,
+      async () => {
+        await go(page, '#/usage', title('Usage'))
+        const cutShort = await page.eval<string[]>(
+          `[...document.querySelectorAll('#screen td .repo')].filter((r) => [...r.querySelectorAll('.rhead,.rtail,.rnum')].some((e) => e.scrollWidth > e.clientWidth)).map((r) => r.title)`,
+        )
+        assert.deepEqual(cutShort, [], `the Attempts table cuts a reference at ${width}`)
+        assert.ok((await page.count('#screen td .repo')) > 0, 'the Attempts table has no reference')
+        const side = await page.eval<string[]>(
+          `[...document.querySelectorAll('#side .rlabel')].filter((r) => r.querySelector('.rtail').scrollWidth > r.querySelector('.rtail').clientWidth).map((r) => r.title)`,
+        )
+        assert.deepEqual(side, [], `the sidebar cuts the end of a name at ${width}`)
+        await go(page, '#/', title('Home'))
+      },
+    )
+  }
+  await page.viewport(1280)
+})
+
+flow('a dismissed finding', async ({ page }, step) => {
+  const n = OWN_PULLS.dismissedOut
+  await go(page, `#/pull/acme/api/${n}`, title(`Own pull request ${n}`))
+  await step(
+    'the page counts one finding and draws the dismissed one only as its own card',
+    async () => {
+      await has(page, 'Dismissed by you, left out of the review: 1')
+      assert.equal(await page.count('#screen .finding.dismissed'), 1)
+      assert.equal(await page.count('#screen .finding'), 2)
+      const where = await page.eval<string>(
+        `document.querySelector('#screen .finding.dismissed').innerText`,
+      )
+      assert.match(where, /cache is never cleared/)
+      assert.match(where, /Dismissed by you/)
+      const review = await page.eval<string>(`document.querySelector('.review-block').innerText`)
+      assert.ok(!/2 findings|1 major/i.test(review.split('Dismissed by you')[0] ?? ''), review)
+    },
+  )
+})
+
+flow(
+  'screens at three widths',
+  async ({ page, server }, step) => {
+    const repoView = '#/needs-you/repo/acme/api'
+    for (const width of [1024, 1440, 1920]) {
+      await page.viewport(width, 1300)
+      await step(`${width}: Home`, async () => {
+        await go(page, '#/', title('Home'))
+        await has(page, 'Ended today')
+      })
+      await step(`${width}: a repository view`, async () => {
+        await go(page, repoView, title('Needs you'))
+        await has(page, 'Showing acme/api')
+        const counts = await page.eval<string[]>(
+          `[...document.querySelectorAll('.lgroup .grp-n')].map((e) => e.innerText)`,
+        )
+        const rows = await page.eval<number[]>(
+          `[...document.querySelectorAll('.lgroup')].map((g) => g.querySelectorAll('.lrows > li').length)`,
+        )
+        assert.deepEqual(counts, rows.map(String), 'a group count differs from the rows under it')
+      })
+      await step(`${width}: Usage`, async () => {
+        await go(page, '#/usage', title('Usage'))
+        await has(page, 'Attempts')
+      })
+      await step(`${width}: a pull page with a dismissed finding`, async () => {
+        const n = OWN_PULLS.dismissedOut
+        await go(page, `#/pull/acme/api/${n}`, title(`Own pull request ${n}`))
+        await has(page, 'Dismissed by you, left out of the review: 1')
+      })
+      await step(`${width}: the status bar in a stale state`, async () => {
+        await go(page, '#/', title('Home'))
+        await server.stopListening()
+        await page.waitFor(
+          "/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          'the stale words',
+        )
+        const bar = await page.eval<{ ok: boolean }>(
+          `(() => { const b = document.getElementById('statusbar'); const f = b.querySelector('.sb-fresh'); return { ok: !!f && b.scrollWidth <= b.clientWidth + 1 && f.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1 } })()`,
+        )
+        assert.ok(bar.ok, `the stale freshness is cut at ${width}`)
+        await page.shot(`stale-status-bar-${width}`)
+        await server.startListening()
+        await page.waitFor(
+          "!/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          'the stale words to clear',
+        )
+      })
+    }
+    await page.viewport(1280)
+  },
+  true,
+)
+
 flow('keyboard only', async ({ page }, step) => {
   await page.send('Page.reload')
   await page.waitFor(
@@ -1111,6 +1352,657 @@ flow('head moved during a review', async ({ page }, step) => {
     assert.equal(await page.count('[data-key="review-pull"]'), 1)
   })
 })
+
+flow('live', async ({ page, server }, step) => {
+  await go(page, '#/', title('Home'))
+  const approvedTab = (): Promise<string> =>
+    page.eval<string>(`document.querySelector('[data-list="approved"] .ltab-n')?.innerText ?? ''`)
+  const bar = (): Promise<string> => page.text('#statusbar')
+  await step(
+    'the status bar says when GitHub was last checked and when the window last heard',
+    async () => {
+      await page.waitFor(
+        "/Last GitHub check [\\s\\S]+updated /.test(document.getElementById('statusbar').innerText)",
+        'the freshness words',
+      )
+      assert.doesNotMatch(await bar(), /Stale/)
+    },
+  )
+  let before = 0
+  await step(
+    'a review that finishes shows in the window within a few seconds, with no Refresh',
+    async () => {
+      before = Number(await approvedTab())
+      const number = 190
+      const now = Date.now()
+      server.store.saveCheck(
+        {
+          repo: 'acme/api',
+          number,
+          seenUpdatedAt: null,
+          verdict: 'accepted',
+          reason: null,
+          baseline: false,
+          checkedAt: now - 5 * MIN,
+          fingerprint: null,
+          detail: null,
+        },
+        {
+          repo: 'acme/api',
+          number,
+          headSha: headOf(number),
+          baseSha: headOf(1),
+          baseRef: 'main',
+          title: 'Live approved pull request',
+          author: 'ash-w',
+          via: 'user',
+          state: 'queued',
+          source: 'notification',
+        },
+      )
+      const claimed = server.store.claimNext(now - 4 * MIN)
+      assert.ok(claimed, 'a job to claim')
+      server.store.finish(claimed.id, 'done', now, 0, false, {
+        kind: 'approved',
+        jobId: claimed.id,
+        repo: 'acme/api',
+        number,
+        headSha: headOf(number),
+        title: 'Live approved pull request',
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now,
+      })
+      await page.waitFor(
+        `document.querySelector('[data-list="approved"] .ltab-n')?.innerText === ${JSON.stringify(String(before + 1))}`,
+        'Approved to count the new review',
+      )
+    },
+  )
+  await step('the new row is on the Approved list in the same window', async () => {
+    await page.click('[data-list="approved"]')
+    await page.waitFor(
+      "document.getElementById('screen').innerText.includes('Live approved pull request')",
+      'the new row',
+    )
+  })
+})
+
+flow('backlog', async ({ page, server }, step) => {
+  const rows = (): Promise<string[]> =>
+    page.eval<string[]>(
+      `[...document.querySelectorAll('#screen li.lrow.brow')].map((r) => r.innerText)`,
+    )
+  await step(
+    "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
+    async () => {
+      await go(page, '#/', title('Home'))
+      await page.click('a[data-key="kpi-backlog"]')
+      await page.waitFor(title('Backlog'), 'the Backlog to draw')
+      assert.equal(await hash(page), '#/backlog')
+      const listed = await rows()
+      assert.equal(listed.length, 4)
+      assert.match(listed[0] ?? '', /acme\/web#134/, 'the oldest is first')
+      assert.match(listed[0] ?? '', /Rework the invoice export/)
+      assert.match(listed[0] ?? '', /ana-k/)
+      assert.match(listed[0] ?? '', /Open at the first start/)
+      assert.match(listed[0] ?? '', /2 d/)
+      assert.match(listed.join('\n'), /Found later, but already open before the first start/)
+      await has(page, 'PRowlet does not review them on its own')
+      assert.equal(
+        await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
+        'Backlog 4',
+      )
+    },
+  )
+  await step('the sidebar opens it too, and marks it current', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'Backlog')
+    await page.waitFor(title('Backlog'), 'the Backlog to draw')
+    assert.equal(await hash(page), '#/backlog')
+    assert.equal(
+      await page.eval(
+        'document.querySelector("#side-lists a[aria-current=page]")?.innerText.includes("Backlog")',
+      ),
+      true,
+    )
+  })
+  await step(
+    'Review now asks first, then moves the pull request from the backlog to the queue',
+    async () => {
+      const job = server.store.listJobs(['backlog']).find((j) => j.number === NUMBERS.backlog)
+      assert.ok(job)
+      await page.click(`summary[data-key="menu-${job.id}"]`)
+      await page.click(`button[data-key="review-${job.id}"]`)
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      const dialog = await page.text('#confirm')
+      assert.ok(dialog.includes('Review now?'), dialog)
+      await page.click('#confirm-no')
+      assert.equal(
+        server.store.listJobs(['backlog']).filter((j) => j.number === NUMBERS.backlog).length,
+        1,
+        'cancel changes nothing',
+      )
+      await page.click(`summary[data-key="menu-${job.id}"]`)
+      await page.click(`button[data-key="review-${job.id}"]`)
+      await confirmAndWait(page)
+      await waitNotice(page, 'queued')
+      assert.equal(
+        server.store.listJobs(['backlog']).filter((j) => j.number === NUMBERS.backlog).length,
+        0,
+      )
+      assert.equal(
+        server.store.listJobs(['queued']).filter((j) => j.number === NUMBERS.backlog).length,
+        1,
+      )
+      await page.waitFor(
+        `document.querySelectorAll('#screen li.lrow.brow').length === 3`,
+        'the row to leave',
+      )
+      assert.ok(!(await rows()).join('\n').includes(`#${NUMBERS.backlog}`))
+    },
+  )
+})
+
+/** Scrolls the first Activity row that says `words` to the middle of the window, so a picture shows it. */
+const showRow = async (page: Page, words: string): Promise<void> => {
+  const found = await page.eval<boolean>(
+    `(() => { const r = [...document.querySelectorAll('#screen .act-row')].find((e) => e.innerText.includes(${JSON.stringify(words)})); if (!r) return false; r.scrollIntoView({ block: 'center' }); document.scrollingElement.scrollTop = 0; return true })()`,
+  )
+  assert.ok(found, `no Activity row says "${words}"`)
+  await sleep(150)
+}
+
+flow('activity checks', async ({ page }, step) => {
+  const actRows = (): Promise<number> => page.count('#screen .act-row')
+  let shownByDefault = 0
+  await step(
+    'the default view hides the checks that found nothing new, and says how many',
+    async () => {
+      await go(page, '#/activity', title('Activity'))
+      await has(page, '9 routine checks that found nothing new are hidden.')
+      await has(page, 'A dropped review counts under Notices.')
+      shownByDefault = await actRows()
+      assert.ok(!(await page.text('#screen')).includes('times,'))
+      await has(page, 'found: 1 queued, 1 skipped')
+    },
+  )
+  await step(
+    'the dropped review shows its reason on the pull request’s row, linking to its page',
+    async () => {
+      const dropped = await page.eval<string[]>(
+        `[...document.querySelectorAll('#screen .act-row')].filter((r) => r.innerText.includes('no longer requested')).map((r) => r.innerText.replace(/\\s+/g, ' ') + '|' + r.querySelector('a')?.getAttribute('href'))`,
+      )
+      assert.equal(dropped.length, 1)
+      assert.equal((dropped[0] ?? '').match(/Dropped/g)?.length, 1, 'Dropped is said once')
+      assert.match(
+        dropped[0] ?? '',
+        /Dropped\s*acme\/api#127 your review is no longer requested\|#\/pull\/acme\/api\/127/,
+      )
+      await showRow(page, 'no longer requested')
+    },
+  )
+  await step(
+    'Show them lists the checks, the same sentence in a row with a count and its times',
+    async () => {
+      await page.click('button[data-key="checks-toggle"]')
+      await page.waitFor(
+        "document.body.innerText.includes('Showing the 9 routine checks')",
+        'the checks',
+      )
+      assert.equal(await actRows(), shownByDefault + 2)
+      const text = await page.text('#screen')
+      assert.match(text, /found: 1 skipped · 6 times, \d\d:\d\d to \d\d:\d\d/)
+      assert.match(text, /found: 1 skipped · 3 times, \d\d:\d\d to \d\d:\d\d/)
+      await has(page, 'Hide them')
+      await showRow(page, '6 times,')
+    },
+  )
+  await step('Hide them puts the checks away again', async () => {
+    await page.click('button[data-key="checks-toggle"]')
+    await page.waitFor(
+      "document.body.innerText.includes('are hidden.')",
+      'the checks to hide again',
+    )
+    assert.equal(await actRows(), shownByDefault)
+  })
+  await step('the Checks chip lists every check and counts what it counts', async () => {
+    await page.click('button[data-key="chip-kind:checks"]')
+    assert.equal(await page.text('.chip[data-key="chip-kind:checks"]'), 'Checks\n10')
+    assert.equal(await actRows(), 3)
+    await showRow(page, '6 times,')
+  })
+  await step('All brings the other rows back', async () => {
+    await page.click('button[data-key="chip-kind:all"]')
+  })
+})
+
+flow('window sizes', async ({ page }, step) => {
+  const widths = [1024, 1440, 1920]
+  await step('reviews are paused and a Commented pull request is queued again', async () => {
+    await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
+    if (!(await page.text('#screen')).includes('Queued')) {
+      await page.click('button[data-key="review-pull"]')
+      await confirmAndWait(page)
+      await waitNotice(page, 'queued')
+    }
+    await page.click('#top-actions button')
+    await confirmAndWait(page)
+    await page.waitFor('document.getElementById("owl").dataset.state === "paused"', 'the pause')
+  })
+  for (const width of widths) {
+    await step(`${width}: Backlog, Activity, Home and the sidebar`, async () => {
+      await page.viewport(width, 900)
+      await go(page, '#/backlog', title('Backlog'))
+      await page.shot(`size-${width}-backlog`)
+      assert.equal(
+        await page.eval<number>(
+          `[...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.scrollWidth > r.clientWidth + 1).length`,
+        ),
+        0,
+        'a Backlog row overflows',
+      )
+      await go(page, '#/activity', title('Activity'))
+      await page.shot(`size-${width}-activity-default`)
+      await showRow(page, 'no longer requested')
+      await page.shot(`size-${width}-activity-dropped`)
+      await page.click('button[data-key="checks-toggle"]')
+      await page.waitFor(
+        "document.body.innerText.includes('Showing the 9 routine checks')",
+        'the checks',
+      )
+      await showRow(page, '6 times,')
+      await page.shot(`size-${width}-activity-checks-shown`)
+      await page.click('button[data-key="checks-toggle"]')
+      await go(page, '#/', title('Home'))
+      await page.click('button[data-key="list-changes"]')
+      await page.waitFor(
+        'document.querySelector("#screen .recent-row .again-line") !== null',
+        'the queued-again row',
+      )
+      const geometry = await page.eval<{
+        again: { top: number; width: number }
+        title: { top: number; bottom: number }
+        actions: { top: number }
+        rowRight: number
+        againRight: number
+      }>(`(() => {
+        const row = document.querySelector('#screen .recent-row:has(.again-line)')
+        const box = (e) => e.getBoundingClientRect()
+        const again = box(row.querySelector('.again-line .tag'))
+        const ttl = box(row.querySelector('.ttl'))
+        return {
+          again: { top: again.top, width: again.width },
+          title: { top: ttl.top, bottom: ttl.bottom },
+          actions: { top: box(row.querySelector('summary')).top },
+          rowRight: box(row).right,
+          againRight: again.right,
+        }
+      })()`)
+      assert.ok(geometry.again.top >= geometry.title.bottom - 1, 'the tag sits under the title')
+      assert.ok(geometry.actions.top < geometry.again.top, 'Actions stays on the title line')
+      assert.ok(
+        geometry.again.width > 250,
+        `the tag is on one line (${geometry.again.width} px wide)`,
+      )
+      assert.ok(geometry.againRight <= geometry.rowRight, 'the tag stays inside the row')
+      await page.shot(`size-${width}-home-queued-again`)
+      const side = await page.eval<{
+        lastBottom: number
+        barTop: number
+        legend: number
+        firstRepo: number
+      }>(`(() => {
+        const side = document.getElementById('side')
+        side.scrollTop = side.scrollHeight
+        const lists = document.getElementById('side-lists')
+        const last = lists.lastElementChild.getBoundingClientRect()
+        const legend = lists.querySelector('.side-legend').getBoundingClientRect()
+        const repo = lists.querySelector('[data-key^="side-repo-"]').getBoundingClientRect()
+        return { lastBottom: last.bottom, barTop: document.getElementById('statusbar').getBoundingClientRect().top, legend: legend.top, firstRepo: repo.top }
+      })()`)
+      assert.ok(
+        side.lastBottom <= side.barTop + 0.5,
+        `the sidebar's last line is under the status bar (${side.lastBottom} > ${side.barTop})`,
+      )
+      assert.ok(side.legend < side.firstRepo, 'the legend is above the repository rows')
+      await page.shotOf(`size-${width}-sidebar`, '#side')
+    })
+  }
+  await step('reviews resume', async () => {
+    await page.viewport(1280)
+    await go(page, '#/', title('Home'))
+    await page.clickText('#top-actions button', 'Resume')
+    await confirmAndWait(page)
+    await page.waitFor(
+      'document.getElementById("owl").dataset.state !== "paused"',
+      'the owl to wake',
+    )
+  })
+})
+
+flow('the Backlog list and a long repository name', async ({ page }, step) => {
+  type Cell = { left: number; right: number }
+  for (const width of [1280, 1440, 1920]) {
+    await step(
+      `${width}: each Backlog heading sits over its cells, and the reason shows whole`,
+      async () => {
+        await page.viewport(width, 800)
+        await go(page, '#/backlog', title('Backlog'))
+        const grid = await page.eval<{
+          head: Cell[]
+          rows: Cell[][]
+          clipped: string[]
+          outside: string[]
+          barred: number
+          titles: string[]
+        }>(`(() => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right } }
+        const head = [...document.querySelector('#screen li.lhead.brow').children].map(box)
+        const rows = [...document.querySelectorAll('#screen li.lrow.brow')].map((r) => [...r.children].map(box))
+        const clipped = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
+        const outside = [...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.querySelector('summary').getBoundingClientRect().right > r.getBoundingClientRect().right - 8).map((r) => r.innerText)
+        const barred = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => parseFloat(getComputedStyle(w).borderLeftWidth) > 0).length
+        const titles = [...document.querySelectorAll('#screen li.lrow.brow .ttl')].filter((w) => w.scrollHeight > w.clientHeight + 1 || w.scrollWidth > w.clientWidth + 1).map((w) => w.title)
+        return { head, rows, clipped, outside, barred, titles }
+      })()`)
+        assert.equal(grid.head.length, 6)
+        for (const [i, cell] of grid.head.entries())
+          for (const row of grid.rows)
+            assert.ok(
+              Math.abs((row[i]?.left ?? -99) - cell.left) <= 1,
+              `heading ${i} is at ${cell.left} and its cell at ${row[i]?.left}`,
+            )
+        assert.deepEqual(grid.clipped, [], `a reason is cut at ${width}`)
+        assert.deepEqual(grid.titles, [], `a title is cut at ${width}`)
+        assert.deepEqual(grid.outside, [], `the Actions button leaves its row at ${width}`)
+        assert.equal(grid.barred, 0, 'a reason carries the Needs you reason bar')
+        await page.shot(`backlog-${width}`)
+      },
+    )
+  }
+  await step(
+    'at 1280 by 800 the sidebar legend is in view, above the fold, unscrolled',
+    async () => {
+      await page.viewport(1280, 800)
+      await go(page, '#/', title('Home'))
+      const at = await page.eval<{
+        top: number
+        bottom: number
+        barTop: number
+        scroll: number
+      }>(`(() => {
+      const side = document.getElementById('side')
+      side.scrollTop = 0
+      const r = document.querySelector('#side .side-legend').getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom, barTop: document.getElementById('statusbar').getBoundingClientRect().top, scroll: side.scrollTop }
+    })()`)
+      assert.equal(at.scroll, 0, 'the sidebar starts unscrolled')
+      assert.ok(
+        at.bottom <= at.barTop,
+        `the legend ends at ${at.bottom}, under the bar at ${at.barTop}`,
+      )
+      await page.shot('sidebar-legend-1280x800')
+    },
+  )
+  for (const width of [1280, 1440]) {
+    await step(
+      `${width}: a Commented row with three severities keeps its title, and Queued again has its own line`,
+      async () => {
+        await page.viewport(width, 800)
+        await go(page, '#/', title('Home'))
+        await page.click('button[data-key="list-changes"]')
+        await page.waitFor(
+          `document.querySelector('#screen .recent-row .kind-cell') !== null`,
+          'the Commented rows',
+        )
+        const rows = await page.eval<{ pull: string; kinds: number; chars: number }[]>(`(() => {
+        const probe = document.createElement('span')
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+        probe.textContent = '0'.repeat(100)
+        const rows = [...document.querySelectorAll('#screen .recent-row')]
+        return rows.map((r) => {
+          const t = r.querySelector('.ttl')
+          t.appendChild(probe)
+          const ch = probe.getBoundingClientRect().width / 100
+          t.removeChild(probe)
+          return {
+            pull: r.querySelector('.label').title,
+            kinds: r.querySelectorAll('.kind-cell > *').length,
+            chars: Math.floor(t.getBoundingClientRect().width / ch),
+          }
+        })
+      })()`)
+        const three = rows.find((r) => r.pull.includes('#124'))
+        assert.ok(three && three.kinds >= 3, `the row of #124 has ${three?.kinds} kind parts`)
+        for (const r of rows)
+          assert.ok(
+            r.chars >= 24,
+            `${r.pull}: the title has room for ${r.chars} characters at ${width}`,
+          )
+        await page.shot(`round3-home-commented-${width}`)
+      },
+    )
+  }
+  await step('at 1024 the row menu button says Actions and nothing else', async () => {
+    await page.viewport(1024, 900)
+    await go(page, '#/backlog', title('Backlog'))
+    const words = await page.eval<string[]>(
+      `[...document.querySelectorAll('#screen li.lrow.brow .row-menu > summary')].map((s) => [...s.childNodes].filter((n) => n.nodeType === 3 || !n.classList.contains('sr') || n.getBoundingClientRect().width > 2).map((n) => n.textContent).join('').replace(/\\s+/g, ' ').trim())`,
+    )
+    assert.ok(words.length > 0, 'the Backlog has rows')
+    for (const w of words) assert.equal(w, 'Actions', `the button shows "${w}"`)
+    const labelled = await page.eval<string>(
+      `document.querySelector('#screen li.lrow.brow .bwhy').innerText`,
+    )
+    assert.match(labelled, /^Why: /, 'the stacked row labels its cells')
+  })
+  for (const width of [1024, 1280, 1440, 1920]) {
+    await step(
+      `${width}: a long repository name is cut in the middle, with its end and the full name in the title`,
+      async () => {
+        await page.viewport(width, 900)
+        const names = (): Promise<
+          { where: string; cut: boolean; tailCut: boolean; title: string; text: string }[]
+        > =>
+          page.eval(`[...document.querySelectorAll('#side .rlabel, #screen .repo, #screen .label')].filter((e) => e.title.includes(${JSON.stringify(LONG_REPO)})).map((e) => {
+          const head = e.querySelector('.rhead')
+          const tail = e.querySelector('.rtail')
+          return { where: e.closest('#side') ? 'sidebar' : 'list', cut: head.scrollWidth > head.clientWidth, tailCut: tail.scrollWidth > tail.clientWidth, title: e.title, text: e.innerText.replace(/\\s+/g, ' ') }
+        })`)
+        for (const [hash, heading] of [
+          ['#/backlog', 'Backlog'],
+          ['#/needs-you', 'Needs you'],
+          ['#/', 'Home'],
+        ] as [string, string][]) {
+          await go(page, hash, title(heading))
+          if (hash === '#/') {
+            await page.click('button[data-key="list-approved"]')
+            await page.waitFor(
+              `document.querySelector('#screen .label[title*="${LONG_REPO}"]') !== null`,
+              'the finished row of the long name',
+            )
+          }
+          const found = await names()
+          assert.ok(
+            found.some((n) => n.where === 'sidebar'),
+            `${hash}: the sidebar lacks the long name`,
+          )
+          assert.ok(
+            found.some((n) => n.where === 'list'),
+            `${hash}: no list shows the long name`,
+          )
+          for (const n of found) {
+            assert.equal(
+              n.tailCut,
+              false,
+              `${hash} ${n.where}: the end of the name is cut at ${width}`,
+            )
+            assert.ok(n.title.includes(LONG_REPO), `${hash}: the full name is not in the title`)
+          }
+        }
+        await go(page, '#/', title('Home'))
+        const sidebar = (await names()).find((n) => n.where === 'sidebar')
+        assert.ok(sidebar?.cut, `the sidebar does not cut the long name's middle at ${width}`)
+        const ellipsis = await page.eval<string>(
+          `getComputedStyle(document.querySelector('#side .rlabel[title="${LONG_REPO}"] .rhead')).textOverflow`,
+        )
+        assert.equal(ellipsis, 'ellipsis')
+        await page.eval(
+          `document.getElementById('side').scrollTop = document.getElementById('side').scrollHeight`,
+        )
+        await sleep(100)
+        await page.shotOf(`long-name-${width}-sidebar`, '#side')
+        await page.eval(`document.getElementById('side').scrollTop = 0`)
+        await go(page, '#/backlog', title('Backlog'))
+        // the ellipsis sits against the kept end: the start's box is a whole number of characters wide
+        const gaps = await page.eval<{ where: string; gap: number }[]>(`(() => {
+        const out = []
+        for (const e of document.querySelectorAll('#side .rlabel, #screen .repo')) {
+          if (!e.title.includes(${JSON.stringify(LONG_REPO)})) continue
+          const head = e.querySelector('.rhead')
+          if (head.scrollWidth <= head.clientWidth) continue
+          const probe = document.createElement('span')
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+          probe.textContent = '0'.repeat(100)
+          head.appendChild(probe)
+          const ch = probe.getBoundingClientRect().width / 100
+          head.removeChild(probe)
+          const chars = head.getBoundingClientRect().width / ch
+          out.push({ where: e.closest('#side') ? 'sidebar' : 'list', gap: chars - Math.floor(chars + 0.02) })
+        }
+        return out
+      })()`)
+        assert.ok(gaps.length > 0, 'a long name is cut on the Backlog or in the sidebar')
+        if (width === 1280 || width === 1440)
+          for (const g of gaps)
+            assert.ok(
+              g.gap < 0.5,
+              `${g.where}: a gap of ${g.gap.toFixed(2)} characters after the ellipsis at ${width}`,
+            )
+        if (width === 1280 || width === 1440)
+          await page.shotOf(`round3-ellipsis-${width}`, `#screen .repo[title*="${LONG_REPO}"]`, 4)
+        await page.shot(`long-name-${width}-backlog`)
+        await go(page, '#/', title('Home'))
+        await page.shot(`long-name-${width}-home`)
+      },
+    )
+  }
+  for (const width of [1024, 1440]) {
+    await step(
+      `${width}: a tab of a long repository name keeps the pull number whole and cuts the name first`,
+      async () => {
+        await page.viewport(width, 800)
+        const repo = 'acme-payments-platform/settlement-reconciliation'
+        const number = 12345
+        await page.eval(`location.hash = ${JSON.stringify(`#/pull/${repo}/${number}`)}`)
+        await page.waitFor(
+          `document.querySelector('#tabbar a[data-key="tab-${repo}#${number}"]') !== null`,
+          'the tab of the long name',
+        )
+        const tab = await page.eval<{
+          found: boolean
+          cut: boolean
+          numberCut: boolean
+          tabWidth: number
+        }>(`(() => {
+        const a = document.querySelector('#tabbar a[data-key="tab-${repo}#${number}"]')
+        if (!a) return { found: false, cut: false, numberCut: true, tabWidth: 0 }
+        const label = a.querySelector('.label')
+        const head = a.querySelector('.rhead')
+        const num = a.querySelector('.rnum')
+        const room = label.getBoundingClientRect()
+        const n = num.getBoundingClientRect()
+        return { found: true, cut: head.scrollWidth > head.clientWidth, numberCut: n.right > room.right + 0.5 || label.scrollWidth > label.clientWidth + 1, tabWidth: a.parentElement.getBoundingClientRect().width }
+      })()`)
+        assert.ok(tab.found, 'the long-name pull request has a tab')
+        assert.equal(tab.numberCut, false, `the pull number is cut at ${width}`)
+        assert.equal(tab.cut, true, `the name is not cut first at ${width}`)
+        await page.shotOf(`round3-tab-${width}`, '#tabbar')
+      },
+    )
+  }
+  await step(
+    'in a repository view the kind chips count that repository, as the heading does',
+    async () => {
+      await page.viewport(1024, 900)
+      await go(page, '#/needs-you/repo/acme/api', title('Needs you'))
+      const read = await page.eval<{
+        heading: string
+        all: string
+        kinds: number
+        rows: number
+      }>(`(() => {
+      const chip = (k) => document.querySelector('button[data-key="chip-' + k + '"] .chip-n')?.innerText
+      const kinds = ['group:draft', 'group:call'].reduce((sum, k) => sum + Number(chip(k).replace('+', '')), 0)
+      return {
+        heading: document.getElementById('title').innerText.replace(/\\s+/g, ' '),
+        all: chip('group:all'),
+        kinds,
+        rows: document.querySelectorAll('#screen a.repo').length,
+      }
+    })()`)
+      assert.equal(read.heading, `Needs you ${read.all}`)
+      assert.equal(Number(read.all), read.rows, 'the All chip counts the rows shown')
+      assert.equal(read.kinds, read.rows, 'Drafts ready and Your call add up to the rows')
+      await page.shot('repository-view-1024')
+    },
+  )
+})
+
+flow(
+  'the service is unreachable',
+  async ({ page, server }, step) => {
+    await go(page, '#/', title('Home'))
+    const stale = "/Stale: last read/.test(document.getElementById('statusbar').innerText)"
+    await step(
+      'the status bar says stale, with how long ago the last read was, within a few seconds',
+      async () => {
+        await server.stopListening()
+        await page.waitFor(stale, 'the stale words')
+        assert.match(await page.text('#statusbar'), /Stale: last read (just now|\d+ s ago)/)
+      },
+    )
+    await step(
+      'at 1024 the stale age is whole and in view, and the bar does not scroll',
+      async () => {
+        const shot = async (name: string): Promise<void> => {
+          await page.shot(name)
+        }
+        for (const width of [1024, 900, 1440]) {
+          await page.viewport(width)
+          await sleep(300)
+          const r = await page.eval<{
+            right: number
+            barRight: number
+            clip: boolean
+            text: string
+          }>(
+            `(() => { const bar = document.getElementById('statusbar'); const f = bar.querySelector('.sb-fresh'); const b = bar.getBoundingClientRect(); const r = f.getBoundingClientRect(); return { right: r.right, barRight: b.right, clip: f.scrollWidth > f.clientWidth || bar.scrollWidth > bar.clientWidth + 1, text: f.innerText } })()`,
+          )
+          assert.match(r.text, /^Stale: last read /, `at ${width}: ${r.text}`)
+          assert.ok(
+            r.right <= r.barRight + 1,
+            `at ${width} the freshness ends at ${r.right}, the bar at ${r.barRight}`,
+          )
+          assert.equal(r.clip, false, `at ${width} the status bar is cut`)
+          if (width === 1024) await shot('status-bar-stale-1024')
+        }
+        await page.viewport(1280)
+      },
+    )
+    await step('the words go once the service answers again', async () => {
+      await server.startListening()
+      await page.waitFor(`!(${stale})`, 'the stale words to clear')
+      assert.match(await page.text('#statusbar'), /updated /)
+    })
+  },
+  true,
+)
 
 flow(
   'connection and session',

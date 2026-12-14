@@ -1147,3 +1147,128 @@ describe('a commit no review ran for', () => {
     assert.equal(text.includes('Finished'), false)
   })
 })
+
+describe('a merged or closed pull request, and a status card', () => {
+  const quietDoc = (story: Record<string, unknown>, jobState = 'done') => ({
+    detail: null,
+    draft: null,
+    notifications: [],
+    activity: [],
+    outcomes: [],
+    jobs: [
+      {
+        id: 1,
+        state: jobState,
+        headSha: HEAD,
+        at: '2026-11-25T20:36:00.000Z',
+        failure: null,
+        attempts: 1,
+        dry: false,
+      },
+    ],
+    story: {
+      head: HEAD,
+      state: null,
+      review: null,
+      pending: null,
+      held: null,
+      notRun: false,
+      happened: 'h.',
+      next: 'n.',
+      ended: null,
+      endedAt: null,
+      canReview: true,
+      ...story,
+    },
+  })
+
+  it('says Merged in the header, with when it was seen, not Finished', () => {
+    const text = allText(
+      view(quietDoc({ ended: 'merged', endedAt: '2026-11-25T20:30:00.000Z', canReview: false })),
+    )
+    assert.ok(text.includes('sam · head b7d4e90 · Merged (seen 30 minutes ago)'))
+    assert.equal(text.includes('sam · head b7d4e90 · Finished'), false)
+  })
+
+  it('says Closed in the header, and Merged instead of Dropped when the newest job was dropped', () => {
+    const closed = allText(view(quietDoc({ ended: 'closed', endedAt: '2026-11-25T20:30:00.000Z' })))
+    assert.ok(closed.includes('· Closed (seen 30 minutes ago)'))
+    const dropped = allText(
+      view(quietDoc({ ended: 'merged', endedAt: '2026-11-25T20:30:00.000Z' }, 'dropped')),
+    )
+    assert.ok(dropped.includes('· Merged (seen 30 minutes ago)'))
+    assert.equal(dropped.includes('head b7d4e90 · Dropped'), false)
+  })
+
+  it('keeps Finished in the header while the pull request is open', () => {
+    assert.ok(allText(view(quietDoc({}))).includes('sam · head b7d4e90 · Finished'))
+  })
+
+  it('heads the card "Status" when nothing waits on the owner, and "Why it needs you" when something does', () => {
+    const quiet = nodesOf(view(quietDoc({})), (n) => n.tag === 'h2').map(textOf)
+    assert.equal(quiet.includes('Status'), true)
+    assert.equal(quiet.includes('Why it needs you'), false)
+    const waiting = nodesOf(view(), (n) => n.tag === 'h2').map(textOf)
+    assert.equal(waiting.includes('Why it needs you'), true)
+  })
+})
+
+describe('findings as the write-up counted them', () => {
+  const written = (over: Record<string, unknown> = {}) =>
+    detail({
+      postedKind: 'comment',
+      findings: [
+        finding({
+          id: 'F1',
+          title: 'Raised one',
+          posted: 'listed',
+          postedSeverity: 'major',
+          alsoAt: [{ file: 'src/b.ts', line: 40 }],
+        }),
+        finding({
+          id: 'F2',
+          title: 'Folded away',
+          file: 'src/b.ts',
+          line: 40,
+          posted: 'folded',
+          postedSeverity: 'major',
+          foldedInto: 'F1',
+        }),
+        finding({
+          id: 'F5',
+          severity: 'major',
+          title: 'An unsure one',
+          kept: false,
+          verdict: 'unsure',
+          posted: 'question',
+          postedSeverity: 'question',
+        }),
+        finding({
+          id: 'F6',
+          title: 'Refuted',
+          kept: false,
+          verdict: 'refuted',
+          posted: 'refuted',
+          postedSeverity: 'major',
+        }),
+      ],
+      counts: { major: 1, question: 1 },
+      ...over,
+    })
+
+  it('shows a folded finding once, under the one that was written up, with where the other points', () => {
+    const text = allText(view({ detail: written() }))
+    assert.equal(text.split('Raised one').length - 1, 1)
+    assert.equal(text.includes('Folded away'), false)
+    assert.ok(text.includes('Also found at src/b.ts:40'))
+  })
+
+  it('lists an unsure finding as a question, not among the refuted ones', () => {
+    const nodes = view({ detail: written() })
+    const text = allText(nodes)
+    assert.ok(text.includes('1 question'))
+    assert.ok(text.includes('checked, not sure'))
+    assert.ok(text.includes('1 finding the verifier refuted'))
+    assert.ok(text.includes('1 major · 1 question'))
+  })
+})

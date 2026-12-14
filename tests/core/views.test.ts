@@ -23,6 +23,8 @@ import {
   reviewNow,
   USAGE_CHART_DAYS,
   settingsDocument,
+  splitFirstLine,
+  unescapeMarkdown,
   usageExtras,
   usageChartStart,
   attemptsStartingFrom,
@@ -968,5 +970,29 @@ describe('what the Usage and Activity screens add', () => {
     assert.ok(changed.includes('notify.webhook'))
     assert.equal(changed.includes('window.port'), false)
     assert.equal(JSON.stringify(changed).includes('SECRET-PATH'), false)
+  })
+})
+
+describe('finding text shown as text', () => {
+  it('undoes the Markdown escaping once: backslashes before punctuation and the four entities', () => {
+    assert.equal(unescapeMarkdown('release\\_all.sh'), 'release_all.sh')
+    assert.equal(unescapeMarkdown('\\*/x.sh'), '*/x.sh')
+    assert.equal(
+      unescapeMarkdown('&lt;stage&gt; -&gt; a &amp; b &quot;c&quot;'),
+      '<stage> -> a & b "c"',
+    )
+    assert.equal(unescapeMarkdown('a\\\\b'), 'a\\b')
+    // once: an escaped ampersand does not turn into the entity it spells
+    assert.equal(unescapeMarkdown('&amp;lt;'), '&lt;')
+    assert.equal(unescapeMarkdown('a\\nb'), 'a\\nb')
+  })
+
+  it('splits a finding into title and body with both unescaped, and keeps a script tag as plain text', () => {
+    const { first, rest } = splitFirstLine(
+      'Use release\\_all.sh for &lt;stage&gt;\nThe path \\*/x.sh goes -&gt; here &lt;script&gt;alert(1)&lt;/script&gt;',
+      300,
+    )
+    assert.equal(first, 'Use release_all.sh for <stage>')
+    assert.equal(rest, 'The path */x.sh goes -> here <script>alert(1)</script>')
   })
 })

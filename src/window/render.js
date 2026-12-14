@@ -14,6 +14,7 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
+  'data-keep',
   'data-action',
   'data-repo',
   'data-number',
@@ -36,6 +37,7 @@ const ATTRIBUTES = new Set([
   'aria-controls',
   'data-tab',
   'data-copy',
+  'data-from',
   'data-list',
   'data-group',
   'data-fold',
@@ -75,6 +77,7 @@ export function toDom(doc, node) {
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -83,6 +86,7 @@ export function toDom(doc, node) {
     if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
     if (name === 'data-ref' && !REF_TEXT.test(text)) continue
     if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
+    if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -92,6 +96,8 @@ export function toDom(doc, node) {
       continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
+    // the width kept uncut, in characters, as a style property: set through the style object, which the page's policy allows
+    if (name === 'data-keep') element.style.setProperty('--keep', `${text}ch`)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
   for (const child of node.children) element.appendChild(toDom(doc, child))
@@ -172,7 +178,7 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
 }
 
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
-export function timeNode(iso, now, _zone, withDate) {
+export function timeNode(iso, now, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
   return h(
@@ -223,6 +229,28 @@ export function findingWords(counts) {
 /** A notification's kind in words, as plain text. */
 export const kindWords = (kind) => KIND_WORDS[kind] ?? 'Update'
 
+const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'nit', 'question']
+export const SEVERITY_MARKER = {
+  blocker: 'coral',
+  major: 'amber',
+  minor: 'blue',
+  nit: 'nit',
+  question: 'purple',
+}
+
+/** The severities of a review's counts as coloured squares and words: "1 blocker  2 major". */
+export function severityParts(counts) {
+  if (counts === null || typeof counts !== 'object') return []
+  return SEVERITY_ORDER.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map((s) =>
+    h(
+      'span',
+      { class: 'sev' },
+      marker(SEVERITY_MARKER[s]),
+      `${counts[s]} ${s === 'question' && counts[s] > 1 ? 'questions' : s}`,
+    ),
+  )
+}
+
 /** The tag of a notification: its words, and for a draft how many findings it holds. */
 export function kindTag(kind, counts) {
   const words = KIND_WORDS[kind] ?? 'Update'
@@ -254,7 +282,68 @@ export function reviewWords(review) {
   return null
 }
 
-export const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
+/** The same, for a pull request that already has a result: its next review is "again". */
+export function againWords(review) {
+  if (review === null || review === undefined || typeof review !== 'object') return null
+  if (review.state === 'reviewing') return 'Reviewing again'
+  if (review.state !== 'queued') return null
+  const held =
+    review.held === 'paused'
+      ? ' (reviews are paused)'
+      : review.held === 'usage_limit'
+        ? ' (waiting for the usage limit)'
+        : ''
+  return `${
+    Number.isInteger(review.place) && review.place > 0
+      ? `Queued again · place ${review.place}`
+      : 'Queued again'
+  }${held}`
+}
+
+/** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */
+export function againTag(review) {
+  const words = againWords(review)
+  return words === null
+    ? null
+    : h(
+        'span',
+        { class: 'tag t-neu', title: 'PRowlet will review this pull request again.' },
+        words,
+      )
+}
+
+export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'Stopped' }
+
+/** The most of a repository's end that is kept when its name is cut: its own name and the slash before it, up to this many characters. */
+const REPO_TAIL_MAX = 22
+
+/**
+ * A repository's name in two parts for a row that may have no room for all of it: the start (the owner's, cut with an
+ * ellipsis when it must be) and the end (the repository's own name with its slash, kept). The two read as the full name
+ * in one line; the full name is also in the title of whatever holds it.
+ */
+export function repoName(repo) {
+  const { at } = repoSplit(repo)
+  return h(
+    'span',
+    { class: 'rname' },
+    h('span', { class: 'rhead' }, repo.slice(0, at)),
+    h('span', { class: 'rtail' }, repo.slice(at)),
+  )
+}
+
+/** Where a repository's name is split: the start is at `[0, at)`, the kept end is `repo.length - at` characters. */
+function repoSplit(repo) {
+  const slash = repo.indexOf('/')
+  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
+  return { at: repo.length - keep, keep }
+}
+
+/** The characters kept uncut in a reference: the end of the repository's name and "#number". */
+function keepOf(repo, num) {
+  if (repo === null || repo === undefined) return null
+  return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
+}
 
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
@@ -263,9 +352,19 @@ export const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Sto
 export function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
+  // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
+  // as wide as its own text and never shrinks
+  const parts =
+    repo === null || repo === undefined
+      ? label
+      : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo' }, label)
-    : h('a', { class: 'repo', href, 'data-key': key }, label)
+    ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
+    : h(
+        'a',
+        { class: 'repo', href, title: label, 'data-key': key, 'data-keep': keepOf(repo, num) },
+        parts,
+      )
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -296,6 +395,11 @@ export const ACTION_KINDS = [
   'undismiss-finding',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
+/** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
+export const BACKLOG_ORIGIN = 'backlog'
+/** The same, for a pull request a notification found after the first start that was already open before it. */
+export const BACKLOG_LATER_ORIGIN = 'backlog-later'
+const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
@@ -315,7 +419,7 @@ const BUTTON_WORDS = {
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-export function actionButton(kind, key, pull) {
+export function actionButton(kind, key, pull, fromBacklog = null) {
   return h(
     'button',
     {
@@ -325,8 +429,9 @@ export function actionButton(kind, key, pull) {
       'data-action': kind,
       'data-repo': pull === undefined ? null : pull.repo,
       'data-number': pull === undefined ? null : String(pull.number),
+      'data-from': fromBacklog,
     },
-    BUTTON_WORDS[kind],
+    fromBacklog === null ? BUTTON_WORDS[kind] : 'Review now',
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
   )
 }
@@ -352,11 +457,11 @@ export function findingButton(kind, key, pull, finding) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss, review = true }) {
+export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
-    review ? actionButton('review-again', keys.review, pull) : null,
+    review ? actionButton('review-again', keys.review, pull, backlog) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
   ]
 }
@@ -374,7 +479,15 @@ export function parseAction(data) {
   const text = data['number']
   if (typeof repo !== 'string' || githubUrl(repo, Number(text)) === null) return null
   if (typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
-  if (!FINDING_ACTIONS.includes(kind)) return { kind, repo, number: Number(text) }
+  if (!FINDING_ACTIONS.includes(kind))
+    return {
+      kind,
+      repo,
+      number: Number(text),
+      ...(kind === 'review-again' && BACKLOG_ORIGINS.includes(data['from'])
+        ? { from: data['from'] }
+        : {}),
+    }
   const { finding, head, ref } = data
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
   if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return null
@@ -449,6 +562,25 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         confirm: 'Dismiss',
       }
     case 'review-again':
+      if (BACKLOG_ORIGINS.includes(action.from))
+        return {
+          title: 'Review now?',
+          text: `Review ${name} now? ${
+            action.from === BACKLOG_LATER_ORIGIN
+              ? 'PRowlet found it after the first start, when it was already open before it, so it held it back and has not reviewed it.'
+              : 'PRowlet held it back at the first start and has not reviewed it.'
+          } It costs one review and posts a review of the latest commit.`,
+          facts: facts([
+            ['Starts', 'after the reviews ahead of it'],
+            [
+              'Uses',
+              today === null || today.dailyCap === null
+                ? null
+                : `one review of today's ${today.dailyCap} (${today.reviews} started so far)`,
+            ],
+          ]),
+          confirm: 'Review now',
+        }
       return {
         title: 'Review again?',
         text: `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
@@ -682,13 +814,18 @@ export function panel(id, title, count, ...body) {
 export const pullLabel = (repo, num) =>
   repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
 
-/** The name of a pull request as it is drawn in lists: the repository is cut when it is long, the number never is. */
+/** The name of a pull request as it is drawn in lists: a long repository name is cut in the middle (`repoName`), the number never is. */
 export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
   const attrs = { class: `mono label ${extra}`.trim(), title: full }
   return repo === null || repo === undefined
     ? h('span', attrs, full)
-    : h('span', attrs, h('span', { class: 'cut' }, repo), `#${num}`)
+    : h(
+        'span',
+        { ...attrs, 'data-keep': keepOf(repo, num) },
+        repoName(repo),
+        h('span', { class: 'rnum' }, `#${num}`),
+      )
 }
 
 /** What a list says when its cap cut older entries off. */
@@ -738,6 +875,9 @@ export function liveSummary(inbox) {
 export const MAX_TABS = 8
 /** The most repositories the sidebar lists; the rest are named in one line. */
 export const MAX_SIDE_REPOS = 12
+/** What the two figures after a repository name are; shown once, at the top of the sidebar, where the sidebar's own fold never cuts it. */
+const REPO_LEGEND =
+  'Repositories, further down, show: waiting on you now · finished in the last 24 hours'
 
 /** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
 export function tabRef(route) {
@@ -925,32 +1065,23 @@ export function owlWords(inbox, unreachable = false) {
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 
-/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the true counts of the last day's outcomes. */
+/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, the true counts of the last day's outcomes, and each repository's two counts. */
 export function sideCounts(inbox) {
   const waiting = inbox.needsYou
   const day = inbox.home.outcomes24h
-  const repos = new Map()
-  for (const item of [...waiting, ...inbox.recent]) {
-    if (item.repo === null || item.repo === undefined) continue
-    if (!repos.has(item.repo)) repos.set(item.repo, 0)
-  }
-  for (const item of waiting) {
-    if (item.repo !== null && item.repo !== undefined)
-      repos.set(item.repo, repos.get(item.repo) + 1)
-  }
   return {
     needsYou: waiting.length,
     drafts: waiting.filter((i) => i.kind === 'draft_ready').length,
     blockers: waiting.filter((i) => i.kind === 'draft_ready' && (i.counts?.blocker ?? 0) > 0)
       .length,
     yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
+    backlog: inbox.home.kpis.queue.backlog,
     approved: day.approved,
     commented: day.commented,
     noFindings: day.noFindings,
     failed: day.failed,
-    repos: [...repos.entries()]
-      .map(([repo, count]) => ({ repo, count }))
-      .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1)),
+    repos: inbox.home.repos,
+    reposMore: inbox.home.reposMore,
   }
 }
 
@@ -958,7 +1089,14 @@ export function sideCounts(inbox) {
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
  * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
  */
-function sideRow(key, href, words, count, level, { marker = null, mono = false, hash = '' } = {}) {
+function sideRow(
+  key,
+  href,
+  words,
+  count,
+  level,
+  { marker = null, mono = false, hash = '', title = null } = {},
+) {
   return h(
     'li',
     {},
@@ -969,9 +1107,20 @@ function sideRow(key, href, words, count, level, { marker = null, mono = false, 
         href,
         'data-key': key,
         'aria-current': href !== '#/' && href === hash ? 'page' : null,
+        title,
       },
       marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
-      h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      mono && typeof words === 'string' && words.includes('/')
+        ? h(
+            'span',
+            {
+              class: 'rlabel grow mono',
+              title: words,
+              'data-keep': Math.min(99, repoSplit(words).keep),
+            },
+            repoName(words),
+          )
+        : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
   )
@@ -987,6 +1136,7 @@ export const LIST_HREF = {
   changes: '#/posted/comments',
   none: '#/posted/no-findings',
   failed: '#/posted/failed',
+  backlog: '#/backlog',
 }
 
 /** The route of a list that has no screen yet; its page says so. */
@@ -994,7 +1144,8 @@ export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
- * built yet), and the repositories. Each list opens its own screen; a repository opens Home.
+ * built yet), and the repositories, each with what waits there now and what finished there in the last day. Each list
+ * opens its own screen; a repository opens what waits on you in it.
  * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
  * inbox returns, so a waiting count whose list was cut shows a plus.
  */
@@ -1008,8 +1159,9 @@ export function sidebarView(inbox, hash = '') {
     h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
   ]
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
-  const more = c.repos.length - shown.length
+  const more = c.repos.length - shown.length + c.reposMore
   return [
+    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     ...group(
       'side-wait-h',
       'Waiting on you',
@@ -1025,6 +1177,11 @@ export function sidebarView(inbox, hash = '') {
       row('side-call', LIST_HREF.call, 'Your call', `${c.yourCall}${waitCut}`, 1, {
         marker: 'amber',
       }),
+    ),
+    ...group(
+      'side-held-h',
+      'Not reviewed yet',
+      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, { marker: 'grey' }),
     ),
     ...group(
       'side-posted-h',
@@ -1051,7 +1208,22 @@ export function sidebarView(inbox, hash = '') {
           'ul',
           { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
           shown.map((r) =>
-            row(`side-repo-${r.repo}`, '#/', r.repo, `${r.count}${waitCut}`, 0, { mono: true }),
+            row(
+              `side-repo-${r.repo}`,
+              `#/needs-you/repo/${r.repo}`,
+              r.repo,
+              h(
+                'span',
+                {},
+                h('span', { class: 'sr' }, `${r.waiting} waiting, ${r.finished} finished`),
+                h('span', { 'aria-hidden': 'true' }, `${r.waiting}${waitCut} · ${r.finished}`),
+              ),
+              0,
+              {
+                mono: true,
+                title: `${r.repo}: ${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
+              },
+            ),
           ),
         ),
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
@@ -1084,7 +1256,9 @@ export function clockWithZone(ms) {
 }
 
 /** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
-function barState(health) {
+function barState(health, unreachable = false) {
+  // the health block is the last one heard: while the service cannot be reached, "Running" would be a guess
+  if (unreachable) return { word: 'Not reachable', class: 'problem' }
   if (!health.service.running) return { word: 'Stopped', class: 'stopped' }
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
@@ -1098,15 +1272,40 @@ function barState(health) {
 }
 
 /**
- * The status bar, from the health reply: the state in words, the queue and failures on the left; on the right the GitHub
- * requests left (only while PRowlet holds background checks back for them: it records the figure only then), the
- * usage-limit state and today's cost. Narrow windows drop the queue and the requests, never the usage-limit state or the cost.
+ * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
+ * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
+ * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
+ * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed }`: when the page last heard from the
+ * service, when it last read its documents for good, whether the latest poll failed (`stale`: the service cannot be
+ * reached) and whether the poll works but the documents could not be read (`readFailed`). A narrow window drops the
+ * queue and the requests, and the zone and the last GitHub check as far as the room needs (`fitStatusBar`), never the
+ * freshness, the usage-limit state or the cost.
  */
-export function statusBarView(health) {
-  const state = barState(health)
+export function statusBarView(health, fresh = null) {
+  const state = barState(health, fresh !== null && fresh.stale)
   const q = health.queue
   const cost = health.today.costUsd
-  const seg = (text, cls = 'sb-seg') => h('span', { class: cls }, text)
+  const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
+  const since =
+    health.reviewingSince === null || health.reviewingSince === undefined
+      ? ''
+      : ` since ${clockWords(Date.parse(health.reviewingSince))}`
+  const checked =
+    fresh === null
+      ? null
+      : health.lastCheckAt === null
+        ? health.service.running
+          ? 'No GitHub check yet'
+          : null
+        : `Last GitHub check ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
+  const updated =
+    fresh === null
+      ? null
+      : fresh.stale
+        ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
+        : fresh.readFailed === true
+          ? 'Could not read the page: retrying'
+          : `updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1114,15 +1313,47 @@ export function statusBarView(health) {
       h('span', { class: 'dot' }),
       h('span', {}, state.word),
     ),
-    seg(`${q.reviewing} reviewing`, 'sb-seg q'),
+    seg(`${q.reviewing} reviewing${q.reviewing > 0 ? since : ''}`, 'sb-seg q'),
     seg(`${q.queued} queued`, 'sb-seg q'),
     seg(`${q.backlog} backlog`, 'sb-seg q'),
-    seg(`${q.failed} failed`, 'sb-seg q'),
+    seg(
+      `${q.failed} failed ${q.failed === 1 ? 'job' : 'jobs'}`,
+      'sb-seg q',
+      'Jobs that failed and are not being retried. The Failed list counts reviews that ended in failure in the last 24 hours, so the two can differ.',
+    ),
+    health.interrupted
+      ? seg(
+          'Interrupted: the service stopped while a review was running',
+          'sb-seg sb-warn',
+          'Start the service again; the review runs again.',
+        )
+      : null,
+    health.lastFailure === null || health.lastFailure === undefined
+      ? null
+      : seg(
+          `GitHub check failed: ${health.lastFailure.sentence}`,
+          'sb-seg sb-warn',
+          `The last check of GitHub did not work (${agoWords(health.lastFailure.at, fresh === null ? Date.now() : fresh.now)}). It tries again on its own.`,
+        ),
     h('span', { class: 'sp' }),
+    checked === null
+      ? null
+      : seg(
+          checked,
+          'sb-seg sb-checked',
+          'When PRowlet last checked GitHub. A narrow window drops this first after the zone.',
+        ),
+    updated === null
+      ? null
+      : seg(
+          updated,
+          fresh.stale || fresh.readFailed === true ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
+          'When this window last heard from the service, and whether its pages could be read. It asks every 2 seconds.',
+        ),
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
-    shownZone === undefined ? null : seg(`Times in ${shownZone}`),
+    shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
@@ -1293,11 +1524,22 @@ export const FINISHED_ROUTES = {
   failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }
 
+const BACKLOG_HASH = '#/backlog'
 const NEEDS_PRESETS = { drafts: 'draft', 'your-call': 'call' }
 const LIST_HASH = /^#\/(needs-you|posted)(?:\/([a-z_-]{1,20}))?$/
+const REPO_LIST_HASH = /^#\/needs-you\/repo\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})$/
 
-/** The screen of a list address (`#/needs-you`, `#/needs-you/<group>`, `#/posted/<list>`); null for any other address. */
+/** The screen of a list address (`#/needs-you`, `#/needs-you/<group>`, `#/needs-you/repo/<owner>/<name>`, `#/posted/<list>`); null for any other address. */
 function listRoute(hash) {
+  const ofRepo = REPO_LIST_HASH.exec(hash)
+  if (ofRepo !== null && !dotted(ofRepo[1]) && !dotted(ofRepo[2]))
+    return {
+      name: 'needs',
+      title: 'Needs you',
+      api: '/api/lists/needs-you',
+      preset: null,
+      repo: `${ofRepo[1]}/${ofRepo[2]}`,
+    }
   const match = LIST_HASH.exec(hash)
   if (match === null) return null
   const [, area, part] = match
@@ -1348,6 +1590,7 @@ export function parseRoute(hash) {
     }
   const list = listRoute(hash)
   if (list !== null) return list
+  if (hash === BACKLOG_HASH) return { name: 'backlog', title: 'Backlog', api: '/api/lists/backlog' }
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
   if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
   if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }
@@ -1427,23 +1670,107 @@ export class Unreachable extends Error {}
 /** The service answered 403: the window's session is no longer accepted. */
 export class NeedsOpen extends Error {}
 
+/** How long a read may take before the page counts it as unanswered. */
+export const FETCH_TIMEOUT_MS = 8000
+
 /**
- * One GET of JSON from the service. Only a `fetch` that rejects is `Unreachable`; a refusal (`NeedsOpen`), any other
- * status, and a body that is not JSON all mean the service answered.
+ * One GET of JSON from the service. A `fetch` that rejects, or that has not answered within `timeoutMs`, is
+ * `Unreachable`; a refusal (`NeedsOpen`), any other status, and a body that is not JSON all mean the service answered.
+ * A read that never ends cannot stall the page's timer chain.
  */
-export async function fetchJson(fetchFn, path) {
-  let reply
-  try {
-    reply = await fetchFn(path, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    })
-  } catch {
-    throw new Unreachable('no answer')
+export async function fetchJson(fetchFn, path, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  const controller =
+    typeof globalThis.AbortController === 'function' ? new globalThis.AbortController() : null
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort()
+      reject(new Unreachable('no answer in time'))
+    }, timeoutMs)
+  })
+  const read = async () => {
+    let reply
+    try {
+      reply = await fetchFn(path, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        ...(controller === null ? {} : { signal: controller.signal }),
+      })
+    } catch {
+      throw new Unreachable('no answer')
+    }
+    if (reply.status === 403) throw new NeedsOpen()
+    if (!reply.ok) throw new Error(`status ${reply.status}`)
+    return reply.json()
   }
-  if (reply.status === 403) throw new NeedsOpen()
-  if (!reply.ok) throw new Error(`status ${reply.status}`)
-  return reply.json()
+  try {
+    return await Promise.race([read(), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// keeping the window live: a cheap poll says whether the store changed; the heavy documents are read again only then
+
+/** How often the page asks the service whether anything changed while the window is visible. */
+export const PULSE_MS = 2000
+/** The most the page goes without reading its documents again, changed or not (the minute's words and anything the poll cannot see). */
+export const FULL_READ_MS = 10000
+/** How long the cheap poll may take. */
+export const PULSE_TIMEOUT_MS = 4000
+
+/** What the page remembers of its polling: the store's last change mark, when the documents were last tried, when anything was last heard (a poll counts), when the documents were last read for good, and since when the poll has failed. */
+export function newPoll() {
+  return { mark: null, fullAt: null, readAt: null, fullReadAt: null, pulseFailedSince: null }
+}
+
+/**
+ * A poll that worked. Says whether the documents must be read again: the mark moved, the poll had failed (what is
+ * shown may be old), nothing was read yet, or `FULL_READ_MS` passed. The new mark is kept whether or not a read follows.
+ */
+export function pulseSucceeded(poll, mark, now) {
+  const moved = poll.mark !== null && mark !== poll.mark
+  const old = poll.fullAt === null || now - poll.fullAt >= FULL_READ_MS || now < poll.fullAt
+  const reread = moved || old || poll.pulseFailedSince !== null
+  return { poll: { ...poll, mark, readAt: now, pulseFailedSince: null }, reread }
+}
+
+/** A poll that failed (no answer, an error, or a body that is not a pulse). */
+export function pulseFailed(poll, now) {
+  return { ...poll, pulseFailedSince: poll.pulseFailedSince ?? now }
+}
+
+/**
+ * The documents were read: that is a read of everything. `mark` is the change mark taken just before the read (from
+ * the poll that asked for it, or one the read took itself), so a change made after the read began is seen by the next
+ * poll instead of waiting for the 10-second fallback; null keeps the mark the poll last saw.
+ */
+export function readSucceeded(poll, now, mark = null) {
+  return { ...poll, ...(mark === null ? {} : { mark }), fullAt: now, readAt: now, fullReadAt: now }
+}
+
+/** The documents were tried and could not be read: the next try waits `FULL_READ_MS`, so a service that is down is not asked three times every 2 seconds. */
+export function readFailed(poll, now) {
+  return { ...poll, fullAt: now }
+}
+
+/** A pulse reply as the page may use it: a change mark and the health block; null for anything else. */
+export function readPulse(body) {
+  if (typeof body !== 'object' || body === null) return null
+  if (typeof body.mark !== 'string' || typeof body.health !== 'object' || body.health === null)
+    return null
+  return { mark: body.mark, health: body.health }
+}
+
+/** How long ago, in the words the status bar uses: "just now", "12 s ago", "3 min ago", "2 h ago". */
+export function ageWords(ms) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000)
+  if (seconds < 5) return 'just now'
+  if (seconds < 60) return `${seconds} s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+  return `${Math.floor(minutes / 60)} h ago`
 }
 
 /** Whether a failed refresh was the service answering badly: anything but a connection that never answered. */
