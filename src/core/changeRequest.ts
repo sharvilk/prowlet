@@ -1,0 +1,71 @@
+// Which findings may ask for changes. Pure: it reads findings and per-repository levels and nothing else.
+//
+//   finding ──kindOf──► security | intent | other        (what it is about, in that order)
+//      │
+//      └─ requests(levels) ─► verdict is `confirmed`  AND  the kind's level is not `never`
+//                              AND  severity is at least the level          (a minor or a nit never does)
+//
+// Only a finding the verifier checked and confirmed counts. A finding that was never put to the verifier
+// (`unverified`), one it was unsure of, one it refuted, and one whose verdict this version does not know do not.
+// An unknown severity or category does not either: a request is the one direction where a guess must fail closed.
+
+import { CATEGORIES, isIntentFinding, isSecurityFinding, SEVERITIES } from './findings.js'
+
+/** The lowest severity of a kind that may ask for changes, or `never`. Nothing below major is allowed. */
+export type RequestLevel = 'major' | 'blocker' | 'never'
+
+export type RequestLevels = { security: RequestLevel; intent: RequestLevel; other: RequestLevel }
+
+export const DEFAULT_REQUEST_LEVELS: RequestLevels = {
+  security: 'major',
+  intent: 'blocker',
+  other: 'blocker',
+}
+
+/** The values a level setting accepts, in the order a sentence names them. */
+export const REQUEST_LEVEL_VALUES: readonly RequestLevel[] = ['major', 'blocker', 'never']
+
+export type FindingKind = 'security' | 'intent' | 'other'
+
+/** What a decision reads of a finding: a reviewed `PanelFinding` and a stored `KeptFinding` both fit. */
+export type Candidate = {
+  id: string
+  severity: string
+  category: string
+  lens?: string | undefined
+  claim?: boolean | undefined
+  verdict: string
+}
+
+/** What a finding is about: a security finding first (the same test the approval modes use), then an intent finding, then the rest. */
+export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>): FindingKind {
+  if (isSecurityFinding(finding.category, finding.lens)) return 'security'
+  return isIntentFinding(finding.lens, finding.claim) ? 'intent' : 'other'
+}
+
+const rank = (severity: string): number =>
+  SEVERITIES.findIndex((candidate) => candidate === severity)
+
+/** Whether this one finding may ask for changes under these levels. */
+export function requests(finding: Candidate, levels: RequestLevels): boolean {
+  if (finding.verdict !== 'confirmed') return false
+  if (!CATEGORIES.some((category) => category === finding.category)) return false
+  const level = levels[kindOf(finding)]
+  if (level === 'never') return false
+  const needed = rank(level)
+  const has = rank(finding.severity)
+  return needed >= 0 && has >= 0 && has >= needed
+}
+
+/** The ids of the findings in a list that may ask for changes. */
+export function requestingIds(list: readonly Candidate[], levels: RequestLevels): string[] {
+  return list.filter((finding) => requests(finding, levels)).map((finding) => finding.id)
+}
+
+/**
+ * Whether a listed entry may ask for changes: the entry or any finding folded into it does, each by its own kind
+ * and level, so a security finding folded into a minor still counts as the security finding it is.
+ */
+export function entryRequests(members: readonly Candidate[], levels: RequestLevels): boolean {
+  return members.some((member) => requests(member, levels))
+}

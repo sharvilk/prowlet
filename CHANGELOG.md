@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A finding from an earlier review that the second check had never confirmed is no longer shown as "checked and
+  confirmed" in a later review of the same pull request: it keeps being shown as not double-checked. It still counts
+  against an approval exactly as before.
+
 ## [0.1.0-beta.13] - 2026-12-16
 
 ### Added

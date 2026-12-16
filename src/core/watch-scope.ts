@@ -3,7 +3,16 @@
 // review is requested" on purpose. Settings are a typed shape so later features (approval) add a
 // field rather than a new mechanism.
 
+import { DEFAULT_REQUEST_LEVELS, REQUEST_LEVEL_VALUES } from './changeRequest.js'
+import type { RequestLevel, RequestLevels } from './changeRequest.js'
 import type { RepoKey } from './watch-types.js'
+
+/**
+ * Whether this version of PRowlet can request changes at all. While false the reader refuses `request_changes = true`,
+ * so a repository cannot believe it is on when nothing would act on it. The part that makes a request possible turns
+ * this on.
+ */
+export const REQUEST_CHANGES_AVAILABLE = false
 
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
@@ -80,6 +89,13 @@ export type RepoSettings = {
    * a file is unread; `never` skips it.
    */
   topup: TopupMode
+  /**
+   * The repository may ask for changes on a pull request it finds a serious confirmed problem in. Off unless the
+   * repository's own entry turns it on, and then only with `publish = "post"` in the same entry.
+   */
+  requestChanges: boolean
+  /** The lowest severity of each kind of finding that may ask for changes, or `never`. Read only when `requestChanges` is true. */
+  requestLevels: RequestLevels
 }
 
 /** What `config.toml` says now about one repository, for the last look before a write and for the head-move pass. */
@@ -99,6 +115,10 @@ export type PostSettings = {
   noteAsideHoldsApproval: boolean
   /** The repository's `refuted_holds_approval`. */
   refutedHoldsApproval: RefutedHolds
+  /** The repository's `request_changes` (default false). */
+  requestChanges: boolean
+  /** The repository's three request levels (see `RepoSettings`). */
+  requestLevels: RequestLevels
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
 }
@@ -117,6 +137,8 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   sensitiveFiles: 'post',
   unusualFiles: 'post',
   topup: 'for_approval',
+  requestChanges: false,
+  requestLevels: DEFAULT_REQUEST_LEVELS,
 }
 
 export const NO_AI_REVIEW_LABEL = 'no-ai-review'
@@ -157,6 +179,10 @@ const KNOWN = {
     'unusual_files',
     'publish',
     'topup',
+    'request_changes',
+    'request_changes_security',
+    'request_changes_intent',
+    'request_changes_other',
   ],
   skip: ['labels', 'authors'],
 }
@@ -177,6 +203,59 @@ function stringList(v: unknown): string[] | null {
     : null
 }
 
+const REQUEST_LEVEL_KEYS = [
+  ['request_changes_security', 'security'],
+  ['request_changes_intent', 'intent'],
+  ['request_changes_other', 'other'],
+] as const
+
+/**
+ * The request-changes settings of one repository entry, or the sentence that refuses them. Requesting is a choice for
+ * one named repository that posts, so an owner/* entry may only say `request_changes = false`; a level below major
+ * is never allowed (`never` is how a kind is switched off). Level keys with `request_changes` off are accepted and
+ * unused, so the owner can switch off and keep the levels.
+ */
+function readRequestSettings(
+  pattern: string,
+  value: Record<string, unknown>,
+  posts: boolean,
+  available: boolean,
+): Partial<RepoSettings> | string {
+  const wildcard = pattern.endsWith('/*')
+  const out: Partial<RepoSettings> = {}
+  const flag = value['request_changes']
+  if (flag !== undefined) {
+    if (wildcard && flag === true) {
+      return `'repos.${pattern}.request_changes' is not allowed on an owner/* entry: requesting changes is a choice for one named repository`
+    }
+    if (typeof flag !== 'boolean') return `'repos.${pattern}.request_changes' must be true or false`
+    if (flag && !posts) {
+      return `'repos.${pattern}.request_changes = true' needs publish = "post" in the same entry`
+    }
+    if (flag && !available) {
+      return `'repos.${pattern}.request_changes' cannot be true yet: this version of PRowlet cannot request changes`
+    }
+    out.requestChanges = flag
+  }
+  const levels: RequestLevels = { ...DEFAULT_REQUEST_LEVELS }
+  let any = false
+  for (const [key, kind] of REQUEST_LEVEL_KEYS) {
+    const level = value[key]
+    if (level === undefined) continue
+    if (wildcard) {
+      return `'repos.${pattern}.${key}' is not allowed on an owner/* entry: requesting changes is a choice for one named repository`
+    }
+    const known = REQUEST_LEVEL_VALUES.find((candidate) => candidate === level)
+    if (known === undefined) {
+      return `'repos.${pattern}.${key}' must be "major", "blocker" or "never": a level below major is not allowed`
+    }
+    levels[kind] = known satisfies RequestLevel
+    any = true
+  }
+  if (any) out.requestLevels = levels
+  return out
+}
+
 /**
  * Reads the watching part of the parsed configuration file:
  *
@@ -187,7 +266,10 @@ function stringList(v: unknown): string[] | null {
  * Anything it does not understand is an error, never a guess: an allow-list that is read wrongly
  * could watch repositories nobody chose.
  */
-export function parseWatchConfig(raw: unknown): ConfigResult {
+export function parseWatchConfig(
+  raw: unknown,
+  requestChangesAvailable: boolean = REQUEST_CHANGES_AVAILABLE,
+): ConfigResult {
   const fail = (error: string): ConfigResult => ({ ok: false, error })
   if (raw === undefined) return { ok: true, config: DEFAULT_WATCH_CONFIG }
   if (!isObject(raw)) return fail('the configuration must be a table')
@@ -272,6 +354,14 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         }
         settings.publish = publish
       }
+      const requestChanges = readRequestSettings(
+        pattern,
+        value,
+        settings.publish === 'post',
+        requestChangesAvailable,
+      )
+      if (typeof requestChanges === 'string') return fail(requestChanges)
+      Object.assign(settings, requestChanges)
       const refuted = value['refuted_holds_approval']
       if (refuted !== undefined) {
         // Like lowered_holds_approval: "lens" is the default and "all" the stricter value, so both are allowed on a pattern.

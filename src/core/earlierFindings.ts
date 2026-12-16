@@ -59,6 +59,8 @@ export type EarlierFinding = {
   lens: LensName
   /** It said the change does not do what the pull request claims. */
   claim: boolean
+  /** The verifier confirmed it when it was written (its stored verdict is `confirmed`); false for one that was never put to the verifier or that the verifier was not sure of or refuted. */
+  verified: boolean
   kind: EarlierKind
   /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
   deletedBefore: boolean
@@ -145,6 +147,8 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   const joined: EarlierFinding = {
     ...base,
     claim: base.claim || other.claim,
+    // Findings joined into one entry count as confirmed only when each of them was.
+    verified: base.verified && other.verified,
     lens: LENS_WEIGHT(other.lens) > LENS_WEIGHT(base.lens) ? other.lens : base.lens,
   }
   // Findings joined into one entry stay set aside only when every one of them was set aside by the same note.
@@ -202,6 +206,7 @@ export function earlierFindingsOf(
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
+      verified: kept.verdict === 'confirmed',
       kind,
       deletedBefore: deleted.has(comparablePath(kept.file)),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
@@ -368,7 +373,9 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
       ? 'unsure'
       : earlier.kind === 'refuted'
         ? 'refuted'
-        : 'confirmed'
+        : earlier.verified
+          ? 'confirmed'
+          : 'unverified'
   return {
     id: earlier.id,
     severity: earlier.severity,
@@ -425,9 +432,10 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
         bodyWords(finding.body) === bodyWords(earlier.body),
     )
     if (same === undefined) {
+      // A standing finding stays in `blocking` whether or not the verifier confirmed it: that is where it held before.
       const into = !isAboveNit(earlier.severity)
         ? out.nits
-        : earlier.verdict === 'confirmed'
+        : earlier.verdict === 'confirmed' || earlier.verdict === 'unverified'
           ? out.blocking
           : out.dropped
       into.push(earlier)
