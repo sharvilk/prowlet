@@ -528,8 +528,15 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  if (posting && verdict.questions > 0 && approvesWithMinors(verdict, approval)) {
-    return approvedWithMinors()
+  // A PASS with minor questions approves only when nothing else stops it; when a gate or a note does, it is posted
+  // exactly as a PASS with a question always was, with no reason added.
+  if (
+    posting &&
+    verdict.questions > 0 &&
+    approvesWithMinors(verdict, approval) &&
+    approvedWithMinors().kind === 'approve'
+  ) {
+    return { kind: 'approve', reason: 'approved_with_comments' }
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).

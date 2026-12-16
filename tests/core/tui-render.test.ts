@@ -634,6 +634,31 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /dismissed by you 2 h ago: test code/)
   })
 
+  it('shows a minor question as counted toward the limit, not as holding the approval', () => {
+    const state = detail(']')
+    const pull = state.snapshot.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const holding = pull.findings.holding.map((f) =>
+      f.id === 'F2' ? { ...f, kind: 'question' as const, countsAsMinor: true } : f,
+    )
+    const shown = text({
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        pulls: {
+          ...state.snapshot.pulls,
+          'acme/api#412': { ...pull, findings: { ...pull.findings, holding } },
+        },
+      },
+    })
+    assert.match(shown, /F2 minor src\/b\.ts The retry charges twice$/m)
+    assert.match(
+      shown,
+      /a question: it counts as one minor toward the limit and does not hold the approval by itself/,
+    )
+    assert.equal(shown.match(/it counts as one minor/g)?.length, 1)
+  })
+
   it('shows a finding an owner’s note set aside with the note that did it', () => {
     const state = detail()
     const pull = state.snapshot.pulls['acme/api#412']

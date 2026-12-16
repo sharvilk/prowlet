@@ -1353,3 +1353,20 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.equal(text.includes('No finding stood after the verifier.'), false)
   })
 })
+
+describe('a question that counts as a minor', () => {
+  const holdOf = (countsAsMinor: boolean) => ({
+    f: { id: 'F1', ref: 'r', dismissed: null, raised: null, countsAsMinor },
+    doc: { repo: 'acme/api', number: 7 },
+    head: 'a1c2e3f',
+    now: 0,
+  })
+
+  it('says it counts toward the limit and does not hold the approval, only on such a question', () => {
+    const counted = textOf(pull.findingCard(finding({ verdict: 'unsure' }), holdOf(true)))
+    assert.ok(counted.includes('counts as one minor toward the limit'), counted)
+    assert.ok(counted.includes('does not hold the approval by itself'), counted)
+    const holding = textOf(pull.findingCard(finding(), holdOf(false)))
+    assert.ok(!holding.includes('counts as one minor'), holding)
+  })
+})

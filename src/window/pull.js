@@ -216,6 +216,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   return [
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
+    f.countsAsMinor === true ? h('p', { class: 'finding-note' }, COUNTS_WORDS) : null,
     h(
       'div',
       { class: 'finding-actions' },
@@ -233,6 +234,9 @@ function holdNotes({ f, doc, head, now }, dismissed) {
     ),
   ]
 }
+
+const COUNTS_WORDS =
+  'A question: it counts as one minor toward the limit of the approval mode and does not hold the approval by itself.'
 
 const RAISED_WORDS = {
   severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',

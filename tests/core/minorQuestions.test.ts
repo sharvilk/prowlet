@@ -10,7 +10,6 @@ import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import {
   MAX_APPROVED_MINORS,
-  NEEDS_YOU_SUMMARIES,
   approvesWithMinors,
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
@@ -200,23 +199,13 @@ describe('the policy: a minor question is one minor', () => {
       decide(asked(1, 1, { lowered: 1, nits: 1 }), { loweredHoldsApproval: true }),
       COMMENT,
     )
-    assert.deepEqual(decide(asked(1, 1, { heldByNote: 1 })), {
-      kind: 'needs-you',
-      reason: 'note_set_aside',
-      summary: NEEDS_YOU_SUMMARIES.note_set_aside,
-      draftAllowed: true,
-    })
+    // A note that set a finding aside, or a gate, leaves a PASS with a question the Comment it always was.
+    assert.deepEqual(decide(asked(1, 1, { heldByNote: 1 })), COMMENT)
   })
 
-  it('a gate that refuses the approval makes it the Comment that says which; a repository that does not post keeps the draft', () => {
-    assert.deepEqual(decide(asked(1, 1), {}, 'post', false), {
-      ...COMMENT,
-      notApproved: 'switch_off',
-    })
-    assert.deepEqual(decide(asked(1, 1), { ownerSwitch: false }), {
-      ...COMMENT,
-      notApproved: 'owner_switch_off',
-    })
+  it('a gate that refuses the approval leaves the PASS with its question posted exactly as before, with no reason added; a repository that does not post keeps the draft', () => {
+    assert.deepEqual(decide(asked(1, 1), {}, 'post', false), COMMENT)
+    assert.deepEqual(decide(asked(1, 1), { ownerSwitch: false }), COMMENT)
     assert.deepEqual(decide(asked(1, 1), {}, 'draft'), {
       kind: 'draft',
       reason: 'dropped_findings',

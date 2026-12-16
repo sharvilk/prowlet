@@ -62,6 +62,11 @@ export type HoldingFinding = {
   kind: EarlierKind
   /** It is a security finding (security category or lens). */
   security: boolean
+  /**
+   * It is a plain minor question: rated minor, not a security finding and not about whether the pull request does what
+   * it says. An approval counts it as one minor toward the mode's limit; it does not hold the approval by itself.
+   */
+  countsAsMinor: boolean
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
@@ -124,6 +129,12 @@ export function holdingFindingsOf(
       title: finding.title,
       kind: finding.kind,
       security,
+      countsAsMinor:
+        finding.kind === 'question' &&
+        finding.severity === 'minor' &&
+        !security &&
+        finding.lens !== 'intent' &&
+        !finding.claim,
       ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'

@@ -39,6 +39,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   asks it in the open part of its body ("Approved with 1 question"). A question rated major or blocker, a security one and
   one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
   those kinds.
+  The window and the terminal screen show such a question as counted toward the limit, not as holding the approval.
 - A Markdown, reStructuredText or AsciiDoc file in an infrastructure folder (`infra/README.md`, `terraform/modules/vpc/README.md`,
   a chart's `README.md`) is now judged as the document it is, so a pull request that changes only such files can be approved
   like any other. Every other file of those folders is still infrastructure, and so is a document in a folder whose files a
