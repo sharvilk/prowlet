@@ -84,30 +84,31 @@ describe('APPROVE and REQUEST_CHANGES are named only in the writer', () => {
     }
   })
 
-  it('writes REQUEST_CHANGES exactly once in the writer, in the createChangesReview call', () => {
+  const countIn = (source: string): number =>
+    [...source.matchAll(new RegExp(REQUEST_CHANGES_WORD, 'g'))].length
+
+  it('writes REQUEST_CHANGES exactly once in the writer, in the table entry only createChangesReview passes', () => {
     const source = readFileSync(join(SRC, WRITER), 'utf8')
-    const found = [...source.matchAll(new RegExp(REQUEST_CHANGES_WORD, 'g'))]
     assert.equal(
-      found.length,
+      countIn(source),
       1,
       'a second REQUEST_CHANGES in the writer is a second way to send it',
     )
-    const before = source.slice(0, found[0]?.index ?? 0).split('\n')
-    const call = before.map((l) => /createChangesReview:/.test(l)).lastIndexOf(true)
-    assert.ok(
-      call >= 0 && before.length - call <= 4,
-      'it is written inside the createChangesReview call',
+    assert.match(
+      source,
+      /changes: \{ event: 'REQUEST_CHANGES', state: 'CHANGES_REQUESTED', textRequired: true \}/,
     )
-    assert.ok(
-      !before.slice(call + 1).some((l) => /create\w*Review:|submitPendingReview:/.test(l)),
-      'no other call sits between the call and the event',
+    const passers = source.split('\n').filter((l) => /\bFIXED\.changes\b/.test(l))
+    assert.equal(passers.length, 1, 'one call passes the request entry')
+    assert.match(
+      passers[0] ?? '',
+      /^\s*createChangesReview: \(input\) => createReview\(input, FIXED\.changes\),$/,
     )
   })
 
-  it('counts a second send path: a writer that names the event twice fails the count', () => {
-    const twice =
-      "createChangesReview: () => send('REQUEST_CHANGES')\ncreateCommentReview: () => send('REQUEST_CHANGES')"
-    assert.equal([...twice.matchAll(new RegExp(REQUEST_CHANGES_WORD, 'g'))].length, 2)
+  it('counts a second send path in the real writer: the same file with one more event word fails the count', () => {
+    const source = readFileSync(join(SRC, WRITER), 'utf8')
+    assert.equal(countIn(`${source}\nconst again = 'REQUEST_CHANGES'`), 2)
   })
 
   it('finds both events in the writer, so the allow-list is not vacuous', () => {

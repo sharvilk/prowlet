@@ -98,6 +98,18 @@ const refuse = (detail: string): WriteFailure => fail('bad_request', {}, detail)
 const isId = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0
 const COMMIT = /^[0-9a-f]{40}$/i
 
+/**
+ * Each event a create call may send, paired with the state GitHub must answer and whether the text may be empty. The
+ * pair is one value, so a call cannot send one event and expect another's state, and a call can only pass a value
+ * from this table: the type of `createReview`'s second argument is the table's own.
+ */
+const FIXED = {
+  comment: { event: 'COMMENT', state: 'COMMENTED', textRequired: false },
+  approval: { event: 'APPROVE', state: 'APPROVED', textRequired: false },
+  changes: { event: 'REQUEST_CHANGES', state: 'CHANGES_REQUESTED', textRequired: true },
+} as const
+type FixedEvent = (typeof FIXED)[keyof typeof FIXED]
+
 /** The `owner/name` of a repository that passes the repository-name rules, else null. */
 function checkedRepo(repo: unknown): string | null {
   if (typeof repo !== 'string') return null
@@ -124,8 +136,11 @@ function checkedIds(input: {
 
 const isFailure = (x: Ids | WriteFailure): x is WriteFailure => 'ok' in x
 
+/** Nothing a reader can see: white space and the invisible format characters (zero-width space, joiners, BOM). */
+const NOTHING_VISIBLE = /^[\p{White_Space}\p{Cf}]*$/u
+
 const text = (s: unknown, allowEmpty: boolean): s is string =>
-  typeof s === 'string' && s.length <= MAX_TEXT_CHARS && (allowEmpty || s.trim() !== '')
+  typeof s === 'string' && s.length <= MAX_TEXT_CHARS && (allowEmpty || !NOTHING_VISIBLE.test(s))
 
 const isLine = (n: unknown): n is number => isId(n) && n <= MAX_LINE
 
@@ -319,7 +334,7 @@ export function githubWriter(options: {
    */
   function createReview(
     input: CreatePendingReview,
-    fixed: { event: string; state: string; textRequired: boolean } | null,
+    fixed: FixedEvent | null,
   ): Promise<WriteResult<{ reviewId: number }>> {
     return guarded(async () => {
       if (notAnObject(input)) return refuse('the request is not an object')
@@ -330,7 +345,7 @@ export function githubWriter(options: {
       if (
         fixed?.textRequired === true &&
         typeof input.body === 'string' &&
-        input.body.trim() === ''
+        !text(input.body, false)
       )
         return refuse('the review text is empty')
       if (!text(input.body, true)) return refuse('the review text is too long')
@@ -362,18 +377,11 @@ export function githubWriter(options: {
   return {
     createPendingReview: (input) => createReview(input, null),
 
-    createCommentReview: (input) =>
-      createReview(input, { event: 'COMMENT', state: 'COMMENTED', textRequired: false }),
+    createCommentReview: (input) => createReview(input, FIXED.comment),
 
-    createApprovalReview: (input) =>
-      createReview(input, { event: 'APPROVE', state: 'APPROVED', textRequired: false }),
+    createApprovalReview: (input) => createReview(input, FIXED.approval),
 
-    createChangesReview: (input) =>
-      createReview(input, {
-        event: 'REQUEST_CHANGES',
-        state: 'CHANGES_REQUESTED',
-        textRequired: true,
-      }),
+    createChangesReview: (input) => createReview(input, FIXED.changes),
 
     dismissReview: (input: DismissReview) =>
       guarded(async () => {

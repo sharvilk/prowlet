@@ -293,7 +293,7 @@ describe('createChangesReview', () => {
 
   it('refuses an empty or blank text before sending anything, because GitHub requires one for this event', async () => {
     const { writer, seen } = setup(reply(200, changesBody))
-    for (const body of ['', '   ', '\n\t\n']) {
+    for (const body of ['', '   ', '\n\t\n', '\u200b', ' \u200b\u200d\u2060\ufeff \u00a0']) {
       const f = assertFailure(await writer.createChangesReview({ ...create, body }), 'bad_request')
       assert.ok(f.message.includes('the review text is empty'), f.message)
     }
