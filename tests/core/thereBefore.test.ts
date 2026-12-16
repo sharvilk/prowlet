@@ -100,9 +100,18 @@ describe('beforeStands: the place must be one the verifier opened and the diff l
       '',
     ].join('\n'),
   )
-  const opened = new Set(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/old.ts'])
-  const yes = (cited: string, set: ReadonlySet<string> = opened) =>
-    beforeStands({ there: true, cited }, set, diff)
+  const whole = [{ start: 1, end: 2000 }]
+  const opened = new Map([
+    ['src/a.ts', whole],
+    ['src/b.ts', whole],
+    ['src/c.ts', whole],
+    ['src/old.ts', whole],
+  ])
+  const yes = (
+    cited: string,
+    read: ReadonlyMap<string, readonly { start: number; end: number }[]> = opened,
+    parsed = diff,
+  ) => beforeStands({ there: true, cited }, read, parsed)
 
   it('accepts a line outside every hunk of a modified file, and a file the diff does not touch', () => {
     assert.equal(yes('src/a.ts:30'), true)
@@ -131,7 +140,7 @@ describe('beforeStands: the place must be one the verifier opened and the diff l
     assert.equal(yes('src/b.ts:50'), false, 'a new file has no place before, outside its hunk too')
     assert.equal(yes('src/old.ts:1'), false, 'a deleted file is not in the checkout')
     assert.equal(yes('src/d.ts:3'), false, 'not opened')
-    assert.equal(yes('src/c.ts:3', new Set(['src/a.ts'])), false)
+    assert.equal(yes('src/c.ts:3', new Map([['src/a.ts', whole]])), false)
   })
 
   it('refuses no answer, "no", and a citation that is not a place', () => {
@@ -147,6 +156,52 @@ describe('beforeStands: the place must be one the verifier opened and the diff l
     ]) {
       assert.equal(yes(cited), false, JSON.stringify(cited))
     }
+  })
+
+  it('accepts a place only when all its lines lie inside one window the verifier read', () => {
+    const read = (...windows: [number, number][]) =>
+      new Map([['src/a.ts', windows.map(([start, end]) => ({ start, end }))]])
+    assert.equal(yes('src/a.ts:30', read([1, 5])), false, 'a five-line window of a long file')
+    assert.equal(yes('src/a.ts:30', read([25, 35])), true)
+    assert.equal(yes('src/a.ts:30-36', read([25, 35])), false, 'the range runs past the window')
+    assert.equal(yes('src/a.ts:30', read([31, 35])), false)
+  })
+
+  it('refuses a line beside a place where a hunk only removed lines', () => {
+    const cut = parseDiff(
+      [
+        'diff --git a/src/auth.ts b/src/auth.ts',
+        'index 1..2 100644',
+        '--- a/src/auth.ts',
+        '+++ b/src/auth.ts',
+        '@@ -40,3 +39,0 @@',
+        '-if (!ok) throw',
+        '-a',
+        '-b',
+        '',
+      ].join('\n'),
+    )
+    const read = new Map([['src/auth.ts', whole]])
+    assert.equal(yes('src/auth.ts:39', read, cut), false)
+    assert.equal(yes('src/auth.ts:40', read, cut), false)
+    assert.equal(yes('src/auth.ts:38', read, cut), true)
+    assert.equal(yes('src/auth.ts:41', read, cut), true)
+  })
+
+  it('accepts no citation from a diff that was cut short', () => {
+    const cut = parseDiff(
+      [
+        'diff --git a/src/auth.ts b/src/auth.ts',
+        '--- a/src/auth.ts',
+        '+++ b/src/auth.ts',
+        '@@ -1,30 +1,30 @@',
+        ' a',
+        '+b',
+      ].join('\n'),
+    )
+    assert.equal(cut.incomplete, true)
+    assert.equal(yes('src/auth.ts:20', new Map([['src/auth.ts', whole]]), cut), false)
+    assert.equal(yes('src/c.ts:7', opened, cut), false)
   })
 
   it('takes any one valid place among several', () => {
@@ -167,9 +222,12 @@ describe('through the panel', () => {
     killed: false,
     truncated: false,
   })
-  const built = (result: string, reads: string[]): string => {
+  type ReadSpec = string | { path: string; offset?: number; limit?: number }
+  const built = (result: string, reads: ReadSpec[]): string => {
     const lines: unknown[] = [{ type: 'system', subtype: 'init' }]
-    reads.forEach((path, i) => {
+    reads.forEach((entry, i) => {
+      const { path, offset, limit } = typeof entry === 'string' ? { path: entry } : entry
+      const window = offset === undefined ? {} : { offset, limit }
       lines.push({
         type: 'assistant',
         message: {
@@ -178,7 +236,7 @@ describe('through the panel', () => {
               type: 'tool_use',
               id: `t${i}`,
               name: 'Read',
-              input: { file_path: `${ROOT}/${path}` },
+              input: { file_path: `${ROOT}/${path}`, ...window },
             },
           ],
         },
@@ -217,7 +275,7 @@ describe('through the panel', () => {
   async function run(
     found: unknown[],
     verdicts: (ids: string[]) => unknown[],
-    reads: string[],
+    reads: ReadSpec[],
     thereBefore: boolean,
   ): Promise<{ panel: PanelResult; verifierPrompt: string }> {
     const prompts: string[] = []
@@ -324,7 +382,7 @@ describe('through the panel', () => {
   })
 
   it('is caused by the pull request without an answer, without a read citation, or on a changed place', async () => {
-    const cases: [string, (ids: string[]) => unknown[], string[]][] = [
+    const cases: [string, (ids: string[]) => unknown[], ReadSpec[]][] = [
       [
         'no answer',
         (ids) => ids.map((id) => ({ id, verdict: 'confirmed', reason: 'r' })),
@@ -384,6 +442,46 @@ describe('through the panel', () => {
       assert.deepEqual([v.verdict.blockingMajors, v.verdict.blockingSecurity], [0, 1], severity)
       assert.equal(v.findings.before, undefined)
     }
+  })
+
+  it('is caused by the pull request when the verifier read only other lines of the file', async () => {
+    const { panel } = await run(
+      [raw('F1')],
+      there('src/a.ts:30'),
+      [{ path: 'src/a.ts', offset: 1, limit: 5 }],
+      true,
+    )
+    assert.equal(panel.blocking[0]?.thereBefore, undefined)
+    const read = await run(
+      [raw('F1')],
+      there('src/a.ts:30'),
+      [{ path: 'src/a.ts', offset: 25, limit: 10 }],
+      true,
+    )
+    assert.equal(read.panel.blocking[0]?.thereBefore, true)
+  })
+
+  it('never counts a finding first reported as major as an ordinary minor, whatever a pass lowers it to', async () => {
+    const { panel } = await run(
+      [raw('F1', { severity: 'major' })],
+      (ids) =>
+        ids.map((id) => ({
+          id,
+          verdict: 'confirmed_with_corrections',
+          reason: 'it is smaller than reported',
+          severity: 'minor',
+          before: { there: true, cited: 'src/a.ts:30' },
+        })),
+      ['src/a.ts'],
+      true,
+    )
+    assert.equal(panel.blocking[0]?.severity, 'minor')
+    assert.equal(panel.blocking[0]?.lensSeverity, 'major')
+    const v = panelVerdict(panel)
+    assert.ok(v.ok)
+    if (!v.ok) return
+    assert.deepEqual([v.verdict.blockingMinors, v.verdict.blockingSecurity], [0, 1])
+    assert.equal(v.findings.before, undefined)
   })
 
   it('applies to a security finding only, and a non-security finding is not marked', async () => {

@@ -38,7 +38,7 @@
 
 import { passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
-import { computeCoverage, filesRead } from './coverage.js'
+import { computeCoverage, filesRead, readWindows } from './coverage.js'
 import { THERE_BEFORE_ENABLED, beforeStands } from './thereBefore.js'
 import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
@@ -1130,6 +1130,7 @@ async function runPasses(
     }
     signals = addSignals(signals, answer.value.signals)
     const opened = filesRead(ran.value.toolCalls, spellings)
+    const windows = readWindows(ran.value.toolCalls, spellings)
     for (const [index, item] of toVerify.entries()) {
       const verdict = answer.value.verdicts[index]
       if (verdict === undefined)
@@ -1162,7 +1163,7 @@ async function runPasses(
           askBefore &&
           verdict.verdict === 'confirmed' &&
           isSecurityFinding(finding.category, finding.lens) &&
-          beforeStands(verdict.before, opened, diff)
+          beforeStands(verdict.before, windows, diff)
         ) {
           finding.thereBefore = true
         }

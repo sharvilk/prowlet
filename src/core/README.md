@@ -1265,15 +1265,20 @@ when the pull request caused the problem or PRowlet cannot tell. The refuter, fo
 answer `"before":{"there":true,"cited":"src/auth.ts:40"}` (the problem was there before the change, and where that
 shows) or `"there":false`; code accepts "there before" only when all of these hold: the verdict is `confirmed` and the
 finding was verified (not unverified, not a question), the finding is a security finding (category or lens), the cited
-`file:line` (or `file:first-last`) names a file the refuter opened in that same pass, the file is not new or deleted in the
-diff and no hunk of the diff covers the cited lines. The refuter reads the pull request's head, not the base, so a place
+`file:line` (or `file:first-last`) lies wholly inside one window the refuter read in that same pass (`readWindows` in
+`coverage.ts`: the lines each successful Read covered, merged; a file opened only at other lines does not count), the diff
+was read in full (a diff cut short accepts no citation), the file is not new or deleted in the diff, no hunk of the diff
+covers the cited lines and no hunk that only removed lines sits next to them (`DiffFile.removedAfter` holds the line before
+each such removal; the line before and the line after both count as touched). The refuter reads the pull request's head, not the base, so a place
 counts as the base's only where the diff leaves the lines alone: the same lines are in the base commit; a context line
 inside a hunk is not accepted, which only makes a finding count as caused by the pull request. No answer, a malformed one,
-`there: false`, no place, a file not opened, a finding that was not verified and a pull request's own words (the title,
+`there: false`, no place, lines not read, a finding that was not verified and a pull request's own words (the title,
 description and commit messages are never read for this) all mean the pull request caused it. An accepted one sets
 `thereBefore` on the panel's finding; the verdict then counts a minor one as an ordinary minor (`blockingMinors`, under the
 mode's limit) instead of `blockingSecurity`, unless a security finding of any other kind is folded into the same entry. A
-major or blocker security finding always stops an approval, however it is cited. The posted finding is otherwise as
+security finding that any lens first reported as major or blocker (`lensSeverity`, or the examiner's) never counts as an
+ordinary minor, even when the refuter or the tie-break later lowers it to minor, and a major or blocker one always stops an
+approval, however it is cited. The posted finding is otherwise as
 before, with the sentence "This was already there before this change." after its text (`PublishFindings.before` lists the
 marked entries; the publisher refuses a list naming an entry that is not listed). Everything above is switched off by the
 constant `THERE_BEFORE_ENABLED` (`false` in this version, `[review]` has no setting for it): while it is off the refuter's

@@ -129,13 +129,21 @@ function notOpenedOf(panel: PanelResult): string[] {
 type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
+const isMajorOrBlocker = (severity: string | undefined): boolean =>
+  severity === 'major' || severity === 'blocker'
+
 /**
  * A security finding that is an ordinary minor: rated minor and confirmed by the verifier, which showed the problem was
- * there before the change (thereBefore.ts). Every other security finding, a minor the verifier was not asked about or
+ * there before the change (thereBefore.ts), and that no lens or examiner ever rated major or blocker: a later pass that
+ * lowers such a finding to minor does not make it ordinary. Every other security finding, a minor the verifier was not asked about or
  * could not place before the change included, and every major or blocker, stays a security finding.
  */
 const isOrdinaryMinor = (finding: PanelFinding): boolean =>
-  finding.thereBefore === true && finding.verdict === 'confirmed' && finding.severity === 'minor'
+  finding.thereBefore === true &&
+  finding.verdict === 'confirmed' &&
+  finding.severity === 'minor' &&
+  !isMajorOrBlocker(finding.lensSeverity) &&
+  !isMajorOrBlocker(finding.examiner?.severity)
 
 /**
  * What an approval mode sees in one finding: a security finding (one in the security category, or one the security

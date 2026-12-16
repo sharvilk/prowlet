@@ -27,7 +27,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - Groundwork for a minor security finding that was already there before a pull request: it will stop an approval only when
   the pull request caused it, or PRowlet cannot tell. The verifier will answer, for each security finding it confirms,
-  whether the problem was there before the change and cite a place in a file it read that the change leaves alone; without
+  whether the problem was there before the change and cite lines it read in a file that the change leaves alone (not next to a place where the change removed lines, and never
+  from a diff that was cut short; a finding first reported as major or blocker is never taken as minor, even when later lowered); without
   that, a finding that was not verified, or any major or blocker security finding, it still stops the approval, and a
   finding accepted as "there before" is posted as before with the sentence "This was already there before this change."
   and counts as an ordinary minor. This version does not switch it on: the verifier is not asked, so every security

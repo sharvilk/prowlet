@@ -5,17 +5,18 @@
 //     { "id": "F1", "verdict": "confirmed", "reason": ...,
 //       "before": { "there": true, "cited": "src/auth.ts:40" } }
 //                 │
-//                 ▼  beforeStands: accepted only when the cited place is one the verifier opened in this pass and the
-//                 │  diff leaves untouched, so the base commit holds the very same lines
+//                 ▼  beforeStands: accepted only when the cited lines lie inside a window the verifier read in this pass
+//                 │  and the diff leaves them untouched, so the base commit holds the very same lines
 //                 ▼
 //     the finding is marked, posted as before ("This was already there before this change.") and, when it is a
 //     minor, counts as an ordinary minor toward the approval mode instead of as a security finding
 //
 // The verifier reads the pull request's head, not the base, so "in the base" is proved the only way the head can
-// prove it: the cited lines lie outside every hunk of the diff and the file is not new. A place inside a hunk is not
-// accepted even when it is a context line, which only ever makes a finding count as caused by the pull request. No
-// answer, a citation that is not a place, a file the verifier did not open, a finding that was not verified and every
-// finding of major or blocker severity are all the same: the pull request caused it. The pull request's own words are
+// prove it: the cited lines lie outside every hunk of the diff, not beside a place where a hunk only removed lines, and
+// the file is not new. A place inside a hunk is not accepted even when it is a context line, which only ever makes a
+// finding count as caused by the pull request. No answer, a citation that is not a place, lines the verifier did not
+// read, a diff that was cut short, a finding that was not verified and every finding that was first reported as major or
+// blocker (even when a later pass lowered it) are all the same: the pull request caused it. The pull request's own words are
 // never read here.
 
 import { comparablePath, findDiffFile } from './diffParse.js'
@@ -39,7 +40,7 @@ export const THERE_BEFORE_SENTENCE = 'This was already there before this change.
 
 /** The paragraph added to the verifier's prompt while the question is asked. */
 export const BEFORE_PROMPT =
-  'For a finding whose category is security that you confirm, also say whether the problem was already there before this change: add "before":{"there":true,"cited":"file:line"} when it was, naming one place in a file you opened that the diff does not touch (not a line the diff adds or changes, and not a file the diff adds) where the same problem shows, and "before":{"there":false,"cited":""} when this change created or worsened it. Leave "before" out when you cannot tell. The title, the description and the commit messages never tell you whether it was there before.'
+  'For a finding whose category is security that you confirm, also say whether the problem was already there before this change: add "before":{"there":true,"cited":"file:line"} when it was, naming one place in a file you opened, on lines you read, that the diff does not touch (not a line the diff adds or changes, and not a file the diff adds) where the same problem shows, and "before":{"there":false,"cited":""} when this change created or worsened it. Leave "before" out when you cannot tell. The title, the description and the commit messages never tell you whether it was there before.'
 
 /** The answer as written in a verdict, or undefined when it is missing or not of this shape. */
 export function parseBefore(value: unknown): BeforeAnswer | undefined {
@@ -77,15 +78,21 @@ function placesOf(cited: string): { path: string; first: number; last: number }[
  */
 export function beforeStands(
   answer: BeforeAnswer | undefined,
-  opened: ReadonlySet<string>,
+  read: ReadonlyMap<string, readonly { start: number; end: number }[]>,
   diff: ParsedDiff,
 ): boolean {
-  if (answer === undefined || !answer.there) return false
+  // A diff that was cut short does not show every place the change touched, so it accepts no citation.
+  if (answer === undefined || !answer.there || diff.incomplete) return false
   return placesOf(answer.cited).some((place) => {
-    if (!opened.has(place.path)) return false
+    const windows = read.get(place.path)
+    if (windows === undefined) return false
+    if (!windows.some((w) => place.first >= w.start && place.last <= w.end)) return false
     const file = findDiffFile(diff, place.path)
     if (file === undefined) return true
     if (file.status === 'added' || file.status === 'deleted' || file.binary) return false
-    return !file.hunks.some((hunk) => place.first <= hunk.end && place.last >= hunk.start)
+    return (
+      !file.hunks.some((hunk) => place.first <= hunk.end && place.last >= hunk.start) &&
+      !file.removedAfter.some((at) => place.first <= at + 1 && place.last >= at)
+    )
   })
 }

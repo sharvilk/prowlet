@@ -36,6 +36,11 @@ export type DiffFile = {
   modes: (string | null)[]
   /** New-side line ranges, in order, one per hunk. Empty for deleted and binary files. */
   hunks: DiffHunk[]
+  /**
+   * Where a hunk only removed lines (so it shows no new-side line): the new-side line just before the removal, as the
+   * hunk header gives it. The lines on both sides of such a gap are the ones the change touched.
+   */
+  removedAfter: number[]
 }
 
 export type ParsedDiff = {
@@ -129,6 +134,7 @@ type Draft = {
   oldMode: string | null
   newMode: string | null
   hunks: DiffHunk[]
+  removedAfter: number[]
   headers: boolean
 }
 
@@ -144,6 +150,7 @@ function emptyDraft(): Draft {
     oldMode: null,
     newMode: null,
     hunks: [],
+    removedAfter: [],
     headers: false,
   }
 }
@@ -179,6 +186,7 @@ function finish(draft: Draft): DiffFile | null {
         ? [draft.newMode]
         : [draft.oldMode, draft.newMode],
     hunks: removed ? [] : draft.hunks,
+    removedAfter: removed ? [] : draft.removedAfter,
   }
 }
 
@@ -191,6 +199,7 @@ function addFile(files: DiffFile[], file: DiffFile): void {
   }
   same.hunks = [...same.hunks, ...file.hunks].sort((a, b) => a.start - b.start)
   same.modes = [...same.modes, ...file.modes]
+  same.removedAfter = [...same.removedAfter, ...file.removedAfter]
   if (same.status === 'deleted') {
     // A type change (a file replaced by a link, a link by a file): the later section is what is there now.
     same.status = file.status
@@ -289,6 +298,7 @@ export function parseDiff(diff: string): ParsedDiff {
       if (oldLeft > 0 || newLeft > 0) incomplete = true
       const shown = newCount - Math.max(newLeft, 0)
       if (shown > 0) draft.hunks.push({ start: newStart, end: newStart + shown - 1 })
+      else if (newCount === 0) draft.removedAfter.push(newStart)
     }
   }
   close()
