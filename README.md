@@ -264,7 +264,8 @@ default is `balanced`.
 | A major or a blocker | Comment | Comment | Comment |
 | A security finding above a nit (a finding the security lens reported counts too, whatever its category) | Comment | Comment | Comment |
 | A finding above a nit that the pull request does not do what it says (from the intent lens, or tagged as such by any other pass) | Comment | Comment | Comment |
-| An open question (the verifier could not settle a finding) | Comment | Comment | Comment |
+| An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
+| Open questions that are all plain minors (rated minor, not security, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments (up to 5 minors in all) | approves with comments |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
 
 A nit never holds an approval, in any mode and whatever its category or lens. Minors are counted after findings of one root cause are merged into one entry (a folded entry weighs as the most serious finding it absorbed). A finding the checks rated on both sides
