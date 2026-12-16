@@ -315,8 +315,14 @@ describe('the changed files of a diff', () => {
         path: 'src/a.ts',
         oldPath: null,
         changedLines: ['-old', '+new one', '+new two', '+tail', '+added'],
+        modes: ['100644', '100644'],
       },
-      { path: 'src/b.ts', oldPath: null, changedLines: ['+one', '+two', '+three'] },
+      {
+        path: 'src/b.ts',
+        oldPath: null,
+        changedLines: ['+one', '+two', '+three'],
+        modes: ['100644'],
+      },
     ])
   })
 
@@ -346,8 +352,13 @@ describe('the changed files of a diff', () => {
       '',
     ].join('\n')
     assert.deepEqual(changedFilesOf(diff), [
-      { path: 'new.txt', oldPath: 'old.txt', changedLines: ['-one', '+uno'] },
-      { path: 'x.ts', oldPath: null, changedLines: ['-a', '+b', '-c', '+d'] },
+      { path: 'new.txt', oldPath: 'old.txt', changedLines: ['-one', '+uno'], modes: [null, null] },
+      {
+        path: 'x.ts',
+        oldPath: null,
+        changedLines: ['-a', '+b', '-c', '+d'],
+        modes: [null, null, null, null],
+      },
     ])
   })
 
@@ -362,10 +373,12 @@ describe('the changed files of a diff', () => {
       '',
     ].join('\n')
     assert.deepEqual(changedFilesOf(tricky), [
-      { path: 'a.md', oldPath: null, changedLines: ['--- x'] },
+      { path: 'a.md', oldPath: null, changedLines: ['--- x'], modes: [null, null] },
     ])
     const plain = ['--- a/p.txt', '+++ b/p.txt', '@@ -1 +1 @@', '-a', '+b', ''].join('\n')
-    assert.deepEqual(changedFilesOf(plain), [{ path: 'p.txt', oldPath: null, changedLines: null }])
+    assert.deepEqual(changedFilesOf(plain), [
+      { path: 'p.txt', oldPath: null, changedLines: null, modes: [null, null] },
+    ])
     assert.deepEqual(changedFilesOf(''), [])
   })
 })
