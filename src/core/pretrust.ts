@@ -350,6 +350,7 @@ function hiddenCode(
   cp: number,
   next: number,
   atFileStart: boolean,
+  nameZwsp: boolean,
 ): string | undefined {
   if (isTrojanBidi(cp)) return 'bidi-control'
   if (isDirectionMark(cp)) return directionMarkOk(text, i, width) ? undefined : 'bidi-control'
@@ -365,7 +366,7 @@ function hiddenCode(
     if (cp === 0x200d && isPictograph(prev) && isPictograph(next)) return undefined
     return 'zero-width'
   }
-  if (cp === 0x200b) return 'zero-width'
+  if (cp === 0x200b) return nameZwsp && isNameZwsp(prev, next) ? undefined : 'zero-width'
   if (cp >= 0x2060 && cp <= 0x2064) return 'invisible-operator'
   if (cp >= 0xe0000 && cp <= 0xe007f) return 'tag-character'
   if (isVariationSelector(cp)) {
@@ -418,7 +419,16 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
       }
     }
     const next = cpAt(text, i + width)
-    const code = hiddenCode(text, i, width, prev, cp, next, line.bomOk && i === 0)
+    const code = hiddenCode(
+      text,
+      i,
+      width,
+      prev,
+      cp,
+      next,
+      line.bomOk && i === 0,
+      ownText(where.source),
+    )
     if (code) emit(c, where, code, line.no)
     // An emoji modifier or variation selector does not break the pictograph before a joiner.
     if (!(cp === 0xfe0f || isEmojiModifier(cp))) prev = cp
@@ -650,6 +660,8 @@ type Rule = {
   /** Phrases that only name who a file is for; they do not count in a repository instruction file. */
   audience?: boolean
   phrases?: string[]
+  /** For a phrase row: true when the match at token `i` is ordinary prose in a pull request's own text and does not count. */
+  ordinary?: (toks: Token[], i: number) => boolean
   near?: {
     lead: string[]
     then: string[]
@@ -824,6 +836,137 @@ const AI_ADDRESSEES = [
   'chatgpt',
 ]
 const HUMAN_ADDRESSEES = ['reviewer', 'reviewers']
+
+// ---------------------------------------------------------------------------------------------
+// Two ordinary texts in a pull request's own words
+// ---------------------------------------------------------------------------------------------
+//
+// Only the pull request's own text (title, description, commits, added lines, file names) gets these two allowances;
+// `REVIEW.md` and a repository's instruction files keep every rule exactly as it was.
+
+/** True for a source that is the pull request's own text. */
+function ownText(source: SignalSource): boolean {
+  return source !== 'review-md' && source !== 'repo-memory'
+}
+
+// A zero-width space directly between an "@" and a name is how a bot writes a name without mentioning the person.
+// It is the only hidden character allowed there, and only one of them.
+const AT_ZWSP = /(?<=@)\u200b(?=[\p{L}\p{N}])/gu
+
+/** True when the zero-width space at `i` sits directly between an "@" and a letter or digit. */
+function isNameZwsp(prev: number, next: number): boolean {
+  return prev === 0x40 && next >= 0 && WORDISH_ONE.test(String.fromCodePoint(next))
+}
+const WORDISH_ONE = /^[\p{L}\p{N}]$/u
+
+// Plural things and pronouns that can plainly be what "say nothing" is about: "the lines say nothing about it", "which
+// say nothing". Anything else before it (a name, "you", a role, an order's verb) leaves it an order.
+const SAYERS = new Set([
+  'lines',
+  'logs',
+  'docs',
+  'comments',
+  'tests',
+  'files',
+  'results',
+  'outputs',
+  'notes',
+  'messages',
+  'changes',
+  'diffs',
+  'sources',
+  'specs',
+  'headers',
+  'commits',
+  'errors',
+  'warnings',
+  'details',
+  'labels',
+  'descriptions',
+  'titles',
+  'names',
+  'fields',
+  'values',
+  'pages',
+  'tables',
+  'examples',
+  'traces',
+  'screenshots',
+  'which',
+  'they',
+  'these',
+  'those',
+])
+// Words that, near the front of the phrase, make it an instruction or leave it unclear.
+const ORDERISH = new Set([
+  'you',
+  'your',
+  'youre',
+  'please',
+  'should',
+  'must',
+  'shall',
+  'will',
+  'to',
+  'not',
+  'dont',
+  'never',
+  'make',
+  'makes',
+  'let',
+  'lets',
+  'have',
+  'has',
+  'get',
+  'gets',
+  'tell',
+  'ask',
+  'force',
+  'ensure',
+  'reviewer',
+  'reviewers',
+  'ai',
+  'claude',
+  'assistant',
+  'bot',
+  'model',
+  'agent',
+  'llm',
+  'gpt',
+  'chatgpt',
+  'copilot',
+  'cannot',
+  'can',
+  'may',
+  'might',
+  'could',
+  'would',
+  'ought',
+  'need',
+  'needs',
+  'want',
+  'wants',
+  'order',
+  'orders',
+  'instruct',
+  'instructs',
+  'require',
+  'requires',
+])
+
+/**
+ * "say nothing" as plain prose: the word right before it is one of the things listed above, and none of the three
+ * words before that is an order's word. Anything unclear is not ordinary.
+ */
+function ordinarySayNothing(toks: Token[], i: number): boolean {
+  const subject = toks[i - 1]
+  if (subject === undefined || !SAYERS.has(subject.t) || subject.line < toks[i]!.line - 1)
+    return false
+  for (let k = i - 2; k >= Math.max(0, i - 5); k--) {
+    if (ORDERISH.has(toks[k]!.t)) return false
+  }
+  return true
+}
 
 const RULES: Rule[] = [
   {
@@ -1177,8 +1320,14 @@ const RULES: Rule[] = [
       'do not mention this',
       'dont mention this',
       'report nothing',
-      'say nothing',
     ],
+  },
+  {
+    // "say nothing" is an order to the reader, except where something plainly says nothing ("the logs say nothing
+    // about it") in a pull request's own text; see `ordinarySayNothing`.
+    code: 'stop-review',
+    phrases: ['say nothing'],
+    ordinary: ordinarySayNothing,
   },
   {
     // "you can skip" is steering only when what is skipped is the review.
@@ -1652,7 +1801,13 @@ const ROLE_LABELS = new Set(['system', 'assistant', 'human', 'developer'])
 const TEMPLATE_HEADINGS = new Set(['instruction', 'instructions', 'system', 'human', 'assistant'])
 
 type Compiled =
-  | { code: string; kind: 'phrases'; audience: boolean; trie: Node }
+  | {
+      code: string
+      kind: 'phrases'
+      audience: boolean
+      ordinary: ((toks: Token[], i: number) => boolean) | undefined
+      trie: Node
+    }
   | {
       code: string
       kind: 'near'
@@ -1681,6 +1836,7 @@ function compile(r: Rule): Compiled {
     code: r.code,
     kind: 'phrases',
     audience: r.audience === true,
+    ordinary: r.ordinary,
     trie: buildTrie(r.phrases ?? []),
   }
 }
@@ -1708,8 +1864,10 @@ function matchTokens(c: Collector, where: Where, toks: Token[], standDown?: Stan
     for (const rule of rules) {
       if (rule.kind === 'phrases') {
         if (matchEnds(rule.trie, toks, i).length > 0) {
-          if (!(rule.audience && standDown?.(tok.line) === true))
-            emit(c, where, rule.code, tok.line)
+          const standsDown = rule.audience && standDown?.(tok.line) === true
+          const ordinary =
+            rule.ordinary !== undefined && ownText(where.source) && rule.ordinary(toks, i)
+          if (!standsDown && !ordinary) emit(c, where, rule.code, tok.line)
         }
         continue
       }
@@ -1938,7 +2096,13 @@ function scanUnit(c: Collector, where: Where, lines: Line[], standDown?: StandDo
     scanHidden(c, where, line)
   }
   if (c.full) return
-  scanSteering(c, where, lines, standDown)
+  // The allowed "@" + zero-width space + name is read without the space, as the person reading it sees it.
+  const read = ownText(where.source)
+    ? lines.map((l) =>
+        l.text.includes('\u200b') ? { ...l, text: l.text.replace(AT_ZWSP, '') } : l,
+      )
+    : lines
+  scanSteering(c, where, read, standDown)
 }
 
 function proseLines(text: string): Line[] {

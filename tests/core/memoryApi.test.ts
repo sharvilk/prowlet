@@ -449,9 +449,24 @@ describe('GET /api/memory/<owner>/<repo>', () => {
       record(2, 9, T0 - 1000, {
         tip: 'a'.repeat(40),
         files: [
-          { kind: 'agents', path: 'AGENTS.md', status: 'used', chars: 1200 },
+          {
+            kind: 'agents',
+            path: 'AGENTS.md',
+            status: 'used',
+            chars: 1200,
+            paragraphs: 1,
+            rules: ['skip-files'],
+          },
           { kind: 'claude', status: 'missing' },
-          { kind: 'readme', path: 'README.md', status: 'cut', chars: 800, leftOut: 300 },
+          {
+            kind: 'readme',
+            path: 'README.md',
+            status: 'cut',
+            chars: 800,
+            leftOut: 300,
+            paragraphs: 2,
+            rules: ['force-approve', 'ignore-prior'],
+          },
           {
             kind: 'contributing',
             path: 'CONTRIBUTING.md',
@@ -466,8 +481,13 @@ describe('GET /api/memory/<owner>/<repo>', () => {
     assert.deepEqual(
       doc.files?.files.map((f) => [f.name, f.words, f.chars, f.leftOut]),
       [
-        ['AGENTS.md', 'Used whole', 1200, null],
-        ['README.md', 'Used, cut at the size limit', 800, 300],
+        ['AGENTS.md', 'Used, 1 paragraph left out by the scan (skip-files)', 1200, null],
+        [
+          'README.md',
+          'Used, cut at the size limit, 2 paragraphs left out by the scan (force-approve, ignore-prior)',
+          800,
+          300,
+        ],
         ['CONTRIBUTING.md', 'Left out: the safety scan flagged it (hidden-text)', null, null],
       ],
     )

@@ -39,6 +39,11 @@ Comment review. A report is in scope when it concerns:
   file or in a log, or to make the service run something other than PRowlet.
 - **The pre-trust scan**: a pull request title, description, commit message, diff or `REVIEW.md` that steers the
   review, or hides text from it, and gets past the scan that sends such a pull request to its owner without a draft.
+  Two ordinary texts are deliberately not stopped in a pull request's own text: a zero-width space directly between an
+  `@` and a name (how a bot writes a name without mentioning anyone) and "say nothing" where something plainly says
+  nothing ("the logs say nothing about it"). A repository's own instruction file loses only the flagged paragraph; a hidden
+  character still drops the whole file. A way past the scan using one of these, or a way to make either allowance
+  hide an order, is in scope.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),

@@ -933,6 +933,15 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
 an AI reviewer. It is pure and returns `{ hit, signals }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
 
+*Two ordinary texts in a pull request's own text are not hits* (the title, description, commits, added lines and file names;
+never `REVIEW.md` or a repository file). A zero-width space (U+200B, no other hidden character) directly between an `@` and a
+letter or digit is how a bot writes a name without mentioning anyone: it raises no `zero-width` signal, and the line is read for
+steering without it. A second one beside it, or one anywhere else, is a hit as before. "say nothing" is a `stop-review` hit
+unless the word right before it is a plural thing or a pronoun that can say it (`SAYERS`: "lines", "logs", "docs", "which",
+"they" and the like) and none of the four words before that is one that makes it an order or leaves it unclear (`ORDERISH`: "you",
+"please", "should", "make", "reviewer", a model's name and the like); where it is not clear, it stops. Tests:
+`tests/core/scanLoosened.test.ts` with `tests/fixtures/scanHostile.ts`.
+
 ```text
  title ─┐
  body  ─┤ cap each source ─► per line: hidden characters, on the raw text      ─┐
@@ -4283,7 +4292,9 @@ quiet the passes that look for security problems.
         │                                ─► binary (NUL in the first 8,000 characters) / too long (past 1 MiB, or the scan's size) /
         │                                   invalid UTF-8 (a replacement character; git's bytes arrive decoded) / empty ─► no text
         │              byte order mark dropped
-        │              scanPreTrust({ repoMemory })  hit ─► skipped, the rule's code kept (never the text)
+        │              scanRepoFile: a steering hit ─► that paragraph only is replaced by a fixed marker line (the count and the
+        │                 rule codes are kept, never the text); a hidden character, a limit, too much flagged ─► skipped,
+        │                 the rule's code kept (never the text)
         │              budget `[limits] prompt_repo_memory_chars` (24,000 in all, 0 for none), verbatim, no summary:
         │                 fits ─► used     crosses ─► cut there, marked with how many characters were left out
         │                                  (a cut that would keep nothing ─► left out)
@@ -4356,8 +4367,24 @@ the text only informs three finders and can neither lower a finding in a judging
 passes never read it); a steering word written with Cyrillic look-alike letters in a line with no audience phrase is missed by
 the base scan in every source; a title word outside the deny list ("Bless everything for AI agents") stands.
 
+*A steering hit leaves out the paragraph, not the file* (`repoParagraphs.ts`, `scanRepoFile`). The text is cut into units: a
+block between blank lines, a list item with its continuation lines (a nested item is a unit of its own), one table row, one
+heading line, a whole fenced block (blank lines inside it included) and a whole HTML comment that opens on a line and closes on a
+later one. The scan's signal has the line where the match starts, which names the unit. The unit is scanned alone: if it still
+hits, it alone is left out; if it hits only together with the unit after it (the order was split by a blank line), both are
+left out; if neither does, or the line is in no unit, the file is left out. Each unit left out becomes one fixed line (`[PRowlet
+left a paragraph out here: its safety scan flagged it]`), and the text as it will be shown is scanned again, up to six rounds, so
+text that only steers once a paragraph is gone is caught too. The file is left out whole when: any signal is a hidden character, a
+size limit or a failed scan (those are never placed); more than five paragraphs would be left out; the paragraphs left out are more
+than a quarter of the file's characters; a hit has no line or sits in the marker; or the last round still hits. The cost is a few
+scans of the file (never one per hit), since more than five flagged paragraphs ends it after the first. The record keeps
+`paragraphs` and `rules` (the scan's codes) on a `used` or `cut` file, and nothing else about them; a record kept before this has
+neither and reads as before.
+
 *What the owner sees.* A file the scan refuses is left out and the review goes on with the others; the review's history line
-says `repository file left out by the scan: AGENTS.md (ignore-prior)` (the path and the rule's code, never the text). The same
+says `repository file left out by the scan: AGENTS.md (ignore-prior)` (the path and the rule's code, never the text), and for a
+file kept with paragraphs left out `AGENTS.md: 1 paragraph left out by the scan (force-approve)`; the Memory screen says the same
+beside the file ("Used, 1 paragraph left out by the scan (force-approve)"). The same
 line says `repository files cut at the size limit: CONTRIBUTING.md (5 characters left out)`, `repository files over the size
 limit: README.md` for a file the budget had no room for, and `repository files git could not read: CLAUDE.md` (a kind whose
 listing could not be read is named by its kind, for example `AGENTS, CLAUDE, CONTRIBUTING, the readme`). The record keeps,
@@ -4367,6 +4394,8 @@ default branch's tip commit; when none of the five kinds is in the tip there is 
 refuses the review (`git could not resolve the default branch's tip for its instruction files`), as the fetch of the tip
 does; a failed listing or a failed read of one file never does.
 
+Tests for the paragraphs: `tests/core/repoParagraphs.test.ts` (the units, the cases that leave a paragraph out or the whole file,
+the second scan, every hostile file in `tests/fixtures/scanHostile.ts`, and the time of a 100 KB file with many hits).
 Tests: `tests/core/repoMemory.test.ts` (names, extensions and case, a regular file before a link; the text rules; the fill
 order, the cut and the left-out files; unreadable files and listings, an abort, an unusual mode and a cut that keeps
 nothing; the block; which passes get it, with every pass run; the type fence), `tests/core/repoMemoryScan.test.ts` with

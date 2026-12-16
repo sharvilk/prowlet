@@ -857,8 +857,12 @@ untrusted files. They inform and nothing more: they never lower or drop a findin
 that judge findings do not see them. Neither do the security lens and the closer look at risky files, so text in a repository
 can never quiet the passes that look for security problems. Each file is scanned first, more strictly than a pull request's
 text: hidden characters, text aimed at a reviewer, and orders to approve, to rate problems down, to stay silent, or a claim that the
-files need no review, get the file left out, named with its rule's code in the review's history line, while the review goes
-on. Only a line that is just a title naming who the file is for is fine; a line that starts with a condition on the reader
+files need no review, are left out, while the review goes on: a steering paragraph (a block between blank lines, a list item with
+its continuation lines, a table row, a fenced block, a heading, an HTML comment) is left out alone and a fixed line marks the
+place, so the rest of the file is still used; the review's history line says how many paragraphs and their rules' codes, never
+what they said. The scan then reads the text as it will be shown, once more, and a file with more than five paragraphs flagged, more
+than a quarter of it flagged, a hit it cannot place, a hidden character or a size-limit hit is left out whole, named with its rule's
+code. Only a line that is just a title naming who the file is for is fine; a line that starts with a condition on the reader
 being an AI is read as an instruction. `prompt_repo_memory_chars` bounds the files in all (24,000 characters; the readme is read last, and the
 file that crosses the limit is cut, with a marker, and the history line says how much was left out). A file git cannot read is
 named in the history line and the review goes on without it.

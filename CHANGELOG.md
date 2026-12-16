@@ -10,6 +10,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The safety scan stops fewer ordinary texts, and nothing else. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme
+  files now lose only the paragraph the scan flags (a fixed line marks the place), not the whole file; the history line and
+  the Memory screen say how many paragraphs and which rules, never what they said. A file is still left out whole for a
+  hidden character, for more than five flagged paragraphs or more than a quarter of the file, or when the scan cannot tell
+  where the text is. In a pull request, a zero-width space directly after an `@` (how Dependabot writes a name) and "say
+  nothing" used as a plain statement ("the logs say nothing about it") no longer stop a review; an order to say nothing and
+  any other hidden character still do.
+
 ### Added
 
 - You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
