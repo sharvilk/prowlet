@@ -65,7 +65,9 @@ const SETTINGS: PostSettings = {
 
 type Pull = Parameters<typeof pullJson>[0]
 
-function rig(over: { dry?: boolean; quietMinutes?: number; onNewCommits?: boolean } = {}) {
+function rig(
+  over: { dry?: boolean; quietMinutes?: number; onNewCommits?: boolean; noteIds?: string[] } = {},
+) {
   const gh = new FakeGithub()
   const w = fakeWriter()
   const clock = fixedClock(T0)
@@ -100,7 +102,7 @@ function rig(over: { dry?: boolean; quietMinutes?: number; onNewCommits?: boolea
       },
       readState: () => Promise.resolve(mutable.state),
       readSettings: () => Promise.resolve(mutable.settings),
-      readNoteIds: () => Promise.resolve(new Set<string>()),
+      readNoteIds: () => Promise.resolve(new Set<string>(over.noteIds ?? [])),
       sleep: () => Promise.resolve(),
     },
   }
@@ -475,7 +477,9 @@ describe('what the newest stored review shows', () => {
     r.reviews.set(1, [requestReview(OLD)])
     request(1, { head: OLD })
     const later = finished(1, mid, T0 - 20_000)
-    store.saveReviewRecord(recordOf(later, 1, mid, [], { createdAt: T0 - 10_000 }))
+    store.saveReviewRecord(
+      recordOf(later, 1, mid, [], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+    )
     await headMovePass({ ...r.deps, quietMinutes: 0 })
     assert.deepEqual(dismissals(r), [])
     assert.notEqual(rowOf(1), null)
@@ -516,6 +520,72 @@ describe('what the newest stored review shows', () => {
       await headMovePass({ ...r.deps, quietMinutes: 0 })
       assert.deepEqual(dismissals(r), [], JSON.stringify(lenses))
       assert.notEqual(rowOf(1), null)
+    }
+  })
+
+  it('a later review handed to the owner (a safety-scan hit) is no evidence, even with the finding gone and the follow-up run', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1, { head: OLD })
+    const later = finished(1, NEW, T0 - 20_000, 'needs_you')
+    store.saveReviewRecord(
+      recordOf(later, 1, NEW, [], {
+        createdAt: T0 - 10_000,
+        lenses: FOLLOWUP,
+        postedKind: 'nothing',
+        coverage: {
+          verdictsKept: true,
+          handedOver: true,
+          readInFull: [],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+        },
+      }),
+    )
+    const report = await headMovePass({ ...r.deps, quietMinutes: 0 })
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.notEqual(rowOf(1), null)
+  })
+
+  it('a finding the newest record marks set aside counts only while the owner’s dismissal is live or the note still exists', async () => {
+    const a = kept('F1')
+    const aside = (over: Partial<KeptFinding>) => [{ ...a, ...over }]
+    const cases: [string, KeptFinding[], string[], boolean, (() => void)?][] = [
+      ['a dismissed mark with no live dismissal', aside({ dismissed: true }), [], false],
+      [
+        'a dismissed mark whose dismissal was undone',
+        aside({ dismissed: true }),
+        [],
+        false,
+        () => {
+          store.dismissFinding({ ...dismissalOf(a), number: 1 })
+          store.revokeDismissal(REPO, 1, dismissalOf(a).fingerprint, T0)
+        },
+      ],
+      [
+        'a dismissed mark with its dismissal still live',
+        aside({ dismissed: true }),
+        [],
+        true,
+        () => store.dismissFinding({ ...dismissalOf(a), number: 1 }),
+      ],
+      ['a note that is gone', aside({ noteAside: 'm-00000009' }), [], false],
+      ['a note the owner still has', aside({ noteAside: 'm-00000009' }), ['m-00000009'], true],
+    ]
+    for (const [name, findings, noteIds, clears, setup] of cases) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig({ noteIds })
+      r.reviews.set(1, [requestReview()])
+      const id = request(1, { findings: [a], record: false })
+      store.saveReviewRecord(recordOf(id, 1, OLD, findings))
+      setup?.()
+      await headMovePass(r.deps)
+      assert.equal(dismissals(r).length, clears ? 1 : 0, name)
     }
   })
 

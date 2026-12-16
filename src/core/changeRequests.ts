@@ -145,22 +145,28 @@ function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState)
 /**
  * How the findings the request rests on stand in the newest stored review of the pull request, or null when it cannot
  * say. A request is never taken back on a guess, so a finding counts as settled only on positive evidence:
- * - the owner's dismissal covers it now (a live dismissal), or the record marks it dismissed or set aside by a note;
+ * - the owner's dismissal covers it now (a live dismissal that still reaches the finding at its severity; a record's own
+ *   mark of "dismissed" counts for nothing once the dismissal is undone), or a note the owner still has, and that a review
+ *   is given, set it aside (`noteIds`; a mark of a note that is gone, or when the notes could not be read, counts for nothing);
  * - it is gone from a record of a LATER review at the head the pull request is at, whose follow-up check ran: that check
  *   asks about every finding that held, and carries every one it does not cite a fix for, so a carried finding is in the
  *   record and one that is gone was answered fixed with a founded citation.
  * Everything else leaves it open: still in the record (confirmed, unverified, a question, refuted, below the level),
- * a record whose follow-up did not run, the request's own record (nothing was checked since). A request that rests on no
- * findings cannot be shown settled, and a record that cannot say (unreadable, a review that stopped) is no evidence.
+ * a record whose follow-up did not run, the request's own record (nothing was checked since), a finding that is gone while a
+ * dismissal stands but the record was not checked (a review that still reached it would have kept it, set aside). A request
+ * that rests on no findings cannot be shown settled, and a record that cannot say (unreadable, a review that stopped, one
+ * handed to the owner unread or on a notice that it needs them) is no evidence.
  */
 export function requestStandingFromRecord(
   row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'>,
   record: Pick<StoredReviewRecord, 'jobId' | 'findings' | 'gate'> &
-    Partial<Pick<StoredReviewRecord, 'lenses' | 'findingsUnreadable'>>,
+    Partial<Pick<StoredReviewRecord, 'lenses' | 'findingsUnreadable' | 'coverage'>>,
   dismissals: readonly StoredDismissal[],
+  noteIds: ReadonlySet<string> | null = null,
 ): RequestStanding | null {
   if (row.findingKeys.length === 0) return null
   if (record.findingsUnreadable === true || record.gate === 'STOP') return null
+  if (record.coverage?.handedOver === true) return null
   const later = record.jobId > row.jobId
   const checked =
     later && (record.lenses ?? []).some((lens) => lens.lens === 'followup' && lens.ran)
@@ -173,12 +179,9 @@ export function requestStandingFromRecord(
   return standingOf(row.findingKeys, (key) => {
     const dismissal = live.get(key)
     const found = present.get(key)
-    if (found === undefined) {
-      if (dismissal !== undefined) return 'aside'
-      return checked ? 'fixed' : 'open'
-    }
+    if (found === undefined) return checked ? 'fixed' : 'open'
     const allAside = found.every((finding) => {
-      if (finding.dismissed === true || finding.noteAside !== undefined) return true
+      if (finding.noteAside !== undefined && noteIds?.has(finding.noteAside) === true) return true
       const severity = SEVERITIES.find((word) => word === finding.severity)
       return (
         dismissal !== undefined &&

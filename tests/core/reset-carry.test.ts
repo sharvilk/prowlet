@@ -416,6 +416,91 @@ describe('the requests for changes that still stand keep being watched', () => {
     store.close()
   })
 
+  it('the request’s review record and the live dismissals of its pull request come with it, and no other pull request’s', async () => {
+    const KEY = 'src/a.ts|correctness|the old problem'
+    const kept = {
+      id: 'F1',
+      severity: 'blocker' as const,
+      category: 'correctness',
+      file: 'src/a.ts',
+      line: 3,
+      endLine: null,
+      text: 'The old problem\nbody',
+      kept: true,
+      lens: 'correctness',
+      verdict: 'confirmed',
+    }
+    const record = (jobId: number, number: number) => ({
+      jobId,
+      repo: REPO,
+      number,
+      headSha: OLD,
+      baseSha: sha(0xb1),
+      gate: 'REVISE' as const,
+      reasons: [],
+      findingsText: '',
+      findings: [kept],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'comment' as const,
+      reviewId: 8000 + number,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 35_000,
+    })
+    const dismissal = (number: number) => ({
+      repo: REPO,
+      number,
+      fingerprint: KEY,
+      title: 'The old problem',
+      reason: 'fine',
+      severity: 'blocker' as const,
+      security: false,
+      headSha: OLD,
+      now: T0 - 20_000,
+    })
+    await seedFolder({
+      plain: true,
+      write: (s2: WatchStore) => {
+        s2.patchState(OWNER_LOGIN)
+        s2.pinRepository(REPO, '5001', T0)
+        s2.saveReviewRecord(record(requested(s2, 4), 4))
+        s2.dismissFinding(dismissal(4))
+        s2.dismissFinding(dismissal(9))
+        s2.revokeDismissal(REPO, 4, KEY, T0 - 10_000)
+        s2.dismissFinding({ ...dismissal(4), fingerprint: 'src/b.ts|correctness|other' })
+        // a record of a settled request's job is not carried
+        s2.saveReviewRecord(record(requested(s2, 5, true), 5))
+      },
+    })
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    const store = await freshState()
+    assert.deepEqual(
+      store.listReviewRecords(REPO, 4).map((r) => r.findings.length),
+      [1],
+      'the request job’s record',
+    )
+    assert.deepEqual(store.listReviewRecords(REPO, 5), [])
+    assert.deepEqual(
+      store
+        .listDismissals(REPO, 4)
+        .filter((d) => d.revokedAt === null)
+        .map((d) => d.fingerprint),
+      ['src/b.ts|correctness|other'],
+      'only the live dismissals of that pull request',
+    )
+    assert.deepEqual(store.listDismissals(REPO, 9), [])
+    store.close()
+  })
+
   it('a request alone makes no approval count: only requests stand', async () => {
     await seedFolder({
       plain: true,

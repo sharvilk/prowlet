@@ -7,8 +7,13 @@
 //   createApprovalReview                + the publisher (the approval), approvalHolds.ts (a held approval), and the port that hands it out
 //   createChangesReview                 + the publisher (the one request for changes) and the port that hands it out; no
 //                                       other file: not the ledger, the head-move pass, the publish step or the draft post
-//   requestWriter                       the port type, the port and the publisher: the separate object that carries the
-//                                       request call, which no holder of the approval path's writer can reach
+//   requestWriter                       the port type and the port: the separate object that carries the request call,
+//                                       which no holder of the approval path's writer can reach. The publisher does not
+//                                       name it today. When it is handed the writer, the one file that builds the
+//                                       publisher's inputs is added here (the file that already names `approvalWriter` for
+//                                       it), and `publishStep.ts` is never added: the publisher is handed the writer by
+//                                       that one file, and `publishStep.ts` never carries it under another name (for
+//                                       example `deps.w`), which this lint cannot see, so the review of that change checks
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
 //   submitPendingReview                 the writer and its type, the port that hands it out, and the window's post
 //                                       action (core/postDraft.ts)
@@ -62,11 +67,7 @@ export const GUARDED: Record<string, ReadonlySet<string>> = {
     join('core', 'publisher.ts'),
     join('ports', 'app.ts'),
   ]),
-  requestWriter: new Set([
-    join('core', 'ports.ts'),
-    join('ports', 'app.ts'),
-    join('core', 'publisher.ts'),
-  ]),
+  requestWriter: new Set([join('core', 'ports.ts'), join('ports', 'app.ts')]),
   dismissReview: new Set([...WRITER_FILES, join('core', 'withdraw.ts'), join('ports', 'app.ts')]),
   postHeldApproval: new Set([join('core', 'approvalHolds.ts')]),
   postDraftCommand: new Set([join('core', 'postDraft.ts'), join('core', 'command-window.ts')]),
@@ -161,14 +162,11 @@ describe('no code but the writer and its one user each names submit, dismiss, de
   it('lets only the publisher and the port name the request for changes', () => {
     const call = 'await writer.createChangesReview(x)'
     assert.deepEqual(namesForbiddenCall(join('core', 'publisher.ts'), call), [])
-    for (const file of [
-      join('core', 'publisher.ts'),
-      join('ports', 'app.ts'),
-      join('core', 'ports.ts'),
-    ]) {
+    for (const file of [join('ports', 'app.ts'), join('core', 'ports.ts')]) {
       assert.deepEqual(namesForbiddenCall(file, 'const w = deps.requestWriter(gate)'), [], file)
     }
     for (const file of [
+      join('core', 'publisher.ts'),
       join('core', 'publishStep.ts'),
       join('core', 'headMovePass.ts'),
       join('core', 'command-turn.ts'),
@@ -266,12 +264,8 @@ describe('no code but the writer and its one user each names submit, dismiss, de
   it('finds every guarded call where it is allowed, so the allow-list is not vacuous', () => {
     for (const [call, files] of Object.entries(GUARDED)) {
       for (const name of files) {
-        // The publisher is allowed to hold the request call and its writer before it does; the day it names them, this line goes.
-        if (
-          (call === 'createChangesReview' || call === 'requestWriter') &&
-          name === join('core', 'publisher.ts')
-        )
-          continue
+        // The publisher is allowed to call the request before it does; the day it names it, this line goes.
+        if (call === 'createChangesReview' && name === join('core', 'publisher.ts')) continue
         assert.ok(
           new RegExp(`\\b${call}\\b`).test(readFileSync(join(SRC, name), 'utf8')),
           `${name} names ${call}`,

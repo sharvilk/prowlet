@@ -68,6 +68,9 @@ describe('the shared comment stripper', () => {
       'const t = `a${`b${"/*"}`}c`; writer.createChangesReview(x)',
       "const q = 'it\\'s // here'; writer.createChangesReview(x)",
       'const d = a / b; writer.createChangesReview(x) // note',
+      'if (url) /\\//.test(url) && writer.createChangesReview(x)',
+      'while (url) /\\/*/.test(url) && writer.createChangesReview(x)',
+      'for (;;) /[/*]/.test(url) && writer.createChangesReview(x)',
     ]) {
       assert.equal(namesForbiddenCall(O, code).length, 1, code)
     }
@@ -83,6 +86,11 @@ describe('the shared comment stripper', () => {
       ['x = /re/g // c', 'x = /re/g'],
       ['x = a / b // c', 'x = a / b'],
       ['return /re/ // c', 'return /re/'],
+      ['if (a) /re/.test(b) // c', 'if (a) /re/.test(b)'],
+      ['f(a) / b // c', 'f(a) / b'],
+      ['if (a) b = f(c) / d // e', 'if (a) b = f(c) / d'],
+      ['(a + b) / 2 // c', '(a + b) / 2'],
+      ['x.if(a) / 2 // c', 'x.if(a) / 2'],
     ] as const) {
       assert.equal(stripComments(code).trimEnd(), kept, code)
     }

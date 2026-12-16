@@ -165,6 +165,8 @@ export type KeptCoverage = {
   noteRefused?: Record<string, number>
   /** The default branch's tip and what happened to each of the repository's own instruction files (status and rule code, never text). Absent when the review read none. */
   repoMemory?: RepoMemoryRecord
+  /** Set when the review ended by being handed to the owner unread, or on a notice that it needs them (a safety-scan hit, text aimed at the model, a failed write): it is no evidence that a problem is gone. */
+  handedOver?: true
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

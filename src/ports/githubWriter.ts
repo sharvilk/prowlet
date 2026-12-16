@@ -139,8 +139,15 @@ const isFailure = (x: Ids | WriteFailure): x is WriteFailure => 'ok' in x
 /** Nothing a reader can see: white space and the invisible format characters (zero-width space, joiners, BOM). */
 const NOTHING_VISIBLE = /^[\p{White_Space}\p{Cf}]*$/u
 
-const text = (s: unknown, allowEmpty: boolean): s is string =>
-  typeof s === 'string' && s.length <= MAX_TEXT_CHARS && (allowEmpty || !NOTHING_VISIBLE.test(s))
+/**
+ * A text within the length limit that, unless `allowEmpty`, is not blank. Blank means white space only, except for a
+ * text that must show something (`visible`: the request for changes' own text), where invisible format characters
+ * count as nothing too. The other calls keep the plain white-space test.
+ */
+const text = (s: unknown, allowEmpty: boolean, visible = false): s is string =>
+  typeof s === 'string' &&
+  s.length <= MAX_TEXT_CHARS &&
+  (allowEmpty || !(visible ? NOTHING_VISIBLE.test(s) : s.trim() === ''))
 
 const isLine = (n: unknown): n is number => isId(n) && n <= MAX_LINE
 
@@ -345,7 +352,7 @@ export function githubWriter(options: {
       if (
         fixed?.textRequired === true &&
         typeof input.body === 'string' &&
-        !text(input.body, false)
+        !text(input.body, false, true)
       )
         return refuse('the review text is empty')
       if (!text(input.body, true)) return refuse('the review text is too long')

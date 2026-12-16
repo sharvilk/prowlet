@@ -765,9 +765,15 @@ function ownRequestOf(input: PublishStepInput): { stands: boolean; ids: readonly
   }
 }
 
+/** Whether a decision publishes the review on its findings (an approval, a Comment, a draft or a clean pass), as opposed to handing it to the owner unread. */
+function goesOutOnItsFindings(decision: Decision): boolean {
+  return decision.kind !== 'needs-you'
+}
+
 /**
  * Takes PRowlet's own standing request back when this very review shows its problems gone: the request is dismissed
- * before the review is decided, so the review can approve in the same breath. It happens only for a live run, with the
+ * once the review is decided to go out on its findings (never when it is handed to the owner, on a safety-scan hit or
+ * any other ground), and the review is then decided again so it can approve in the same breath. It happens only for a live run, with the
  * repository still asking for requests, PRowlet not paused, the pull request open and still at the reviewed head, a
  * review that finished, and nothing in it that still asks for changes. Anything else leaves the request standing (the
  * approval waits and the review goes out as the Comment it is). Returns whether a request was taken back.
@@ -1355,8 +1361,14 @@ async function liveEffect(
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
   const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
-    const tookBack = await takeBackRequest(input)
-    const p = await plan(input)
+    let p = await plan(input)
+    // The review is decided first, with the request still standing: only a review that goes out on its findings can take
+    // the request back, and then it is decided again so it can approve in the same breath.
+    let tookBack = false
+    if (!input.dry && goesOutOnItsFindings(p.decision) && (await takeBackRequest(input))) {
+      tookBack = true
+      p = await plan(input)
+    }
     if (input.dry) return dryEffect(input, p)
     const step = await liveEffect(input, p, trace, tookBack)
     const told = tookBack ? { ...step, events: [...step.events, TOOK_BACK_EVENT] } : step

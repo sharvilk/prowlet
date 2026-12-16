@@ -303,6 +303,32 @@ describe('createChangesReview', () => {
     assert.equal((await comment.writer.createCommentReview({ ...create, body: '' })).ok, true)
   })
 
+  it('only the request’s own text must show something: an inline comment or a dismissal message of invisible characters is judged as before', async () => {
+    const invisible = '\u200b\ufeff'
+    const withComment = setup(reply(200, commentedBody))
+    const made = await withComment.writer.createCommentReview({
+      ...create,
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: invisible }],
+    })
+    assert.equal(made.ok, true, 'an inline comment that shows nothing is the publisher’s to avoid')
+    const dismissal = setup(reply(200, { id: 80, state: 'DISMISSED' }))
+    const dismissed = await dismissal.writer.dismissReview({
+      repo: 'octo/hello-world',
+      number: 12,
+      reviewId: 80,
+      message: invisible,
+    })
+    assert.equal(dismissed.ok, true)
+    const blank = setup(reply(200, commentedBody))
+    assertFailure(
+      await blank.writer.createCommentReview({
+        ...create,
+        comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: '  ' }],
+      }),
+      'bad_request',
+    )
+  })
+
   it('refuses the same bad input as the other creates, before sending anything', async () => {
     const { writer, seen } = setup(reply(200, changesBody))
     for (const input of [

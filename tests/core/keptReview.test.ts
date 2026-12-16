@@ -174,6 +174,31 @@ describe('the record of a finished review', () => {
     assert.equal(none.costPartial, false)
   })
 
+  it('marks a review handed to the owner (an outcome or a notice that it needs them) and no other', () => {
+    const { panel } = panelRun()
+    const build = (step: Parameters<typeof buildReviewRecord>[0]['step']) =>
+      buildReviewRecord({ job, panel, passUsage: [], step, now: 1 }).coverage.handedOver
+    const outcome = (kind: 'approved' | 'posted' | 'draft' | 'needs_you') => ({
+      outcome: { kind, reviewId: null, postedHead: job.headSha, repositoryId: '1' },
+    })
+    assert.equal(build(outcome('needs_you')), true)
+    assert.equal(
+      build({ notification: { kind: 'needs_you' } }),
+      true,
+      'no outcome, only the notice',
+    )
+    for (const kind of ['approved', 'posted', 'draft'] as const) {
+      assert.equal(build(outcome(kind)), undefined, kind)
+    }
+    assert.equal(build({}), undefined)
+    assert.equal(build({ notification: { kind: 'posted' } }), undefined)
+    assert.equal(
+      build({ ...outcome('posted'), notification: { kind: 'needs_you' } }),
+      undefined,
+      'the outcome says what happened',
+    )
+  })
+
   it('stores no raw token, home path or hidden character, in a finding, the coverage or the draft', () => {
     const { panel } = panelRun({
       kept: [

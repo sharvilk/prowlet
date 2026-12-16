@@ -80,11 +80,11 @@ const CANNOT_TAKE_BACK_LINE =
  * What the newest stored review shows of the request: nothing it can rely on, or whether any finding the request rests on
  * is still in force. `own` is true when no finding was settled by a cited fix (the owner's dismissals alone settled it).
  */
-function evidenceOf(
+async function evidenceOf(
   env: RequestPassEnv,
   row: StoredChangeRequest,
   pull: PullFacts,
-): RequestStepFacts['evidence'] {
+): Promise<RequestStepFacts['evidence']> {
   try {
     const record = env.store.getLatestReviewRecord(row.repo, row.number)
     if (record === null) return 'none'
@@ -95,10 +95,14 @@ function evidenceOf(
     ) {
       return 'none'
     }
+    // a note counts only while it still exists and a review is given it; unreadable notes count for nothing
+    const noted = record.findings.some((finding) => finding.noteAside !== undefined)
+    const noteIds = noted ? await env.approval.readNoteIds(row.repo) : null
     const standing = requestStandingFromRecord(
       row,
       record,
       env.store.listDismissals(row.repo, row.number),
+      noteIds,
     )
     return standing === null ? 'none' : { requesting: standing.open > 0, own: standing.fixed === 0 }
   } catch {
@@ -262,7 +266,7 @@ export async function stepRequest(
                 settings.publish !== 'post' ||
                 onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login }),
             },
-      evidence: settings !== null && !paused && open ? evidenceOf(env, row, pull) : 'none',
+      evidence: settings !== null && !paused && open ? await evidenceOf(env, row, pull) : 'none',
       headSettled: env.headSettled,
     }
     // closed and merged need no settings: the decision reads them only for an open pull request

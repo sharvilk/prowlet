@@ -136,7 +136,7 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       '  stays   config.toml and its .bak files, clones/, the window token and everything else in that folder',
     )
     say(
-      '  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval or request for changes PRowlet posted on a pull request still watched',
+      '  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval or request for changes PRowlet posted on a pull request still watched (for a request, also the record of the review that wrote it and your live dismissals of that pull request)',
     )
     say('A running background service is stopped for a moment and started again.')
     say('Every pull request waiting for you becomes the backlog; none is reviewed until you ask.')

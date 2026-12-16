@@ -1237,7 +1237,7 @@ like any other, posted with its severity.
 Nothing in this version writes a review that requests changes: the writer has one fixed-event call for it, but no caller,
 no outcome and no setting turns it on, and `request_changes = true` is refused by the configuration reader
 (`REQUEST_CHANGES_AVAILABLE` in `watch-scope.ts` is `false`, the one switch for that refusal). The call is on its own
-gated object, `app.requestWriter(gate)`, that only the publisher may name; the object the publish step and the head-move
+gated object, `app.requestWriter(gate)`, that the one file that builds the publisher's inputs will hand to the publisher (never the publish step, which does not name it, nor carry it under another name); the object the publish step and the head-move
 pass hold (`app.approvalWriter`) does not carry it. What exists is the decision of which findings could, and the verdict's count
 of them.
 
@@ -2498,12 +2498,14 @@ with a fixed message and settles the row. It is called from two places:
               ├─ configuration unreadable ──────────────────────► wait
               ├─ request_changes off, publish not post, a skip label or author ─► clear (stopped)
               ├─ every finding the request rests on is settled in the newest review record of the pull request
-              │     all by the owner's dismissal or a note (the request's own record or a later one) ─► clear (owner_dismissed)
+              │     all by the owner's dismissal that is live now and still reaches the finding, or a note the owner still has
+              │       and a review is given (the request's own record or a later one) ─► clear (owner_dismissed)
               │     a later review, of the commit the pull request is at, whose follow-up check ran,
               │       no longer lists one of them (it was answered fixed with a cited fix)          ─► clear (fixed)
               │     any finding still in the record (confirmed, unverified, a question, refuted), a record whose follow-up
               │       did not run, a request that rests on no findings                                ─► keep
-              │     no record, an unreadable one, a review that stopped, a record of another commit  ─► nothing: no evidence
+              │     no record, an unreadable one, a review that stopped, a review handed to the owner unread or on a notice
+              │       that it needs them (a safety-scan hit), a record of another commit              ─► nothing: no evidence
               ├─ the head moved ─► one re-review of the new head, after the quiet wait, whatever `on_new_commits` says
               │     (never twice for a head, never for a draft; the request took the owner off the reviewers, so the follow-up counts as requested)
               └─ otherwise ─► keep
@@ -2511,7 +2513,7 @@ with a fixed message and settles the row. It is called from two places:
 
 A push alone clears nothing, and nothing is cleared on a guess. A request rests on named findings: the ledger row keeps their keys
 (the fingerprints the owner's dismissals use, written with the row). It is taken back only when every one of them is settled by
-positive evidence: the owner's dismissal covers it, a note set it aside, or a later review of the head the pull request is at
+positive evidence: the owner's dismissal covers it now (a record's own mark of "dismissed" counts for nothing once the dismissal is undone), a note that still exists and that a review is given set it aside (a mark of a removed note, or of notes that cannot be read, counts for nothing), or a later review of the head the pull request is at
 ran its follow-up check and no longer lists it (that check asks about every finding that held and carries every one it
 cannot cite a fix for, so a finding that is gone was answered fixed with a founded citation). A finding that is still in the
 record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
@@ -2535,9 +2537,11 @@ reviews' list (one page for up to 100 reviews) in a pass that reconciles, takes 
 the pass counts as standing for the request reserve, like an unsettled approval: it is read through the unguarded port.
 
 **`prowlet reset`.** A live row, the job it points at and the pull request's head record are carried with the standing approvals
-(the SQL in `ports/history.ts` and the store's own definition of a live row agree; a test runs both); the findings and the owner's
-dismissals are not carried, so a carried request is not cleared from stored findings: it is cleared by its pull request closing, by
-being told to stop, or by the next review. A history that cannot be read carries nothing, and says that no approval or request for
+(the SQL in `ports/history.ts` and the store's own definition of a live row agree; a test runs both), and with them the review
+record of the request's own job and the owner's live dismissals of that pull request, so the next review is asked about the
+request's findings (its follow-up check) and a dismissal still settles one: a carried request is cleared by its pull request
+closing, by being told to stop, by the owner's dismissals, or by a review that shows its problems gone. Another review's
+records and the revoked dismissals are not carried. A history that cannot be read carries nothing, and says that no approval or request for
 changes of PRowlet's is being watched.
 
 ## Head moves (`headMoves.ts`)

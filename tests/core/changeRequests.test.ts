@@ -312,19 +312,43 @@ describe('which findings a request rests on are settled, by the newest stored re
     assert.equal(standing?.open, 1)
   })
 
-  it('the owner’s dismissal settles a finding: a record mark, a note, or a live dismissal that still reaches it', () => {
-    assert.deepEqual(requestStandingFromRecord(own(a), record([{ ...a, dismissed: true }]), []), {
-      open: 0,
-      fixed: 0,
-    })
-    assert.deepEqual(
-      requestStandingFromRecord(own(a), record([{ ...a, noteAside: 'm-00000001' }]), []),
-      { open: 0, fixed: 0 },
-    )
+  it('the owner’s dismissal settles a finding while it is live and reaches it, and a note while it still exists', () => {
     assert.deepEqual(requestStandingFromRecord(own(a), record([a]), [secDismissal(a)]), {
       open: 0,
       fixed: 0,
     })
+    assert.deepEqual(
+      requestStandingFromRecord(
+        own(a),
+        record([{ ...a, noteAside: 'm-00000001' }]),
+        [],
+        new Set(['m-00000001']),
+      ),
+      { open: 0, fixed: 0 },
+    )
+  })
+
+  it('a record’s own mark settles nothing once the dismissal is undone or the note is gone', () => {
+    const dismissedMark = record([{ ...a, dismissed: true }])
+    assert.equal(
+      requestStandingFromRecord(own(a), dismissedMark, [])?.open,
+      1,
+      'never dismissed now',
+    )
+    assert.equal(
+      requestStandingFromRecord(own(a), dismissedMark, [secDismissal(a, { revokedAt: T0 + 1 })])
+        ?.open,
+      1,
+      'an undone dismissal',
+    )
+    const noted = record([{ ...a, noteAside: 'm-00000009' }])
+    for (const present of [null, new Set<string>(), new Set(['m-00000001'])]) {
+      assert.equal(
+        requestStandingFromRecord(own(a), noted, [], present)?.open,
+        1,
+        `the note is not among ${present === null ? 'unreadable notes' : [...present].join(',') || 'none'}`,
+      )
+    }
   })
 
   it('a dismissal that no longer reaches the finding (rated higher, or undone) settles nothing', () => {
@@ -340,14 +364,31 @@ describe('which findings a request rests on are settled, by the newest stored re
     )
   })
 
-  it('a dismissed finding that is gone from the record is the owner’s, even when the follow-up did not run', () => {
+  it('a finding gone from the record is not the owner’s on a dismissal alone: only a checked later review shows it fixed', () => {
     assert.deepEqual(
       requestStandingFromRecord(own(a), record([], { jobId: 8 }), [secDismissal(a)]),
-      {
-        open: 0,
-        fixed: 0,
-      },
+      { open: 1, fixed: 0 },
+      'the dismissal’s reach cannot be checked against a finding that is not there',
     )
+    assert.deepEqual(requestStandingFromRecord(own(a), later([]), [secDismissal(a)]), {
+      open: 0,
+      fixed: 1,
+    })
+  })
+
+  it('a record of a review handed to the owner is no evidence, whatever it holds', () => {
+    const handed = {
+      ...later([]),
+      coverage: {
+        handedOver: true as const,
+        readInFull: [],
+        diffOnly: [],
+        deleted: [],
+        binary: [],
+      },
+    }
+    assert.equal(requestStandingFromRecord(own(a), handed, []), null)
+    assert.deepEqual(requestStandingFromRecord(own(a), later([]), []), { open: 0, fixed: 1 })
   })
 
   it('says nothing for a request that rests on no findings, and for a record that cannot say', () => {

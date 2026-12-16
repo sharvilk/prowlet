@@ -3,10 +3,12 @@
 // name written inside one), and only real comments go. So `'src/**/*.ts'`, `"/*"`, `" // "` and a template line
 // that starts with `//` are code, and a comment is dropped wherever it really is.
 //
+// A `/` right after the `)` that closes the condition of an `if`, `while`, `for` or `with` opens a regular expression,
+// as in the language, so `if (url) /\//.test(url) && call()` keeps the call in view.
+//
 // Known limits, in the lints' stated scope (honest code, not disguise):
-//   - A `/` after `)`, `]` or `}` is read as division, so a regular expression written straight after the
-//     condition of an `if (x) /re/.test(y)` is read as division; its body is then scanned as code, which can only
-//     make a lint see more, never less.
+//   - A `/` after any other `)`, after `]` or after `}` is read as division, as in the language for a call or an
+//     expression; after a `}` that closes a block it would open a regular expression, which is not told apart.
 //   - `${` inside a template opens code again, and a `}` closes it; braces are counted, text is not parsed beyond that.
 //   - An unterminated string stops at the end of its line, as in the language.
 
@@ -27,6 +29,9 @@ const REGEX_KEYWORDS = new Set([
   'await',
 ])
 
+/** The keywords whose parenthesised condition is followed by a statement, which may start with a regular expression. */
+const CONDITION_KEYWORDS = new Set(['if', 'while', 'for', 'with'])
+
 const WORD = /[\p{L}\p{N}_$]/u
 
 /** The source with its comments removed; a block comment keeps its line breaks so the line count is unchanged. */
@@ -37,6 +42,10 @@ export function stripComments(source: string): string {
   let afterValue = false
   // One entry per open `{` (code) and per open `${` (template), so a `}` knows what it closes.
   const braces: ('block' | 'template')[] = []
+  // One entry per open `(`: whether it opens the condition of an `if`, `while`, `for` or `with`.
+  const parens: boolean[] = []
+  // The word just before, when nothing but space sits between it and here.
+  let prevWord = ''
 
   const copyQuoted = (quote: string): void => {
     out += source[i++]
@@ -116,9 +125,11 @@ export function stripComments(source: string): string {
       let j = i
       while (j < source.length && WORD.test(source[j] as string)) j++
       const word = source.slice(i, j)
+      const property = source[i - 1] === '.'
       out += word
       i = j
       afterValue = !REGEX_KEYWORDS.has(word)
+      prevWord = property ? '' : word
     } else if (c === '{') {
       braces.push('block')
       out += c
@@ -132,8 +143,11 @@ export function stripComments(source: string): string {
     } else {
       out += c
       i++
-      if (c === ')' || c === ']') afterValue = true
+      if (c === '(') parens.push(CONDITION_KEYWORDS.has(prevWord))
+      if (c === ')') afterValue = parens.pop() !== true
+      else if (c === ']') afterValue = true
       else if (!/\s/.test(c)) afterValue = false
+      if (!/\s/.test(c)) prevWord = ''
     }
   }
   return out

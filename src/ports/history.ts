@@ -9,8 +9,9 @@
 //                         │  a manifest first, then one rename each, in this order
 //                         ▼
 //             <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh, never reused
-//   carryOver the standing approvals' rows and the repository pins, copied from the backup's database into the fresh
-//             one in one transaction
+//   carryOver the standing approvals' rows, the live requests' rows (with the review record of the job that wrote each
+//             and the live dismissals of its pull request) and the repository pins, copied from the backup's database
+//             into the fresh one in one transaction
 //
 // When a rename fails part-way, what was already moved is moved back before the call rejects; `left` on the error lists
 // what could not be put back. `undo` on a finished move does the same later (the fresh database failed to open): whatever
@@ -347,6 +348,22 @@ export function nodeHistory(
                 pull,
               ),
               collectRows(db, 'head_seen', 'lower(repo) = lower(?) AND number = ?', one, pull),
+              // what a later review needs to show the request's problems gone: the record of the review that wrote the
+              // request (the next review is asked about its findings) and the owner's live dismissals of the pull request
+              collectRows(
+                db,
+                'review_records',
+                `job_id IN (SELECT job_id FROM change_requests WHERE ${LIVE_REQUEST} AND lower(repo) = lower(?) AND number = ?)`,
+                one,
+                pull,
+              ),
+              collectRows(
+                db,
+                'dismissed_findings',
+                `lower(repo) = lower(?) AND number = ? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM change_requests WHERE ${LIVE_REQUEST} AND lower(repo) = lower(?) AND number = ?)`,
+                [...one, ...one],
+                pull,
+              ),
             )
             const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
             const watchesApproval =
