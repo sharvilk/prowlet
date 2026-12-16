@@ -21,7 +21,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   that a note never sets a security finding aside. A refusal is shown whole and what you typed stays; a reason or note over its
   limit says so before you press the button, which stays off, and is never cut; when the dismissal worked and the note could
   not be kept, the page says "The finding is dismissed. Its note was not kept" as a warning and keeps your reason in it.
-  The Memory list also offers a repository with no notes yet, so a first note can be kept from the window.
+  The Memory list also offers a repository with no notes yet, so a first note can be kept from the window. Typing a note
+  is not disturbed when the screen redraws (the caret, the selection and the scroll stay where they were), the button
+  is off while the field is empty, a slow answer does not take focus away from a note you have started typing, a removed
+  note is said to hold again from the next review, and Remember this says when no new review could be queued.
 - The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
   repository: each note with where it came from, when it was written, when and how often a review was given it,
   how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the

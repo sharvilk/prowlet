@@ -219,12 +219,16 @@ function markNav(name) {
   }
 }
 
+/** Whether this is the add-a-note button and the field has nothing to keep: over its limit, empty or only spaces. */
+const noteButtonOff = (button) =>
+  button.dataset.action === 'add-note' && (noteOver(noteDraft) || noteDraft.trim() === '')
+
 /** Buttons that change something are off while a request is in flight. */
 function markBusy() {
   const busy = gate.busy()
   screen.toggleAttribute('aria-busy', busy)
   for (const button of document.querySelectorAll('main button[data-action], #top-actions button'))
-    button.disabled = busy || (button.dataset.action === 'add-note' && noteOver(noteDraft))
+    button.disabled = busy || noteButtonOff(button)
 }
 
 /** Puts focus back on the element with this key, or on the screen's title when a redraw removed it. */
@@ -234,28 +238,64 @@ function focusKey(key) {
   ;(target ?? document.getElementById('title'))?.focus()
 }
 
+/** Where the owner is in a text field: the caret or selection with its direction, and how far the field is scrolled. */
+function fieldPlace(element) {
+  if (!(
+    element instanceof window.HTMLTextAreaElement || element instanceof window.HTMLInputElement
+  ))
+    return null
+  return {
+    start: element.selectionStart,
+    end: element.selectionEnd,
+    direction: element.selectionDirection ?? 'none',
+    top: element.scrollTop,
+    left: element.scrollLeft,
+  }
+}
+
+/** Puts a field's caret, selection and scroll back after a redraw made it anew; a field that cannot hold a selection is left. */
+function placeField(element, place) {
+  if (place === null || place === undefined) return
+  if (!(
+    element instanceof window.HTMLTextAreaElement || element instanceof window.HTMLInputElement
+  ))
+    return
+  try {
+    element.setSelectionRange(place.start, place.end, place.direction)
+  } catch {
+    // an input type that holds no selection
+  }
+  element.scrollTop = place.top
+  element.scrollLeft = place.left
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
-  const key =
-    focused instanceof HTMLElement && screen.contains(focused) ? focused.dataset.key : undefined
+  const inside = focused instanceof HTMLElement && screen.contains(focused)
+  const key = inside ? focused.dataset.key : undefined
+  const place = inside ? fieldPlace(focused) : null
   screen.replaceChildren(...nodes.map((node) => toDom(document, node)))
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined) {
-    screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus()
+    const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    again?.focus()
+    placeField(again, place)
   }
 }
 
 /** Draws a part of the frame again; focus that was inside it goes back to the same key, else to `fallback`. */
 function redraw(container, nodes, fallback) {
   const focused = document.activeElement
-  const key =
-    focused instanceof HTMLElement && container.contains(focused) ? focused.dataset.key : undefined
+  const inside = focused instanceof HTMLElement && container.contains(focused)
+  const key = inside ? focused.dataset.key : undefined
+  const place = inside ? fieldPlace(focused) : null
   container.replaceChildren(...nodes.map((node) => toDom(document, node)))
   if (key === undefined) return
   const target = container.querySelector(`[data-key="${CSS.escape(key)}"]`)
   ;(target ?? fallback())?.focus()
+  placeField(target, place)
 }
 
 /** Room the "more" button takes at the end of the tab strip. */
@@ -541,7 +581,9 @@ async function perform(action, key) {
   showNotice(outcome.say, noticeLifetime(outcome), outcome.warning === true)
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
-  focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
+  // an owner already typing the next note in the field keeps focus, caret and text
+  if (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text')
+    focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
   schedule()
 }
 

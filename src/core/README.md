@@ -4817,7 +4817,7 @@ that the same server serves (below); the menu bar owl reads the same records thr
                               ≤ 32 connections                 │ 1 peer    loopback address                  403 (peer)
                               5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>                  403 (host)
                               ≤ 1 KiB POST body                │ 3 Sec-Fetch-Site  absent, same-origin, none 403 (site)
-                              (8 KiB on the findings paths)    │   (GET / as a top-level navigation may be cross-site)
+                              (8 KiB: a finding, a new note)   │   (GET / as a top-level navigation may be cross-site)
                                                                │ 4 Origin  a POST's own origin               403 (origin)
                                                                │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all;
                                                                │    POST /open: a form navigation, Origin `null` or its own)
@@ -4850,7 +4850,9 @@ The ten actions are the only writes a session can ask for, and the handler does 
 `dismissCommand`, `dismissFindingCommand`, `undismissFindingCommand`, `rememberCommand` and `memoryCommand` with `remove` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember` and `memory remove` and the terminal UI call) and
 `postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
-`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. Nine of the ten never write to GitHub
+`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. The one exception is a dismissal that also keeps
+a note (`--remember`): its last line is the note's, so when the line before it said no review could be queued, that
+refusal is added after the note's line as `; no review could be queued (<why>)` and the window words it. Nine of the ten never write to GitHub
 (`dismiss`, `pause` and `resume` only write the state database; `review`, `dismiss-finding` and `undismiss-finding` also queue a job, and ask GitHub once, read only,
 whether PRowlet's own draft is still pending; the process that reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
 it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
@@ -5087,7 +5089,7 @@ $ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: pr
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); the two findings paths and the add-a-note path read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); a finding's dismissal or undo and adding a note read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |

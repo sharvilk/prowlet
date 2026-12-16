@@ -533,8 +533,15 @@ commands are the other way. The list of repositories has no control (a note belo
   sends what is in the field; there is no further dialog, because typing the note and pressing the button is the
   decision. The text the owner typed is held by the page (`noteDraft` in `app.js`), so the ten-second read and a refusal
   leave it in the field; it is cleared when the note is kept (text typed while the request was still on its way stays) or the
-  owner goes to another screen. Over 500 characters the count turns amber and says it in words ("501 of 500 characters: 1
-  too many"), the button is off, the field is tied to the count with `aria-describedby`, and a screen reader is told once
+  owner goes to another screen. A redraw rebuilds the field, so `show` and `redraw` in `app.js` save the caret or
+  selection (start, end and direction) and the field's scroll of the focused text field and put them back: the page
+  redraws at every minute and whenever the data changes, and typing across one must not scramble. The Memory page's note
+  field is the only text field inside the redrawn screen; the reason field of the dialog and the palette's field are
+  outside it and are never rebuilt. When the answer to a kept note arrives while the owner is already typing the next one
+  in the field, focus, caret and text are left alone (otherwise focus goes back to the button that was pressed). Over 500 characters the count turns amber and says it in words ("501 of 500 characters: 1
+  too many"), the button is off (it is also off while the field is empty or only spaces, so a second click of a double
+  click, which finds the field emptied, sends nothing and cannot end in "a note cannot be empty" after the note was
+  kept), the field is tied to the count with `aria-describedby`, and a screen reader is told once
   when the limit is crossed, not on every key. The form sits inside the panel's padding and its button is the window's
   primary style. Every refusal is the
   command's own sentence (a line break, a hidden or look-alike character, an empty text, more than 500 characters, 50
@@ -543,7 +550,7 @@ commands are the other way. The list of repositories has no control (a note belo
   instead ("remove one first with Remove note on the repository's Memory page"; the terminal keeps its own words). The
   window sends at most 2,000 characters and the command decides the rest.
 - **Remove note** sits in the note's row and asks first: the dialog shows the note's text and says that reviews are
-  no longer told it and that any finding it set aside holds again. Escape and Cancel keep it, and focus goes back to the
+  no longer told it and that any finding it set aside holds again from the next review (the answer says the same). Escape and Cancel keep it, and focus goes back to the
   button. A note that is already gone (removed in a terminal meanwhile) is the command's "no note" sentence.
 - **Remember this** (pull request page, beside Dismiss finding, only on a finding that holds the approval and is not
   dismissed) opens the dialog of the dismissal with the note's words: "Dismisses this finding and keeps your reason as a
@@ -558,7 +565,12 @@ commands are the other way. The list of repositories has no control (a note belo
   for <repository>", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be
   used), "The finding is dismissed. Its note was not kept: <why> Your reason, to keep yourself: "<the reason>"", shown as
   a warning (the notice's amber style: not an error, not a success) that stays until the next action; the reason is in
-  the message so it is not lost, and the owner can keep it from the repository's Memory page. When the command refuses
+  the message so it is not lost, and the owner can keep it from the repository's Memory page. When the dismissal could
+  not queue a new review (for instance, nothing was waiting to review), the page says "No new review could be queued
+  (<why>); ask for one with Review again on the pull request", as Dismiss does. When the service stopped before it
+  answered, the page does not promise the note: it says the finding may be dismissed and that whether the note was kept
+  shows on the repository's Memory page. Adding a note for a repository PRowlet has no record of says "PRowlet has no
+  record of this repository." (a pull request is not what it does not know). When the command refuses
   before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and the reason the
   owner typed is put back in the dialog the next time the same button opens it for the same finding of the same pull
   request (`app.js` keys it by repository, number and finding, and clears it when the owner goes to another screen).

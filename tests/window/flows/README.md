@@ -46,6 +46,8 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - Each step asserts what the owner sees, then saves a screenshot named by flow and step. At the end of every flow the
   page's console must hold no error, warning or exception; a flow that causes some on purpose (a lost connection, a
   refused action's 422 reply) says which.
+- A protocol call that Chrome does not answer in 30 seconds fails the run, naming the call, and every call still waiting
+  is rejected when Chrome closes the connection, so a stopped browser ends the run instead of hanging it.
 - Chrome is started through the process port in its own process group and is stopped, with the server and the profile
   folder, when the run ends or fails; the run does not leave a process behind.
 
@@ -73,7 +75,10 @@ reason, the half-done dismissal as a warning with the reason in it; then a repos
 its limit and over it (the count in words, the button off, announced once, the text kept after a refresh), a line break
 refused, a double click keeping one note, text typed while a note is sent staying, the remove dialog, Escape, the removal with
 focus on the next note's button or on the heading, a note already gone, and a repository with no notes yet listed with 0 and
-given its first note from its page). The
+given its first note from its page; then typing across a redraw, with the field rebuilt on the minute and on a read that
+changed the page, keeping the text in order with the caret at the end and in the middle and a backward selection and the
+scroll unchanged; two real clicks 150 ms apart keeping one note and ending on the success; the button off for an empty
+field or only spaces; and a slow answer arriving while the next note is being typed leaving focus, caret and text alone). The
 commands write into the harness's own temporary notes folder.
 
 Measured flows: `references` draws reference rows through the page's own render code and measures what is cut at 1024,

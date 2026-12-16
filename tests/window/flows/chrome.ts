@@ -17,6 +17,9 @@ const CHROME_PATHS = [
 
 type Pending = { resolve(value: unknown): void; reject(error: Error): void }
 
+/** How long one protocol call may wait for its answer before the run fails, naming the call. */
+export const SEND_LIMIT_MS = 30_000
+
 /** What the page said to its console or threw, with the level the browser gave it. */
 export type ConsoleLine = { level: string; text: string }
 
@@ -30,7 +33,14 @@ export class Cdp {
     params: Record<string, unknown>,
     session: string,
   ) => void)[] = []
-  private constructor(private socket: WebSocket) {
+  private constructor(
+    private socket: WebSocket,
+    private limitMs = SEND_LIMIT_MS,
+  ) {
+    // Chrome going away must not leave a call waiting: each one is rejected, saying why.
+    socket.addEventListener('close', () =>
+      this.rejectAll(new Error('Chrome closed the connection')),
+    )
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data)) as {
         id?: number
@@ -53,7 +63,13 @@ export class Cdp {
     })
   }
 
-  static async connect(url: string): Promise<Cdp> {
+  private rejectAll(error: Error): void {
+    const waiting = [...this.pending.values()]
+    this.pending.clear()
+    for (const call of waiting) call.reject(error)
+  }
+
+  static async connect(url: string, limitMs = SEND_LIMIT_MS): Promise<Cdp> {
     const socket = new WebSocket(url)
     await new Promise<void>((resolve, reject) => {
       socket.addEventListener('open', () => resolve(), { once: true })
@@ -61,13 +77,30 @@ export class Cdp {
         once: true,
       })
     })
-    return new Cdp(socket)
+    return new Cdp(socket, limitMs)
   }
 
   send(method: string, params: Record<string, unknown> = {}, session = ''): Promise<unknown> {
     const id = this.next++
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      if (this.socket.readyState !== WebSocket.OPEN) {
+        reject(new Error(`${method}: Chrome is not connected`))
+        return
+      }
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`${method} got no answer from Chrome in ${this.limitMs} ms`))
+      }, this.limitMs)
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
       this.socket.send(
         JSON.stringify({ id, method, params, ...(session ? { sessionId: session } : {}) }),
       )

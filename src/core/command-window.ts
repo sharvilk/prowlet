@@ -39,6 +39,8 @@ import type { WatchState } from './watch-types.js'
 
 /** The longest sentence an action answers with. */
 const ANSWER_MAX = 400
+/** What a dismissal's line says when no review could be queued: the reason is in the parentheses. */
+const QUEUE_REFUSED = /no review could be queued \((.*)\); ask for one with/
 
 /**
  * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
@@ -68,7 +70,11 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
       app: { ...serviceContext.ports.app, pinAccount: () => undefined },
     },
   }
-  const run = async (handler: Handler, args: readonly string[]): Promise<ActionResult> => {
+  const run = async (
+    handler: Handler,
+    args: readonly string[],
+    keepQueueRefusal = false,
+  ): Promise<ActionResult> => {
     const lines: string[] = []
     const keep = (text: string): void => {
       lines.push(...text.split('\n').filter((line) => line.trim() !== ''))
@@ -79,7 +85,19 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
       ports: context.ports,
     })
     const last = (lines[lines.length - 1] ?? '').replace(/^prowlet: /, '')
-    return { exit, message: cleanLine(last, ANSWER_MAX) || `finished with exit code ${exit}` }
+    // A dismissal that also keeps a note ends on the note's line; the line before it says whether a review was queued,
+    // and a refusal to queue one is carried on the end so the window can say it.
+    const why = keepQueueRefusal
+      ? lines
+          .slice(0, -1)
+          .map((line) => QUEUE_REFUSED.exec(line)?.[1])
+          .find((found) => found !== undefined)
+      : undefined
+    const clause = why === undefined ? '' : `; no review could be queued (${why})`
+    return {
+      exit,
+      message: cleanLine(`${last}${clause}`, ANSWER_MAX) || `finished with exit code ${exit}`,
+    }
   }
   return {
     pause: () => run(pauseCommand, []),
@@ -87,18 +105,22 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
     dismissFinding: (repo, number, id, reason, seen, includeSameTitle, remember) =>
-      run(dismissFindingCommand, [
-        `${repo}#${number}`,
-        id,
-        '--reason',
-        reason,
-        '--head',
-        seen.head,
-        '--ref',
-        seen.ref,
-        ...(includeSameTitle ? ['--include-same-title'] : []),
-        ...(remember === true ? ['--remember'] : []),
-      ]),
+      run(
+        dismissFindingCommand,
+        [
+          `${repo}#${number}`,
+          id,
+          '--reason',
+          reason,
+          '--head',
+          seen.head,
+          '--ref',
+          seen.ref,
+          ...(includeSameTitle ? ['--include-same-title'] : []),
+          ...(remember === true ? ['--remember'] : []),
+        ],
+        remember === true,
+      ),
     undismissFinding: (repo, number, id, seen) =>
       run(undismissFindingCommand, [
         `${repo}#${number}`,

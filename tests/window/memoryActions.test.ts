@@ -40,6 +40,7 @@ type Render = {
   countWords(length: number, max: number): string
   NOTE_MAX: number
   REASON_MAX: number
+  ACTION_PENDING: string
 }
 let render: Render
 before(async () => {
@@ -342,7 +343,7 @@ describe('Keep a note and Remove note', () => {
     assert.equal(view.title, 'Remove this note?')
     assert.ok(
       view.text.includes(
-        'Reviews are no longer told it, and any finding it set aside holds again.',
+        'Reviews are no longer told it, and any finding it set aside holds again from the next review.',
       ),
     )
     assert.deepEqual(view.facts[0], ['Note', 'SQL migrations are applied by hand'])
@@ -379,9 +380,63 @@ describe('Keep a note and Remove note', () => {
         'remove-note',
         'removed m-3f9a1c20 from acme/api; profile/log.md keeps a line with its text',
       ),
-      'Removed note m-3f9a1c20. Reviews are no longer told it, and what it set aside holds again.',
+      'Removed note m-3f9a1c20. Reviews are no longer told it, and what it set aside holds again from the next review.',
     )
     const refusal = 'a note holds up to 500 characters'
     assert.equal(answer('add-note', refusal, false), `Could not do that: ${refusal}`)
+  })
+
+  it('says repository, not pull request, when adding a note for a repository PRowlet does not know', () => {
+    assert.equal(
+      render.actionOutcome(404, { error: 'not found' }, 'add-note').say,
+      'PRowlet has no record of this repository.',
+    )
+    assert.equal(
+      render.actionOutcome(404, { error: 'not found' }, 'review-again').say,
+      'PRowlet has no record of this pull request.',
+    )
+  })
+})
+
+describe('Remember this: what the page says about the review it asked for and about a stopped service', () => {
+  const kept = 'noted m-3f9a1c20 for acme/api; see: prowlet memory acme/api'
+  const refused = '; no review could be queued (acme/api is not on the allow-list)'
+  it('says when no new review could be queued, after the kept note', () => {
+    const said = render.actionOutcome(
+      200,
+      { ok: true, result: 'done', message: `${kept}${refused}` },
+      'remember-finding',
+    ).say
+    assert.equal(
+      said,
+      'The finding is dismissed and your reason is kept as note m-3f9a1c20 for acme/api. Every later review of it is told the note. No new review could be queued (acme/api is not on the allow-list); ask for one with Review again on the pull request.',
+    )
+  })
+  it('says it beside a note that was not kept too, and says nothing when a review was queued', () => {
+    const half = `the finding was dismissed, but the note was not kept: acme/api already has 50 notes.${refused}`
+    const said = render.actionOutcome(
+      200,
+      { ok: true, result: 'done', message: half },
+      'remember-finding',
+      'why',
+    ).say
+    assert.ok(said.startsWith('The finding is dismissed. Its note was not kept: '), said)
+    assert.ok(
+      said.includes('No new review could be queued (acme/api is not on the allow-list)'),
+      said,
+    )
+    assert.ok(said.endsWith('Your reason, to keep yourself: "why"'), said)
+    const queued = render.actionOutcome(
+      200,
+      { ok: true, result: 'done', message: kept },
+      'remember-finding',
+    ).say
+    assert.ok(!queued.includes('No new review'), queued)
+  })
+  it('does not promise the note when the service stopped before an answer', () => {
+    const said = render.actionOutcome(0, null, 'remember-finding').say
+    assert.ok(!said.includes('the screen will show it shortly'), said)
+    assert.match(said, /whether the note was kept shows on the repository's Memory page/)
+    assert.equal(render.actionOutcome(0, null, 'dismiss').say, render.ACTION_PENDING)
   })
 })

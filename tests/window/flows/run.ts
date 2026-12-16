@@ -2034,7 +2034,9 @@ flow(
         const said = await confirmText()
         assert.ok(said.includes('Dates are stored in UTC'), said)
         assert.ok(
-          said.includes('Reviews are no longer told it, and any finding it set aside holds again.'),
+          said.includes(
+            'Reviews are no longer told it, and any finding it set aside holds again from the next review.',
+          ),
           said,
         )
         await both('note-remove-dialog')
@@ -2136,6 +2138,180 @@ flow(
       assert.ok((await notesOf('acme__infra')).includes('fact: Sent first'))
       assert.ok(!(await notesOf('acme__infra')).includes('Typed meanwhile'))
     })
+    // The screen is drawn again at every minute and whenever the data changes; the field is rebuilt each time. These steps
+    // mark the field, force the redraw, check it was rebuilt and then check what the owner typed and where the caret is.
+    const markField = (): Promise<unknown> => page.eval(`${field}.__old = true`)
+    const redrawn = (): Promise<void> =>
+      page.waitFor(
+        `document.getElementById('note-text') !== null && document.getElementById('note-text').__old !== true`,
+        'the screen to be drawn again',
+      )
+    const forceMinute = async (): Promise<void> => {
+      await markField()
+      await page.eval(
+        `(() => { window.__realNow = Date.now; const real = Date.now; Date.now = () => real() + 120000 })()`,
+      )
+      await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+      await redrawn()
+      await page.eval('Date.now = window.__realNow')
+    }
+    let terminalNotes = 0
+    const forceRead = async (): Promise<void> => {
+      await markField()
+      terminalNotes += 1
+      const file = await notesOf('acme__infra')
+      await server.profile.write(
+        'repos/acme__infra.md',
+        `${file}\n## m-d000000${terminalNotes}\nfact: Added in a terminal while typing ${terminalNotes}\nfrom: remember\nadded: 2026-12-12T10:00:00Z\n`,
+      )
+      await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+      await redrawn()
+    }
+    const caret = (): Promise<[number, number, string]> =>
+      page.eval<[number, number, string]>(
+        `[${field}.selectionStart, ${field}.selectionEnd, ${field}.selectionDirection]`,
+      )
+    await step(
+      'typing across the minute redraw keeps the text in order, with the caret at the end',
+      async () => {
+        await setField('')
+        await page.click('#note-text')
+        await page.type('Dates are stored ')
+        await forceMinute()
+        assert.equal(await active(), 'note-text', 'the field keeps focus')
+        assert.deepEqual((await caret()).slice(0, 2), [17, 17], 'the caret is still at the end')
+        await page.type('in UTC')
+        assert.equal(await page.eval<string>(`${field}.value`), 'Dates are stored in UTC')
+        await both('note-typing-minute')
+      },
+    )
+    await step(
+      'typing across a read that changed the page keeps the text in order, with the caret in the middle',
+      async () => {
+        await setField('Hello world')
+        await page.eval(`${field}.focus(); ${field}.setSelectionRange(5, 5)`)
+        await forceRead()
+        await page.waitFor(
+          `document.getElementById('screen').innerText.includes('Added in a terminal while typing 1')`,
+          'the note added in the terminal',
+        )
+        assert.equal(await active(), 'note-text')
+        assert.deepEqual((await caret()).slice(0, 2), [5, 5], 'the caret is still after "Hello"')
+        await page.type(', big')
+        assert.equal(await page.eval<string>(`${field}.value`), 'Hello, big world')
+        assert.equal(await page.text('#note-count'), '16 of 500 characters')
+      },
+    )
+    await step(
+      'a selection with its direction and the field scrolled survive a redraw, and typing replaces the selection',
+      async () => {
+        const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n')
+        await setField(lines)
+        await page.eval(
+          `(() => { const f = ${field}; f.focus(); f.setSelectionRange(20, 27, 'backward'); f.scrollTop = 120 })()`,
+        )
+        const before = await page.eval<number>(`${field}.scrollTop`)
+        assert.ok(before > 0, 'the field scrolls')
+        await forceMinute()
+        assert.deepEqual(await caret(), [20, 27, 'backward'])
+        assert.equal(await page.eval<number>(`${field}.scrollTop`), before)
+        await page.type('X')
+        assert.equal(
+          await page.eval<string>(`${field}.value`),
+          `${lines.slice(0, 20)}X${lines.slice(27)}`,
+        )
+        await setField('')
+      },
+    )
+    await step(
+      'two real clicks 150 ms apart on Keep this note keep one note and end on the success, not a refusal',
+      async () => {
+        // a notice from the note before is on show, as it is in ordinary use
+        await page.click('#note-text')
+        await page.type('The note before')
+        await page.click('button[data-action="add-note"]')
+        await waitNotice(page, 'Kept note m-')
+        assert.ok(
+          await page.eval<boolean>("!document.getElementById('notice').hidden"),
+          'a notice is on show',
+        )
+        const before = (await noteIds()).length
+        await page.click('#note-text')
+        await page.type('Pressed with a double click')
+        const spot = await page.eval<{ x: number; y: number }>(
+          `(() => { const r = document.querySelector('button[data-action="add-note"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`,
+        )
+        const mouse = (type: string, clickCount: number): Promise<unknown> =>
+          page.send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount })
+        await mouse('mousePressed', 1)
+        await mouse('mouseReleased', 1)
+        await sleep(150)
+        await mouse('mousePressed', 2)
+        await mouse('mouseReleased', 2)
+        await sleep(900)
+        assert.equal(await noteIds().then((n) => n.length), before + 1, 'one note was kept')
+        const said = await page.text('#notice')
+        assert.match(said, /^Kept note m-/, said)
+        assert.ok(!said.includes('Could not do that'), said)
+        assert.equal((await notesOf('acme__infra')).split('Pressed with a double click').length, 2)
+      },
+    )
+    await step(
+      'the button is off while the field is empty or only spaces, and on again with text',
+      async () => {
+        const off = (): Promise<boolean> =>
+          page.eval<boolean>(`document.querySelector('button[data-action="add-note"]').disabled`)
+        await setField('')
+        assert.equal(await off(), true, 'empty')
+        await setField('   ')
+        assert.equal(await off(), true, 'only spaces')
+        await setField('a')
+        assert.equal(await off(), false, 'with text')
+        await setField('')
+      },
+    )
+    await step(
+      'when a slow answer arrives while the owner is typing the next note, focus, caret and text stay',
+      async () => {
+        await page.eval(
+          `(() => { window.__realFetch = window.fetch; window.fetch = async (path, options) => { if (options?.method === 'POST') await new Promise((r) => setTimeout(r, 1000)); return window.__realFetch(path, options) } })()`,
+        )
+        try {
+          // an earlier notice must not stand in for the answer this step waits for
+          await page.eval(
+            "(() => { const n = document.getElementById('notice'); n.hidden = true; n.textContent = '' })()",
+          )
+          await page.click('#note-text')
+          await page.type('First of two')
+          await page.click('button[data-action="add-note"]')
+          // the owner goes back to the field, clears it and starts the next note
+          await page.click('#note-text')
+          await setField('')
+          await page.type('Only half of')
+          assert.equal(await page.text('#notice'), '', 'the answer has not come yet')
+          await page.waitFor(
+            `document.getElementById('notice').innerText.includes('Kept note')`,
+            'the answer',
+            9000,
+          )
+          await sleep(400)
+          assert.equal(await active(), 'note-text', 'focus stays in the field')
+          assert.equal(await page.eval<string>(`${field}.value`), 'Only half of')
+          assert.deepEqual((await caret()).slice(0, 2), [12, 12])
+          await page.press(' ')
+          await sleep(300)
+          assert.equal(await page.eval<string>(`${field}.value`), 'Only half of ')
+          assert.ok(
+            !(await notesOf('acme__infra')).includes('Only half of'),
+            'the next note was not kept',
+          )
+          assert.ok((await notesOf('acme__infra')).includes('fact: First of two'))
+        } finally {
+          await page.eval('window.fetch = window.__realFetch')
+        }
+        await setField('')
+      },
+    )
   },
   false,
   /status of 422/,

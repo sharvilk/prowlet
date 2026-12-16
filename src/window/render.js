@@ -674,7 +674,7 @@ function removeNoteView(action, doc) {
       : undefined
   return {
     title: 'Remove this note?',
-    text: `Remove note ${action.id} from ${action.repo}? Reviews are no longer told it, and any finding it set aside holds again.`,
+    text: `Remove note ${action.id} from ${action.repo}? Reviews are no longer told it, and any finding it set aside holds again from the next review.`,
     facts: [
       note === undefined ? null : ['Note', note.fact],
       ['On this Mac', "Its text stays in PRowlet's notes log on this Mac"],
@@ -865,6 +865,13 @@ const ACTION_REFUSED = {
  */
 export const ACTION_PENDING = 'PRowlet may still be doing that; the screen will show it shortly.'
 const ANSWER_MAX = 400
+/** What a failed add of a note says for a 404: the repository, not a pull request, is what PRowlet does not know. */
+const NO_REPOSITORY = 'PRowlet has no record of this repository.'
+/** What a "Remember this" that may still be running says: the dismissal and the note are two steps, and only the first is shown on the page. */
+const REMEMBER_PENDING =
+  "PRowlet may still be doing that. The finding may be dismissed, which this page shows shortly; whether the note was kept shows on the repository's Memory page."
+/** The clause the command's answer carries, after its own sentence, when the dismissal could not queue a review. */
+const QUEUE_REFUSED = /; no review could be queued \((.*)\)$/
 
 /** How long a notice that is not a failure stays on the screen. */
 export const NOTICE_FADE_MS = 15000
@@ -918,7 +925,7 @@ const WINDOW_SENTENCES = {
     [
       /^removed (m-[0-9a-f]{8}) from (\S+?);/,
       (_text, [id]) =>
-        `Removed note ${id}. Reviews are no longer told it, and what it set aside holds again.`,
+        `Removed note ${id}. Reviews are no longer told it, and what it set aside holds again from the next review.`,
     ],
   ],
   'undismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
@@ -965,12 +972,12 @@ const NOTE_NOT_KEPT = /^the finding was dismissed, but the note was not kept: /
  * The words for a dismissal that worked while its note was not kept, led by what is true: the finding is dismissed.
  * The owner's reason is repeated so it is not lost; they can keep it from the Memory page.
  */
-function halfDone(text, reason) {
+function halfDone(text, reason, unqueued = '') {
   const why = plainRefusal(text.replace(NOTE_NOT_KEPT, ''))
   const ended = /[.!?]$/.test(why) ? why : `${why}.`
   const kept =
     typeof reason === 'string' && reason !== '' ? ` Your reason, to keep yourself: "${reason}"` : ''
-  return `The finding is dismissed. Its note was not kept: ${ended}${kept}`
+  return `The finding is dismissed. Its note was not kept: ${ended}${unqueued}${kept}`
 }
 
 /**
@@ -981,18 +988,29 @@ function halfDone(text, reason) {
 export function actionOutcome(status, body, kind, reason) {
   if (status === 403) return { signedOut: true }
   if (status === 503 || status === 0) {
-    return { signedOut: false, ok: false, pending: true, say: ACTION_PENDING }
+    const say = kind === 'remember-finding' ? REMEMBER_PENDING : ACTION_PENDING
+    return { signedOut: false, ok: false, pending: true, say }
   }
   const text = typeof body === 'object' && body !== null ? body['message'] : null
   const ok = typeof body === 'object' && body !== null ? body['ok'] : null
   if (typeof text !== 'string' || text === '' || typeof ok !== 'boolean') {
-    const say = ACTION_REFUSED[status] ?? ACTION_UNREADABLE
+    const say =
+      kind === 'add-note' && status === 404
+        ? NO_REPOSITORY
+        : (ACTION_REFUSED[status] ?? ACTION_UNREADABLE)
     return { signedOut: false, ok: false, say }
   }
-  if (kind === 'remember-finding' && NOTE_NOT_KEPT.test(text)) {
-    return { signedOut: false, ok: true, warning: true, say: halfDone(text, reason) }
+  // a dismissal that also keeps a note: the review it asked for may have been refused, and the page says so
+  const refusedQueue = kind === 'remember-finding' ? QUEUE_REFUSED.exec(text) : null
+  const said = refusedQueue === null ? text : text.slice(0, refusedQueue.index)
+  const unqueued =
+    refusedQueue === null
+      ? ''
+      : ` No new review could be queued (${refusedQueue[1]}); ask for one with Review again on the pull request.`
+  if (kind === 'remember-finding' && NOTE_NOT_KEPT.test(said)) {
+    return { signedOut: false, ok: true, warning: true, say: halfDone(said, reason, unqueued) }
   }
-  const shown = windowSentence(kind, text)
+  const shown = `${windowSentence(kind, said)}${unqueued}`
   const sentence = shown.length > ANSWER_MAX ? `${shown.slice(0, ANSWER_MAX)}...` : shown
   return { signedOut: false, ok, say: ok ? sentence : `Could not do that: ${sentence}` }
 }
