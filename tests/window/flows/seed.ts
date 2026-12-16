@@ -48,8 +48,14 @@ export type Seeded = {
 /** A repository with a long name (invented): it has a waiting item, a finished review and a backlog job. */
 export const LONG_REPO = 'acme-payments-platform/settlement-api'
 
-/** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, and the one a refusal is made on. */
-export const OWN_PULLS = { plain: 141, siblings: 142, stale: 143, dismissedOut: 144 }
+/** Pull requests only the dismiss flows touch: the plain one, the one with two findings of one title, the one a refusal is made on, and the one with ordinary and security findings for "Remember this". */
+export const OWN_PULLS = {
+  plain: 141,
+  siblings: 142,
+  stale: 143,
+  dismissedOut: 144,
+  remember: 145,
+}
 
 export const NUMBERS: Seeded = {
   blockerDraft: 101,
@@ -115,6 +121,12 @@ const FINDINGS: Record<number, KeptFinding[]> = {
   141: [
     finding('d1', 'blocker', 'The cursor is never released', 'src/db/cursor.ts', 22),
     finding('d2', 'major', 'The page size ignores the limit', 'src/db/page.ts', 8),
+  ],
+  // one ordinary finding and one security finding, for "Remember this"
+  145: [
+    finding('d5', 'blocker', 'The upload retries forever', 'src/upload/retry.ts', 31),
+    finding('s5', 'major', 'The token is written to the log', 'src/auth/log.ts', 14),
+    finding('d6', 'major', 'The page size is not validated', 'src/upload/page.ts', 9),
   ],
   // two findings with one title in one file and different bodies: dismissing one also reaches the other
   142: [

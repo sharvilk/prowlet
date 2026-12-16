@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { main } from '../../src/core/cli.js'
 import { openWindow } from '../../src/core/command-window.js'
 import { resolveConfig } from '../../src/core/config.js'
+import type { ProwletConfig } from '../../src/core/config.js'
 import {
   createLocalApi,
   MAX_RESPONSE_CHARS,
@@ -48,7 +49,7 @@ if (!resolved.ok) throw new Error('the test settings must resolve')
 const settings = resolved.config
 
 const SID = `v1.${T0}.${hmacBase64Url(TOKEN, `${SESSION_LABEL}${T0}`)}`
-function apiOver(notes: ApiNotes) {
+function apiOver(notes: ApiNotes, config: ProwletConfig = settings) {
   const handle = createLocalApi({
     notes,
     token: TOKEN,
@@ -57,7 +58,7 @@ function apiOver(notes: ApiNotes) {
     randomId: () => 'code-abcdefghijklmnop',
     hmac: (key, text) => `h(${key}|${text})`,
     pages: FAKE_PAGES,
-    read: () => ({ config: settings, store }),
+    read: () => ({ config, store }),
     lock: {
       inspect: () => Promise.resolve({ held: true as const, pid: 4123 }),
       acquire: () => Promise.reject(new Error('the API never takes the lock')),
@@ -121,6 +122,29 @@ describe('GET /api/memory', () => {
       ],
       problem: null,
     })
+  })
+
+  it('also lists each repository PRowlet knows that the allow-list accepts, with 0 notes, and no other', async () => {
+    const resolvedAllow = resolveConfig(
+      '[github]\naccount = "octocat"\n\n[repos."acme/api"]\n\n[repos."acme/web"]\n',
+      'UTC',
+    )
+    if (!resolvedAllow.ok) throw new Error('the test settings must resolve')
+    store.pinRepository('acme/web', '5001', 1)
+    store.pinRepository('acme/api', '5002', 1)
+    store.pinRepository('other/thing', '5003', 1)
+    const { json } = {
+      ...apiOver(
+        readOnlyNotes(
+          notesRig({ [path('acme/api')]: fileOf('acme/api', note('m-00000002', 'a')) }).profile,
+        ),
+        resolvedAllow.config,
+      ),
+    }
+    assert.deepEqual((await json<RepoListDocument>('/api/memory')).repositories, [
+      { repository: 'acme/api', notes: 1 },
+      { repository: 'acme/web', notes: 0 },
+    ])
   })
 
   it('lists a file that cannot be read as notes beside the others, with no count', async () => {

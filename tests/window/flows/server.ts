@@ -108,12 +108,13 @@ export async function startServer(): Promise<Server> {
       )
   }
 
-  const base = fakePorts({ clock: { now: () => Date.now() } })
+  const base = fakePorts({ clock: { now: () => Date.now() }, rng: { next: () => Math.random() } })
   const ports: Ports = {
     ...base,
     app: {
       ...base.app,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText }),
+      profile,
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       github: () => github,
       submitWriter: () => writer.writer,

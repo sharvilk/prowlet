@@ -12,14 +12,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
-  repository, read only: each note with where it came from, when it was written, when and how often a review was given it,
-  how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the
-  repository's own files the last review used. It shows the same figures as `prowlet memory`. Adding and removing a note
-  stay in the terminal. The note that set a finding aside on a pull request's page now links to it. The screen lists the
-  newest notes first, says how a note was kept in plain words, shows "Unknown" rather than 0 when PRowlet cannot read its
-  record of reviews, and says plainly that a note never sets aside a finding about security, one on a security-sensitive
-  file, or any finding in a file where the same review found a security problem.
+- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
+  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
+  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
+  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
+  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
+  shows your reason again. A note never sets a security finding aside.
+- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
+  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
+  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
+  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

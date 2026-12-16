@@ -955,6 +955,10 @@ tbody tr:last-child td {
   background: var(--sel);
   color: var(--hd);
 }
+.notice.warn {
+  border-bottom-color: var(--warn);
+  color: var(--warn);
+}
 .banner[hidden],
 .notice[hidden],
 .copy-field[hidden] {
@@ -2444,14 +2448,26 @@ dialog h2 {
 .facts {
   margin: 0 0 var(--space-16);
 }
-#confirm-yes {
+#confirm-yes,
+.note-form .btn.pri {
   background: var(--accent);
   border-color: transparent;
   color: var(--accent-on);
   font-weight: 500;
 }
-#confirm-yes:hover {
+#confirm-yes:hover,
+.note-form .btn.pri:hover {
   background: var(--accent-tonal-text);
+}
+#confirm-yes:disabled,
+.note-form .btn.pri:disabled {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--mut);
+  font-weight: 400;
+}
+#confirm-yes:disabled {
+  cursor: not-allowed;
 }
 .facts > div {
   display: flex;
@@ -2921,6 +2937,9 @@ dialog.palette .palette-keys {
   gap: var(--space-6);
   margin: var(--space-12) 0 0;
 }
+.dialog-field[hidden] {
+  display: none;
+}
 .dialog-field label {
   font-size: 12px;
   color: var(--text-2);
@@ -2935,6 +2954,25 @@ dialog.palette .palette-keys {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   padding: var(--space-8) var(--space-10);
+}
+.field-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.field-note.over {
+  color: var(--warn);
+  font-weight: 600;
+}
+.note-form {
+  margin: 0;
+}
+.note-actions {
+  display: flex;
+  margin-top: var(--space-6);
+}
+.note-form .finding-actions {
+  margin-top: var(--space-6);
 }
 .dialog-check label {
   display: flex;

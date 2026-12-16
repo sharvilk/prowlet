@@ -27,12 +27,14 @@ const ATTRIBUTES = new Set([
   'role',
   'scope',
   'tabindex',
+  'disabled',
   'data-key',
   'aria-label',
   'aria-hidden',
   'aria-current',
   'aria-live',
   'aria-labelledby',
+  'aria-describedby',
   'aria-selected',
   'aria-controls',
   'data-tab',
@@ -49,6 +51,10 @@ const ATTRIBUTES = new Set([
   'data-head',
   'data-ref',
   'data-dismissed',
+  'data-remember',
+  'data-note',
+  'for',
+  'rows',
   'open',
   'aria-expanded',
   'aria-pressed',
@@ -86,6 +92,12 @@ export function toDom(doc, node) {
     if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
     if (name === 'data-ref' && !REF_TEXT.test(text)) continue
     if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
+    if (name === 'data-remember' && text !== 'yes') continue
+    if (name === 'data-note' && !NOTE_ID_TEXT.test(text)) continue
+    if (name === 'for' && text !== 'note-text') continue
+    if (name === 'aria-describedby' && text !== 'note-count') continue
+    if (name === 'disabled' && text !== 'true') continue
+    if (name === 'rows' && !/^[1-9]$/.test(text)) continue
     if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
@@ -394,7 +406,8 @@ export function githubLink(repo, num, key, primary = false) {
 // actions: the things the window may ask the service to do. A button carries only which action it is and, for the ones
 // that name a pull request, the repository and number it was drawn for (and, for a finding, its id, its `ref` and the
 // head of the review record it was drawn from); `parseAction` checks them again before anything is asked, and
-// `actionRequest` builds the one path from them. The only text of the owner's own in a request is a finding's reason.
+// `actionRequest` builds the one path from them. The only text of the owner's own in a request is a finding's reason
+// and a note.
 
 /** The actions, in the words of the buttons. */
 export const ACTION_KINDS = [
@@ -405,6 +418,8 @@ export const ACTION_KINDS = [
   'post-draft',
   'dismiss-finding',
   'undismiss-finding',
+  'add-note',
+  'remove-note',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
 /** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
@@ -414,12 +429,24 @@ export const BACKLOG_LATER_ORIGIN = 'backlog-later'
 const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
+/** The two actions on a repository's notes. */
+export const NOTE_ACTIONS = ['add-note', 'remove-note']
+/** The most characters of a note the command keeps; shown beside the field. */
+export const NOTE_MAX = 500
+const NOTE_ID_TEXT = /^m-[0-9a-f]{8}$/
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
 const FINDING_ID_TEXT = /^[FD][1-9][0-9]{0,3}$/
 const HEAD_TEXT = /^[0-9a-f]{40}$/
 const REF_TEXT = /^[0-9a-f]{8}$/
-/** The most characters of a reason the command keeps; the field takes no more. */
+/** The most characters of a reason the command keeps. */
 export const REASON_MAX = 300
+/** How many characters a text holds as the command counts them: one for each character, not each code unit. */
+export const charCount = (text) => Array.from(text).length
+/** The words under a field: how much of its limit the text uses, and by how much it is over. */
+export const countWords = (length, max) =>
+  length > max
+    ? `${length} of ${max} characters: ${length - max} too many`
+    : `${length} of ${max} characters`
 const BUTTON_WORDS = {
   pause: 'Pause',
   resume: 'Resume',
@@ -428,7 +455,10 @@ const BUTTON_WORDS = {
   'post-draft': 'Post as a Comment review',
   'dismiss-finding': 'Dismiss finding',
   'undismiss-finding': 'Undo dismissal',
+  'add-note': 'Keep this note',
+  'remove-note': 'Remove note',
 }
+const REMEMBER_WORDS = 'Remember this'
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
 export function actionButton(kind, key, pull, fromBacklog = null) {
@@ -468,6 +498,44 @@ export function findingButton(kind, key, pull, finding) {
   )
 }
 
+/** The button that dismisses a finding and keeps the reason as a note; it asks the same dialog as Dismiss, with the note's words. */
+export function rememberButton(key, pull, finding) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'dismiss-finding',
+      'data-remember': 'yes',
+      'data-repo': pull.repo,
+      'data-number': String(pull.number),
+      'data-finding': finding.id,
+      'data-head': finding.head,
+      'data-ref': finding.ref,
+    },
+    REMEMBER_WORDS,
+    h('span', { class: 'sr' }, ` (finding ${finding.id} of ${pull.repo} number ${pull.number})`),
+  )
+}
+
+/** The button that removes one note of a repository; its note's text is read from the screen's document when the dialog opens. */
+export function removeNoteButton(key, repo, id) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'remove-note',
+      'data-repo': repo,
+      'data-note': id,
+    },
+    BUTTON_WORDS['remove-note'],
+    h('span', { class: 'sr' }, ` (note ${id} of ${repo})`),
+  )
+}
+
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
 export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
   if (githubUrl(repo, num) === null) return []
@@ -486,6 +554,14 @@ export function parseAction(data) {
   if (data === null || typeof data !== 'object') return null
   const kind = data['action']
   if (!ACTION_KINDS.includes(kind)) return null
+  if (NOTE_ACTIONS.includes(kind)) {
+    const home = data['repo']
+    if (typeof home !== 'string' || githubUrl(home, 1) === null) return null
+    if (kind === 'add-note') return { kind, repo: home }
+    const note = data['note']
+    if (typeof note !== 'string' || !NOTE_ID_TEXT.test(note)) return null
+    return { kind, repo: home, id: note }
+  }
   if (!PULL_ACTIONS.includes(kind) && !FINDING_ACTIONS.includes(kind)) return { kind }
   const repo = data['repo']
   const text = data['number']
@@ -504,13 +580,26 @@ export function parseAction(data) {
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
   if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return null
   if (typeof ref !== 'string' || !REF_TEXT.test(ref)) return null
-  return { kind, repo, number: Number(text), id: finding, head, ref }
+  return {
+    kind,
+    repo,
+    number: Number(text),
+    id: finding,
+    head,
+    ref,
+    ...(kind === 'dismiss-finding' && data['remember'] === 'yes' ? { remember: true } : {}),
+  }
 }
 
+/** The name an action's answer is worded under: a dismissal that also keeps a note has words of its own. */
+export const outcomeKind = (action) =>
+  action.kind === 'dismiss-finding' && action.remember === true ? 'remember-finding' : action.kind
+
 /**
- * What the owner typed into the dialog of a finding action, checked: a reason (to dismiss) is needed and is cut to
- * what the command keeps, and a dismissal that also reaches findings with the same title needs the box ticked.
- * `ok: false` says in a sentence what is missing; the dialog stays open.
+ * What the owner typed into the dialog of a finding action, checked: a reason (to dismiss) is needed and is never cut
+ * (one over the limit is refused, saying its length and the limit, so nothing is dismissed), and a dismissal that also
+ * reaches findings with the same title needs the box ticked. `ok: false` says in a sentence what is wrong; the dialog
+ * stays open with the text as typed.
  */
 export function checkAnswers(view, typed) {
   const reason = String(typed.reason ?? '').trim()
@@ -518,6 +607,13 @@ export function checkAnswers(view, typed) {
     return {
       ok: false,
       say: 'Say why this is not a problem; the reason is kept with the dismissal.',
+    }
+  }
+  const length = charCount(reason)
+  if (view.reason !== undefined && length > view.reason.max) {
+    return {
+      ok: false,
+      say: `The reason is ${length} characters and the limit is ${view.reason.max}. Shorten it by ${length - view.reason.max} and try again; nothing was dismissed.`,
     }
   }
   const siblings = view.siblings ?? []
@@ -529,7 +625,7 @@ export function checkAnswers(view, typed) {
   }
   return {
     ok: true,
-    ...(view.reason === undefined ? {} : { reason: reason.slice(0, REASON_MAX) }),
+    ...(view.reason === undefined ? {} : { reason }),
     include: siblings.length > 0,
   }
 }
@@ -538,6 +634,53 @@ export function checkAnswers(view, typed) {
 function findingOf(doc, mine, { id }) {
   if (!mine || doc.findings === undefined || doc.findings === null) return undefined
   return [...doc.findings.holding, ...doc.findings.gone].find((f) => f.id === id)
+}
+
+/** The findings with the same title in the same file that dismissing this one would also reach, as the dialog lists them. */
+const siblingsOf = (finding, doc, mine) =>
+  (finding?.siblings ?? [])
+    .map((id) => findingOf(doc, mine, { id }))
+    .filter((f) => f !== undefined)
+    .map((f) => ({ id: f.id, title: f.title, path: f.path }))
+
+/** The dialog of "Remember this": a dismissal that also keeps the owner's reason as a note; nothing of the finding fills the field. */
+function rememberView(action, name, finding, doc, mine) {
+  const security = finding !== undefined && finding.security === true
+  const siblings = siblingsOf(finding, doc, mine)
+  return {
+    title: 'Dismiss and remember?',
+    text: security
+      ? `This is a security finding. The dismissal works as usual, and your reason is kept as a note that every later review of ${action.repo} is told. A note never sets a security finding aside.`
+      : `Dismisses this finding and keeps your reason as a note. Every later review of ${action.repo} is told it, and it may set similar findings aside.`,
+    facts: [
+      [
+        'Finding',
+        finding === undefined ? `${action.id} of ${name}` : `${finding.id} · ${finding.path}`,
+      ],
+      ['Dismissal', 'on this Mac, for this pull request only; you can undo it'],
+      ['Note', `kept for ${action.repo}; you can remove it on the Memory screen`],
+    ],
+    reason: { max: REASON_MAX },
+    siblings,
+    confirm: 'Dismiss and remember',
+  }
+}
+
+/** The dialog of "Remove note": the note's text from the screen on show, and what follows. */
+function removeNoteView(action, doc) {
+  const note =
+    doc !== undefined && doc !== null && doc.repository === action.repo && Array.isArray(doc.notes)
+      ? doc.notes.find((n) => n.id === action.id)
+      : undefined
+  return {
+    title: 'Remove this note?',
+    text: `Remove note ${action.id} from ${action.repo}? Reviews are no longer told it, and any finding it set aside holds again from the next review.`,
+    facts: [
+      note === undefined ? null : ['Note', note.fact],
+      ['On this Mac', "Its text stays in PRowlet's notes log on this Mac"],
+    ].filter((row) => row !== null),
+    confirm: 'Remove note',
+  }
 }
 
 /**
@@ -549,6 +692,7 @@ function findingOf(doc, mine, { id }) {
  * must include); the page checks both with `checkAnswers`.
  */
 export function confirmView(action, doc, now = Date.now(), today = null) {
+  if (action.kind === 'remove-note') return removeNoteView(action, doc)
   const name = `${action.repo}#${action.number}`
   const mine =
     doc !== undefined && doc !== null && doc.repo === action.repo && doc.number === action.number
@@ -631,10 +775,8 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       }
     case 'dismiss-finding': {
       const finding = findingOf(doc, mine, action)
-      const siblings = (finding?.siblings ?? [])
-        .map((id) => findingOf(doc, mine, { id }))
-        .filter((f) => f !== undefined)
-        .map((f) => ({ id: f.id, title: f.title, path: f.path }))
+      if (action.remember === true) return rememberView(action, name, finding, doc, mine)
+      const siblings = siblingsOf(finding, doc, mine)
       return {
         title: 'Dismiss this finding?',
         text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
@@ -678,6 +820,15 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
 
 /** The one request an action makes: its path (built from the checked parts) and the fixed body. */
 export function actionRequest(action) {
+  if (action.kind === 'add-note') {
+    return {
+      path: '/api/memory/remember',
+      body: JSON.stringify({ repository: action.repo, text: action.text }),
+    }
+  }
+  if (action.kind === 'remove-note') {
+    return { path: '/api/memory/remove', body: JSON.stringify({ id: action.id }) }
+  }
   if (FINDING_ACTIONS.includes(action.kind)) {
     const dismiss = action.kind === 'dismiss-finding'
     return {
@@ -690,6 +841,7 @@ export function actionRequest(action) {
         ref: action.ref,
         ...(dismiss ? { reason: action.reason } : {}),
         ...(dismiss && action.includeSameTitle === true ? { includeSameTitle: true } : {}),
+        ...(dismiss && action.remember === true ? { remember: true } : {}),
       }),
     }
   }
@@ -713,12 +865,19 @@ const ACTION_REFUSED = {
  */
 export const ACTION_PENDING = 'PRowlet may still be doing that; the screen will show it shortly.'
 const ANSWER_MAX = 400
+/** What a failed add of a note says for a 404: the repository, not a pull request, is what PRowlet does not know. */
+const NO_REPOSITORY = 'PRowlet has no record of this repository.'
+/** What a "Remember this" that may still be running says: the dismissal and the note are two steps, and only the first is shown on the page. */
+const REMEMBER_PENDING =
+  "PRowlet may still be doing that. The finding may be dismissed, which this page shows shortly; whether the note was kept shows on the repository's Memory page."
+/** The clause the command's answer carries, after its own sentence, when the dismissal could not queue a review. */
+const QUEUE_REFUSED = /; no review could be queued \((.*)\)$/
 
 /** How long a notice that is not a failure stays on the screen. */
 export const NOTICE_FADE_MS = 15000
 
 /**
- * The window's own sentence for each known result of the seven actions; the commands print these for a terminal, where
+ * The window's own sentence for each known result of its actions; the commands print these for a terminal, where
  * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
  */
 const FINDINGS_CHANGED =
@@ -737,41 +896,130 @@ const WINDOW_SENTENCES = {
   ],
   'post-draft': [[/^posted the draft /, 'Posted the draft as a Comment review.']],
   'dismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
+  'remember-finding': [
+    [/^the findings of .* changed since you looked/, FINDINGS_CHANGED],
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);.*a note can never set a security finding aside/,
+      (_text, [id, repo]) =>
+        `The finding is dismissed and your reason is kept as note ${id} for ${repo}. A note can never set a security finding aside.`,
+    ],
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);/,
+      (_text, [id, repo]) =>
+        `The finding is dismissed and your reason is kept as note ${id} for ${repo}. Every later review of it is told the note.`,
+    ],
+    [
+      /^already remembered for (\S+) as (m-[0-9a-f]{8})/,
+      (_text, [repo, id]) =>
+        `The finding is dismissed. The same note was already kept for ${repo} as ${id}.`,
+    ],
+  ],
+  'add-note': [
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);/,
+      (_text, [id, repo]) =>
+        `Kept note ${id}. The next review of a pull request in ${repo} is told it.`,
+    ],
+  ],
+  'remove-note': [
+    [
+      /^removed (m-[0-9a-f]{8}) from (\S+?);/,
+      (_text, [id]) =>
+        `Removed note ${id}. Reviews are no longer told it, and what it set aside holds again from the next review.`,
+    ],
+  ],
   'undismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
+}
+
+/**
+ * Where a command's refusal tells the owner to type another command, the window says what to press instead. The
+ * terminal keeps its own words.
+ */
+const PRESS_INSTEAD = [
+  [
+    /^(\S+) already has (\d+) notes; remove one first with prowlet memory remove <id>/,
+    (_text, [repo, count]) =>
+      `${repo} already has ${count} notes; remove one first with Remove note on the repository's Memory page`,
+  ],
+  [
+    /^no note (m-[0-9a-f]{8}); see prowlet memory <owner\/repo>/,
+    (_text, [id]) => `there is no note ${id} any more; the Memory page lists the notes there are`,
+  ],
+]
+
+/** A refusal in the window's words: the terminal's instruction to type a command becomes what to press. */
+function plainRefusal(text) {
+  for (const [pattern, sentence] of PRESS_INSTEAD) {
+    const found = pattern.exec(text)
+    if (found !== null) return text.replace(pattern, sentence(text, found.slice(1)))
+  }
+  return text.replaceAll('`', '')
 }
 
 /** The sentence the window shows for a command's sentence: its own for a known result, else the command's without backticks. */
 function windowSentence(kind, text) {
   for (const [pattern, sentence] of WINDOW_SENTENCES[kind] ?? []) {
-    if (pattern.test(text)) return sentence
+    const found = pattern.exec(text)
+    if (found !== null)
+      return typeof sentence === 'function' ? sentence(text, found.slice(1)) : sentence
   }
-  return text.replaceAll('`', '')
+  return plainRefusal(text)
+}
+
+const NOTE_NOT_KEPT = /^the finding was dismissed, but the note was not kept: /
+
+/**
+ * The words for a dismissal that worked while its note was not kept, led by what is true: the finding is dismissed.
+ * The owner's reason is repeated so it is not lost; they can keep it from the Memory page.
+ */
+function halfDone(text, reason, unqueued = '') {
+  const why = plainRefusal(text.replace(NOTE_NOT_KEPT, ''))
+  const ended = /[.!?]$/.test(why) ? why : `${why}.`
+  const kept =
+    typeof reason === 'string' && reason !== '' ? ` Your reason, to keep yourself: "${reason}"` : ''
+  return `The finding is dismissed. Its note was not kept: ${ended}${unqueued}${kept}`
 }
 
 /**
  * What an action's reply means: `signedOut` for a refusal of the session, else `ok` and the sentence to show and say.
- * A failure is shown with a lead in words, so it never relies on colour. A 503, or no reply at all (`status` 0), is
+ * A failure is shown with a lead in words, so it never relies on colour; a dismissal that worked while its note was not kept is `ok` with `warning` and its own lead. A 503, or no reply at all (`status` 0), is
  * `pending`: the action may still be running. `kind` is the action's own name; it picks the window's wording.
  */
-export function actionOutcome(status, body, kind) {
+export function actionOutcome(status, body, kind, reason) {
   if (status === 403) return { signedOut: true }
   if (status === 503 || status === 0) {
-    return { signedOut: false, ok: false, pending: true, say: ACTION_PENDING }
+    const say = kind === 'remember-finding' ? REMEMBER_PENDING : ACTION_PENDING
+    return { signedOut: false, ok: false, pending: true, say }
   }
   const text = typeof body === 'object' && body !== null ? body['message'] : null
   const ok = typeof body === 'object' && body !== null ? body['ok'] : null
   if (typeof text !== 'string' || text === '' || typeof ok !== 'boolean') {
-    const say = ACTION_REFUSED[status] ?? ACTION_UNREADABLE
+    const say =
+      kind === 'add-note' && status === 404
+        ? NO_REPOSITORY
+        : (ACTION_REFUSED[status] ?? ACTION_UNREADABLE)
     return { signedOut: false, ok: false, say }
   }
-  const shown = windowSentence(kind, text)
+  // a dismissal that also keeps a note: the review it asked for may have been refused, and the page says so
+  const refusedQueue = kind === 'remember-finding' ? QUEUE_REFUSED.exec(text) : null
+  const said = refusedQueue === null ? text : text.slice(0, refusedQueue.index)
+  const unqueued =
+    refusedQueue === null
+      ? ''
+      : ` No new review could be queued (${refusedQueue[1]}); ask for one with Review again on the pull request.`
+  if (kind === 'remember-finding' && NOTE_NOT_KEPT.test(said)) {
+    return { signedOut: false, ok: true, warning: true, say: halfDone(said, reason, unqueued) }
+  }
+  const shown = `${windowSentence(kind, said)}${unqueued}`
   const sentence = shown.length > ANSWER_MAX ? `${shown.slice(0, ANSWER_MAX)}...` : shown
   return { signedOut: false, ok, say: ok ? sentence : `Could not do that: ${sentence}` }
 }
 
 /** How long to keep an action's notice: a failure stays until the next action or navigation (null); the rest fade. */
 export function noticeLifetime(outcome) {
-  return outcome.ok || outcome.pending === true ? NOTICE_FADE_MS : null
+  return (outcome.ok && outcome.warning !== true) || outcome.pending === true
+    ? NOTICE_FADE_MS
+    : null
 }
 
 /** One action at a time: `start` says whether this one may begin; `release` frees the place. */

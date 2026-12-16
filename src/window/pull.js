@@ -21,6 +21,7 @@ import {
   parseTab,
   plural,
   pullActions,
+  rememberButton,
   reviewWords,
   timeNode,
 } from './render.js'
@@ -208,7 +209,7 @@ function dismissedNotes(at, reason, now) {
   ]
 }
 
-/** What the owner did to a holding finding, a raised severity, and the button that dismisses it or undoes that. */
+/** What the owner did to a holding finding, a raised severity, and the buttons that dismiss it (with or without keeping the reason as a note) or undo that. */
 function holdNotes({ f, doc, head, now }, dismissed) {
   const pull = { repo: doc.repo, number: doc.number }
   const seen = { id: f.id, head, ref: f.ref }
@@ -226,6 +227,9 @@ function holdNotes({ f, doc, head, now }, dismissed) {
             pull,
             seen,
           ),
+      dismissed || githubUrl(doc.repo, doc.number) === null
+        ? null
+        : rememberButton(`remember-${f.id}`, pull, seen),
     ),
   ]
 }

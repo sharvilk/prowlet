@@ -232,6 +232,8 @@ export const NO_ACTIONS: WindowActions = {
   dismissFinding: () => Promise.reject(new Error('no action expected')),
   undismissFinding: () => Promise.reject(new Error('no action expected')),
   postDraft: () => Promise.reject(new Error('no action expected')),
+  rememberNote: () => Promise.reject(new Error('no action expected')),
+  removeNote: () => Promise.reject(new Error('no action expected')),
 }
 
 /** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
@@ -251,13 +253,15 @@ export function recordingActions(result: ActionResult = { exit: 0, message: 'don
       resume: () => note('resume'),
       reviewAgain: (repo, number) => note(`review ${repo}#${number}`),
       dismiss: (repo, number) => note(`dismiss ${repo}#${number}`),
-      dismissFinding: (repo, number, id, reason, seen, includeSameTitle) =>
+      dismissFinding: (repo, number, id, reason, seen, includeSameTitle, remember) =>
         note(
-          `dismiss-finding ${repo}#${number} ${id} ${reason} head=${seen.head} ref=${seen.ref}${includeSameTitle ? ' include-same-title' : ''}`,
+          `dismiss-finding ${repo}#${number} ${id} ${reason} head=${seen.head} ref=${seen.ref}${includeSameTitle ? ' include-same-title' : ''}${remember ? ' remember' : ''}`,
         ),
       undismissFinding: (repo, number, id, seen) =>
         note(`undismiss-finding ${repo}#${number} ${id} head=${seen.head} ref=${seen.ref}`),
       postDraft: (repo, number) => note(`post ${repo}#${number}`),
+      rememberNote: (repo, text) => note(`remember ${repo} ${text}`),
+      removeNote: (id) => note(`remove-note ${id}`),
     },
   }
 }

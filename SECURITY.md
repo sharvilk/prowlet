@@ -63,7 +63,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from seven actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, and post a waiting draft as a Comment), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from ten actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, post a waiting draft as a Comment, keep a note, remove a note, and dismiss a finding while keeping its reason as a note), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -147,9 +147,10 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and seven writes:
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and ten writes:
   pause, resume, ask for a fresh review of a pull request PRowlet has a record of, dismiss one from "needs you" on this
-  Mac, dismiss one finding of a pull request or undo that, and post a waiting draft. A session can therefore stop
+  Mac, dismiss one finding of a pull request or undo that, post a waiting draft, keep a note for a repository on the
+  allow-list that PRowlet knows, remove a note, and dismiss a finding while keeping the reason as a note. A session can therefore stop
   reviewing until someone resumes, queue a review that spends one review of the owner's Claude allowance, hide an item
   from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the item is not deleted), mark a
   finding as dismissed so it no longer holds that pull request's approval at the next review (the dismissal is kept
@@ -158,10 +159,22 @@ that comes next. Its threat model:
   commit it was written on, it is never an approval or a request for changes, and it still goes through every local
   refusal (allow-list, pause, administrator switch, pinned account) and a fresh look at the pull request first. A
   stolen session can therefore publish a draft the owner had not yet read, under the owner's name, once per waiting
-  draft. It cannot write new text of its own, but GitHub keeps one pending review per person per pull request, so comments the
-  owner started on GitHub join PRowlet's pending draft and the post submits them too. It cannot change a setting,
-  the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command, a
-  path or a repository the store does not know (the handler's reads are read methods only, and the seven actions are
+  draft. On GitHub it cannot write new text of its own, but GitHub keeps one pending review per person per pull request, so comments the
+  owner started on GitHub join PRowlet's pending draft and the post submits them too. **On this Mac it can write new
+  text of its own: a note.** A session can keep a note (at most 500 characters, up to 50 per repository) that every later
+  review of that repository is told as the owner's word, and the note may set aside findings that are not about security,
+  so those no longer count against the pull request. The approval hold covers a review that records a note having set a
+  finding aside: by default such a review never approves, until the owner turns that hold off for the repository
+  (`note_aside_holds_approval`). It does not cover the other way a note acts. A note also shapes what the trace,
+  correctness and intent passes count as a process or convention problem, so a finding a planted note keeps from being
+  reported at all is recorded nowhere, and nothing holds the approval for it. A note never sets a security finding
+  aside. Every note is on the Memory screen, in `prowlet memory`, in `prowlet log` (its id) and in the notes log, whose
+  line keeps the text. A session can also remove a note: the removal is in `prowlet log` and the notes log, and the note
+  is simply gone from the Memory screen and `prowlet memory`; what it set aside holds again from the next review. It
+  cannot change a setting,
+  the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command or a
+  path (it can name a repository only when PRowlet knows it, or, for a new note, when the repository already has a notes
+  file; the handler's reads are read methods only, and the ten actions are
   fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and
   it never serves the GitHub token or any credential.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
@@ -169,15 +182,17 @@ that comes next. Its threat model:
   the `prowlet_session` cookie (`SameSite=Strict`, so a browser does not send it with a request another site starts);
   `Sec-Fetch-Site: same-origin` exactly (a missing header is refused here, unlike the reads; `same-site`, which another
   port of this machine is, and `cross-site` are refused); an `Origin` equal to this page's own origin; and a content type
-  of `application/json` with a body of exactly `{}` (a plain HTML form can only send a form, multipart or text type, and a
-  cross-site script that sends JSON needs a CORS preflight that the service never answers). The path names the pull
-  request and the store must know it. A program that is not a browser can set all of those headers, but it needs a live
+  of `application/json` with a body of exactly the fields that action takes (`{}` for pause, resume, a fresh review, a
+  dismissal from "needs you" and posting a draft; a fixed list of keys for a finding, a note or a removal; a plain HTML
+  form can only send a form, multipart or text type, and a cross-site script that sends JSON needs a CORS preflight that
+  the service never answers). Where an action concerns a pull request, the store must know it; adding a note needs a
+  repository the store knows or one that has a notes file. A program that is not a browser can set all of those headers, but it needs a live
   session cookie, which only the owner's own browser has.
 - **Same-user programs** on the Mac can read the token file as the owner can; that is outside the model, as is a
   compromised account.
 - **Availability:** at most 32 connections, each destroyed after 5 seconds without a byte (a connection that sends nothing is closed at 5 seconds; a
   header sent a byte at a time is closed within about 6 seconds, because the header limit is 5 seconds and is checked once a
-  second), 5 seconds from a complete request to its answer, 1 KiB for a POST body,
+  second), 5 seconds from a complete request to its answer, 1 KiB for a POST body (8 KiB for a finding's dismissal or undo and for adding a note),
   and bounded reads: up to about half a second at the largest inbox, run on the review loop's thread, with the inbox answer
   reused for 1.5 seconds so a poller costs one read. A flood can fill the 32 connections and slow the loop by those reads,
   but not stop it.

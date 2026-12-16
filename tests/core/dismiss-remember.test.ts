@@ -503,6 +503,41 @@ describe('dismiss-finding --remember', () => {
     assert.equal(remembered.exit, 0)
     assert.match(notesText() ?? '', /fact: SQL migrations/)
   })
+
+  it('the window action carries the refusal to queue a review after the note line, and only then', async () => {
+    // a review record with no job behind it: the ask for a review has nothing to queue
+    store.saveReviewRecord(record([kept({ id: 'f1' })]))
+    const actions = windowActions({
+      args: [],
+      io: { out: () => undefined, err: () => undefined },
+      ports: ports(),
+    })
+    const seen = { head: HEAD, ref: REF_A }
+    const none = await actions.dismissFinding('acme/api', 412, 'F1', REASON, seen, false, true)
+    assert.match(
+      none.message,
+      /^noted m-[0-9a-f]{8} for acme\/api; see: prowlet memory acme\/api; no review could be queued \(.*nothing to queue\)$/,
+    )
+  })
+
+  it('the window action adds nothing to the answer of a dismissal that keeps no note', async () => {
+    store.saveReviewRecord(record([kept({ id: 'f1' })]))
+    const actions = windowActions({
+      args: [],
+      io: { out: () => undefined, err: () => undefined },
+      ports: ports(),
+    })
+    const plain = await actions.dismissFinding(
+      'acme/api',
+      412,
+      'F1',
+      REASON,
+      { head: HEAD, ref: REF_A },
+      false,
+    )
+    assert.equal(plain.message.split('no review could be queued').length, 2, plain.message)
+    assert.match(plain.message, /; ask for one with `prowlet review acme\/api#412`$/)
+  })
 })
 
 describe('the history rows for notes', () => {
