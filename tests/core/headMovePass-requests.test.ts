@@ -291,6 +291,20 @@ describe('a pull request that closed or merged', () => {
   })
 })
 
+describe('a request whose pull request has no outcome left to watch', () => {
+  it('is still taken back: a forgotten outcome never hides a live row', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    store.forgetOutcomes(REPO, 1, T0)
+    assert.deepEqual(store.listOutcomePulls(10), [], 'nothing else would look at this pull request')
+    const report = await headMovePass(r.deps)
+    assert.equal(report.cleared, 1)
+    assert.equal(dismissals(r).length, 1)
+  })
+})
+
 describe('told to stop', () => {
   const settingsCases: [string, Partial<PostSettings>][] = [
     ['request_changes turned off', { requestChanges: false }],
