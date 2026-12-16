@@ -10,14 +10,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-### Fixed
-
-- `prowlet ask` and `prowlet findings` now number a finding the same way. An answer's `F2` is the `F2` that
-  `prowlet findings` lists and `prowlet dismiss-finding` takes; before, the chat used the order the findings were made in
-  and the list used severity order, so the same number named two findings. A finding the list does not show is named
-  `U1`, `U2`, ... (which no command takes). The sources under an answer, and in `--json`, now show each finding's title and
-  file, since the numbers can change after a newer review or a dismissal; an answer saved by an earlier version is marked
-  as using the old numbering. Finding titles in the terminal no longer show GitHub's escaping (`-&gt;`, `required\_reviewers`).
+## [0.1.0-beta.13] - 2026-12-16
 
 ### Added
 
@@ -33,7 +26,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet
   has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
   files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
-  GitHub, and every file, finding and comment the answer names is checked before you see it. On a terminal it shows the
+  GitHub, and every file, finding and comment the answer names is checked before you see it. An answer's `F2` is the `F2`
+  that `prowlet findings` lists and `prowlet dismiss-finding` takes; a finding that list does not show is named `U1`,
+  `U2`, ... (which no command takes), and the sources show each finding's title and file. On a terminal it shows the
   stage and the seconds while it waits; under the answer it says when something was cut, left out or could not be checked,
   and a question that met Claude's usage limit says when the limit lifts. `--json` prints the record of the question (ten
   fields, `notes` among them; standard output carries only records, whatever the exit code), and `--history` lists a pull
@@ -201,6 +196,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
 - A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
   backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
+- Finding titles in the terminal no longer show GitHub's escaping (`-&gt;`, `required\_reviewers`).
 
 ## [0.1.0-beta.12] - 2026-12-11
 
