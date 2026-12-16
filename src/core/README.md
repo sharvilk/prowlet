@@ -2058,6 +2058,16 @@ entry per linked set.
              (the count line, the title-only notice and the notification counts count the shorter lists)
 ```
 
+The examiner links findings before the verifier rules, so it cannot know which finding will end as a question (verdict
+`unsure`). A link between a question and a finding that stands (blocking or a nit) therefore joins nothing, whichever way
+it points, and a chain through such a finding does not join the questions on either side of it: question, finding,
+question stay three entries. Questions with direct links to each other still fold, and a refuted finding still follows its
+first link silently. The rule lives in one place, `linkedSets` in `foldDuplicates.ts`, which both callers use:
+`panelVerdict` calls `foldDuplicates` (the verdict's counts, the posted Comment or draft, and the notification all read
+its lists) and `postedView` calls `foldLists` (the window and the stored record's numbers). A review with no question is
+folded exactly as before; when a question was merged into a finding before, the finding's severity is no longer raised
+by the question's and the question is a separate, open one.
+
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
 another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
 other's id (either direction), wherever they are: the same range, the same file or different files. Links join

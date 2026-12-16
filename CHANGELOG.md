@@ -30,6 +30,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different
   fix, is never linked. Two different problems on one line stay apart. The review text and the approval's count of
   minors already fold what it links; a merged entry still counts as its most serious member.
+- A question (a finding the double-check could not settle) is always asked on its own: it is never merged into a finding
+  that stands, whichever way the examiner linked them, so it is no longer lost from the posted review. Two questions
+  about one problem can still be one.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

@@ -93,7 +93,7 @@ describe('foldDuplicates', () => {
     )
   })
 
-  it('posts a blocking minor that absorbed a question major with the major severity, and a nit entry with its own', () => {
+  it('posts a nit entry with its own severity and a blocking minor never absorbs a question', () => {
     const lists = {
       ...none,
       blocking: cleaned([finding('F1', { severity: 'minor', line: 11 })]),
@@ -102,13 +102,13 @@ describe('foldDuplicates', () => {
     const out = foldDuplicates(lists, pairs(['F2', 'F1']))
     assert.deepEqual(
       out.lists.blocking.map((f) => [f.id, f.severity]),
-      [['F1', 'major']],
+      [['F1', 'minor']],
     )
-    assert.deepEqual(out.lists.questions, [])
     assert.deepEqual(
-      out.folded['F1']?.map((f) => f.id),
+      out.lists.questions.map((f) => f.id),
       ['F2'],
     )
+    assert.deepEqual(out.folded, {})
     const nits = {
       ...none,
       nits: cleaned([
@@ -229,15 +229,15 @@ describe('foldDuplicates', () => {
       ['F1', 'F5'],
     )
     assert.deepEqual([sectionWins.blocking.length, sectionWins.nits.length], [1, 0])
-    const questionBeatsNit = pick({ questions: [f('F5')], nits: [f('F1', { severity: 'nit' })] }, [
+    const questionAndNit = pick({ questions: [f('F5')], nits: [f('F1', { severity: 'nit' })] }, [
       'F1',
       'F5',
     ])
-    assert.deepEqual([questionBeatsNit.questions.length, questionBeatsNit.nits.length], [1, 0])
-    const blockingBeatsQuestion = pick({ questions: [f('F1')], blocking: [f('F5')] }, ['F1', 'F5'])
+    assert.deepEqual([questionAndNit.questions.length, questionAndNit.nits.length], [1, 1])
+    const questionAndBlocking = pick({ questions: [f('F1')], blocking: [f('F5')] }, ['F1', 'F5'])
     assert.deepEqual(
-      [blockingBeatsQuestion.questions.length, blockingBeatsQuestion.blocking.length],
-      [0, 1],
+      [questionAndBlocking.questions.length, questionAndBlocking.blocking.length],
+      [1, 1],
     )
     const nitBeatsRefuted = pick({ dropped: [f('F1')], nits: [f('F5', { severity: 'nit' })] }, [
       'F1',
@@ -564,7 +564,7 @@ describe('folding through the panel verdict', () => {
     )
   })
 
-  it('names a linked nit in a question entry, and puts the sentence after the question lead and body', async () => {
+  it('posts a nit linked to a question as a nit and the question as its own, with no "also shows" sentence', async () => {
     const q = onLens(finding('F1', { severity: 'major', line: 11, anchor: 'general' }), 'trace')
     const n = onLens(finding('F2', { severity: 'nit', line: 40 }), 'security')
     const panel = link(
@@ -573,14 +573,12 @@ describe('folding through the panel verdict', () => {
       'F1',
     )
     const text = await posted(panel)
-    assert.match(
-      text,
-      /Could you confirm whether it is a problem\?\n\n {2}body F1\n\n {2}The same problem also shows at `src\/a\.ts:40`\./,
-    )
-    assert.doesNotMatch(text, /title F2/)
+    assert.match(text, /Could you confirm whether it is a problem\?\n\n {2}body F1/)
+    assert.match(text, /title F2/)
+    assert.doesNotMatch(text, /also shows at/)
   })
 
-  it('takes a question linked to a blocking finding as the blocking entry, with no question lead', async () => {
+  it('posts a question linked to a blocking finding on its own, and the verdict counts both', async () => {
     const panel = link(
       grouped(
         outcomeOf({
@@ -594,12 +592,13 @@ describe('folding through the panel verdict', () => {
     )
     const v = panelVerdict(panel)
     assert.ok(v.ok)
-    assert.deepEqual([v.findings.blocking.length, v.findings.questions.length], [1, 0])
+    assert.deepEqual([v.findings.blocking.length, v.findings.questions.length], [1, 1])
     assert.deepEqual([v.verdict.blocking, v.verdict.questions], [1, 1])
     const text = await posted(panel)
     assert.match(text, /title F1/)
-    assert.doesNotMatch(text, /title F2/)
-    assert.doesNotMatch(text, /Could you confirm whether it is a problem/)
+    assert.match(text, /title F2/)
+    assert.match(text, /Could you confirm whether it is a problem/)
+    assert.doesNotMatch(text, /also shows at/)
   })
 
   it('leaves the question when it is not linked', () => {
@@ -1156,5 +1155,127 @@ describe('sets of three, six and twelve linked as one problem', () => {
     assert.ok(w.ok)
     assert.equal(w.verdict.blockingMajors, 1, 'the major member holds the entry at major')
     assert.equal(w.verdict.blockingMinors, 0)
+  })
+})
+
+describe('foldDuplicates: a question is asked on its own', () => {
+  const standing = (id: string, over: Partial<Finding> = {}) =>
+    cleaned([finding(id, { severity: 'major', line: 11, ...over })])[0]!
+  const ids = (list: readonly { id: string }[]) => list.map((f) => f.id)
+
+  it('keeps a question apart from a finding that stands, whichever way the link points', () => {
+    for (const link of [pairs(['F1', 'F2']), pairs(['F2', 'F1'])]) {
+      const out = foldDuplicates(
+        { ...none, blocking: [standing('F2')], questions: [standing('F1', { path: 'src/b.ts' })] },
+        link,
+      )
+      assert.deepEqual(ids(out.lists.blocking), ['F2'])
+      assert.deepEqual(ids(out.lists.questions), ['F1'])
+      assert.deepEqual(out.folded, {})
+    }
+    const nit = foldDuplicates(
+      { ...none, nits: [standing('F2', { severity: 'nit' })], questions: [standing('F1')] },
+      pairs(['F2', 'F1']),
+    )
+    assert.deepEqual(ids(nit.lists.nits), ['F2'])
+    assert.deepEqual(ids(nit.lists.questions), ['F1'])
+  })
+
+  it('does not fold a chain question - finding - question: all three stay', () => {
+    const out = foldDuplicates(
+      {
+        ...none,
+        blocking: [standing('F2', { path: 'src/b.ts' })],
+        questions: [standing('F1'), standing('F3', { path: 'src/c.ts' })],
+      },
+      pairs(['F1', 'F2'], ['F3', 'F2']),
+    )
+    assert.deepEqual(ids(out.lists.blocking), ['F2'])
+    assert.deepEqual(ids(out.lists.questions), ['F1', 'F3'])
+    assert.deepEqual(out.folded, {})
+  })
+
+  it('does not fold a question that is the lowest-numbered member of a set into the findings', () => {
+    const out = foldDuplicates(
+      {
+        ...none,
+        blocking: [standing('F2', { path: 'src/b.ts' }), standing('F3', { path: 'src/c.ts' })],
+        questions: [standing('F1')],
+      },
+      pairs(['F2', 'F1'], ['F3', 'F1']),
+    )
+    assert.deepEqual(ids(out.lists.questions), ['F1'])
+    assert.deepEqual(
+      ids(out.lists.blocking),
+      ['F2', 'F3'],
+      'the two findings are not linked to each other',
+    )
+    assert.deepEqual(out.folded, {})
+    const together = foldDuplicates(
+      {
+        ...none,
+        blocking: [standing('F2', { path: 'src/b.ts' }), standing('F3', { path: 'src/c.ts' })],
+        questions: [standing('F1')],
+      },
+      pairs(['F2', 'F1'], ['F3', 'F1'], ['F3', 'F2']),
+    )
+    assert.deepEqual(ids(together.lists.questions), ['F1'])
+    assert.deepEqual(ids(together.lists.blocking), ['F2'])
+    assert.deepEqual(
+      together.folded['F2']?.map((f) => f.id),
+      ['F3'],
+    )
+  })
+
+  it('in a set of six with one question, the five findings fold and the question stays', () => {
+    const files = [1, 2, 3, 4, 5].map((n) => standing(`F${n + 1}`, { path: `src/f${n}.ts` }))
+    const star = [2, 3, 4, 5, 6].map((n): [string, string] => [`F${n}`, 'F1'])
+    const out = foldDuplicates(
+      { ...none, blocking: files, questions: [standing('F1', { path: 'src/q.ts' })] },
+      [...star, ['F3', 'F2'], ['F4', 'F2'], ['F5', 'F2'], ['F6', 'F2']],
+    )
+    assert.deepEqual(ids(out.lists.blocking), ['F2'])
+    assert.deepEqual(ids(out.lists.questions), ['F1'])
+    assert.deepEqual(
+      out.folded['F2']?.map((f) => f.id),
+      ['F3', 'F4', 'F5', 'F6'],
+    )
+    assert.equal(out.folded['F1'], undefined)
+  })
+
+  it('still folds questions with each other, and a refuted finding follows silently', () => {
+    const out = foldDuplicates(
+      {
+        ...none,
+        questions: [standing('F1'), standing('F2', { path: 'src/b.ts' })],
+        dropped: [standing('F3', { path: 'src/c.ts' })],
+      },
+      pairs(['F2', 'F1'], ['F3', 'F1']),
+    )
+    assert.deepEqual(ids(out.lists.questions), ['F1'])
+    assert.deepEqual(ids(out.lists.dropped), [])
+    assert.deepEqual(
+      out.folded['F1']?.map((f) => f.id),
+      ['F2'],
+    )
+  })
+
+  it('gives the verdict and the Comment the same lists, and the window the same entries', () => {
+    const members = [
+      finding('F1', { severity: 'major', line: 11 }),
+      finding('F2', { severity: 'minor', line: 40, path: 'src/b.ts' }),
+    ]
+    const made = outcomeOf({
+      kept: members,
+      agreed: [finding('F3', { severity: 'major', line: 70 })],
+    }).panel
+    const panel = link(link(made, 'F2', 'F3'), 'F3', 'F1')
+    const v = panelVerdict(panel)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.questions, 1)
+    assert.equal(v.verdict.blocking, 2)
+    assert.deepEqual(ids(v.findings.questions), ['F3'])
+    assert.deepEqual(ids(v.findings.blocking), ['F1', 'F2'])
+    assert.equal(v.findings.folded, undefined)
   })
 })
