@@ -125,7 +125,7 @@ export function firstSentence(text) {
  * browser's find reaches it). `hold` is given for a finding that holds the approval: its card carries Dismiss (or Undo
  * when it is dismissed) and what happened to a dismissal.
  */
-export function findingCard(finding, hold = null) {
+export function findingCard(finding, hold = null, repo = null) {
   const shown = findingSeverity(finding)
   const severity = Object.hasOwn(SEVERITY_WORDS, shown) ? shown : 'nit'
   const refuted = isRefuted(finding)
@@ -182,7 +182,19 @@ export function findingCard(finding, hold = null) {
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
     isSetAside(finding) && typeof finding.setAsideByNote === 'string'
-      ? h('p', { class: 'finding-note' }, `Set aside by your note ${finding.setAsideByNote}.`)
+      ? h(
+          'p',
+          { class: 'finding-note' },
+          'Set aside by your note ',
+          repo === null
+            ? finding.setAsideByNote
+            : h(
+                'a',
+                { href: `#/memory/${repo}`, 'data-key': `note-${finding.setAsideByNote}` },
+                finding.setAsideByNote,
+              ),
+          '.',
+        )
       : null,
     hold === null ? null : holdNotes(hold, dismissed),
   )
@@ -568,9 +580,9 @@ function reviewBlock(doc, detail, now, shown) {
   const head = doc.findings?.head
   const card = (f) => {
     const hold = f.holdId === null || f.holdId === undefined ? undefined : holds.get(f.holdId)
-    if (hold === undefined || typeof head !== 'string') return findingCard(f)
+    if (hold === undefined || typeof head !== 'string') return findingCard(f, null, doc.repo)
     shown.add(hold.id)
-    return findingCard(f, { f: hold, doc, head, now })
+    return findingCard(f, { f: hold, doc, head, now }, doc.repo)
   }
   const title = draft === null ? 'The review' : 'The draft review'
   // the findings come from the newest review record, the draft from the newest outcome; they can be two jobs

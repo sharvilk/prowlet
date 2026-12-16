@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
+  repository, read only: each note with where it came from, when it was written, when and how often a review was given it,
+  how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the
+  repository's own files the last review used. It shows the same figures as `prowlet memory`. Adding and removing a note
+  stay in the terminal. The note that set a finding aside on a pull request's page now links to it.
 - For a pull request into the default branch, a review's trace pass, correctness lens and intent lens are given the
   repository's own `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README` (and `.github/CONTRIBUTING.md`) as context, read
   from the default branch's tip and never from the pull request; a pull request into any other branch reads none. They

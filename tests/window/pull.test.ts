@@ -14,7 +14,7 @@ const HEAD = 'b7d4e90'.padEnd(40, '0')
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
 type Pull = {
   pullView(doc: unknown, now: number, tab?: string): Node[]
-  findingCard(finding: unknown): Node
+  findingCard(finding: unknown, hold?: unknown, repo?: string | null): Node
   passPanel(detail: unknown): Node
   verdictWords(finding: unknown): string
   clock(ms: number | null): string
@@ -1297,6 +1297,27 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.equal(text.split('Set aside one').length - 1, 1, 'drawn once')
     assert.ok(text.includes('Stood one'))
     assert.equal(text.includes('No finding stood after the verifier.'), false)
+  })
+
+  it('links the note id on a set-aside card to that repository on the Memory screen, as the only link', () => {
+    const aside = finding({ id: 'F2', posted: 'set-aside', setAsideByNote: 'm-3f9a1c20' })
+    const card = pull.findingCard(aside, null, 'acme/api')
+    const links = nodesOf([card], (n) => n.tag === 'a')
+    assert.deepEqual(
+      links.map((a) => [a.attrs['href'], textOf(a)]),
+      [['#/memory/acme/api', 'm-3f9a1c20']],
+    )
+    assert.ok(textOf(card).includes('Set aside by your note m-3f9a1c20.'))
+    // the full page passes its own repository, so the link is there too
+    const page = view({ detail: detail({ findings: [aside], counts: {} }) })
+    assert.deepEqual(
+      nodesOf(page, (n) => n.tag === 'a' && String(n.attrs['href']).startsWith('#/memory')).map(
+        (a) => a.attrs['href'],
+      ),
+      ['#/memory/acme/api'],
+    )
+    // without a repository the id stays plain text
+    assert.equal(nodesOf([pull.findingCard(aside)], (n) => n.tag === 'a').length, 0)
   })
 
   it('names the note by its id on the card, and when only that finding held says so instead of "No finding stood"', () => {

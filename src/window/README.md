@@ -1,7 +1,7 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do seven things
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do seven things
 (Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding and Undo dismissal) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
@@ -509,6 +509,30 @@ Review again, Dismiss and Post the draft close the palette and open the same con
 the same facts, and nothing happens until it is confirmed. On a pull request's page the palette also offers **Dismiss
 finding F2** (or **Undo dismissal of F2**) while keyboard focus is inside a finding's card (its button, for instance);
 with no finding focused it offers neither. Focus returns to where it was when the palette closes.
+
+## Memory
+
+`memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
+screen" in `src/core/README.md`). Read only: it has no button, form or field; adding and removing a note are the terminal's
+`prowlet remember` and `prowlet memory remove`, and the screen says so.
+
+- `#/memory`: what a note does (told to every review of its repository; may set a finding aside, never a security one),
+  how to add and remove one, and a table of the repositories that have notes with their counts. A file that cannot be read
+  as notes is listed with that instead of a count. With no notes at all it says how to add the first.
+- `#/memory/<owner>/<repo>`: a table of the notes (id, text, where it came from, written, last given to a review, reviews,
+  findings set aside, what it may set aside: "Any finding but a security one" for a broad note, else its categories and
+  paths), then the entries PRowlet does not use (line and reason), then, when the newest review of the repository kept
+  it, which of the repository's own files it used, left out or cut and why, under a heading that says they inform reviews
+  only and never set a finding aside (names and reasons only, never a file's text). A note past the newest 50 of a
+  hand-edited file says a review is not given it.
+- A note's text is only ever a text node. The sidebar's Memory link is lit on both addresses (both are the `memory` screen;
+  the one with a repository has `route.repo`). The note id on a pull request's set-aside finding links to
+  `#/memory/<repository>`.
+- Live: the notes are plain files, so the store's change mark does not move when one is added in the terminal; the page's
+  ten-second full read, or the window coming back to the front, shows it. The screen says so in one line.
+
+Tests: `tests/window/memory.test.ts` (each state, text-only, no control, the addresses), `tests/window/pull.test.ts` (the
+note link) and the flow `memory`, which takes the screenshots.
 
 ## What each screen shows
 

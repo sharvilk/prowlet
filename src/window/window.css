@@ -3360,6 +3360,17 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   color: var(--text-strong);
 }
 
+/* Memory */
+.note-fact {
+  overflow-wrap: anywhere;
+  min-width: 18ch;
+}
+.note-meta {
+  display: block;
+  color: var(--mut);
+  font-size: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

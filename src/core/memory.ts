@@ -245,6 +245,23 @@ export function checkNewProvenance(
     : { ok: false, sentence: SENTENCES.noProvenance }
 }
 
+/**
+ * The notes a review is given out of everything a repository holds: all of them up to `REPO_NOTES_MAX`, else the
+ * newest by `added` (a later line wins a tie), kept in file order; `capped` says some were left out.
+ */
+export function reviewedNotes(all: readonly OwnerNote[]): { notes: OwnerNote[]; capped: boolean } {
+  if (all.length <= REPO_NOTES_MAX) return { notes: [...all], capped: false }
+  const notes = all
+    .map((note, index) => ({ note, index }))
+    .sort((a, b) =>
+      a.note.added === b.note.added ? b.index - a.index : a.note.added < b.note.added ? 1 : -1,
+    )
+    .slice(0, REPO_NOTES_MAX)
+    .sort((a, b) => a.index - b.index)
+    .map((x) => x.note)
+  return { notes, capped: true }
+}
+
 /** `2026-12-11T18:02:11Z` for a time in milliseconds. */
 export function isoSeconds(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
