@@ -2027,6 +2027,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    listKnownRepos() {
+      return all('SELECT repo FROM jobs UNION SELECT repo FROM repo_pins ORDER BY repo').map(
+        (row) => String(row['repo']),
+      )
+    },
+
     listPins() {
       return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
     },

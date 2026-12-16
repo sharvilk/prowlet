@@ -67,6 +67,7 @@ import {
 import type { RepoListDocument, Used } from './memoryView.js'
 import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
+import { resolveRepo } from './watch-scope.js'
 import type { WatchState } from './watch-types.js'
 import {
   backlogDocument,
@@ -352,6 +353,7 @@ export type ApiStore = Pick<
   | 'listNoteUse'
   | 'getLatestRepoMemory'
   | 'knowsRepo'
+  | 'listKnownRepos'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -951,7 +953,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const list = LISTS_PATH.exec(path)
     if (list !== null) return lists(list, store, zone, now, config)
     const memory = MEMORY_PATH.exec(path)
-    if (memory !== null) return memoryAnswer(memory, store)
+    if (memory !== null) return memoryAnswer(memory, store, config)
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
     const [, owner, name, digits] = pull as unknown as [string, string, string, string]
@@ -970,6 +972,30 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   }
 
   /**
+   * The repositories with a notes file, then each repository PRowlet has held a job or pin for that the allow-list
+   * accepts and that has no file yet (no notes), by name: the places a first note can be kept from the window.
+   */
+  const withKnownRepos = (
+    withNotes: { repo: string; notes: number | null }[],
+    store: ApiStore,
+    config: ProwletConfig,
+  ): RepoListDocument['repositories'] => {
+    const listed = new Map(withNotes.map((r) => [r.repo, r.notes]))
+    let known: string[] = []
+    try {
+      known = store.listKnownRepos()
+    } catch {
+      // the notes are still listed
+    }
+    for (const repo of known) {
+      if (!listed.has(repo) && resolveRepo(config.watch, repo).allowed) listed.set(repo, 0)
+    }
+    return [...listed]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([repository, notes]) => ({ repository, notes }))
+  }
+
+  /**
    * The Memory screen's answers: the repositories that have notes, or one repository's notes with the figures
    * `prowlet memory` prints. A notes file or folder that cannot be read is a sentence in the answer, never an error
    * of the page and never a path or an error's text.
@@ -977,16 +1003,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const memoryAnswer = async (
     match: RegExpExecArray,
     store: ApiStore,
+    config: ProwletConfig,
   ): Promise<LocalApiResponse> => {
     const [, owner, name] = match as unknown as [string, string | undefined, string | undefined]
     if (owner === undefined || name === undefined) {
       let listed: RepoListDocument
       try {
         listed = {
-          repositories: (await deps.notes.repos()).map((r) => ({
-            repository: r.repo,
-            notes: r.notes,
-          })),
+          repositories: withKnownRepos(await deps.notes.repos(), store, config),
           problem: null,
         }
       } catch {

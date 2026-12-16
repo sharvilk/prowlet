@@ -1464,7 +1464,14 @@ flow('memory', async ({ page, server }, step) => {
       const rows = await page.eval<string[]>(
         `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
       )
-      assert.deepEqual(rows, ['acme/api 12', 'acme/old Could not be read as notes', 'acme/web 1'])
+      assert.deepEqual(rows, [
+        'acme-payments-platform/settlement-api 0',
+        'acme/api 12',
+        'acme/infra 0',
+        'acme/old Could not be read as notes',
+        'acme/web 1',
+      ])
+      await has(page, 'One that PRowlet has no review or note for yet is not listed')
     },
   )
   await step('the list at 1024', async () => {
@@ -1711,6 +1718,76 @@ flow(
       await clearReason()
       await both('remember-dialog')
     })
+    await step(
+      'a reason over 300 characters says so before the click, the button is off, and pressing it anyway refuses with the length and the limit',
+      async () => {
+        const setReason = (text: string): Promise<unknown> =>
+          page.eval(
+            `(() => { const r = document.getElementById('confirm-reason'); r.value = ${JSON.stringify(text)}; r.dispatchEvent(new Event('input')) })()`,
+          )
+        const live = (): Promise<string> => page.text('#live')
+        const yes = "document.getElementById('confirm-yes')"
+        assert.equal(
+          await page.eval<string>(
+            "document.getElementById('confirm-reason').getAttribute('aria-describedby')",
+          ),
+          'confirm-reason-count',
+        )
+        await setReason('x'.repeat(300))
+        assert.equal(await page.text('#confirm-reason-count'), '300 of 300 characters')
+        assert.equal(await page.eval<boolean>(`${yes}.disabled`), false)
+        await setReason('y'.repeat(301))
+        assert.equal(await page.text('#confirm-reason-count'), '301 of 300 characters: 1 too many')
+        assert.equal(
+          await page.eval<boolean>(
+            "document.getElementById('confirm-reason-count').classList.contains('over')",
+          ),
+          true,
+        )
+        assert.equal(await page.eval<boolean>(`${yes}.disabled`), true)
+        assert.equal(
+          await page.eval<number>("document.getElementById('confirm-reason').value.length"),
+          301,
+        )
+        await sleep(150)
+        assert.equal(await live(), '301 of 300 characters: 1 too many', 'announced when crossed')
+        await page.eval("document.getElementById('live').textContent = ''")
+        await setReason('y'.repeat(310))
+        await sleep(150)
+        assert.equal(await live(), '', 'not announced again on the next key')
+        assert.equal(await page.text('#confirm-reason-count'), '310 of 300 characters: 10 too many')
+        await both('remember-dialog-over')
+        // pressed anyway (the button taken on again by hand): the page refuses and nothing is dismissed
+        await page.eval(`${yes}.disabled = false`)
+        await page.click('#confirm-yes')
+        assert.match(
+          await page.text('#confirm-error'),
+          /The reason is 310 characters and the limit is 300\. Shorten it by 10/,
+        )
+        assert.equal(await page.eval<boolean>("document.getElementById('confirm').open"), true)
+        assert.equal(
+          await page.eval<number>("document.getElementById('confirm-reason').value.length"),
+          310,
+        )
+        assert.equal(dismissals(N).length, 0)
+        await setReason('y'.repeat(300))
+        assert.equal(await page.eval<boolean>(`${yes}.disabled`), false)
+        assert.equal(await page.text('#confirm-reason-count'), '300 of 300 characters')
+        await clearReason()
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        // the plain dismissal is the same
+        await open(`${card(ordinary)} button[data-action="dismiss-finding"]:not([data-remember])`)
+        await setReason('z'.repeat(301))
+        assert.equal(await page.text('#confirm-reason-count'), '301 of 300 characters: 1 too many')
+        assert.equal(await page.eval<boolean>(`${yes}.disabled`), true)
+        await clearReason()
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        assert.equal(dismissals(N).length, 0)
+        await open(remember(ordinary))
+      },
+    )
     await step('Escape and Cancel keep nothing, and focus goes back to the button', async () => {
       await page.press('Escape')
       await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
@@ -1728,7 +1805,9 @@ flow(
       async () => {
         await open(remember(security))
         const said = await confirmText()
-        assert.ok(said.includes('a note can never set a security finding aside'), said)
+        assert.ok(said.includes('A note never sets a security finding aside.'), said)
+        assert.ok(said.includes('The dismissal works as usual'), said)
+        assert.ok(!said.includes('may set similar findings aside'), said)
         assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
         await both('remember-dialog-security')
         await page.press('Escape')
@@ -1770,6 +1849,30 @@ flow(
           'Bounded by the caller, which checks the size first',
         )
         assert.equal(await page.text('#confirm-reason-count'), '50 of 300 characters')
+        // another pull request's finding with the same number does not get this reason
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        await go(
+          page,
+          `#/pull/acme/api/${OWN_PULLS.plain}`,
+          title(`Own pull request ${OWN_PULLS.plain}`),
+        )
+        const other = await idOf('The cursor is never released')
+        assert.equal(other, ordinary, 'the same finding number on another pull request')
+        await open(remember(other))
+        assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
+        assert.equal(await page.text('#confirm-reason-count'), '0 of 300 characters')
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        // back on the first one, the dialog starts empty again and the reason is typed once more
+        await go(page, `#/pull/acme/api/${N}`, title(`Own pull request ${N}`))
+        await page.waitFor(
+          `document.querySelector('${card(ordinary)}')?.dataset.head === '${headOf(998)}'`,
+          'the card to be drawn again',
+        )
+        await open(remember(ordinary))
+        assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
+        await page.type('Bounded by the caller, which checks the size first')
       },
     )
     await step(
@@ -1820,10 +1923,19 @@ flow(
         await page.type('Validated by the caller')
         await page.click('#confirm-yes')
         await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
-        const said = await waitNotice(page, 'Could not do that')
+        const said = await waitNotice(page, 'The finding is dismissed. Its note was not kept')
         assert.match(
           said,
-          /The finding is dismissed, but the note was not kept: .*already has 50 notes/,
+          /^The finding is dismissed\. Its note was not kept: .*already has 50 notes/,
+        )
+        assert.ok(!said.includes('Could not do that'), said)
+        assert.ok(!said.includes('prowlet memory'), 'the page says what to press, not a command')
+        assert.match(said, /Remove note on the repository's Memory page/)
+        assert.ok(said.endsWith('Your reason, to keep yourself: "Validated by the caller"'), said)
+        assert.equal(
+          await page.eval<boolean>("document.getElementById('notice').classList.contains('warn')"),
+          true,
+          'a warning, not an error and not a success',
         )
         assert.equal(dismissals(N).length, 3, 'the dismissal stands')
         assert.ok(!(await notesOf('acme__api')).includes('Validated by the caller'))
@@ -1846,13 +1958,35 @@ flow(
       await both('note-form-limit')
     })
     await step(
-      'over the limit the command refuses in its own words, the text stays, and a refresh keeps it',
+      'over the limit the count says so in words and colour, the button is off, a screen reader hears it once, and a refresh keeps the text',
       async () => {
+        await page.eval("document.getElementById('live').textContent = ''")
         await setField('x'.repeat(NOTE_LIMIT + 1))
-        assert.equal(await page.text('#note-count'), '501 of 500 characters')
+        assert.equal(await page.text('#note-count'), '501 of 500 characters: 1 too many')
+        assert.equal(
+          await page.eval<boolean>(
+            "document.getElementById('note-count').classList.contains('over')",
+          ),
+          true,
+        )
+        assert.equal(
+          await page.eval<string>(`${field}.getAttribute('aria-describedby')`),
+          'note-count',
+        )
+        assert.equal(
+          await page.eval<boolean>(
+            `document.querySelector('button[data-action="add-note"]').disabled`,
+          ),
+          true,
+        )
+        assert.equal(await page.text('#live'), '501 of 500 characters: 1 too many')
+        await page.eval("document.getElementById('live').textContent = ''")
+        await setField('x'.repeat(NOTE_LIMIT + 2))
+        assert.equal(await page.text('#live'), '', 'not announced again on the next key')
+        await setField('x'.repeat(NOTE_LIMIT + 1))
         await page.click('button[data-action="add-note"]')
-        const said = await waitNotice(page, 'Could not do that')
-        assert.match(said, /a note holds up to 500 characters/)
+        await sleep(300)
+        assert.ok(!(await page.eval<boolean>("!document.getElementById('notice').hidden")))
         assert.equal(await page.eval<number>(`${field}.value.length`), NOTE_LIMIT + 1)
         await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
         await sleep(600)
@@ -1922,6 +2056,7 @@ flow(
       )
       assert.ok(!(await notesOf('acme__web')).includes(id))
       assert.deepEqual(await noteIds(), ['m-b0000001'])
+      assert.equal(await active(), 'remove-m-b0000001', "focus goes to the next note's button")
       await both('note-removed')
     })
     await step("removing a note that is already gone says so in the command's words", async () => {
@@ -1945,6 +2080,61 @@ flow(
       await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
       const said = await waitNotice(page, 'Could not do that')
       assert.match(said, new RegExp(id))
+      assert.ok(!said.includes('prowlet memory'), 'the page says what to look at, not a command')
+      assert.match(said, /the Memory page lists the notes there are/)
+    })
+    await step('removing the last note puts focus on the heading', async () => {
+      await open('button[data-key="remove-m-b0000001"]')
+      await confirmAndWait(page)
+      await waitNotice(page, 'Removed note m-b0000001')
+      await page.waitFor(
+        `!document.getElementById('screen').innerText.includes('m-b0000001')`,
+        'the note to go',
+      )
+      assert.equal(await page.eval<string>('document.activeElement?.id ?? ""'), 'title')
+    })
+    await step(
+      'a repository with no notes is on the list with 0 and its page keeps the first note',
+      async () => {
+        await go(page, '#/memory', title('Memory'))
+        const row = (): Promise<string[]> =>
+          page.eval<string[]>(
+            `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+          )
+        assert.ok((await row()).includes('acme/infra 0'), JSON.stringify(await row()))
+        await both('note-first-list')
+        await page.click('a[data-key="mem-acme/infra"]')
+        await page.waitFor(title('acme/infra'), 'the repository page')
+        await has(page, 'No notes yet. Add one below')
+        assert.equal(await page.count('#note-text'), 1)
+        await setField('Migrations run before the deploy')
+        await page.click('button[data-action="add-note"]')
+        await waitNotice(page, 'Kept note m-')
+        await page.waitFor(
+          `document.getElementById('screen').innerText.includes('Migrations run before the deploy')`,
+          'the new note',
+        )
+        assert.ok((await notesOf('acme__infra')).includes('fact: Migrations run before the deploy'))
+        await go(page, '#/memory', title('Memory'))
+        assert.ok((await row()).includes('acme/infra 1'), JSON.stringify(await row()))
+      },
+    )
+    await step('text typed while a note is being sent stays in the field', async () => {
+      await go(page, '#/memory/acme/infra', title('acme/infra'))
+      await setField('Sent first')
+      // typed in the same turn the button is pressed: before the answer can come back
+      await page.eval(
+        `(() => { document.querySelector('button[data-action="add-note"]').click(); const f = ${field}; f.value = 'Typed meanwhile'; f.dispatchEvent(new Event('input', { bubbles: true })) })()`,
+      )
+      await waitNotice(page, 'Kept note m-')
+      await page.waitFor(
+        `document.getElementById('screen').innerText.includes('Sent first')`,
+        'the note that was sent',
+      )
+      assert.equal(await page.eval<string>(`${field}.value`), 'Typed meanwhile')
+      assert.equal(await page.text('#note-count'), '15 of 500 characters')
+      assert.ok((await notesOf('acme__infra')).includes('fact: Sent first'))
+      assert.ok(!(await notesOf('acme__infra')).includes('Typed meanwhile'))
     })
   },
   false,

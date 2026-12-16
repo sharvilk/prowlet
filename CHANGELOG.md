@@ -18,8 +18,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   the note, and then removes it (`prowlet memory remove`). On a pull request's page a finding that holds the approval has
   **Remember this** beside Dismiss: it dismisses the finding and keeps your reason as a note for the repository (`prowlet
   dismiss-finding --remember`), says in plain words what that does, starts with an empty reason, and says before the click
-  that a note can never set a security finding aside. A refusal is shown whole and what you typed stays; when the dismissal
-  worked and the note could not be kept, the page says both.
+  that a note never sets a security finding aside. A refusal is shown whole and what you typed stays; a reason or note over its
+  limit says so before you press the button, which stays off, and is never cut; when the dismissal worked and the note could
+  not be kept, the page says "The finding is dismissed. Its note was not kept" as a warning and keeps your reason in it.
+  The Memory list also offers a repository with no notes yet, so a first note can be kept from the window.
 - The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
   repository: each note with where it came from, when it was written, when and how often a review was given it,
   how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the

@@ -2,10 +2,12 @@
 // note: the buttons' data, the dialogs' words, the requests and the sentences shown. Pure functions from render.js.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { REASON_MAX as CORE_REASON_MAX } from '../../src/core/findingDismissals.js'
+import { NOTE_MAX_CHARS } from '../../src/core/memory.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 const HEAD = 'a'.repeat(40)
@@ -16,7 +18,7 @@ type View = {
   text: string
   facts: [string, string][]
   confirm: string
-  reason?: { max: number; counted?: boolean }
+  reason?: { max: number }
 }
 type Action = Record<string, unknown>
 type Render = {
@@ -24,7 +26,20 @@ type Render = {
   actionRequest(action: unknown): { path: string; body: string }
   confirmView(action: unknown, doc?: unknown): View
   outcomeKind(action: unknown): string
-  actionOutcome(status: number, body: unknown, kind: string): { say: string; ok?: boolean }
+  actionOutcome(
+    status: number,
+    body: unknown,
+    kind: string,
+    reason?: string,
+  ): { say: string; ok?: boolean; warning?: boolean }
+  noticeLifetime(outcome: unknown): number | null
+  checkAnswers(
+    view: unknown,
+    typed: { reason?: string; include?: boolean },
+  ): { ok: boolean; say?: string; reason?: string }
+  countWords(length: number, max: number): string
+  NOTE_MAX: number
+  REASON_MAX: number
 }
 let render: Render
 before(async () => {
@@ -110,7 +125,7 @@ describe('Remember this', () => {
       ),
       true,
     )
-    assert.deepEqual(view.reason, { max: 300, counted: true })
+    assert.deepEqual(view.reason, { max: 300 })
     assert.equal(view.confirm, 'Dismiss and remember')
     assert.equal(view.text.includes('security'), false)
   })
@@ -120,8 +135,11 @@ describe('Remember this', () => {
       render.parseAction(REMEMBER),
       pullDoc(finding({ security: true })),
     )
-    assert.ok(view.text.includes('a note can never set a security finding aside'), view.text)
-    assert.ok(view.text.includes('the dismissal applies'))
+    assert.equal(
+      view.text,
+      'This is a security finding. The dismissal works as usual, and your reason is kept as a note that every later review of acme/api is told. A note never sets a security finding aside.',
+    )
+    assert.equal(view.text.includes('may set similar findings aside'), false)
   })
 
   it('words each answer of the command, and says both when the dismissal worked and the note could not be kept', () => {
@@ -147,17 +165,126 @@ describe('Remember this', () => {
     )
     assert.equal(
       say(
-        'the finding was dismissed, but the note was not kept: acme/api already has 50 notes; remove one first with prowlet memory remove <id>',
-        false,
-      ),
-      'Could not do that: The finding is dismissed, but the note was not kept: acme/api already has 50 notes; remove one first with prowlet memory remove <id>',
-    )
-    assert.equal(
-      say(
         'the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note',
         false,
       ),
       'Could not do that: the reason is longer than 300 characters, so it would be cut; shorten it to keep it as a note',
+    )
+  })
+})
+
+describe('a dismissal that worked while its note was not kept', () => {
+  const half =
+    'the finding was dismissed, but the note was not kept: acme/api already has 50 notes; remove one first with prowlet memory remove <id>'
+  const outcome = (
+    ...args: Parameters<Render['actionOutcome']>
+  ): ReturnType<Render['actionOutcome']> => render.actionOutcome(...args)
+
+  it('says the finding is dismissed first, never "Could not do that", in the page words and not the terminal ones', () => {
+    const got = outcome(
+      422,
+      { ok: false, result: 'failed', message: half },
+      'remember-finding',
+      'Bounded by the caller',
+    )
+    assert.equal(
+      got.say,
+      'The finding is dismissed. Its note was not kept: acme/api already has 50 notes; remove one first with Remove note on the repository\'s Memory page. Your reason, to keep yourself: "Bounded by the caller"',
+    )
+    assert.equal(got.say.includes('prowlet memory'), false)
+  })
+
+  it('is a warning: neither an error nor a success, and it stays until the next action', () => {
+    const got = outcome(422, { ok: false, result: 'failed', message: half }, 'remember-finding')
+    assert.equal(got.ok, true, 'the dismissal worked')
+    assert.equal(got.warning, true)
+    assert.equal(render.noticeLifetime(got), null)
+    const plain = outcome(
+      200,
+      { ok: true, result: 'done', message: 'noted m-3f9a1c20 for acme/api;' },
+      'remember-finding',
+    )
+    assert.equal(plain.warning, undefined)
+    assert.equal(render.noticeLifetime(plain), 15000)
+  })
+
+  it('keeps the sentence when there is no reason to repeat, and ends the command text with a full stop', () => {
+    const got = outcome(
+      422,
+      {
+        ok: false,
+        result: 'failed',
+        message:
+          'the finding was dismissed, but the note was not kept: the reason cannot be kept as a note',
+      },
+      'remember-finding',
+    )
+    assert.equal(
+      got.say,
+      'The finding is dismissed. Its note was not kept: the reason cannot be kept as a note.',
+    )
+  })
+})
+
+describe('the limits the page shows', () => {
+  it('are the limits the core keeps', () => {
+    assert.equal(render.NOTE_MAX, NOTE_MAX_CHARS)
+    assert.equal(render.REASON_MAX, CORE_REASON_MAX)
+  })
+})
+
+describe('the reason of a dismissal', () => {
+  const view = (): View => render.confirmView(render.parseAction(REMEMBER), pullDoc(finding()))
+  const plainView = (): View =>
+    render.confirmView(render.parseAction({ ...REMEMBER, remember: undefined }), pullDoc(finding()))
+
+  it('is refused, saying its length and the limit, when it is over 300 characters, in both dialogs', () => {
+    for (const v of [view(), plainView()]) {
+      const refused = render.checkAnswers(v, { reason: 'x'.repeat(301) })
+      assert.equal(refused.ok, false)
+      assert.match(refused.say ?? '', /The reason is 301 characters and the limit is 300/)
+      assert.match(refused.say ?? '', /Shorten it by 1/)
+      assert.match(refused.say ?? '', /nothing was dismissed/)
+      assert.equal(refused.reason, undefined, 'nothing is cut')
+      assert.equal(render.checkAnswers(v, { reason: 'x'.repeat(300) }).ok, true)
+    }
+  })
+
+  it('counts characters as the command does: an emoji is one, and the text is trimmed first', () => {
+    const v = view()
+    assert.equal(render.checkAnswers(v, { reason: `  ${'\u{1F600}'.repeat(300)}  ` }).ok, true)
+    const over = render.checkAnswers(v, { reason: '\u{1F600}'.repeat(302) })
+    assert.match(over.say ?? '', /302 characters/)
+  })
+
+  it('shows the count in words, and when it is over, by how many', () => {
+    assert.equal(render.countWords(5, 500), '5 of 500 characters')
+    assert.equal(render.countWords(500, 500), '500 of 500 characters')
+    assert.equal(render.countWords(501, 500), '501 of 500 characters: 1 too many')
+  })
+})
+
+describe("the command's instructions to type a command, in the window's words", () => {
+  it('names what to press where the terminal sentence names a command', () => {
+    const answer = (kind: string, message: string): string =>
+      render.actionOutcome(422, { ok: false, result: 'failed', message }, kind).say
+    assert.equal(
+      answer(
+        'add-note',
+        'acme/api already has 50 notes; remove one first with prowlet memory remove <id>',
+      ),
+      "Could not do that: acme/api already has 50 notes; remove one first with Remove note on the repository's Memory page",
+    )
+    assert.equal(
+      answer('remove-note', 'no note m-3f9a1c20; see prowlet memory <owner/repo>'),
+      'Could not do that: there is no note m-3f9a1c20 any more; the Memory page lists the notes there are',
+    )
+    assert.equal(
+      answer(
+        'remove-note',
+        'no note m-3f9a1c20; see prowlet memory <owner/repo> (could not be read: acme__old.md)',
+      ),
+      'Could not do that: there is no note m-3f9a1c20 any more; the Memory page lists the notes there are (could not be read: acme__old.md)',
     )
   })
 })
@@ -219,6 +346,10 @@ describe('Keep a note and Remove note', () => {
       ),
     )
     assert.deepEqual(view.facts[0], ['Note', 'SQL migrations are applied by hand'])
+    assert.deepEqual(view.facts[1], [
+      'On this Mac',
+      "Its text stays in PRowlet's notes log on this Mac",
+    ])
     assert.equal(view.confirm, 'Remove note')
     // a note that is not on the screen any more is still named by its id
     const gone = render.confirmView(
@@ -252,28 +383,5 @@ describe('Keep a note and Remove note', () => {
     )
     const refusal = 'a note holds up to 500 characters'
     assert.equal(answer('add-note', refusal, false), `Could not do that: ${refusal}`)
-  })
-})
-
-describe('the page script', () => {
-  const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-
-  it('keeps the typed note across a redraw, clears it only when the note was kept, and reads the field when the button is pressed', () => {
-    assert.match(app, /if \(action\.kind === 'add-note' && outcome\.ok\) noteDraft = ''/)
-    assert.match(app, /memoryRepoView\(doc, now, \{ noteDraft \}\)/)
-    assert.match(app, /document\.getElementById\('note-text'\)/)
-  })
-
-  it('opens the remember dialog with an empty reason, never one made from the finding', () => {
-    assert.match(app, /reasonField\.value = ''/)
-    assert.equal(/reasonField\.value = (view|finding|action)\b/.test(app), false)
-  })
-
-  it('asks first for every button but the add button: the only action run straight from a button is the add', () => {
-    const body = /function askFor\(button\) \{[\s\S]*?\n\}/.exec(app)?.[0] ?? ''
-    assert.ok(body.length > 0)
-    assert.equal(body.split('perform(').length - 1, 1, 'one direct run, for the add button')
-    assert.match(body, /action\.kind === 'add-note'/)
-    assert.match(body, /else ask\(action, button\.dataset\.key\)/)
   })
 })

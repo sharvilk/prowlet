@@ -63,7 +63,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from seven actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, and post a waiting draft as a Comment), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from ten actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, post a waiting draft as a Comment, keep a note, remove a note, and dismiss a finding while keeping its reason as a note), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -147,9 +147,10 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and seven writes:
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and ten writes:
   pause, resume, ask for a fresh review of a pull request PRowlet has a record of, dismiss one from "needs you" on this
-  Mac, dismiss one finding of a pull request or undo that, and post a waiting draft. A session can therefore stop
+  Mac, dismiss one finding of a pull request or undo that, post a waiting draft, keep a note for a repository on the
+  allow-list that PRowlet knows, remove a note, and dismiss a finding while keeping the reason as a note. A session can therefore stop
   reviewing until someone resumes, queue a review that spends one review of the owner's Claude allowance, hide an item
   from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the item is not deleted), mark a
   finding as dismissed so it no longer holds that pull request's approval at the next review (the dismissal is kept
@@ -158,10 +159,17 @@ that comes next. Its threat model:
   commit it was written on, it is never an approval or a request for changes, and it still goes through every local
   refusal (allow-list, pause, administrator switch, pinned account) and a fresh look at the pull request first. A
   stolen session can therefore publish a draft the owner had not yet read, under the owner's name, once per waiting
-  draft. It cannot write new text of its own, but GitHub keeps one pending review per person per pull request, so comments the
-  owner started on GitHub join PRowlet's pending draft and the post submits them too. It cannot change a setting,
+  draft. On GitHub it cannot write new text of its own, but GitHub keeps one pending review per person per pull request, so comments the
+  owner started on GitHub join PRowlet's pending draft and the post submits them too. **On this Mac it can write new
+  text of its own: a note.** A session can keep a note (at most 500 characters, up to 50 per repository) that every later
+  review of that repository is told as the owner's word, and the note may set aside findings that are not about security,
+  so those no longer count against the pull request. By default a review that rests on such a note never approves,
+  until the owner turns that hold off for the repository (`note_aside_holds_approval`). A note never sets a security finding aside. Every note is
+  on the Memory screen, in `prowlet memory`, in `prowlet log` (its id) and in the notes log, whose line keeps the text;
+  removing a note makes what it set aside hold again. A session can also remove a note, which the same screen, command and
+  logs show. It cannot change a setting,
   the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command, a
-  path or a repository the store does not know (the handler's reads are read methods only, and the seven actions are
+  path or a repository the store does not know (the handler's reads are read methods only, and the ten actions are
   fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and
   it never serves the GitHub token or any credential.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a

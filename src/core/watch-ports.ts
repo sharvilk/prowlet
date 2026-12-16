@@ -493,6 +493,8 @@ export type WatchStore = NotificationStore & {
   getPin(repo: string): string | null
   /** Whether any job or repository pin of PRowlet's carries this repository (lower-case `owner/name`). Reads only, by index. */
   knowsRepo(repo: string): boolean
+  /** Every repository that any job or repository pin of PRowlet's carries, lower-case `owner/name`, by name. Reads only. */
+  listKnownRepos(): string[]
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
   /** What is known of the owner's notes being given to reviews: one row per note that was ever shown. Empty for a file from before the table. */

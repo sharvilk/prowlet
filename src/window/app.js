@@ -21,11 +21,13 @@ import {
   outcomeKind,
   bannerText,
   confirmView,
+  countWords,
   NeedsOpen,
   answeredBadly,
   copyLink,
   copyTarget,
   canSelectTab,
+  charCount,
   checkAnswers,
   closeTab,
   comesNextView,
@@ -85,7 +87,7 @@ import {
   settingsView,
   usageView,
 } from './screens.js'
-import { memoryIndexView, memoryRepoView, noteCount } from './memory.js'
+import { memoryIndexView, memoryRepoView, noteCount, noteOver } from './memory.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -222,7 +224,7 @@ function markBusy() {
   const busy = gate.busy()
   screen.toggleAttribute('aria-busy', busy)
   for (const button of document.querySelectorAll('main button[data-action], #top-actions button'))
-    button.disabled = busy
+    button.disabled = busy || (button.dataset.action === 'add-note' && noteOver(noteDraft))
 }
 
 /** Puts focus back on the element with this key, or on the screen's title when a redraw removed it. */
@@ -357,8 +359,9 @@ function say(sentences) {
 let noticeTimer
 
 /** Shows an action's answer where everyone can read it and says it once; clearing first makes a repeated sentence be heard again. */
-function showNotice(text, lifetimeMs = null) {
+function showNotice(text, lifetimeMs = null, warning = false) {
   clearTimeout(noticeTimer)
+  notice.classList.toggle('warn', warning)
   if (text !== null && lifetimeMs !== null)
     noticeTimer = setTimeout(() => showNotice(null), lifetimeMs)
   notice.hidden = text === null
@@ -498,6 +501,8 @@ async function navigate() {
   shown = null
   last = null
   noteDraft = ''
+  noteWasOver = false
+  keptReason = null
   listsUi = newListsUi(parseRoute(location.hash))
   activityUi = newActivityUi()
   copyField.hidden = true
@@ -510,24 +515,42 @@ async function navigate() {
 async function perform(action, key) {
   if (!gate.start()) return
   markBusy()
+  // a removed note's row is gone after the redraw: focus goes to the next note's button, or to the heading
+  const next = action.kind === 'remove-note' ? nextRemoveKey(key) : undefined
+  const sent = action.kind === 'add-note' ? action.text : null
   let outcome
   try {
     const request = actionRequest(action)
     const reply = await post(request.path, request.body)
-    outcome = actionOutcome(reply.status, reply.body, outcomeKind(action))
+    outcome = actionOutcome(reply.status, reply.body, outcomeKind(action), action.reason)
   } catch {
-    outcome = actionOutcome(0, null, outcomeKind(action))
+    outcome = actionOutcome(0, null, outcomeKind(action), action.reason)
   }
   gate.release()
   if (outcome.signedOut) return stop(NEEDS_OPEN)
-  if (action.kind === 'add-note' && outcome.ok) noteDraft = ''
+  // only what was sent is cleared: text typed while the request was in flight stays in the field
+  if (sent !== null && outcome.ok && noteDraft === sent) {
+    noteDraft = ''
+    noteWasOver = false
+  }
   // the reason typed for "Remember this" is kept when the command refused it, for the next time that dialog opens
-  keptReason = action.remember === true && !outcome.ok ? { key, reason: action.reason } : null
-  showNotice(outcome.say, noticeLifetime(outcome))
+  keptReason =
+    action.remember === true && !outcome.ok
+      ? { key: reasonKey(action), reason: action.reason }
+      : null
+  showNotice(outcome.say, noticeLifetime(outcome), outcome.warning === true)
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
-  focusKey(key)
+  focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
   schedule()
+}
+
+/** The key of the Remove note button after this one on the screen, if any. */
+function nextRemoveKey(key) {
+  const keys = [...screen.querySelectorAll('button[data-action="remove-note"]')].map(
+    (button) => button.dataset.key,
+  )
+  return keys[keys.indexOf(key) + 1]
 }
 
 /** The dialog's facts as label and value rows; one pair per row, text only. */
@@ -557,11 +580,23 @@ const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
 // The reason the owner typed in "Remember this" that the command then refused; the dialog for the same button opens with it again.
 let keptReason = null
+/** What a kept reason belongs to: one finding of one pull request, never another one with the same number. */
+const reasonKey = (action) => `${action.repo}#${action.number}:${action.id}`
 
-/** Says how much of the reason's limit the text uses, under the field, while the dialog asks for a note. */
+// Whether each counted field is over its limit, so the page announces the crossing once and not on every key.
+let reasonWasOver = false
+let noteWasOver = false
+
+/** Says how much of the reason's limit the text uses, under the field; over it, the count says so, the button is off and a screen reader is told once. */
 function countReason() {
-  if (asked === null || asked.view.reason?.counted !== true) return
-  reasonCount.textContent = `${reasonField.value.length} of ${asked.view.reason.max} characters`
+  if (asked === null || asked.view.reason === undefined) return
+  const length = charCount(reasonField.value.trim())
+  const over = length > asked.view.reason.max
+  reasonCount.textContent = countWords(length, asked.view.reason.max)
+  reasonCount.classList.toggle('over', over)
+  document.getElementById('confirm-yes').disabled = over
+  if (over && !reasonWasOver) say([reasonCount.textContent])
+  reasonWasOver = over
 }
 reasonField.addEventListener('input', countReason)
 
@@ -569,7 +604,7 @@ reasonField.addEventListener('input', countReason)
 function showFields(view) {
   reasonBox.hidden = view.reason === undefined
   reasonField.value = ''
-  if (view.reason !== undefined) reasonField.maxLength = view.reason.max
+  reasonWasOver = false
   const siblings = view.siblings ?? []
   includeBox.hidden = siblings.length === 0
   includeField.checked = false
@@ -577,8 +612,10 @@ function showFields(view) {
     siblings.length === 0
       ? ''
       : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file.`
-  reasonCount.hidden = view.reason?.counted !== true
+  reasonCount.hidden = view.reason === undefined
   reasonCount.textContent = ''
+  reasonCount.classList.remove('over')
+  document.getElementById('confirm-yes').disabled = false
   confirmError.hidden = true
   confirmError.textContent = ''
 }
@@ -595,7 +632,9 @@ function ask(action, key) {
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
   showFields(view)
-  if (action.remember === true && keptReason?.key === key) reasonField.value = keptReason.reason
+  if (action.remember === true && keptReason?.key === reasonKey(action)) {
+    reasonField.value = keptReason.reason
+  }
   countReason()
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
@@ -978,7 +1017,14 @@ screen.addEventListener('input', (event) => {
   if (!(field instanceof window.HTMLTextAreaElement) || field.id !== 'note-text') return
   noteDraft = field.value
   const count = document.getElementById('note-count')
-  if (count !== null) count.textContent = noteCount(noteDraft)
+  const over = noteOver(noteDraft)
+  if (count !== null) {
+    count.textContent = noteCount(noteDraft)
+    count.classList.toggle('over', over)
+  }
+  if (over && !noteWasOver) say([noteCount(noteDraft)])
+  noteWasOver = over
+  markBusy()
 })
 
 document.getElementById('refresh').addEventListener('click', async () => {

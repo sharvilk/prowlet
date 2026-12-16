@@ -60,3 +60,26 @@ describe('knowsRepo', () => {
     assert.throws(() => store.knowsRepo(''), StoreError)
   })
 })
+
+describe('listKnownRepos', () => {
+  it('lists every repository a job or a pin carries once, by name, and nothing for an empty store', () => {
+    assert.deepEqual(store.listKnownRepos(), [])
+    store.pinRepository('acme/web', '5001', 1)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 7,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: 1,
+        fingerprint: null,
+        detail: null,
+      },
+      job('acme/api'),
+    )
+    store.pinRepository('acme/api', '5002', 1)
+    assert.deepEqual(store.listKnownRepos(), ['acme/api', 'acme/web'])
+  })
+})

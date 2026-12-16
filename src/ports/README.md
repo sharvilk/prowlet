@@ -714,7 +714,8 @@ null, and the read-only reader (`openStateReadOnly`) answers an empty list for a
 A pull request answer with no usable id is still read and queued; it only pins nothing.
 
 `knowsRepo(repo)` says whether PRowlet has ever held a job for a repository or pinned it (one indexed read of `jobs` by its
-`(repo, number, head_sha)` key and one of `repo_pins`); the window uses it to accept a note for a repository it has seen.
+`(repo, number, head_sha)` key and one of `repo_pins`); the window uses it to accept a note for a repository it has seen. `listKnownRepos()` lists every such repository once, by
+name (a union of the two tables), so the window's Memory list can offer a first note for one the allow-list accepts.
 
 ## window.ts: the local API's server
 

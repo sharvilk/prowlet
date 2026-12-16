@@ -67,8 +67,13 @@ kept and the full name in the title, in the sidebar, the Backlog, Needs you and 
 and a security finding: the dialog's words, an empty reason with its 300-character count, Escape and Cancel keeping nothing
 with focus back on the button, the security rule said before the click, a refusal in the command's words with the typed
 reason back on reopening, the kept note, a dismissal whose note could not be kept because the repository holds 50 notes; then
-a repository's Memory page: the add field empty, at its limit and refused with its text still there after a refresh, a line
-break refused, a double click keeping one note, the remove dialog, Escape, the removal and a note already gone). The
+a reason over 300 characters (the count in words, the button off, announced once, refused with the length and the limit when
+pressed anyway, the plain dismissal the same), another pull request's finding with the same number opening with an empty
+reason, the half-done dismissal as a warning with the reason in it; then a repository's Memory page: the add field empty, at
+its limit and over it (the count in words, the button off, announced once, the text kept after a refresh), a line break
+refused, a double click keeping one note, text typed while a note is sent staying, the remove dialog, Escape, the removal with
+focus on the next note's button or on the heading, a note already gone, and a repository with no notes yet listed with 0 and
+given its first note from its page). The
 commands write into the harness's own temporary notes folder.
 
 Measured flows: `references` draws reference rows through the page's own render code and measures what is cut at 1024,

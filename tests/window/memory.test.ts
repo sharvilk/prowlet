@@ -22,6 +22,7 @@ type MemoryScreen = {
   memoryIndexView(doc: unknown): Node[]
   memoryRepoView(doc: unknown, now: number, ui?: { noteDraft?: string }): Node[]
   noteCount(text: string): string
+  noteOver(text: string): boolean
 }
 type Render = {
   toDom(doc: Doc, node: Node | string): Fake | string
@@ -141,6 +142,28 @@ describe('the list of repositories', () => {
       ['#/memory/acme/api', '#/memory/acme/old'],
     )
     assert.ok(text.includes('Could not be read as notes'))
+  })
+
+  it('lists a repository with no notes yet with 0, linked to its page, and says a repository with no review or note stays a terminal job', () => {
+    const view = screen.memoryIndexView({
+      repositories: [{ repository: 'acme/new', notes: 0 }],
+      problem: null,
+    })
+    const text = said(view)
+    assert.ok(text.includes('acme/new'))
+    assert.ok(text.includes('0'))
+    assert.equal(text.includes('No notes yet'), false)
+    assert.deepEqual(
+      flat(view)
+        .filter((n) => n.tag === 'a')
+        .map((a) => a.attrs['href']),
+      ['#/memory/acme/new'],
+    )
+    assert.ok(
+      text.includes(
+        'One that PRowlet has no review or note for yet is not listed; keep its first note in a terminal',
+      ),
+    )
   })
 
   it('has an empty state that says how to add the first note', () => {
@@ -444,6 +467,33 @@ describe('a note is text and the screen draws it only as text', () => {
       two.map((b) => b.attrs['data-note']),
       ['m-3f9a1c20', 'm-00000002'],
     )
+  })
+
+  it('says before the click that the text is over the limit: the count in words and colour, the button off, the field tied to the count', () => {
+    const over = screen.memoryRepoView(repoDoc(), NOW, { noteDraft: 'x'.repeat(501) })
+    const count = flat(over).find((n) => n.attrs['id'] === 'note-count')
+    assert.equal(textOf(count ?? null), '501 of 500 characters: 1 too many')
+    assert.equal(count?.attrs['class'], 'field-note over')
+    const field = flat(over).find((n) => n.tag === 'textarea')
+    assert.equal(field?.attrs['aria-describedby'], 'note-count')
+    const button = flat(over).find((n) => n.attrs['data-action'] === 'add-note')
+    assert.equal(button?.attrs['disabled'], 'true')
+    const ok = screen.memoryRepoView(repoDoc(), NOW, { noteDraft: 'x'.repeat(500) })
+    assert.equal(flat(ok).find((n) => n.attrs['id'] === 'note-count')?.attrs['class'], 'field-note')
+    assert.equal(
+      flat(ok).find((n) => n.attrs['data-action'] === 'add-note')?.attrs['disabled'],
+      null,
+    )
+    assert.equal(screen.noteOver('x'.repeat(500)), false)
+    assert.equal(screen.noteOver('\u{1F600}'.repeat(501)), true)
+  })
+
+  it('has the add form inside the panel padding and the button in the primary style', () => {
+    const view = screen.memoryRepoView(repoDoc(), NOW)
+    const form = flat(view).find((n) => String(n.attrs['class']).includes('note-form'))
+    assert.ok(String(form?.attrs['class']).split(' ').includes('panel-text'))
+    const button = flat(view).find((n) => n.attrs['data-action'] === 'add-note')
+    assert.ok(String(button?.attrs['class']).split(' ').includes('pri'))
   })
 
   it('counts characters the way the command does: one for each character, not each code unit', () => {

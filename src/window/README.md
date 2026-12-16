@@ -532,28 +532,44 @@ commands are the other way. The list of repositories has no control (a note belo
   "N of 500 characters" under it, counted as the command counts: one for each character) and starts empty. The button
   sends what is in the field; there is no further dialog, because typing the note and pressing the button is the
   decision. The text the owner typed is held by the page (`noteDraft` in `app.js`), so the ten-second read and a refusal
-  leave it in the field; it is cleared when the note is kept or the owner goes to another screen. Every refusal is the
+  leave it in the field; it is cleared when the note is kept (text typed while the request was still on its way stays) or the
+  owner goes to another screen. Over 500 characters the count turns amber and says it in words ("501 of 500 characters: 1
+  too many"), the button is off, the field is tied to the count with `aria-describedby`, and a screen reader is told once
+  when the limit is crossed, not on every key. The form sits inside the panel's padding and its button is the window's
+  primary style. Every refusal is the
   command's own sentence (a line break, a hidden or look-alike character, an empty text, more than 500 characters, 50
-  notes already, a repository that is not on the allow-list), shown whole after "Could not do that:". The window sends
-  at most 2,000 characters and the command decides the rest.
+  notes already, a repository that is not on the allow-list), shown whole after "Could not do that:"; where the command's
+  sentence tells the owner to type a command (the 50-note limit, a note already gone) the window says what to press
+  instead ("remove one first with Remove note on the repository's Memory page"; the terminal keeps its own words). The
+  window sends at most 2,000 characters and the command decides the rest.
 - **Remove note** sits in the note's row and asks first: the dialog shows the note's text and says that reviews are
   no longer told it and that any finding it set aside holds again. Escape and Cancel keep it, and focus goes back to the
   button. A note that is already gone (removed in a terminal meanwhile) is the command's "no note" sentence.
 - **Remember this** (pull request page, beside Dismiss finding, only on a finding that holds the approval and is not
   dismissed) opens the dialog of the dismissal with the note's words: "Dismisses this finding and keeps your reason as a
   note. Every later review of <repository> is told it, and it may set similar findings aside." The reason field starts
-  empty (it is never filled from the finding), shows "N of 300 characters" and is required. For a security finding the
-  dialog adds, before the click, that the dismissal applies and the note is kept but a note can never set a security
-  finding aside. The page shows both results: "The finding is dismissed and your reason is kept as note m-... for
-  <repository>", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be
-  used), "Could not do that: The finding is dismissed, but the note was not kept: ..." with the command's reason. When the
-  command refuses before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and
-  the reason the owner typed is put back in the dialog the next time the same button opens it.
+  empty (it is never filled from the finding), shows "N of 300 characters" (amber, "N of 300 characters: M too many",
+  with the confirm button off over the limit) and is required. A reason over 300 characters is never cut: if the button is
+  pressed anyway the page refuses with "The reason is N characters and the limit is 300. Shorten it by M and try again;
+  nothing was dismissed." and the typed text stays; the plain Dismiss finding dialog works the same way (the field has no
+  `maxlength`, because a browser would cut a pasted text without saying so). For a security finding the dialog says one
+  thing: the dismissal works as usual, the reason is kept as a note that later reviews are told, and a note never sets a
+  security finding aside. The page shows both results: "The finding is dismissed and your reason is kept as note m-...
+  for <repository>", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be
+  used), "The finding is dismissed. Its note was not kept: <why> Your reason, to keep yourself: "<the reason>"", shown as
+  a warning (the notice's amber style: not an error, not a success) that stays until the next action; the reason is in
+  the message so it is not lost, and the owner can keep it from the repository's Memory page. When the command refuses
+  before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and the reason the
+  owner typed is put back in the dialog the next time the same button opens it for the same finding of the same pull
+  request (`app.js` keys it by repository, number and finding, and clears it when the owner goes to another screen).
 
 - `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
   security, which includes findings on security-sensitive files and in any file where the same review found a security
   problem; the same two sentences head each repository's page), how to add and remove one, and a table of the repositories that have notes with their counts. A file that cannot be read
-  as notes is listed with that instead of a count. With no notes at all it says how to add the first. When the folder
+  as notes is listed with that instead of a count. A repository PRowlet has held a job or a pin for, and the allow-list
+  accepts, is listed with 0 when it has no notes yet, linked to its page and its add form; one with no review and no note
+  yet is not listed, and the page says to keep its first note in a terminal (the write route's answer for such a
+  repository stays 404). With no repository at all it says how to add the first note. When the folder
   itself cannot be listed, the screen says so in one sentence and nothing else (no empty state, no count).
 - `#/memory/<owner>/<repo>`: a table of the notes, newest first, so the notes a review is not given (only the newest 50 are)
   come last and say so. Columns: id; the text with how it was kept ("kept with prowlet remember", "kept when you
@@ -632,7 +648,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Dismiss finding              | a finding of the newest review holds the approval | the command's sentence ("dismissed F1 (...) of X on this Mac only: ... nothing changes on GitHub until the next review posts; ..."); the card shows the reason and Undo at the re-read | `tests/window/findingActions.test.ts`; `tests/core/localApi.test.ts` (`the finding actions`); the flow `dismiss a finding` |
 | Dismiss finding              | the findings changed since the page was drawn (head or `ref` differs) | "Could not do that: The findings of this pull request changed since you looked. They are shown again; choose the finding again." Nothing is dismissed | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Remember this               | a finding of the newest review holds the approval | the dismissal as above and the reason kept as a note: "The finding is dismissed and your reason is kept as note m-... for acme/api. Every later review of it is told the note." (for a security finding: "... A note can never set a security finding aside.") | `tests/window/memoryActions.test.ts`; `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
-| Remember this               | the dismissal worked and the note could not be kept | "Could not do that: The finding is dismissed, but the note was not kept: <the command's reason>"; the dismissal stands | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Remember this               | the dismissal worked and the note could not be kept | a warning: "The finding is dismissed. Its note was not kept: <the reason, in the page's words> Your reason, to keep yourself: "<the owner's reason>""; the dismissal stands | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Keep this note               | a repository page, text in the field | "Kept note m-.... The next review of a pull request in acme/api is told it."; the field empties | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Keep this note               | the command refuses | "Could not do that: " and its sentence whole; the text stays in the field | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Remove note                  | a note in its row, after the dialog | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
@@ -669,8 +685,8 @@ cannot give is left out, not guessed.
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
 | Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
-| Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; the text names a security finding's rule before the click |
-| Remove note | Note (its text), On this Mac ("the notes log keeps a line with its text") |
+| Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; for a security finding the text says the dismissal works as usual, the note is told to later reviews and a note never sets a security finding aside |
+| Remove note | Note (its text), On this Mac ("Its text stays in PRowlet's notes log on this Mac") |
 | Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
 | Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |

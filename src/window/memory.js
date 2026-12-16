@@ -10,6 +10,8 @@ import {
   h,
   panel,
   removeNoteButton,
+  charCount,
+  countWords,
   NOTE_MAX,
 } from './render.js'
 import { title } from './screens.js'
@@ -26,9 +28,11 @@ const WHAT_A_NOTE_CANNOT =
 const howTo = (onRepoPage) => [
   onRepoPage
     ? 'Add one below, or in a terminal: '
-    : 'Open a repository to add or remove its notes. In a terminal: ',
+    : 'Open a repository to add or remove its notes. One that PRowlet has no review or note for yet is not listed; keep its first note in a terminal: ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
-  onRepoPage ? '. Remove one on its row, or with ' : '. Remove one with ',
+  onRepoPage
+    ? '. Remove one on its row, or with '
+    : ". Remove one on its repository's page, or with ",
   h('code', {}, 'prowlet memory remove <id>'),
   '.',
 ]
@@ -327,10 +331,13 @@ function filesPanel(files) {
 }
 
 /** How many characters a note's text holds, counted as the command counts them (one for each character, not each code unit). */
-export const noteLength = (text) => Array.from(text).length
+export const noteLength = charCount
 
-/** The words under the field: what the limit is and how much of it the text uses. */
-export const noteCount = (text) => `${noteLength(text)} of ${NOTE_MAX} characters`
+/** Whether the text is longer than a note may be. */
+export const noteOver = (text) => noteLength(text) > NOTE_MAX
+
+/** The words under the field: what the limit is and how much of it the text uses, and by how much it is over. */
+export const noteCount = (text) => countWords(noteLength(text), NOTE_MAX)
 
 /**
  * The form that keeps a new note: one field with its limit shown, and the button. `draft` is what was typed so far; the
@@ -343,7 +350,7 @@ function addNotePanel(doc, draft) {
     null,
     h(
       'div',
-      { class: 'dialog-field note-form' },
+      { class: 'dialog-field note-form panel-text' },
       h(
         'label',
         { for: 'note-text' },
@@ -351,10 +358,20 @@ function addNotePanel(doc, draft) {
       ),
       h(
         'textarea',
-        { id: 'note-text', rows: '3', 'data-key': 'note-text', 'data-repo': doc.repository },
+        {
+          id: 'note-text',
+          rows: '3',
+          'data-key': 'note-text',
+          'data-repo': doc.repository,
+          'aria-describedby': 'note-count',
+        },
         draft === '' ? null : draft,
       ),
-      h('p', { class: 'field-note', id: 'note-count' }, noteCount(draft)),
+      h(
+        'p',
+        { class: noteOver(draft) ? 'field-note over' : 'field-note', id: 'note-count' },
+        noteCount(draft),
+      ),
       h(
         'div',
         { class: 'finding-actions' },
@@ -366,6 +383,7 @@ function addNotePanel(doc, draft) {
             'data-key': 'add-note',
             'data-action': 'add-note',
             'data-repo': doc.repository,
+            disabled: noteOver(draft) ? 'true' : null,
           },
           'Keep this note',
         ),
