@@ -81,6 +81,14 @@ function unquotePath(text: string): string {
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
+/**
+ * A diff header row with every double-quoted path in it as the real name: git writes a name with a non-ASCII byte in
+ * quotes and octal escapes (`"b/a\342\200\213.ts"`), and the model is given the real name.
+ */
+export function unquoteRow(text: string): string {
+  return text.includes('"') ? text.replace(/"(?:[^"\\]|\\.)*"/g, (m) => unquotePath(m)) : text
+}
+
 /** A path from a "---" or "+++" line: the quotes undone and any trailing tab and timestamp dropped. */
 function headerPath(rest: string): string | null {
   const text = rest.split('\t')[0] ?? rest

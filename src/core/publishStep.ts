@@ -835,7 +835,7 @@ function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
  * state read here, once. Anything unreadable holds the approval back. The state notes read now come back with a `state`
  * reason, so the Comment that goes out instead names the blocker as it is.
  */
-async function approvalLook(
+export async function approvalLook(
   input: PublishStepInput,
   p: Plan,
   look: Look,
@@ -897,6 +897,7 @@ async function approvalLook(
       // the setting is read again, so a guard switched on after the decision still holds the approval back
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       sensitiveKind: p.sensitiveKind,
+      hiddenInCode: p.hidden !== null,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,

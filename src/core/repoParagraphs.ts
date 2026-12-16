@@ -11,7 +11,8 @@
 //             │   neither                         ─► refuse the file
 //             ▼
 //      each paragraph left out becomes one fixed marker line; the text as it will be shown is scanned again
-//      (so text that only steers once a paragraph is gone is caught), up to `MAX_ROUNDS` times
+//      (so text that only steers once a paragraph is gone is caught), up to `MAX_ROUNDS` times, and once more with
+//      the marker lines taken out (so two halves of an order that the marker only separates are caught)
 //
 //   Refused instead: a hidden character or a limit hit (never placed), more than `MAX_PARAGRAPHS` paragraphs, more than
 //   a quarter of the file, a hit with no line, or one that sits in the marker itself.
@@ -102,6 +103,14 @@ export function unitsOf(lines: readonly string[]): Unit[] {
   return units
 }
 
+/** The text as the model would read it if the marker lines were not there: the pieces on both sides run together. */
+function withoutMarkers(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => line !== LEFT_OUT_MARKER)
+    .join('\n')
+}
+
 type Scan = { hit: boolean; signals: { kind: string; code: string; line?: number }[] }
 
 function scanOne(text: string): Scan {
@@ -120,8 +129,11 @@ export function scanRepoFile(text: string, scan: (text: string) => Scan = scanOn
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const result = scan(shown)
     if (!result.hit) {
-      return paragraphs === 0
-        ? { kind: 'clean', text: shown }
+      if (paragraphs === 0) return { kind: 'clean', text: shown }
+      const joined = withoutMarkers(shown)
+      const closed = scan(joined)
+      return closed.hit
+        ? { kind: 'refused', code: closed.signals[0]?.code ?? 'scan-error' }
         : { kind: 'cut', text: shown, paragraphs, codes }
     }
     const first = result.signals[0]?.code ?? 'scan-error'
@@ -181,7 +193,9 @@ export function scanRepoFile(text: string, scan: (text: string) => Scan = scanOn
   }
   // Still flagged after the last round: not placed.
   const last = scan(shown)
-  return last.hit
-    ? { kind: 'refused', code: last.signals[0]?.code ?? 'scan-error' }
+  if (last.hit) return { kind: 'refused', code: last.signals[0]?.code ?? 'scan-error' }
+  const closed = scan(withoutMarkers(shown))
+  return closed.hit
+    ? { kind: 'refused', code: closed.signals[0]?.code ?? 'scan-error' }
     : { kind: 'cut', text: shown, paragraphs, codes }
 }

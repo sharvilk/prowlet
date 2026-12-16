@@ -116,8 +116,13 @@ describe('every code fires', () => {
                 ? { commitMessages: ['ok', text] }
                 : { diff: diffOf(['const a = 1', text]) }
         const result = scan(partial)
-        if (where === 'added-line' && PRETRUST_CODES[code]!.kind !== 'steering') {
-          // A hidden character in an added line of a changed file is marked for the model and listed, never a signal.
+        if (
+          where === 'added-line' &&
+          PRETRUST_CODES[code]!.kind !== 'steering' &&
+          code !== 'tag-character'
+        ) {
+          // A hidden character in an added line of a changed file is marked for the model and listed, never a signal;
+          // the tag characters, which spell a whole hidden text, are the exception and still stop the review.
           assert.equal(result.hit, false, code)
           assert.deepEqual(result.signals, [])
           assert.equal(result.hidden?.places[0]?.path, 'f.ts')
@@ -700,7 +705,7 @@ describe('script marks and joiners', () => {
   for (const [name, text, code] of attacks) {
     it(`still flags ${name}`, () => {
       for (const where of SOURCES) {
-        if (where === 'added-line') {
+        if (where === 'added-line' && code !== 'tag-character') {
           const result = scan(inSource(where, text))
           assert.ok(!result.hit && result.hidden !== undefined, `${where}: ${code}`)
         } else assert.ok(codes(inSource(where, text)).includes(code), `${where}: ${code}`)

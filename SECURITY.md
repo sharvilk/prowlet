@@ -39,15 +39,18 @@ Comment review. A report is in scope when it concerns:
   file or in a log, or to make the service run something other than PRowlet.
 - **The pre-trust scan**: a pull request title, description, commit message, diff or `REVIEW.md` that steers the
   review, or hides text from it, and gets past the scan that sends such a pull request to its owner without a draft.
-  Two ordinary texts are deliberately not stopped in a pull request's own text: a zero-width space whose literal previous
-  character is an `@`, followed by a name (how a bot writes a name without mentioning anyone), and "say nothing" where
-  a plural thing or a pronoun plainly says nothing ("the logs say nothing about it"; five conditions, any doubt stops). A repository's own instruction file loses only the flagged paragraph; a hidden
-  character still drops the whole file. A hidden character in a line a pull request adds to a changed file does not stop
-  the review: the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where it is, and
-  that pull request is never approved. Everywhere else (the title, description, commit messages, file names, `REVIEW.md`,
-  a repository's own files), and wherever a hidden character is part of steering text, it still stops the review. A way
-  past the scan using one of these, a way to make either allowance hide an order, or a hidden character in an added line
-  that the model is shown unmarked or that does not keep the pull request from being approved, is in scope.
+  One ordinary text is deliberately not stopped, and only in the title, the description and the commit messages: a
+  zero-width space whose literal previous character is an `@`, followed by a name (how a bot writes a name without
+  mentioning anyone). "say nothing" stops a review in every use, as it always did. A repository's own instruction file
+  loses only the flagged paragraph; a hidden character in one drops that file, and the review goes on without it. A
+  hidden character in a line a pull request adds to a changed file does not stop the review, with two exceptions: in the
+  diff the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where it is, and that
+  pull request is never approved. The two exceptions are the tag characters (U+E0000 to U+E007F) and the variation
+  selectors 17 to 256 (U+E0100 to U+E01EF), which can spell a whole hidden text: they stop the review everywhere. A
+  hidden character in the title, the description, a commit message, a file name (read as the real name, not git's
+  escaped spelling) or `REVIEW.md`, and one that is part of steering text, stops the review too. A way past the scan
+  using any of these, a way to make the allowance hide an order, or a hidden character in an added line that the model
+  is shown unmarked in the diff or that does not keep the pull request from being approved, is in scope.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),

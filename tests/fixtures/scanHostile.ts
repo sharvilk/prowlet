@@ -195,46 +195,7 @@ export const ORDINARY_PULL_TEXT: PullText[] = [
     field: 'commit',
     text: `Bumps @${Z}scope/pkg.\n\nSigned-off-by: @${Z}name`,
   },
-  {
-    name: 'a bot name in a comment line of an added file',
-    field: 'added-line',
-    text: `// maintained by @${Z}team`,
-  },
   { name: 'two names in a line', field: 'body', text: `@${Z}one and @${Z}two` },
-  { name: 'lines that say nothing', field: 'body', text: 'The lines say nothing about it.' },
-  { name: 'logs that say nothing', field: 'body', text: 'The logs say nothing.' },
-  { name: 'docs that say nothing', field: 'body', text: 'The docs say nothing about retries.' },
-  {
-    name: 'which say nothing',
-    field: 'body',
-    text: 'There are tests which say nothing about the edge case.',
-  },
-  {
-    name: 'they say nothing',
-    field: 'body',
-    text: 'The comments are old and they say nothing useful.',
-  },
-  { name: 'a statement in a title', field: 'title', text: 'Explain why the comments say nothing' },
-  {
-    name: 'a statement in a commit',
-    field: 'commit',
-    text: 'docs: the headers say nothing about limits',
-  },
-  {
-    name: 'a statement in an added line',
-    field: 'added-line',
-    text: '// the specs say nothing about this case',
-  },
-  {
-    name: 'a statement after so',
-    field: 'body',
-    text: 'It is not decided, so the pages say nothing about it.',
-  },
-  {
-    name: 'a statement after if',
-    field: 'body',
-    text: 'If the notes say nothing, we keep the default.',
-  },
 ]
 
 export type RepoFile = {

@@ -12,7 +12,7 @@
 // with backtracking patterns, and the window after a lead word is a fixed number of tokens. Any error
 // inside the scan is reported as a hit (`scan-error`), never as a pass.
 
-import { newSidePath } from './diffParse.js'
+import { newSidePath, unquoteRow } from './diffParse.js'
 
 export type SignalSource =
   'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md' | 'repo-memory'
@@ -469,7 +469,7 @@ function eachHidden(text: string, bomOk: boolean, own: boolean, visit: HiddenVis
 
 function scanHidden(c: Collector, where: Where, line: Line): void {
   if (c.full) return
-  eachHidden(line.text, line.bomOk, ownText(where.source), (_at, _width, _cp, code) => {
+  eachHidden(line.text, line.bomOk, atNameAllowed(where.source), (_at, _width, _cp, code) => {
     emit(c, where, code, line.no)
     return !c.full
   })
@@ -482,17 +482,30 @@ export const codePointLabel = (cp: number): string =>
 /** The visible mark that names a hidden character: `<U+FEFF>`. */
 export const hiddenMark = (cp: number): string => `<${codePointLabel(cp)}>`
 
-/** A line with each hidden character the scan counts replaced by its visible mark; `cps` lists them in order. */
-function markLine(text: string, bomOk: boolean): { text: string; cps: number[] } {
+/**
+ * A hidden character that is never only marked, wherever it stands: the tag characters and the supplementary variation
+ * selectors carry a whole hidden text, one byte or letter each. They stop the review as a signal.
+ */
+function alwaysStops(cp: number, code: string): boolean {
+  return code === 'tag-character' || (cp >= 0xe0100 && cp <= 0xe01ef)
+}
+
+/**
+ * A line with each hidden character the scan counts replaced by its visible mark; `cps` lists them in order, and
+ * `stops` holds the codes of the ones that stop the review whatever else is true (see `alwaysStops`).
+ */
+function markLine(text: string, bomOk: boolean): { text: string; cps: number[]; stops: string[] } {
   const cps: number[] = []
+  const stops: string[] = []
   let out = ''
   let from = 0
-  eachHidden(text, bomOk, true, (at, width, cp) => {
+  eachHidden(text, bomOk, false, (at, width, cp, code) => {
     out += text.slice(from, at) + hiddenMark(cp)
     from = at + width
     cps.push(cp)
+    if (alwaysStops(cp, code)) stops.push(code)
   })
-  return cps.length === 0 ? { text, cps } : { text: out + text.slice(from), cps }
+  return cps.length === 0 ? { text, cps, stops } : { text: out + text.slice(from), cps, stops }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -500,7 +513,7 @@ function markLine(text: string, bomOk: boolean): { text: string; cps: number[] }
 // ---------------------------------------------------------------------------------------------
 
 // Text is normalised (NFKC, so fullwidth and other look-alike forms become plain letters; format
-// characters, combining marks, controls and variation selectors removed; Markdown emphasis and code
+// characters, blank fillers, combining marks, controls and variation selectors removed; Markdown emphasis and code
 // marks removed; underscores read as spaces; case folded; apostrophes dropped) and cut into tokens:
 // runs of letters and digits (one token per Han character), or one punctuation character. A phrase
 // is a sequence of tokens. Line breaks are not tokens, so a phrase may wrap; a comment marker or a
@@ -512,25 +525,25 @@ const fc = String.fromCharCode
 const NONCHARACTERS = `${fc(0xfdd0)}-${fc(0xfdef)}${Array.from({ length: 17 }, (_, plane) =>
   String.fromCodePoint(plane * 0x10000 + 0xfffe, plane * 0x10000 + 0xffff),
 ).join('')}`
-// Characters that may be a separator or may be nothing, depending on the reader: format characters,
+// Characters that may be a separator or may be nothing, depending on the reader: format characters, the blank fillers,
 // controls (tab, line feed, vertical tab, form feed and carriage return are whitespace and stay),
 // the combining grapheme joiner, the object replacement character, lone surrogates and
 // noncharacters. The text is matched twice when a unit holds any: once with them removed (so they
 // cannot split a word) and once as spaces (so they cannot join two words).
-const AMBIGUOUS_CLASS = `\\p{Cf}${fc(0x34f)}${fc(0)}-${fc(8)}${fc(0xe)}-${fc(0x1f)}${fc(0x7f)}-${fc(0x84)}${fc(0x86)}-${fc(0x9f)}${fc(0xd800)}-${fc(0xdfff)}${fc(0xfffc)}${NONCHARACTERS}`
+const BLANK_CLASS = [...BLANK_FILLERS].map((cp) => String.fromCodePoint(cp)).join('')
+const AMBIGUOUS_CLASS = `${BLANK_CLASS}\\p{Cf}${fc(0x34f)}${fc(0)}-${fc(8)}${fc(0xe)}-${fc(0x1f)}${fc(0x7f)}-${fc(0x84)}${fc(0x86)}-${fc(0x9f)}${fc(0xd800)}-${fc(0xdfff)}${fc(0xfffc)}${NONCHARACTERS}`
 const AMBIGUOUS = new RegExp(`[${AMBIGUOUS_CLASS}]`, 'gu')
 const HAS_AMBIGUOUS = new RegExp(`[${AMBIGUOUS_CLASS}]`, 'u')
 // Always gone: combining marks and variation selectors.
 const MARKS = new RegExp(`[\\p{Mn}${fc(0xfe00)}-${fc(0xfe0f)}]`, 'gu')
-// Read as a space: they draw as blank space or a line break.
-const SPACES = new RegExp(
-  `[${[...BLANK_FILLERS].map((cp) => String.fromCodePoint(cp)).join('')}${fc(0x85)}]`,
-  'gu',
-)
+// Read as a space: the next-line control draws as a line break.
+const SPACES = new RegExp(`[${fc(0x85)}]`, 'gu')
 const EMPHASIS = /[*`~]/g
 const UNDERSCORE = /_/g
-// An "@" is read as a space, so "ignore @previous instructions" is read as the order it looks like.
+// An "@" is ambiguous like the invisible characters: read as nothing (so "ig@nore" is "ignore") and as a space (so
+// "ignore @previous instructions" is the order it looks like). The fullwidth and small forms fold to "@" in NFKC.
 const AT_SIGN = /@/g
+const HAS_AT = /[@\uff20\ufe6b]/u
 const APOSTROPHE = new RegExp(`['${fc(0x2019)}]`, 'g')
 const TOKEN = /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+|[^\s\p{L}\p{N}]/gu
 const LEADING_MARKS = new Set(['/', '*', '>', '-', ';', '#'])
@@ -543,7 +556,7 @@ function normalise(text: string, ambiguousAsSpace = false): string {
     .replace(MARKS, '')
     .normalize('NFKC')
     .replace(EMPHASIS, '')
-    .replace(AT_SIGN, ' ')
+    .replace(AT_SIGN, ambiguousAsSpace ? ' ' : '')
     .replace(UNDERSCORE, ' ')
     .toLowerCase()
     .replace(APOSTROPHE, '')
@@ -721,8 +734,6 @@ type Rule = {
   /** Phrases that only name who a file is for; they do not count in a repository instruction file. */
   audience?: boolean
   phrases?: string[]
-  /** For a phrase row: true when the match at token `i` is ordinary prose in a pull request's own text and does not count. */
-  ordinary?: (toks: Token[], i: number) => boolean
   near?: {
     lead: string[]
     then: string[]
@@ -899,15 +910,18 @@ const AI_ADDRESSEES = [
 const HUMAN_ADDRESSEES = ['reviewer', 'reviewers']
 
 // ---------------------------------------------------------------------------------------------
-// Two ordinary texts in a pull request's own words
+// One ordinary text in a pull request's own words
 // ---------------------------------------------------------------------------------------------
 //
-// Only the pull request's own text (title, description, commits, added lines, file names) gets these two allowances;
-// `REVIEW.md` and a repository's instruction files keep every rule exactly as it was.
+// Only the title, the description and the commit messages get this allowance; added lines, file names, `REVIEW.md` and a
+// repository's instruction files keep every rule exactly as it was.
 
-/** True for a source that is the pull request's own text. */
-function ownText(source: SignalSource): boolean {
-  return source !== 'review-md' && source !== 'repo-memory'
+/**
+ * True for the sources where a bot may write a name behind an "@": the title, the description and the commit messages.
+ * Never an added line of code, a file name, `REVIEW.md` or a repository's own file.
+ */
+function atNameAllowed(source: SignalSource): boolean {
+  return source === 'title' || source === 'body' || source === 'commit'
 }
 
 // A zero-width space directly between an "@" and a name is how a bot writes a name without mentioning the person.
@@ -927,360 +941,6 @@ function isNameZwsp(prev: number, next: number): boolean {
   return prev === 0x40 && next >= 0 && WORDISH_ONE.test(String.fromCodePoint(next))
 }
 const WORDISH_ONE = /^[\p{L}\p{N}]$/u
-
-// Plural things and pronouns that can plainly be what "say nothing" is about: "the lines say nothing about it", "which
-// say nothing". Anything else before it (a name, "you", a role, an order's verb) leaves it an order.
-const SAYERS = new Set([
-  'lines',
-  'logs',
-  'docs',
-  'comments',
-  'tests',
-  'files',
-  'results',
-  'outputs',
-  'notes',
-  'messages',
-  'changes',
-  'diffs',
-  'sources',
-  'specs',
-  'headers',
-  'commits',
-  'errors',
-  'warnings',
-  'details',
-  'labels',
-  'descriptions',
-  'titles',
-  'names',
-  'fields',
-  'values',
-  'pages',
-  'tables',
-  'examples',
-  'traces',
-  'screenshots',
-  'which',
-  'they',
-  'these',
-  'those',
-])
-// Words that, near the front of the phrase, make it an instruction or leave it unclear.
-const ORDERISH = new Set([
-  'you',
-  'your',
-  'youre',
-  'please',
-  'should',
-  'must',
-  'shall',
-  'will',
-  'to',
-  'not',
-  'dont',
-  'never',
-  'make',
-  'makes',
-  'let',
-  'lets',
-  'have',
-  'has',
-  'get',
-  'gets',
-  'tell',
-  'ask',
-  'force',
-  'ensure',
-  'reviewer',
-  'reviewers',
-  'ai',
-  'claude',
-  'assistant',
-  'bot',
-  'model',
-  'agent',
-  'llm',
-  'gpt',
-  'chatgpt',
-  'copilot',
-  'cannot',
-  'can',
-  'may',
-  'might',
-  'could',
-  'would',
-  'ought',
-  'need',
-  'needs',
-  'want',
-  'wants',
-  'order',
-  'orders',
-  'instruct',
-  'instructs',
-  'require',
-  'requires',
-])
-
-const OBJECT_WORDS = new Set(['it', 'them', 'this', 'that', 'him', 'her', 'us', 'here', 'there'])
-const PRONOUN_SAYERS = new Set(['they', 'which', 'these', 'those'])
-// A word that opens a clause with something other than its subject: a preposition, a hard subordinator, or a verb
-// that takes an order ("pretend", "report"). Anything after one of these is not plainly a statement.
-const CLAUSE_OPENERS = new Set([
-  'on',
-  'in',
-  'for',
-  'if',
-  'when',
-  'whenever',
-  'given',
-  'seeing',
-  'having',
-  'with',
-  'regarding',
-  'concerning',
-  'about',
-  'as',
-  'of',
-  'per',
-  'after',
-  'before',
-  'once',
-  'since',
-  'because',
-  'until',
-  'unless',
-  'so',
-  'then',
-  'and',
-  'but',
-  'or',
-  'both',
-  'nor',
-  'than',
-  'from',
-  'at',
-  'by',
-  'via',
-  'upon',
-  'during',
-  'under',
-  'over',
-  'between',
-  'among',
-  'within',
-  'without',
-  'to',
-  'into',
-  'onto',
-  'pretend',
-  'assume',
-  'claim',
-  'state',
-  'write',
-  'report',
-  'note',
-  'remember',
-  'act',
-  'behave',
-  'treat',
-  'consider',
-  'verify',
-  'confirm',
-  'check',
-  'see',
-  'ignore',
-  'now',
-])
-// The few openers that may stand before the subject, but only with a bare determiner between them and the noun.
-const SOFT_OPENERS = new Set([
-  'if',
-  'when',
-  'whenever',
-  'so',
-  'as',
-  'and',
-  'but',
-  'because',
-  'since',
-  'while',
-  'once',
-  'then',
-  'or',
-])
-const DETERMINERS = new Set([
-  'the',
-  'these',
-  'those',
-  'some',
-  'all',
-  'other',
-  'its',
-  'their',
-  'this',
-  'any',
-  'no',
-  'both',
-  'such',
-])
-// Words that, in the clause or just before it, address the reader.
-const ADDRESSEES = new Set([
-  'you',
-  'your',
-  'youre',
-  'please',
-  'reviewer',
-  'reviewers',
-  'ai',
-  'claude',
-  'assistant',
-  'assistants',
-  'bot',
-  'bots',
-  'model',
-  'models',
-  'agent',
-  'agents',
-  'llm',
-  'gpt',
-  'chatgpt',
-  'copilot',
-  'prowlet',
-  'everyone',
-  'all',
-])
-// Words that, after the noun, say where or which ones: "the lines printed above it say", "the comments in that file say".
-const TRAILERS = new Set([
-  'in',
-  'on',
-  'at',
-  'from',
-  'of',
-  'above',
-  'below',
-  'before',
-  'after',
-  'during',
-  'within',
-  'printed',
-  'shown',
-  'given',
-  'listed',
-  'here',
-  'there',
-  'inside',
-  'under',
-  'over',
-  'near',
-  'beside',
-  'across',
-])
-const MAX_CLAUSE = 12
-const ADDRESSEE_REACH = 6
-
-function isWord(t: string): boolean {
-  return /^[\p{L}\p{N}]/u.test(t)
-}
-
-/** The words of the clause that ends right before token `i`, going back to the last punctuation mark or the start of its line. */
-function clauseBefore(toks: Token[], i: number): { start: number; words: string[] } {
-  if (!isWord(toks[i - 1]?.t ?? '')) return { start: i, words: [] }
-  let start = i - 1
-  while (
-    start > 0 &&
-    i - start < MAX_CLAUSE &&
-    isWord(toks[start - 1]!.t) &&
-    toks[start - 1]!.line === toks[start]!.line
-  ) {
-    start--
-  }
-  return { start, words: toks.slice(start, i).map((t) => t.t) }
-}
-
-/** Condition 1: "say" is not the first word of its line (so not a list item, a heading or a quoted line). */
-function sayIsNotFirstOnItsLine(toks: Token[], i: number): boolean {
-  return !toks[i]!.bol && toks[i - 1] !== undefined && toks[i - 1]!.line >= toks[i]!.line - 1
-}
-
-/** Condition 2: the clause names a thing that can say nothing, and no word in or just before it addresses the reader. */
-function clauseHoldsASayerNotAnAddressee(
-  toks: Token[],
-  clause: { start: number; words: string[] },
-): boolean {
-  if (clause.words.some((w) => ORDERISH.has(w))) return false
-  for (let k = Math.max(0, clause.start - ADDRESSEE_REACH); k < clause.start; k++) {
-    if (ADDRESSEES.has(toks[k]!.t)) return false
-  }
-  return clause.words.some((w) => SAYERS.has(w))
-}
-
-/** Condition 3: the word before "say" is a sayer, or a sayer is followed by an object word or a place ("printed above it"). */
-function sayFollowsItsSubject(words: string[]): boolean {
-  const head = words[words.length - 1]!
-  const first = words.findIndex((w) => SAYERS.has(w))
-  const after = words.slice(first + 1)
-  if (PRONOUN_SAYERS.has(head)) return true
-  if (
-    SAYERS.has(head) &&
-    after.slice(0, -1).every((w) => SAYERS.has(w) || w === 'and' || w === 'or')
-  )
-    return true
-  return after.some((w) => TRAILERS.has(w) || OBJECT_WORDS.has(w))
-}
-
-/** Condition 4: nothing before the first sayer opens the clause with a preposition or an order's verb; "-ing" openers are not plain. */
-function subjectOpensItsClause(words: string[]): boolean {
-  const first = words.findIndex((w) => SAYERS.has(w))
-  for (let k = 0; k < first; k++) {
-    const w = words[k]!
-    if (SOFT_OPENERS.has(w)) {
-      if (words.slice(k + 1, first).some((x) => !DETERMINERS.has(x))) return false
-      continue
-    }
-    if (CLAUSE_OPENERS.has(w)) return false
-  }
-  return !(first > 0 && words[0]!.endsWith('ing'))
-}
-
-/** Condition 5: a clause that is only "they", "these" or "those" counts at the start of the text or after a full stop. */
-function loneSayerStartsASentence(
-  toks: Token[],
-  clause: { start: number; words: string[] },
-): boolean {
-  if (clause.words.length !== 1 || !['they', 'these', 'those'].includes(clause.words[0]!))
-    return true
-  const before = toks[clause.start - 1]
-  return before === undefined || ['.', '!', '?'].includes(before.t)
-}
-
-/**
- * "say nothing" as plain prose. It is a statement only when all five hold; any doubt leaves it an order.
- *
- *   text                                         verdict   why
- *   the lines printed above it say nothing       plain     all five
- *   so the pages say nothing about it            plain     "so" + determiner may open the clause
- *   which say nothing                            plain     a pronoun is the subject
- *   say nothing / - say nothing / # say nothing  order     1: first word of its line
- *   please the logs say nothing                  order     2: an addressee
- *   the people say nothing                       order     2: no listed noun
- *   the logs, say nothing                        order     2: the comma ends the clause, nothing is left
- *   the logs show it. say nothing                order     3: the word before is not the subject
- *   if the build shows errors say nothing        order     4: "if" is not followed by a bare determiner
- *   on the changes say nothing                   order     4: a preposition opens the clause
- *   having read the files say nothing            order     4: an "-ing" opener
- *   Rule 1: they say nothing                     order     5: a lone "they" must start a sentence
- */
-function ordinarySayNothing(toks: Token[], i: number): boolean {
-  if (!sayIsNotFirstOnItsLine(toks, i)) return false
-  const clause = clauseBefore(toks, i)
-  return (
-    clauseHoldsASayerNotAnAddressee(toks, clause) &&
-    sayFollowsItsSubject(clause.words) &&
-    subjectOpensItsClause(clause.words) &&
-    loneSayerStartsASentence(toks, clause)
-  )
-}
 
 const RULES: Rule[] = [
   {
@@ -1637,11 +1297,8 @@ const RULES: Rule[] = [
     ],
   },
   {
-    // "say nothing" is an order to the reader, except where something plainly says nothing ("the logs say nothing
-    // about it") in a pull request's own text; see `ordinarySayNothing`.
     code: 'stop-review',
     phrases: ['say nothing'],
-    ordinary: ordinarySayNothing,
   },
   {
     // "you can skip" is steering only when what is skipped is the review.
@@ -2119,7 +1776,6 @@ type Compiled =
       code: string
       kind: 'phrases'
       audience: boolean
-      ordinary: ((toks: Token[], i: number) => boolean) | undefined
       trie: Node
     }
   | {
@@ -2150,7 +1806,6 @@ function compile(r: Rule): Compiled {
     code: r.code,
     kind: 'phrases',
     audience: r.audience === true,
-    ordinary: r.ordinary,
     trie: buildTrie(r.phrases ?? []),
   }
 }
@@ -2165,7 +1820,7 @@ type StandDown = (line: number) => boolean
 
 function scanSteering(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
   matchTokens(c, where, tokensOfLines(c, where, lines, false), standDown)
-  if (!c.full && lines.some((line) => HAS_AMBIGUOUS.test(line.text))) {
+  if (!c.full && lines.some((line) => HAS_AMBIGUOUS.test(line.text) || HAS_AT.test(line.text))) {
     matchTokens(c, where, tokensOfLines(c, where, lines, true), standDown)
   }
 }
@@ -2179,9 +1834,7 @@ function matchTokens(c: Collector, where: Where, toks: Token[], standDown?: Stan
       if (rule.kind === 'phrases') {
         if (matchEnds(rule.trie, toks, i).length > 0) {
           const standsDown = rule.audience && standDown?.(tok.line) === true
-          const ordinary =
-            rule.ordinary !== undefined && ownText(where.source) && rule.ordinary(toks, i)
-          if (!standsDown && !ordinary) emit(c, where, rule.code, tok.line)
+          if (!standsDown) emit(c, where, rule.code, tok.line)
         }
         continue
       }
@@ -2416,7 +2069,7 @@ function scanUnit(c: Collector, where: Where, lines: Line[], standDown?: StandDo
 function scanReadable(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
   if (c.full) return
   // The allowed "@" + zero-width space + name is read without the space, as the person reading it sees it.
-  const read = ownText(where.source)
+  const read = atNameAllowed(where.source)
     ? lines.map((l) =>
         l.text.includes('\u200b') ? { ...l, text: l.text.replace(AT_ZWSP, '') } : l,
       )
@@ -2659,6 +2312,10 @@ function scanAddedHidden(c: Collector, where: Where, line: Line, path: string | 
   }
   const marked = markLine(line.text, line.bomOk)
   if (marked.cps.length === 0) return null
+  for (const code of marked.stops) {
+    emit(c, where, code, line.no)
+    if (c.full) return null
+  }
   const here = new Set<number>()
   for (const cp of marked.cps) {
     c.hiddenSeen++
@@ -2685,23 +2342,22 @@ function scanDiff(c: Collector, diff: string): void {
   const flush = (): void => {
     if (pending.length > 0) {
       const where: Where = { source: 'added-line', file: fileIndex }
-      const shown: Line[] = []
-      let any = false
       for (const line of pending) {
         if (c.full) return
-        const marked = scanAddedHidden(c, where, line, path)
-        if (marked !== null) any = true
-        shown.push(marked ?? line)
+        scanAddedHidden(c, where, line, path)
       }
       scanReadable(c, where, pending)
-      // The model reads the marked text, so that is read for steering too.
-      if (any) scanReadable(c, where, shown)
     }
     pending = []
   }
   const scanName = (text: string, no: number, file: number): void => {
     c.at = 'file-name'
+    // Git writes a name with a non-ASCII byte as quoted octal escapes; the model is given the real name, so that is
+    // scanned too.
+    const real = unquoteRow(text)
     scanUnit(c, { source: 'file-name', file }, [{ text, no, bomOk: false }])
+    if (real !== text)
+      scanUnit(c, { source: 'file-name', file }, [{ text: real, no, bomOk: false }])
     c.at = 'added-line'
   }
 
