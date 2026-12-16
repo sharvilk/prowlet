@@ -104,7 +104,7 @@ export type HeadMovePassDeps = {
     | 'approvalLogged'
     | 'listLiveChangeRequests'
     | 'liveChangeRequest'
-    | 'liveChangeRequestIds'
+    | 'changeRequestIds'
     | 'recordChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'

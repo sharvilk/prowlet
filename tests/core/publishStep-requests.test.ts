@@ -13,6 +13,21 @@ import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
 
+const KEY = 'src/a.ts|correctness|the old problem'
+const KEY2 = 'src/b.ts|correctness|the other problem'
+
+const entry = (key: string, status: 'fixed' | 'still' | 'unsure') => ({
+  key,
+  title: 't',
+  path: 'p',
+  severity: 'major' as const,
+  status,
+  cited: status === 'fixed' ? 'src/a.ts:1' : '',
+})
+
+/** A review whose follow-up check answered the request's finding fixed. */
+const FIXED = outcomeOf({ earlier: { entries: [entry(KEY, 'fixed')] } })
+
 const ROW: StoredChangeRequest = {
   jobId: 9,
   repo: 'acme/api',
@@ -27,6 +42,7 @@ const ROW: StoredChangeRequest = {
   settledWhy: null,
   refusedAt: null,
   nextCheckAt: 1,
+  findingKeys: [KEY],
 }
 
 /** A repository that approves and asks for changes, with the request standing. */
@@ -110,7 +126,7 @@ describe('an approval while a request of PRowlet’s own stands', () => {
 
 describe('a review that shows the problems gone takes the request back first', () => {
   it('an approval goes out in the same review, its body opening with the line that says so', async () => {
-    const t = build({ ...APPROVE, requestRow: ROW })
+    const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED })
     const step = await t.step()
     assert.deepEqual(
       t.cleared.map((c) => [c.row.jobId, c.why]),
@@ -129,7 +145,7 @@ describe('a review that shows the problems gone takes the request back first', (
       approve: false,
       requestChanges: true,
       requestRow: ROW,
-      outcome: outcomeOf({ kept: [nit()] }),
+      outcome: outcomeOf({ kept: [nit()], earlier: { entries: [entry(KEY, 'fixed')] } }),
     })
     await t.step()
     assert.equal(t.cleared.length, 1)
@@ -159,7 +175,7 @@ describe('a review that shows the problems gone takes the request back first', (
   ]
   for (const [name, over] of stays) {
     it(`leaves it standing when ${name}`, async () => {
-      const t = build({ ...APPROVE, requestRow: ROW, ...over })
+      const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED, ...over })
       await t.step()
       assert.deepEqual(t.cleared, [])
       assert.deepEqual(t.w.approved(), [], 'and nothing approves over it')
@@ -172,7 +188,7 @@ describe('a review that shows the problems gone takes the request back first', (
       { kind: 'unsure' as const, reason: 'review_missing' as const },
       { kind: 'unreadable' as const },
     ]) {
-      const t = build({ ...APPROVE, requestRow: ROW, clearAnswer: answer })
+      const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED, clearAnswer: answer })
       const step = await t.step()
       assert.equal(t.cleared.length, 1, answer.kind)
       assert.deepEqual(t.w.approved(), [], answer.kind)
@@ -180,6 +196,78 @@ describe('a review that shows the problems gone takes the request back first', (
       assert.ok(!(t.w.commented()[0]?.body ?? '').includes(TOOK_BACK_LINE), answer.kind)
       assert.ok(!step.events.some((e) => e.includes('took back')), answer.kind)
     }
+  })
+
+  it('a request rests on named findings: it stays unless every one was answered fixed with a cited fix', async () => {
+    const cases: [string, StoredChangeRequest, ReturnType<typeof outcomeOf>][] = [
+      ['nothing was checked (no earlier answer at all)', ROW, outcomeOf()],
+      [
+        'the finding was answered still',
+        ROW,
+        outcomeOf({ earlier: { entries: [entry(KEY, 'still')] } }),
+      ],
+      [
+        'the finding was answered unsure',
+        ROW,
+        outcomeOf({ earlier: { entries: [entry(KEY, 'unsure')] } }),
+      ],
+      [
+        'another finding was fixed, not this one',
+        ROW,
+        outcomeOf({ earlier: { entries: [entry(KEY2, 'fixed')] } }),
+      ],
+      [
+        'one of two findings is still open',
+        { ...ROW, findingKeys: [KEY, KEY2] },
+        outcomeOf({ earlier: { entries: [entry(KEY, 'fixed'), entry(KEY2, 'still')] } }),
+      ],
+      [
+        'the request rests on no findings',
+        { ...ROW, findingKeys: [] },
+        outcomeOf({ earlier: { entries: [entry(KEY, 'fixed')] } }),
+      ],
+    ]
+    for (const [name, requestRow, outcome] of cases) {
+      const t = build({ ...APPROVE, requestRow, outcome })
+      await t.step()
+      assert.deepEqual(t.cleared, [], name)
+      assert.deepEqual(t.w.approved(), [], name)
+    }
+    const both = build({
+      ...APPROVE,
+      requestRow: { ...ROW, findingKeys: [KEY, KEY2] },
+      outcome: outcomeOf({ earlier: { entries: [entry(KEY, 'fixed'), entry(KEY2, 'fixed')] } }),
+    })
+    await both.step()
+    assert.deepEqual(
+      both.cleared.map((c) => c.why),
+      ['fixed'],
+    )
+  })
+
+  it('a finding the owner dismissed settles it too, and the reason is the owner’s', async () => {
+    const t = build({
+      ...APPROVE,
+      requestRow: ROW,
+      outcome: outcomeOf({
+        dismissed: [
+          {
+            finding: {
+              ...blocker(),
+              path: 'src/a.ts',
+              category: 'correctness',
+              title: 'The old problem',
+            },
+            at: 1,
+          },
+        ],
+      }),
+    })
+    await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => c.why),
+      ['owner_dismissed'],
+    )
   })
 
   it('the sentences the owner reads for a request are fixed words', () => {

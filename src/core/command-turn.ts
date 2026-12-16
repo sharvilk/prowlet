@@ -970,7 +970,7 @@ export async function claimAndReview(
       },
       requests: {
         live: () => store.liveChangeRequest(target.repo, job.number),
-        ids: () => store.liveChangeRequestIds(target.repo, job.number),
+        ids: () => store.changeRequestIds(target.repo, job.number),
         clear: (row, why) => {
           const viewer = store.getState().login
           return viewer === null
@@ -982,6 +982,7 @@ export async function claimAndReview(
                   store,
                   now: clock.now(),
                   viewer,
+                  pausedNow: () => pausedNow(store),
                 },
                 row,
                 why,

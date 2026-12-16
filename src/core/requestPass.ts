@@ -23,7 +23,7 @@ import {
   decideRequestStep,
   findOwnRequestReview,
   givesUp,
-  requestingFromRecord,
+  requestStandingFromRecord,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
 import { needsYouNotification } from './notifications.js'
@@ -76,25 +76,31 @@ const RECONCILED_LINE =
 const CANNOT_TAKE_BACK_LINE =
   'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
 
-/** What the newest stored review shows of the request: nothing it can rely on, or whether anything still asks for changes. */
+/**
+ * What the newest stored review shows of the request: nothing it can rely on, or whether any finding the request rests on
+ * is still in force. `own` is true when no finding was settled by a cited fix (the owner's dismissals alone settled it).
+ */
 function evidenceOf(
   env: RequestPassEnv,
   row: StoredChangeRequest,
   pull: PullFacts,
-  settings: { requestLevels: Parameters<typeof requestingFromRecord>[2] },
 ): RequestStepFacts['evidence'] {
   try {
     const record = env.store.getLatestReviewRecord(row.repo, row.number)
     if (record === null) return 'none'
-    const own = record.jobId === row.jobId
     // a later review counts only when it read the commit the pull request is at now: another commit proves nothing
-    if (!own && !(record.jobId > row.jobId && record.headSha === pull.headSha)) return 'none'
-    const requesting = requestingFromRecord(
+    if (
+      record.jobId !== row.jobId &&
+      !(record.jobId > row.jobId && record.headSha === pull.headSha)
+    ) {
+      return 'none'
+    }
+    const standing = requestStandingFromRecord(
+      row,
       record,
       env.store.listDismissals(row.repo, row.number),
-      settings.requestLevels,
     )
-    return requesting === null ? 'none' : { requesting: requesting.length > 0, own }
+    return standing === null ? 'none' : { requesting: standing.open > 0, own: standing.fixed === 0 }
   } catch {
     return 'none'
   }
@@ -106,7 +112,7 @@ function notice(
   pull: PullFacts,
   sentence: string,
   episode: string,
-): void {
+): boolean {
   const base = needsYouNotification(
     {
       jobId: row.jobId,
@@ -119,7 +125,9 @@ function notice(
     env.clock.now(),
     false,
   )
-  if (env.store.raiseNotification({ ...base, episode }) !== null) env.counts.notified++
+  const raised = env.store.raiseNotification({ ...base, episode }) !== null
+  if (raised) env.counts.notified++
+  return raised
 }
 
 /** Reads what a `writing` row can be found by: its marked review. Found: it stands. Not found: it is given up once it can no longer land. */
@@ -174,6 +182,7 @@ async function clear(
       store: env.store,
       now: env.clock.now(),
       viewer: env.login,
+      pausedNow: () => env.store.getState().paused,
     },
     row,
     why,
@@ -186,16 +195,30 @@ async function clear(
       return 'done'
     case 'settled':
     case 'unreadable':
+    case 'paused':
       return 'done'
     case 'unsure':
       notice(env, row, pull, REQUEST_NOTICES.unsure, `request_unsure:${row.jobId}`)
+      // not provable now: look again at the slow pace, not on every pass
+      env.store.deferChangeRequest(
+        row.jobId,
+        nextHoldCheck({ heldAt: row.loggedAt }, env.clock.now()),
+      )
       return 'done'
     case 'failed':
-      env.log({ repo: row.repo, number: row.number, headSha: null, detail: CANNOT_TAKE_BACK_LINE })
       if (result.refused) {
-        notice(env, row, pull, REQUEST_NOTICES.refused, `request_refused:${row.jobId}`)
+        // the owner is told once, and the history says it once
+        if (notice(env, row, pull, REQUEST_NOTICES.refused, `request_refused:${row.jobId}`)) {
+          env.log({
+            repo: row.repo,
+            number: row.number,
+            headSha: null,
+            detail: CANNOT_TAKE_BACK_LINE,
+          })
+        }
         return 'done'
       }
+      env.log({ repo: row.repo, number: row.number, headSha: null, detail: CANNOT_TAKE_BACK_LINE })
       if (SHARED_FAULT.has(result.failure)) return 'stop'
       return 'done'
   }
@@ -239,8 +262,7 @@ export async function stepRequest(
                 settings.publish !== 'post' ||
                 onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login }),
             },
-      evidence:
-        settings !== null && !paused && open ? evidenceOf(env, row, pull, settings) : 'none',
+      evidence: settings !== null && !paused && open ? evidenceOf(env, row, pull) : 'none',
       headSettled: env.headSettled,
     }
     // closed and merged need no settings: the decision reads them only for an open pull request

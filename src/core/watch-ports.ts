@@ -296,6 +296,8 @@ export type StoredChangeRequest = {
   /** When a dismissal of it was refused; a request with this set blocks a new one in its repository. */
   refusedAt: number | null
   nextCheckAt: number
+  /** The keys (fingerprints) of the findings the request rests on. It is taken back as fixed only when every one of them is settled; none means it is never taken back as fixed. */
+  findingKeys: string[]
 }
 
 /** What the head-move pass read a pull request to be. */
@@ -683,13 +685,15 @@ export type WatchStore = NotificationStore & {
     headSha: string
     repositoryId: string
     now: number
+    /** The keys of the findings that made the request (see `StoredChangeRequest.findingKeys`); absent means none. */
+    findingKeys?: readonly string[]
   }): 'logged' | 'already'
   /** The request's review was found or written: `writing` becomes `standing` with its id. False when the row is not `writing`. */
   recordChangeRequest(jobId: number, reviewId: number, now: number): boolean
   /** The pull request's live row (`writing` or `standing`), or null. */
   liveChangeRequest(repo: string, number: number): StoredChangeRequest | null
-  /** The review ids of the pull request's live rows that have one: the only reviews of the owner's account that are PRowlet's own. */
-  liveChangeRequestIds(repo: string, number: number): number[]
+  /** The review ids of every ledger row of the pull request that has one, live or settled: the only reviews of the owner's account that are PRowlet's own, and never forgotten once the row is settled. */
+  changeRequestIds(repo: string, number: number): number[]
   /** The live rows whose next check is due, in due order; `limit` is a positive integer or null. */
   listLiveChangeRequests(limit: number | null, now: number): StoredChangeRequest[]
   /** Every live row, due or not, oldest first (for `pause`, `status` and the reset). */

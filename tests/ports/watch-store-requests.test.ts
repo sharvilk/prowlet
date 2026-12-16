@@ -75,6 +75,42 @@ const log = (store: WatchStore, jobId: number, number: number, repo = REPO) =>
   store.logChangeRequest({ jobId, repo, number, headSha: HEAD, repositoryId: '5001', now: T0 })
 
 describe('the request ledger', () => {
+  it('keeps the finding keys a request rests on, and reads a damaged list as none', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = job(store, 1, { kind: 'posted', reviewId: 11 })
+    store.logChangeRequest({
+      jobId: id,
+      repo: REPO,
+      number: 1,
+      headSha: HEAD,
+      repositoryId: '5001',
+      now: T0,
+      findingKeys: ['a.ts|security|x', 'a.ts|security|x', 'b.ts|correctness|y'],
+    })
+    assert.deepEqual(store.liveChangeRequest(REPO, 1)?.findingKeys, [
+      'a.ts|security|x',
+      'b.ts|correctness|y',
+    ])
+    const other = job(store, 2, { kind: 'posted', reviewId: 12 })
+    assert.equal(log(store, other, 2), 'logged')
+    assert.deepEqual(store.liveChangeRequest(REPO, 2)?.findingKeys, [], 'no keys given: none')
+    const base = { repo: REPO, number: 3, headSha: HEAD, repositoryId: '5001', now: T0 }
+    assert.throws(
+      () => store.logChangeRequest({ ...base, jobId: id + 50, findingKeys: [''] }),
+      StoreError,
+    )
+    assert.throws(
+      () =>
+        store.logChangeRequest({
+          ...base,
+          jobId: id + 50,
+          findingKeys: Array.from({ length: 201 }, (_, n) => `k${n}`),
+        }),
+      StoreError,
+    )
+    store.close()
+  })
+
   it('logs a row first as writing, then records its review as standing, then settles it', async () => {
     const store = await openWatchStore(':memory:')
     const id = job(store, 1, { kind: 'posted', reviewId: 11 })
@@ -85,11 +121,7 @@ describe('the request ledger', () => {
       [writing?.state, writing?.reviewId, writing?.headSha, writing?.repositoryId, writing?.jobId],
       ['writing', null, HEAD, '5001', id],
     )
-    assert.deepEqual(
-      store.liveChangeRequestIds(REPO, 1),
-      [],
-      'a row without a review owns no review',
-    )
+    assert.deepEqual(store.changeRequestIds(REPO, 1), [], 'a row without a review owns no review')
     assert.equal(store.recordChangeRequest(id, 7001, T0 + 5), true)
     assert.equal(
       store.recordChangeRequest(id, 7002, T0 + 6),
@@ -101,7 +133,7 @@ describe('the request ledger', () => {
       [standing?.state, standing?.reviewId, standing?.standingAt],
       ['standing', 7001, T0 + 5],
     )
-    assert.deepEqual(store.liveChangeRequestIds(REPO, 1), [7001])
+    assert.deepEqual(store.changeRequestIds(REPO, 1), [7001])
     assert.equal(store.settleChangeRequest(id, 'fixed', T0 + 9), true)
     assert.equal(
       store.settleChangeRequest(id, 'closed', T0 + 10),
@@ -109,7 +141,7 @@ describe('the request ledger', () => {
       'a settled row is history',
     )
     assert.equal(store.liveChangeRequest(REPO, 1), null)
-    assert.deepEqual(store.liveChangeRequestIds(REPO, 1), [])
+    assert.deepEqual(store.changeRequestIds(REPO, 1), [7001], 'a settled row keeps its review id')
     assert.deepEqual(store.listStandingChangeRequests(), [])
     store.close()
   })

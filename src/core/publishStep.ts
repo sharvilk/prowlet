@@ -29,6 +29,7 @@
 // deletion, and every sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
 
 import { changedFilesOf } from './changedFiles.js'
+import { requestStandingFromPanel } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { countFindings } from './notifyEvent.js'
 import type { FindingCounts } from './notifyEvent.js'
@@ -783,12 +784,18 @@ async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
       requestLevels: settings.requestLevels,
     })
     if (!verdict.ok || verdict.verdict.requesting !== 0) return false
+    // not enough that nothing confirmed asks now: every finding the request rests on must be settled by this review
+    const standing = requestStandingFromPanel(row, input.panel)
+    if (standing === null || standing.open > 0) return false
     const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
     const live = await readLivePull(input.http, repo, job.number, input.sleep)
     if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
       return false
     }
-    return (await requests.clear(row, 'fixed')).kind === 'cleared'
+    return (
+      (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
+      'cleared'
+    )
   } catch {
     return false
   }

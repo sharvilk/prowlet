@@ -13,12 +13,12 @@ import {
   givesUp,
   isOwnRequestBody,
   proveOwnRequest,
-  requestingFromRecord,
+  requestStandingFromPanel,
+  requestStandingFromRecord,
   standingList,
   standingSentence,
 } from '../../src/core/changeRequests.js'
 import type { RequestStepFacts } from '../../src/core/changeRequests.js'
-import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { HeadMoveReview } from '../../src/core/headMoves.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -66,6 +66,7 @@ const row = (over: Partial<StoredChangeRequest> = {}): StoredChangeRequest => ({
   settledWhy: null,
   refusedAt: null,
   nextCheckAt: T0,
+  findingKeys: [],
   ...over,
 })
 
@@ -235,13 +236,16 @@ const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({
   ...over,
 })
 
+const followup = (ran: boolean) => ({ lens: 'followup', ran, findings: null, why: null })
+
 const record = (
   findings: KeptFinding[],
   over: Partial<StoredReviewRecord> = {},
-): Parameters<typeof requestingFromRecord>[0] => ({
+): Parameters<typeof requestStandingFromRecord>[1] => ({
+  jobId: 7,
   findings,
   gate: 'REVISE',
-  coverage: { verdictsKept: true, readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  lenses: [],
   ...over,
 })
 
@@ -257,78 +261,154 @@ const dismissal = (f: KeptFinding, over: Partial<StoredDismissal> = {}): StoredD
   ...over,
 })
 
-describe('what a stored review says still asks for changes', () => {
-  const levels = DEFAULT_REQUEST_LEVELS
+const keyOf = (f: KeptFinding): string => fingerprintOf(f.file, f.category, `Title ${f.id}`)
 
-  it('lists the confirmed findings at or above their level, and nothing else', () => {
-    const ids = requestingFromRecord(
-      record([
-        kept('F1'),
-        kept('F2', { severity: 'major' }),
-        kept('F3', { severity: 'major', category: 'security', lens: 'security' }),
-        kept('F4', { verdict: 'unverified' }),
-        kept('F5', { verdict: 'unsure' }),
-        kept('F6', { verdict: 'refuted', kept: false }),
-        kept('F7', { severity: 'nit' }),
-        kept('F8', { severity: 'minor' }),
-      ]),
-      [],
-      levels,
-    )
-    assert.deepEqual(ids, ['F1', 'F3'])
+describe('which findings a request rests on are settled, by the newest stored review', () => {
+  const own = (...findings: KeptFinding[]) => ({ jobId: 7, findingKeys: findings.map(keyOf) })
+  const a = kept('A', {
+    file: 'src/a.ts',
+    severity: 'major',
+    category: 'security',
+    lens: 'security',
+  })
+  const secDismissal = (f: KeptFinding, over: Partial<StoredDismissal> = {}) =>
+    dismissal(f, { security: true, ...over })
+  const b = kept('B', { file: 'src/b.ts' })
+  const later = (findings: KeptFinding[], ran = true) =>
+    record(findings, { jobId: 8, lenses: [followup(ran)] })
+
+  it('a finding gone from a later review whose follow-up ran was answered fixed; one still there is open', () => {
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([b]), []), { open: 1, fixed: 1 })
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([]), []), { open: 0, fixed: 2 })
   })
 
-  it('does not count a stored confirmed in a record that did not keep its verdicts', () => {
-    const old = record([kept('F1')], {
-      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  it('a finding that is still in the record keeps the request, whatever its verdict (the review’s proof)', () => {
+    for (const verdict of ['confirmed', 'unverified', 'unsure', 'refuted']) {
+      assert.deepEqual(
+        requestStandingFromRecord(own(a), later([{ ...a, verdict }]), []),
+        { open: 1, fixed: 0 },
+        verdict,
+      )
+    }
+    assert.deepEqual(requestStandingFromRecord(own(a), later([{ ...a, kept: false }]), []), {
+      open: 1,
+      fixed: 0,
     })
-    assert.deepEqual(requestingFromRecord(old, [], levels), [])
   })
 
-  it('leaves out a finding the owner dismissed, a note set aside, or a live dismissal covers now', () => {
-    const covered = kept('F3')
+  it('a finding that is merely missing proves nothing when the follow-up did not run, or the record is the request’s own', () => {
+    assert.deepEqual(requestStandingFromRecord(own(a), later([], false), []), { open: 1, fixed: 0 })
     assert.deepEqual(
-      requestingFromRecord(
-        record([
-          kept('F1', { dismissed: true }),
-          kept('F2', { noteAside: 'm-00000001' }),
-          covered,
-          kept('F4'),
-        ]),
-        [dismissal(covered)],
-        levels,
-      ),
-      ['F4'],
+      requestStandingFromRecord(own(a), record([], { lenses: [followup(true)] }), []),
+      { open: 1, fixed: 0 },
+      'the request’s own record checked nothing since',
+    )
+    assert.deepEqual(requestStandingFromRecord(own(a), record([a]), []), { open: 1, fixed: 0 })
+  })
+
+  it('every finding must be settled: one open finding keeps the request', () => {
+    const standing = requestStandingFromRecord(own(a, b), later([b]), [])
+    assert.equal(standing?.open, 1)
+  })
+
+  it('the owner’s dismissal settles a finding: a record mark, a note, or a live dismissal that still reaches it', () => {
+    assert.deepEqual(requestStandingFromRecord(own(a), record([{ ...a, dismissed: true }]), []), {
+      open: 0,
+      fixed: 0,
+    })
+    assert.deepEqual(
+      requestStandingFromRecord(own(a), record([{ ...a, noteAside: 'm-00000001' }]), []),
+      { open: 0, fixed: 0 },
+    )
+    assert.deepEqual(requestStandingFromRecord(own(a), record([a]), [secDismissal(a)]), {
+      open: 0,
+      fixed: 0,
+    })
+  })
+
+  it('a dismissal that no longer reaches the finding (rated higher, or undone) settles nothing', () => {
+    assert.equal(
+      requestStandingFromRecord(own(a), record([a]), [secDismissal(a, { severity: 'minor' })])
+        ?.open,
+      1,
+    )
+    assert.equal(
+      requestStandingFromRecord(own(a), record([a]), [secDismissal(a, { revokedAt: T0 + 1 })])
+        ?.open,
+      1,
     )
   })
 
-  it('keeps a finding in force when its dismissal no longer reaches it (rated higher, or a security finding now) or was undone', () => {
-    const raised = kept('F1', { severity: 'blocker' })
-    const undone = kept('F2')
+  it('a dismissed finding that is gone from the record is the owner’s, even when the follow-up did not run', () => {
     assert.deepEqual(
-      requestingFromRecord(
-        record([raised, undone]),
-        [dismissal(raised, { severity: 'major' }), dismissal(undone, { revokedAt: T0 + 1 })],
-        levels,
-      ),
-      ['F1', 'F2'],
+      requestStandingFromRecord(own(a), record([], { jobId: 8 }), [secDismissal(a)]),
+      {
+        open: 0,
+        fixed: 0,
+      },
     )
   })
 
-  it('follows the levels: never, and a higher level', () => {
-    const list = record([kept('F1', { severity: 'major' }), kept('F2', { severity: 'blocker' })])
-    assert.deepEqual(requestingFromRecord(list, [], { ...levels, other: 'major' }), ['F1', 'F2'])
-    assert.deepEqual(requestingFromRecord(list, [], { ...levels, other: 'blocker' }), ['F2'])
-    assert.deepEqual(requestingFromRecord(list, [], { ...levels, other: 'never' }), [])
+  it('says nothing for a request that rests on no findings, and for a record that cannot say', () => {
+    assert.equal(requestStandingFromRecord({ jobId: 7, findingKeys: [] }, later([]), []), null)
+    assert.equal(
+      requestStandingFromRecord(own(a), record([], { jobId: 8, findingsUnreadable: true }), []),
+      null,
+    )
+    assert.equal(requestStandingFromRecord(own(a), { ...later([]), gate: 'STOP' }, []), null)
+  })
+})
+
+describe('which findings a request rests on are settled, by the review being published', () => {
+  const key = 'src/a.ts|security|a thing'
+  const key2 = 'src/b.ts|correctness|b thing'
+  const entry = (k: string, status: 'fixed' | 'still' | 'unsure') => ({
+    key: k,
+    title: 't',
+    path: 'p',
+    severity: 'major' as const,
+    status,
+    cited: status === 'fixed' ? 'src/a.ts:1' : '',
+  })
+  const rows = (...findingKeys: string[]) => ({ findingKeys })
+
+  it('is settled only when every key was answered fixed', () => {
+    const panel = { earlier: { entries: [entry(key, 'fixed'), entry(key2, 'fixed')] } }
+    assert.deepEqual(requestStandingFromPanel(rows(key, key2), panel), { open: 0, fixed: 2 })
   })
 
-  it('says nothing for a record that cannot say: unreadable findings, or a review that stopped', () => {
-    assert.equal(requestingFromRecord(record([], { findingsUnreadable: true }), [], levels), null)
-    assert.equal(requestingFromRecord(record([kept('F1')], { gate: 'STOP' }), [], levels), null)
-    assert.deepEqual(
-      requestingFromRecord(record([]), [], levels),
-      [],
-      'a readable review that found nothing',
+  it('a key answered still, unsure, or not mentioned at all stays open', () => {
+    const fixedFirst = entry(key, 'fixed')
+    const open = (entries: ReturnType<typeof entry>[]) =>
+      requestStandingFromPanel(rows(key, key2), { earlier: { entries } })?.open
+    assert.equal(open([fixedFirst, entry(key2, 'still')]), 1)
+    assert.equal(open([fixedFirst, entry(key2, 'unsure')]), 1)
+    assert.equal(open([fixedFirst]), 1)
+    assert.equal(open([]), 2)
+    assert.equal(requestStandingFromPanel(rows(key, key2), {})?.open, 2)
+  })
+
+  it('a finding the owner dismissed or a note set aside is settled, without a cited fix', () => {
+    const aside = (path: string, category: string, title: string) => ({
+      finding: { path, category, title },
+      held: 'blocking',
+      at: 1,
+    })
+    const panel = {
+      earlier: { entries: [entry(key, 'fixed')] },
+      dismissed: [aside('src/b.ts', 'correctness', 'B thing')] as never,
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key, key2), panel), { open: 0, fixed: 1 })
+    const byNote = {
+      noteAside: [{ ...aside('src/b.ts', 'correctness', 'B thing'), noteId: 'm1' }] as never,
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key2), byNote), { open: 0, fixed: 0 })
+  })
+
+  it('no keys is never settled', () => {
+    assert.equal(
+      requestStandingFromPanel(rows(), { earlier: { entries: [entry(key, 'fixed')] } }),
+      null,
     )
   })
 })
@@ -467,11 +547,13 @@ describe('one pass step per row of the table', () => {
     )
     assert.deepEqual(
       step({ pull: moved, headSettled: false, evidence: { requesting: false, own: true } }),
-      {
-        kind: 'clear',
-        why: 'owner_dismissed',
-        reReviewAfter: false,
-      },
+      { kind: 'wait', reason: 'quiet' },
+      'the request stays until the new head can be queued in the same step',
+    )
+    assert.deepEqual(
+      step({ pull: moved, headSettled: false, evidence: { requesting: false, own: false } }),
+      { kind: 'clear', why: 'fixed', reReviewAfter: false },
+      'a later review of the head is already there: nothing to queue',
     )
   })
 
@@ -502,7 +584,9 @@ type Settled = { jobId: number; why: string }
 
 function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWriter>) => void) {
   const gh = new FakeGithub().on('/repos/acme/api/pulls/3/reviews', () =>
-    reviews === 'fail' ? json(500, { message: 'boom' }) : json(200, reviews),
+    reviews === 'fail'
+      ? json(500, { message: 'boom' })
+      : json(200, typeof reviews === 'function' ? (reviews as () => unknown)() : reviews),
   )
   const w = fakeWriter()
   writerOver?.(w)
@@ -530,6 +614,7 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
       },
       now: T0,
       viewer: OWNER,
+      pausedNow: () => false,
     },
   }
 }
@@ -652,6 +737,48 @@ describe('taking a request back', () => {
       refused: true,
     })
     assert.deepEqual(t.settled, [])
+  })
+
+  it('a pause set while the reviews were read stops the dismissal: it is the last look before the write', async () => {
+    for (const pausedNow of [
+      () => true,
+      () => {
+        throw new Error('unreadable')
+      },
+    ]) {
+      const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
+      t.env.pausedNow = pausedNow
+      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), { kind: 'paused' })
+      assert.deepEqual([t.w.calls, t.settled, t.refused], [[], [], []])
+    }
+  })
+
+  it('a dismissal that lost a race with another one is not a refusal: the review now reads as dismissed', async () => {
+    let reads = 0
+    const t = clearEnv(
+      () => [apiReview(100, reads++ === 0 ? 'CHANGES_REQUESTED' : 'DISMISSED')],
+      (w) => {
+        w.writer.dismissReview = () =>
+          Promise.resolve({ ok: false, kind: 'rejected', message: 'already' })
+      },
+    )
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+      kind: 'settled',
+      why: 'already_dismissed',
+    })
+    assert.deepEqual([t.refused, t.settled], [[], [{ jobId: 7, why: 'already_dismissed' }]])
+  })
+
+  it('a refusal whose second read still shows the request standing is a refusal', async () => {
+    const t = clearEnv(
+      () => [apiReview(100, 'CHANGES_REQUESTED')],
+      (w) => {
+        w.writer.dismissReview = () =>
+          Promise.resolve({ ok: false, kind: 'rejected', message: 'no' })
+      },
+    )
+    assert.equal((await clearRequest(t.env as never, row(), 'fixed')).kind, 'failed')
+    assert.deepEqual([t.refused, t.settled], [[7], []])
   })
 
   it('a writer that cannot be had (a stop was asked for) fails without a refusal', async () => {
