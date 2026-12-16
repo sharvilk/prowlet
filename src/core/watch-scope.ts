@@ -8,9 +8,9 @@ import type { RequestLevel, RequestLevels } from './changeRequest.js'
 import type { RepoKey } from './watch-types.js'
 
 /**
- * Whether this version of PRowlet can request changes at all. While false the reader refuses `request_changes = true`,
- * so a repository cannot believe it is on when nothing would act on it. The part that makes a request possible turns
- * this on.
+ * Whether this version of PRowlet can request changes at all. This version cannot, so the reader refuses
+ * `request_changes = true`: a repository cannot believe it is on when nothing would act on it. It is the one switch
+ * for that refusal.
  */
 export const REQUEST_CHANGES_AVAILABLE = false
 
@@ -230,7 +230,7 @@ function readRequestSettings(
     }
     if (typeof flag !== 'boolean') return `'repos.${pattern}.request_changes' must be true or false`
     if (flag && !posts) {
-      return `'repos.${pattern}.request_changes = true' needs publish = "post" in the same entry`
+      return `'repos.${pattern}.request_changes' = true needs publish = "post" in the same entry`
     }
     if (flag && !available) {
       return `'repos.${pattern}.request_changes' cannot be true yet: this version of PRowlet cannot request changes`

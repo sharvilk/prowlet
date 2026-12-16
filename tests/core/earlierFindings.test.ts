@@ -18,6 +18,7 @@ import {
   settleEarlier,
   splitDismissedEarlier,
 } from '../../src/core/earlierFindings.js'
+import { DEFAULT_REQUEST_LEVELS, requests } from '../../src/core/changeRequest.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import { unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
@@ -2529,11 +2530,20 @@ describe('what is posted about a dismissed finding', () => {
   })
 })
 
+const VERDICTS_KEPT = {
+  readInFull: [],
+  diffOnly: [],
+  deleted: [],
+  binary: [],
+  verdictsKept: true as const,
+}
+
 describe('a carried finding keeps the verdict it was given when it was written', () => {
   it('records whether the verifier confirmed each earlier finding; joined findings are confirmed only when every one was', () => {
     const text = 'The helper is never called\nBody.'
     const flags = (...records: Partial<KeptFinding>[]) =>
       earlierFindingsOf({
+        coverage: VERDICTS_KEPT,
         findings: records.map((over, i) => keptOf({ id: `F${i + 1}`, text, ...over })),
       }).map((f) => f.verified)
     assert.deepEqual(flags({ verdict: 'confirmed' }), [true])
@@ -2549,7 +2559,10 @@ describe('a carried finding keeps the verdict it was given when it was written',
       ['unverified', 'unverified'],
       ['confirmed', 'confirmed'],
     ] as const) {
-      const earlier = earlierFindingsOf({ findings: [keptOf({ verdict })] })
+      const earlier = earlierFindingsOf({
+        findings: [keptOf({ verdict })],
+        coverage: VERDICTS_KEPT,
+      })
       for (const answers of [null, new Map<string, FollowupAnswer>()]) {
         const settled = settleEarlier({ earlier, answers, founded: () => false })
         const lists = carryEarlier(settled, { blocking: [], dropped: [], nits: [] })
@@ -2577,6 +2590,85 @@ describe('a carried finding keeps the verdict it was given when it was written',
     const second = outcomeOf().panel
     second.blocking.push(...carryEarlier(settled, { blocking: [], dropped: [], nits: [] }).blocking)
     assert.equal(recordOf(second).findings[0]?.verdict, 'unverified')
+  })
+
+  it('a record without the verdictsKept flag cannot vouch for a stored confirmed: it is carried unverified, still standing, and never asks', () => {
+    const old = { findings: [keptOf({ severity: 'blocker', verdict: 'confirmed' })] }
+    const [earlier] = earlierFindingsOf(old)
+    assert.ok(earlier)
+    assert.equal(earlier.verified, false)
+    const lists = carryEarlier(
+      settleEarlier({ earlier: [earlier], answers: null, founded: () => false }),
+      {
+        blocking: [],
+        dropped: [],
+        nits: [],
+      },
+    )
+    assert.deepEqual(
+      lists.blocking.map((f) => f.verdict),
+      ['unverified'],
+    )
+    assert.deepEqual(lists.dropped, [])
+    const [only] = lists.blocking
+    assert.ok(only)
+    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), false)
+  })
+
+  it('a record made by this version says its verdicts are kept: a stored confirmed is carried confirmed and asks, an unverified one does not', () => {
+    const made = outcomeOf({ kept: [finding('F1', { severity: 'blocker' })] }).panel
+    const [one] = made.blocking
+    assert.ok(one)
+    one.verdict = 'confirmed'
+    const stored = recordOf(made)
+    assert.equal(stored.coverage.verdictsKept, true)
+    const [earlier] = earlierFindingsOf(stored)
+    assert.ok(earlier)
+    const [only] = carryEarlier(
+      settleEarlier({ earlier: [earlier], answers: null, founded: () => false }),
+      { blocking: [], dropped: [], nits: [] },
+    ).blocking
+    assert.ok(only)
+    assert.equal(only.verdict, 'confirmed')
+    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), true)
+    one.verdict = 'unverified'
+    const [unverified] = carryEarlier(
+      settleEarlier({
+        earlier: earlierFindingsOf(recordOf(made)),
+        answers: null,
+        founded: () => false,
+      }),
+      { blocking: [], dropped: [], nits: [] },
+    ).blocking
+    assert.ok(unverified)
+    assert.equal(requests(unverified, DEFAULT_REQUEST_LEVELS), false)
+  })
+
+  it('a finding from an old record that is carried twice never asks, though the second record carries the flag', () => {
+    const carryOnce = (record: Parameters<typeof earlierFindingsOf>[0]): PanelResult => {
+      const next = outcomeOf().panel
+      next.blocking.push(
+        ...carryEarlier(
+          settleEarlier({
+            earlier: earlierFindingsOf(record),
+            answers: null,
+            founded: () => false,
+          }),
+          { blocking: [], dropped: [], nits: [] },
+        ).blocking,
+      )
+      return next
+    }
+    const second = carryOnce({ findings: [keptOf({ severity: 'blocker', verdict: 'confirmed' })] })
+    const secondRecord = recordOf(second)
+    assert.equal(secondRecord.coverage.verdictsKept, true)
+    assert.equal(secondRecord.findings[0]?.verdict, 'unverified')
+    const third = carryOnce(secondRecord)
+    const [only] = third.blocking
+    assert.ok(only)
+    assert.equal(only.verdict, 'unverified')
+    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(recordOf(third).findings[0]?.verdict, 'unverified')
   })
 
   // What each stored finding becomes when carried, written out independently of the code: the list it lands in.
@@ -2609,7 +2701,7 @@ describe('a carried finding keeps the verdict it was given when it was written',
                 ...(lowered === undefined ? {} : { lowered }),
               }
               const earlier = earlierFindingsOf(
-                { findings: [keptOf(stored)] },
+                { findings: [keptOf(stored)], coverage: VERDICTS_KEPT },
                 { loweredHoldsApproval: true },
               )
               const settled = settleEarlier({ earlier, answers: null, founded: () => false })

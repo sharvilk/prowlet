@@ -136,8 +136,8 @@ unusual_files = "post"               # "post" (default): a change to a file that
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
-# Not usable yet: this version cannot request changes, so `request_changes = true` is refused (see "Which findings may
-# request changes" below). The keys below are read and checked already so that the part that turns requesting on adds nothing to the file format.
+# This version cannot request changes, so `request_changes = true` is refused (see "Which findings may request
+# changes" below). The keys are read and checked, and a level is kept, so a file written now stays valid.
 request_changes = false              # default false; true (an exact entry, with publish = "post" in the same entry) is refused for now
 request_changes_security = "major"   # "major" (default) | "blocker" | "never"
 request_changes_intent = "blocker"   # "blocker" (default) | "major" | "never"
@@ -1232,12 +1232,12 @@ holds the same private draft and notice whatever `publish` says, and a fork or a
 draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
 like any other, posted with its severity.
 
-### Which findings may request changes (`changeRequest.ts`, not usable yet)
+### Which findings may request changes (`changeRequest.ts`)
 
 Nothing in this version writes a review that requests changes: no writer call, no outcome and no setting turns it on, and
 `request_changes = true` is refused by the configuration reader (`REQUEST_CHANGES_AVAILABLE` in `watch-scope.ts` is
-`false`; the one constant the part that makes requests possible turns on). What exists is the decision of which findings
-could, and the verdict's count of them, so later parts read one thing.
+`false`, the one switch for that refusal). What exists is the decision of which findings could, and the verdict's count
+of them.
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
@@ -1261,7 +1261,7 @@ The settings, in `config.toml` (exact `owner/name` entry only):
 
 | Key | Accepts | Refused when |
 | --- | --- | --- |
-| `request_changes` | `true` or `false` (default `false`) | not a boolean (`'repos.<entry>.request_changes' must be true or false`); `true` on an `owner/*` entry (`... is not allowed on an owner/* entry: requesting changes is a choice for one named repository`); `true` with `publish` not `"post"` in the same entry (`'repos.<entry>.request_changes = true' needs publish = "post" in the same entry`); `true` while this version cannot request changes (`'repos.<entry>.request_changes' cannot be true yet: this version of PRowlet cannot request changes`). `false` is accepted on an `owner/*` entry |
+| `request_changes` | `true` or `false` (default `false`) | not a boolean (`'repos.<entry>.request_changes' must be true or false`); `true` on an `owner/*` entry (`... is not allowed on an owner/* entry: requesting changes is a choice for one named repository`); `true` with `publish` not `"post"` in the same entry (`'repos.<entry>.request_changes' = true needs publish = "post" in the same entry`); `true` while this version cannot request changes (`'repos.<entry>.request_changes' cannot be true yet: this version of PRowlet cannot request changes`). `false` is accepted on an `owner/*` entry |
 | `request_changes_security`, `request_changes_intent`, `request_changes_other` | `"major"`, `"blocker"`, `"never"` | any other value, including `"minor"`, `"nit"`, `"MAJOR"`, a number or a boolean (`... must be "major", "blocker" or "never": a level below major is not allowed`); any of them on an `owner/*` entry, because an exact entry replaces a wildcard whole and a wildcard level could never apply |
 
 A level key is accepted and kept while `request_changes` is false or absent, so switching it off keeps the levels. The
@@ -5790,14 +5790,19 @@ stays open. Everything else leaves it open:
 | `still`, or no answer | a question | `unsure` | a question |
 | `unsure` | a finding or a question | `unsure` | a question |
 
-A carried finding keeps the verdict it was written with. The record stores each finding's verdict, and
-`EarlierFinding.verified` says whether it was `confirmed`; a carried standing finding comes back `confirmed` when it was
-and `unverified` when it was not (past the verification cap, or with an unfounded refutation), and the next record
-stores the same word, so being carried again never turns it into a verifier-confirmed finding. Where it lands does not
+A carried finding keeps the verdict it was written with, when the record can vouch for it. The record stores each
+finding's verdict, and every record made from this version on says so with `coverage.verdictsKept` (the way
+`coverage.foldDuplicates` says how a record was folded). `EarlierFinding.verified` is true only for a stored `confirmed`
+in such a record: a carried standing finding comes back `confirmed` when it was, and `unverified` when it was not (past
+the verification cap, or with an unfounded refutation) or when its record has no `verdictsKept` (a record made by an
+earlier version may hold `confirmed` for a finding the verifier never confirmed, and nothing tells them apart). The next
+record stores the word it was carried with, so being carried again never turns a finding into a verifier-confirmed one;
+only a verifier in a new review does that. `verdictsKept` changes nothing else: where a finding lands, and so every
+approval, is the same. Where it lands does not
 change: a standing finding is in `blocking` and counts against an approval either way (`carryEarlier` puts both words
 there), so no approval gets easier. Joined findings count as confirmed only when each was. What reads the word: the
 window's per-finding line says "checked and confirmed" for `confirmed` and "not double-checked" for `unverified` (a carried
-unverified finding used to read confirmed), `prowlet findings` and the chat's facts say only whether a finding stood
+unverified finding, and one carried from a record without `verdictsKept`, used to read confirmed), `prowlet findings` and the chat's facts say only whether a finding stood
 and so do not change, the posted review never shows a verdict, and the decision of which findings may request changes
 (above) reads it, so a carried finding requests only if it was confirmed.
 
@@ -5866,7 +5871,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
-| `changeRequest.ts` | `kindOf`, `requests`, `requestingIds`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes"; nothing requests yet) |
+| `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes"; this version cannot request changes) |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |

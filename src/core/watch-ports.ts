@@ -155,6 +155,8 @@ export type KeptFinding = {
  * that no column is needed for the second.
  */
 export type KeptCoverage = {
+  /** Set on every record made from this version on: each finding's stored verdict is the verifier's own word. A record without it may hold `confirmed` for a finding the verifier never confirmed, so it does not count as confirmed for requesting changes. */
+  verdictsKept?: true
   /** The `fold_duplicates` setting the review was written up with, so its counts do not change when the setting does. Absent on a record made before it was kept: today's setting is used. */
   foldDuplicates?: boolean
   /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */

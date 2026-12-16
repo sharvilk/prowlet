@@ -59,7 +59,7 @@ export type EarlierFinding = {
   lens: LensName
   /** It said the change does not do what the pull request claims. */
   claim: boolean
-  /** The verifier confirmed it when it was written (its stored verdict is `confirmed`); false for one that was never put to the verifier or that the verifier was not sure of or refuted. */
+  /** The verifier confirmed it when it was written: its stored verdict is `confirmed` in a record that says its verdicts are kept as they were. False for one never put to the verifier, one the verifier was unsure of or refuted, and any finding of a record made before that was said (it may have been relabelled `confirmed` without the verifier). */
   verified: boolean
   kind: EarlierKind
   /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
@@ -185,6 +185,8 @@ export function earlierFindingsOf(
 ): EarlierFinding[] {
   if (record === null) return []
   const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
+  // Only a record that says its verdicts are kept as they were can vouch for a stored `confirmed`.
+  const verdictsKept = record.coverage?.verdictsKept === true
   const candidates: Candidate[] = []
   for (const kept of record.findings) {
     // A severity or category this version does not know is kept at the heaviest weight, never dropped.
@@ -206,7 +208,7 @@ export function earlierFindingsOf(
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
-      verified: kept.verdict === 'confirmed',
+      verified: verdictsKept && kept.verdict === 'confirmed',
       kind,
       deletedBefore: deleted.has(comparablePath(kept.file)),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),

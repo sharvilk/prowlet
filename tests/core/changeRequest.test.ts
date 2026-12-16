@@ -1,6 +1,7 @@
 // Which findings may ask for changes: the golden table of one finding (both directions), the levels, the parity of
 // the kind with the weight the approval modes give, and the lists the verdict builds it from (folded entries, the
-// owner's dismissals, the notes that set a finding aside, a finding carried from an earlier review).
+// owner's dismissals, the notes that set a finding aside). A finding carried from an earlier review is tested in
+// earlierFindings.test.ts.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -11,20 +12,12 @@ import {
   entryRequests,
   kindOf,
   requests,
-  requestingIds,
 } from '../../src/core/changeRequest.js'
 import type { Candidate, FindingKind, RequestLevels } from '../../src/core/changeRequest.js'
-import {
-  carriedFinding,
-  carryEarlier,
-  earlierFindingsOf,
-  settleEarlier,
-} from '../../src/core/earlierFindings.js'
 import { CATEGORIES, SEVERITIES } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import type { PanelFinding } from '../../src/core/panelResult.js'
-import type { KeptFinding } from '../../src/core/watch-ports.js'
 import { finding } from '../findingFixtures.js'
 import { panelRun } from '../panelFixtures.js'
 
@@ -240,17 +233,6 @@ describe('one finding, under the default levels and a few others (both direction
         assert.equal(requests(cand({ severity }), levels({ other: level })), expected)
       }
     }
-  })
-
-  it('requestingIds lists the ids that ask, in order', () => {
-    const list = [
-      cand({ id: 'F1' }),
-      cand({ id: 'F2', verdict: 'unverified' }),
-      cand({ id: 'F3', category: 'security', severity: 'major' }),
-      cand({ id: 'F4', severity: 'major' }),
-    ]
-    assert.deepEqual(requestingIds(list, DEFAULT_REQUEST_LEVELS), ['F1', 'F3'])
-    assert.deepEqual(requestingIds([], DEFAULT_REQUEST_LEVELS), [])
   })
 
   it('an entry that absorbed others asks when any member asks, each by its own kind and level', () => {
@@ -470,53 +452,5 @@ describe('the verdict names the entries that may ask for changes', () => {
     const v = panelVerdict(panel, { requestLevels: DEFAULT_REQUEST_LEVELS })
     assert.ok(v.ok)
     assert.deepEqual(v.findings.requesting, ['F1'])
-  })
-})
-
-describe('a finding carried from an earlier review asks only when the verifier confirmed it then', () => {
-  const stored = (over: Partial<KeptFinding>): KeptFinding => ({
-    id: 'F1',
-    severity: 'blocker',
-    category: 'correctness',
-    file: 'src/a.ts',
-    line: 11,
-    endLine: null,
-    text: 'The loop skips the last row\nThe final page is never shown.',
-    kept: true,
-    lens: 'correctness',
-    verdict: 'confirmed',
-    ...over,
-  })
-
-  const carried = (over: Partial<KeptFinding>): PanelFinding => {
-    const earlier = earlierFindingsOf({ findings: [stored(over)] })
-    const settled = settleEarlier({ earlier, answers: null, founded: () => false })
-    const lists = carryEarlier(settled, { blocking: [], dropped: [], nits: [] })
-    const [only] = lists.blocking
-    assert.ok(only, 'control: a standing finding is carried into the blocking list')
-    return only
-  }
-
-  it('stored confirmed: carried as confirmed, and asks', () => {
-    const only = carried({})
-    assert.equal(only.verdict, 'confirmed')
-    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), true)
-  })
-
-  it('stored unverified: carried as unverified, still standing, and does not ask', () => {
-    const only = carried({ verdict: 'unverified' })
-    assert.equal(only.verdict, 'unverified')
-    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), false)
-  })
-
-  it('carriedFinding keeps unverified for one that was and confirmed for one that was', () => {
-    for (const [verdict, expected] of [
-      ['confirmed', 'confirmed'],
-      ['unverified', 'unverified'],
-    ] as const) {
-      const [earlier] = earlierFindingsOf({ findings: [stored({ verdict })] })
-      assert.ok(earlier)
-      assert.equal(carriedFinding(earlier, false).verdict, expected)
-    }
   })
 })

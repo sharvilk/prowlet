@@ -499,7 +499,7 @@ describe('request_changes and its levels', () => {
 
   it('refuses request_changes = true without publish = "post" in the same entry, a missing publish counting as draft', () => {
     const sentence =
-      '\'repos.acme/api.request_changes = true\' needs publish = "post" in the same entry'
+      '\'repos.acme/api.request_changes\' = true needs publish = "post" in the same entry'
     assert.equal(refusedOn(on({ publish: 'draft' })), sentence)
     assert.equal(refusedOn({ repos: { 'acme/api': { request_changes: true } } }), sentence)
     // the wildcard does not lend its publish to an exact entry

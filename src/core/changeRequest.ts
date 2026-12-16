@@ -57,11 +57,6 @@ export function requests(finding: Candidate, levels: RequestLevels): boolean {
   return needed >= 0 && has >= 0 && has >= needed
 }
 
-/** The ids of the findings in a list that may ask for changes. */
-export function requestingIds(list: readonly Candidate[], levels: RequestLevels): string[] {
-  return list.filter((finding) => requests(finding, levels)).map((finding) => finding.id)
-}
-
 /**
  * Whether a listed entry may ask for changes: the entry or any finding folded into it does, each by its own kind
  * and level, so a security finding folded into a minor still counts as the security finding it is.
