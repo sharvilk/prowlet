@@ -392,6 +392,34 @@ describe('which finding carries Dismiss when a refuted one shares its fingerprin
   })
 })
 
+describe('which finding carries Dismiss when two findings share a title', () => {
+  it('gives each the number the findings view gave it, by the ids the record stored, not by the order the page lists them', () => {
+    const twin = (id: string, line: number, body: string): KeptFinding =>
+      ({
+        ...finding(id, 'major', 'same.ts', line, true),
+        text: `same title\n${body}`,
+      }) as KeptFinding
+    const rec = record({ findings: [twin('s1', 20, 'one'), twin('s2', 5, 'two')] })
+    const key = keyOfKept(rec.findings[0] as KeptFinding)
+    const detail = pullDetail({
+      record: rec,
+      usage: [],
+      holding: [
+        { id: 'F1', key, storedIds: ['s1'] },
+        { id: 'F2', key, storedIds: ['s2'] },
+      ],
+    })
+    assert.ok(detail)
+    assert.deepEqual(
+      detail.findings.map((f) => [f.id, f.holdId]),
+      [
+        ['s2', 'F2'],
+        ['s1', 'F1'],
+      ],
+    )
+  })
+})
+
 describe('a dropped job and a dry needs-you notice', () => {
   it('gives the reason a job was dropped', () => {
     const story = pullStory(
