@@ -85,6 +85,8 @@ type Renewed =
       pausedFor: CarriedSwitches['pausedFor']
       approvalsOff: boolean
       kept: number
+      /** How many requests for changes of PRowlet's own stood and were carried over. */
+      requests: number
       pins: number
       flagged: string[]
       /** Pull requests whose interrupted approval could not be watched: the closed ones came across with their notice. */
@@ -134,7 +136,7 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       '  stays   config.toml and its .bak files, clones/, the window token and everything else in that folder',
     )
     say(
-      '  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval PRowlet posted on a pull request still watched',
+      '  carried over   the pause switch, the approvals switch, the repository pins, and the records that keep each approval or request for changes PRowlet posted on a pull request still watched',
     )
     say('A running background service is stopped for a moment and started again.')
     say('Every pull request waiting for you becomes the backlog; none is reviewed until you ask.')
@@ -322,7 +324,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
   )
   if (result.unreadable !== null) {
     say(
-      `  old state  could not be read (${result.unreadable}), so nothing was carried over and no approval of PRowlet's is being watched; the old files are in the backup folder`,
+      `  old state  could not be read (${result.unreadable}), so nothing was carried over and no approval or request for changes of PRowlet's is being watched; the old files are in the backup folder`,
     )
     say(
       '  reviews    paused and approving off until you have looked; `prowlet resume` and `prowlet approvals on` undo that',
@@ -333,6 +335,11 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
         ? "  approvals  none of PRowlet's approvals was standing, so none needs watching"
         : `  approvals  kept watching ${result.kept} approval${result.kept === 1 ? '' : 's'} PRowlet posted; a new commit still takes each back`,
     )
+    if (result.requests > 0) {
+      say(
+        `  requests   kept watching ${result.requests} request${result.requests === 1 ? '' : 's'} for changes PRowlet made; each is taken back when its pull request closes or a review shows the problems gone`,
+      )
+    }
     say(
       result.paused
         ? result.pausedFor === 'usage-limit'
@@ -481,11 +488,13 @@ async function moveAndRenew(
     return undo(`a fresh state database could not be made (${errorCodeOf(error)})`)
   }
   let kept = 0
+  let requests = 0
   let pins = 0
   if (old.kind === 'read') {
     try {
       const carried = await app.history.carryOver(old.carry)
       kept = carried.approvals
+      requests = carried.requests
       pins = carried.pins
     } catch (error) {
       const pull = (error as { pull?: unknown }).pull
@@ -502,6 +511,7 @@ async function moveAndRenew(
     pausedFor: switches.pausedFor ?? null,
     approvalsOff: switches.approvalsOff === true,
     kept,
+    requests,
     pins,
     flagged,
     unwatched: old.kind === 'read' ? (old.unrecorded ?? []) : [],

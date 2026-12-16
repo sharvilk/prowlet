@@ -131,6 +131,8 @@ export type HoldEnv = {
     | 'listDismissals'
     | 'logApproval'
     | 'approvalLogged'
+    | 'liveChangeRequest'
+    | 'liveChangeRequestIds'
     | 'recordApproval'
     | 'touchJobNotifications'
     | 'settleApprovalHold'
@@ -587,6 +589,20 @@ export async function reDecideHold(
     // A rate limit ends the pass, as the pass's own reads do; any other failure is a gate that does not hold.
     if (error instanceof GithubError && error.kind === 'rate_limited') return 'stop'
   }
+  // A request for changes of PRowlet's own holds the approval; a ledger that cannot be read holds it too.
+  let own: { stands: boolean; ids: number[] } | null = null
+  try {
+    own = {
+      stands: store.liveChangeRequest(hold.repo, hold.number) !== null,
+      ids: store.liveChangeRequestIds(hold.repo, hold.number),
+    }
+  } catch {
+    // the ledger could not be read
+  }
+  if (own === null) {
+    defer()
+    return 'done'
+  }
   const watcher = store.getState()
   const gates = approvalFactsNow({
     codeSwitch: codeSwitch(env.switchOverride),
@@ -603,6 +619,8 @@ export async function reDecideHold(
     },
     requested: true,
     viewerLogin: watcher.login,
+    ownRequestStands: own.stands,
+    ownRequestIds: own.ids,
     // the held review had its intent lens: only such a review is held
     intentRan: true,
     // the setting is read again, so a guard switched on since the review still holds a review with unread files back

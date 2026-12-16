@@ -266,6 +266,7 @@ default is `balanced`.
 | A finding above a nit that the pull request does not do what it says (from the intent lens, or tagged as such by any other pass) | Comment | Comment | Comment |
 | An open question (the verifier could not settle a finding) | Comment | Comment | Comment |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
+| A request for changes still standing: PRowlet's own, another reviewer's (unless `hold_for_others = false`), or one you wrote by hand | Comment | Comment | Comment |
 
 A nit never holds an approval, in any mode and whatever its category or lens. Minors are counted after findings of one root cause are merged into one entry (a folded entry weighs as the most serious finding it absorbed). A finding the checks rated on both sides
 of the nit line (a nit against a minor) counts at the higher severity: it is a minor, never a hand-over to you, in every
@@ -273,6 +274,13 @@ mode. An approval with comments is posted as one approval whose first line is "A
 with the minors and nits as inline comments on the changed lines (and in the body where a finding has no line), and you
 are told "Approved with N minor findings (balanced mode)." A value PRowlet does not know acts as `strict`, and
 `config.toml` refuses it. `prowlet approvals status` and `prowlet doctor` show a mode that is not `balanced`.
+
+A request for changes that still stands holds an approval whatever the mode. That includes one you wrote by hand on the pull
+request: PRowlet and you are one GitHub account, and PRowlet used to ignore your own request because it could not tell it from
+one of its own. It now keeps a record of the requests for changes it makes and tells yours from its own by that record, so
+yours holds the approval (as another reviewer's does, and `hold_for_others = false` in the repository's entry approves over
+it) and PRowlet never touches it. PRowlet cannot make a request for changes yet. `prowlet pause` and `prowlet status` list
+the requests of its own that still stand.
 
 ### Earlier findings, new commits and asking again
 

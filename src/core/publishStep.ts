@@ -29,6 +29,7 @@
 // deletion, and every sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
 
 import { changedFilesOf } from './changedFiles.js'
+import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { countFindings } from './notifyEvent.js'
 import type { FindingCounts } from './notifyEvent.js'
 import {
@@ -84,7 +85,7 @@ import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFa
 import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
-import type { GithubHttp, NewOutcome } from './watch-ports.js'
+import type { GithubHttp, NewOutcome, StoredChangeRequest } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
 import type {
   ApprovalMode,
@@ -131,6 +132,16 @@ export type ApprovalStepInput = {
   switchOverride?: boolean
 }
 
+/** What the publish step needs of the request ledger: what stands, and the one call that takes a request back. */
+export type RequestStepInput = {
+  /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
+  live: () => StoredChangeRequest | null
+  /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
+  ids: () => readonly number[]
+  /** Takes the request back (`clearRequest`): the reviews are read, the row proved, the dismissal sent and the row settled. */
+  clear: (row: StoredChangeRequest, why: ClearWhy) => Promise<ClearResult>
+}
+
 export type PublishStepInput = {
   job: ReviewJob
   /** What the review panel concluded. */
@@ -175,6 +186,8 @@ export type PublishStepInput = {
   noteIdsNow?: () => Promise<ReadonlySet<string> | null>
   /** What an approval needs besides the review. */
   approval: ApprovalStepInput
+  /** The request ledger. Absent counts as no request standing and none to take back. */
+  requests?: RequestStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
   writer: () => ApprovalWriter
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
@@ -481,6 +494,8 @@ async function plan(input: PublishStepInput): Promise<Plan> {
   }
   // The state is read for the decision only where an approval is possible; the same read serves the body's notes.
   const wantsApproval = input.publish === 'post' && input.approval.approve
+  // A ledger that cannot be read counts as a request standing: an approval waits rather than go over it.
+  const own = ownRequestOf(input)
   const prState = wantsApproval ? await readStateOf(input, repo) : undefined
   const policyInput: PolicyInput = {
     verdict: verdict.verdict,
@@ -497,6 +512,8 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       acceptStaleApproval: input.approval.acceptStaleApproval,
       holdForOthers: input.approval.holdForOthers,
       ownerSwitch: input.approval.ownerSwitch,
+      ownRequestStands: own === null || own.stands,
+      ownRequestIds: own?.ids ?? [],
       reviewedBaseRef: job.baseRef,
       ...(input.approval.requireFullRead === undefined
         ? {}
@@ -707,6 +724,10 @@ function recorded(
   }
 }
 
+/** The history sentence of a review that took PRowlet's own request for changes back first. */
+const TOOK_BACK_EVENT =
+  'took back its request for changes: this commit no longer has the problems it listed'
+
 /** For a sensitive change, which kind of file it touched, appended to the owner's reason. */
 const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
   why === 'sensitive_files' && p.sensitiveKind !== null
@@ -717,7 +738,7 @@ const reasonOf = (decision: Decision): string => decision.reason
 
 /** Whether the reason can stop holding without the pull request's head moving. */
 const liftsByItself = (why: NotApprovedWhy | undefined): boolean =>
-  why === 'state' || why === 'others_changes_requested'
+  why === 'state' || why === 'others_changes_requested' || why === 'request_standing'
 
 /**
  * The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note.
@@ -728,6 +749,49 @@ async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Pro
   const state = p.state === undefined ? await readStateOf(input, repo) : p.state
   if (state !== null && state.headSha === input.job.headSha) return stateNotes(state, acknowledged)
   return [STATE_UNREAD_NOTE]
+}
+
+/** What the ledger says of PRowlet's own requests on this pull request: whether one stands, and their review ids. Null when it cannot be read. */
+function ownRequestOf(input: PublishStepInput): { stands: boolean; ids: readonly number[] } | null {
+  const { requests } = input
+  if (requests === undefined) return { stands: false, ids: [] }
+  try {
+    return { stands: requests.live() !== null, ids: requests.ids() }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Takes PRowlet's own standing request back when this very review shows its problems gone: the request is dismissed
+ * before the review is decided, so the review can approve in the same breath. It happens only for a live run, with the
+ * repository still asking for requests, PRowlet not paused, the pull request open and still at the reviewed head, a
+ * review that finished, and nothing in it that still asks for changes. Anything else leaves the request standing (the
+ * approval waits and the review goes out as the Comment it is). Returns whether a request was taken back.
+ */
+async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
+  const { requests, job } = input
+  if (requests === undefined || input.dry) return false
+  try {
+    const row = requests.live()
+    if (row === null || row.state !== 'standing' || input.pausedNow()) return false
+    const settings = await input.readPostSettings()
+    if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
+    if (input.panel.gate === 'STOP') return false
+    const verdict = panelVerdict(input.panel, {
+      foldDuplicates: input.foldDuplicates,
+      requestLevels: settings.requestLevels,
+    })
+    if (!verdict.ok || verdict.verdict.requesting !== 0) return false
+    const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+    const live = await readLivePull(input.http, repo, job.number, input.sleep)
+    if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
+      return false
+    }
+    return (await requests.clear(row, 'fixed')).kind === 'cleared'
+  } catch {
+    return false
+  }
 }
 
 /** What the one last look read right before a write: the pause, the owner's switch, the configuration, and the owner's request. */
@@ -840,6 +904,8 @@ async function approvalLook(
   } catch {
     return { why: 'unreadable' }
   }
+  const own = ownRequestOf(input)
+  if (own === null) return { why: 'unreadable' }
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
   const state = await readStateOf(input, repo)
   const why = approvalBlock(
@@ -861,6 +927,8 @@ async function approvalLook(
       // requested reviewers once they have reviewed, so being off the list does not hold the approval back.
       requested: look.requested || look.standsIn,
       viewerLogin: input.state.login,
+      ownRequestStands: own.stands,
+      ownRequestIds: own.ids,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
       // the setting is read again, so a guard switched on after the decision still holds the approval back
@@ -1027,6 +1095,7 @@ async function liveEffect(
   input: PublishStepInput,
   p: Plan,
   trace: { reviewId: number | null; body?: string },
+  tookBack: boolean,
 ): Promise<PublishStepResult> {
   const { decision, findings } = p
   const { job, http, notified, now } = input
@@ -1057,6 +1126,7 @@ async function liveEffect(
   const shared = {
     reviewedHead: job.headSha,
     again: job.asked,
+    ...(tookBack ? { tookBack: true as const } : {}),
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
@@ -1275,10 +1345,12 @@ async function liveEffect(
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
   const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
+    const tookBack = await takeBackRequest(input)
     const p = await plan(input)
     if (input.dry) return dryEffect(input, p)
-    const step = await liveEffect(input, p, trace)
-    return trace.body === undefined ? step : { ...step, draftText: trace.body }
+    const step = await liveEffect(input, p, trace, tookBack)
+    const told = tookBack ? { ...step, events: [...step.events, TOOK_BACK_EVENT] } : step
+    return trace.body === undefined ? told : { ...told, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }

@@ -376,6 +376,8 @@ function gatesOf(
       closed: false,
     },
     viewerLogin: facts.viewerLogin,
+    ownRequestStands: approvalInput?.ownRequestStands === true,
+    ownRequestIds: approvalInput?.ownRequestIds ?? [],
     reviewedHead: verdict.reviewedHead,
     reviewedBaseRef: approvalInput?.reviewedBaseRef ?? '',
     intentRan: verdict.lensesRan.includes(INTENT_LENS),

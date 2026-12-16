@@ -23,6 +23,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
   same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
   repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
 
+### Changed
+
+- An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
+  GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
+  account. It now keeps a record of the requests for changes it makes (it cannot make one yet) and tells yours from its
+  own by that record. Yours holds the approval like another reviewer's, and `hold_for_others = false` in the
+  repository's entry approves over it; PRowlet never takes back a request you made. `prowlet pause` and `prowlet status`
+  list the requests of its own that still stand, none of which exists yet. The state database moves to version 26 (a
+  table for that record); an older PRowlet will not open it.
+
 ### Fixed
 
 - A finding from an earlier review that the second check had never confirmed is no longer shown as "checked and

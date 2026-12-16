@@ -928,6 +928,12 @@ is in this PRowlet's schema and an older PRowlet cannot open it.
 Every `approval_log` row is read (all pull requests), so a later re-review finds that a head was already approved. The other rows that keep an approval watched are those of every pull request with an approved outcome that is not settled, or an
 open hold that may be live: an `unconfirmed` hold, or a `held` hold whose head has an `approval_log` row.
 
+A live request for changes of PRowlet's own (a `change_requests` row that is `writing` or `standing`) keeps its pull request watched
+as well: the ledger row, the job it points at and the pull request's `head_seen` row are carried, and the copy is counted back
+(live requests per pull request) like the approvals. `STANDING_SQL` is a second copy, in SQL, of what the ledger and the head-move
+pass call standing; a test runs both over every state a request can be in. The findings and the owner's dismissals of such a pull
+request are not carried, so a carried request is cleared by its pull request closing, by being told to stop, or by the next review.
+
 `moveAside(stamp)` writes `manifest.txt` first ("reset in progress", the names), renames the files in, and rewrites it
 ("reset complete"). A rename that fails puts back what was moved and rejects with `MoveAsideError` (`code`, `left`,
 `folder`, `movedCount`); `left` names the files that could not be put back; a file it never moved is not touched. When
@@ -936,7 +942,7 @@ which files are still in the backup folder. `undo()` on a finished move first re
 made since, then moves the old files back, and returns the names that could not be put back. Nothing is ever deleted except
 that fresh database and the manifest of a move that was put back whole. `carryOver(carry)` writes the rows `readOld` read by
 the columns both databases have, in one transaction, counts each pull request's open approved rows back against the old
-count, and rejects with `CarryError` (`code`, `pull`) after rolling back; it returns how many approvals and pins it wrote.
+count, and rejects with `CarryError` (`code`, `pull`) after rolling back; it returns how many approvals, requests for changes and pins it wrote.
 Everything else in the state folder is not named here, so it cannot move.
 
 ## signals.ts: stop requests

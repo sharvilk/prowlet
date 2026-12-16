@@ -3,9 +3,11 @@
 
 import { DEFAULT_REQUEST_LEVELS } from '../src/core/changeRequest.js'
 import type { Finding } from '../src/core/findings.js'
+import type { ClearResult, ClearWhy } from '../src/core/changeRequests.js'
 import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../src/core/publishStep.js'
+import type { StoredChangeRequest } from '../src/core/watch-ports.js'
 import type { ApprovalMode, PublishMode } from '../src/core/watch-scope.js'
 import type { ReviewJob } from '../src/core/watch-types.js'
 import { FakeGithub, json } from './fake-github.js'
@@ -160,6 +162,14 @@ export type Setup = {
   approvalLogged?: boolean
   /** Replaces the code switch for the decision and the last look; default untouched, so approving is off. */
   approvalSwitch?: boolean
+  /** The pull request's live ledger row (`throws`: the ledger cannot be read); absent: the step has no ledger at all. */
+  requestRow?: StoredChangeRequest | null | 'throws'
+  /** The review ids of PRowlet's own requests; default the live row's review id. */
+  requestIds?: readonly number[]
+  /** What taking the request back answers; default `cleared`. A `cleared` answer leaves no row behind. */
+  clearAnswer?: ClearResult
+  /** The repository's `request_changes` in the configuration read right before writing (default off). */
+  requestChanges?: boolean
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
   /** Replaces the pull request's `requested_teams` outright. */
@@ -184,6 +194,8 @@ export const CLEAR_STATE: PrState = {
 
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
+  const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  let gone = false
   const w = fakeWriter()
   const built = { writers: 0 }
   let reads = 0
@@ -294,6 +306,32 @@ export function build(over: Setup = {}) {
       approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
       ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
+    ...(over.requestRow === undefined
+      ? {}
+      : {
+          requests: {
+            live: () => {
+              if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
+              return gone ? null : over.requestRow === undefined ? null : over.requestRow
+            },
+            ids: () => {
+              if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
+              const row = over.requestRow
+              return gone
+                ? []
+                : (over.requestIds ??
+                    (row === null || row === undefined || row.reviewId === null
+                      ? []
+                      : [row.reviewId]))
+            },
+            clear: (row: StoredChangeRequest, why: ClearWhy) => {
+              cleared.push({ row, why })
+              const answer: ClearResult = over.clearAnswer ?? { kind: 'cleared' }
+              if (answer.kind === 'cleared') gone = true
+              return Promise.resolve(answer)
+            },
+          },
+        }),
     ...(over.dismissalsStand === undefined
       ? {}
       : {
@@ -326,7 +364,7 @@ export function build(over: Setup = {}) {
               noteAsideHoldsApproval:
                 over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
-              requestChanges: false,
+              requestChanges: over.requestChanges ?? false,
               requestLevels: DEFAULT_REQUEST_LEVELS,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
@@ -349,7 +387,7 @@ export function build(over: Setup = {}) {
       return Promise.resolve()
     },
   }
-  return { input, gh, w, built, sleeps, logs, step: () => publishStep(input) }
+  return { input, gh, w, built, sleeps, logs, cleared, step: () => publishStep(input) }
 }
 
 export const reasonOf = (step: PublishStepResult): string | undefined =>

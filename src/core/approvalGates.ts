@@ -13,8 +13,8 @@
 //
 // Gates run in a fixed order and the first that fails is the answer, so the reason a short Comment gives
 // is always the first thing standing in the way. `state` is last: a review that comes back `state` was
-// blocked by the pull request's state alone. That and `others_changes_requested` (just before it) are the two blocks
-// that can lift by themselves.
+// blocked by the pull request's state alone. That, `others_changes_requested` and `request_standing` (just before it)
+// are the blocks that can lift by themselves.
 
 import { asciiLower } from './marker.js'
 import { stateBlocks } from './prState.js'
@@ -57,6 +57,7 @@ export const NOT_APPROVED_WHY = [
   'head_moved',
   'unreadable',
   'stale_rule',
+  'request_standing',
   'others_changes_requested',
   'state',
   'dismissal_undone',
@@ -92,6 +93,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
+  request_standing:
+    "PRowlet's own request for changes on this pull request still stands, and an approval waits until it is taken back",
   others_changes_requested:
     "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
@@ -129,6 +132,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   skipped: 'settings',
   not_requested: 'settings',
   stale_rule: 'settings',
+  request_standing: 'author',
   others_changes_requested: 'left_to_reviewer',
   dropped: 'left_to_reviewer',
   lowered: 'left_to_reviewer',
@@ -187,9 +191,11 @@ export type ApprovalGateFacts = {
   staleAcknowledged: boolean
   /** The repository's `hold_for_others`. */
   holdForOthers: boolean
+  /** A request for changes of PRowlet's own stands on the pull request (the ledger has a live row for it). */
+  ownRequestStands: boolean
   /**
    * Another reviewer's request for changes stands: true when one does, false when none does (the author's, the
-   * owner's and so PRowlet's own are not another's); null when the reviews could not be read.
+   * author's and PRowlet's own are not another's; the owner's own request by hand is); null when the reviews could not be read.
    */
   othersRequestChanges: boolean | null
 }
@@ -235,6 +241,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (f.state === null) return 'unreadable'
   if (f.state.headSha !== f.reviewedHead) return 'head_moved'
   if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
+  if (f.ownRequestStands) return 'request_standing'
   if (f.holdForOthers) {
     if (f.othersRequestChanges === null) return 'unreadable'
     if (f.othersRequestChanges) return 'others_changes_requested'
@@ -273,8 +280,12 @@ export type ApprovalFactsInput = {
     repositoryId: string | null
     closed: boolean
   }
-  /** The signed-in account (the owner, and so PRowlet); its own request for changes never holds an approval. */
+  /** The signed-in account (the owner, and so PRowlet): its request for changes holds an approval unless the ledger says it is PRowlet's own. */
   viewerLogin: string | null
+  /** A request for changes of PRowlet's own stands. Absent means none does. */
+  ownRequestStands?: boolean
+  /** The review ids of PRowlet's own requests on the pull request (the ledger's). Absent means none. */
+  ownRequestIds?: readonly number[]
   /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
   requested?: boolean
   reviewedHead: string
@@ -312,6 +323,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     reviewedHead: i.reviewedHead,
     currentHead: i.pull.headSha,
     state: i.state,
+    ownRequestStands: i.ownRequestStands === true,
     staleAcknowledged: i.settings.acceptStaleApproval,
     holdForOthers: i.settings.holdForOthers,
     othersRequestChanges:
@@ -320,6 +332,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
         : othersRequestChanges(i.state.changeRequestedBy, {
             author: i.pull.authorLogin,
             viewer: i.viewerLogin,
+            ownIds: i.ownRequestIds ?? [],
           }),
   }
 }

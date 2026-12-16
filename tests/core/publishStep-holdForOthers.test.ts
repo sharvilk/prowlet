@@ -11,13 +11,13 @@ import {
   publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
 import { UNNAMED_REVIEWER } from '../../src/core/prStateReviews.js'
-import { clearState } from '../approvalFixtures.js'
+import { clearState, standing } from '../approvalFixtures.js'
 import { HEAD, build } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER } from '../fixtures/github.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
-const REQUESTED = clearState(HEAD, { changeRequestedBy: ['quinn-reviewer'] })
+const REQUESTED = clearState(HEAD, { changeRequestedBy: [standing('quinn-reviewer')] })
 
 describe('hold_for_others at the decision', () => {
   it("another reviewer's standing request for changes holds the approval: a Comment goes out instead", async () => {
@@ -29,21 +29,36 @@ describe('hold_for_others at the decision', () => {
     assert.equal(step.notification?.kind, 'posted')
   })
 
-  it('a request from the author, from the owner (and so PRowlet) does not hold', async () => {
-    for (const requester of ['sam-author', OWNER, 'Sam-Author']) {
+  it('a request from the author does not hold, in any letter case', async () => {
+    for (const requester of ['sam-author', 'Sam-Author']) {
       const t = build({
         ...APPROVE,
-        prState: clearState(HEAD, { changeRequestedBy: [requester] }),
+        prState: clearState(HEAD, { changeRequestedBy: [standing(requester, 5)] }),
       })
       await t.step()
       assert.equal(t.w.approved().length, 1, requester)
     }
   })
 
+  it('a request the owner made by hand holds, the review id telling it from PRowlet’s own', async () => {
+    const byHand = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { changeRequestedBy: [standing(OWNER, 5)] }),
+    })
+    await byHand.step()
+    assert.deepEqual(byHand.w.approved(), [])
+    const noId = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { changeRequestedBy: [standing(OWNER)] }),
+    })
+    await noId.step()
+    assert.deepEqual(noId.w.approved(), [], 'a request with no id cannot be shown to be PRowlet’s')
+  })
+
   it('a bot with a standing request for changes holds like anyone else', async () => {
     const t = build({
       ...APPROVE,
-      prState: clearState(HEAD, { changeRequestedBy: ['review-bot[bot]'] }),
+      prState: clearState(HEAD, { changeRequestedBy: [standing('review-bot[bot]')] }),
     })
     await t.step()
     assert.deepEqual(t.w.approved(), [])
@@ -52,7 +67,7 @@ describe('hold_for_others at the decision', () => {
   it('a request from a reviewer GitHub gave no name for holds', async () => {
     const t = build({
       ...APPROVE,
-      prState: clearState(HEAD, { changeRequestedBy: [`${UNNAMED_REVIEWER}7`] }),
+      prState: clearState(HEAD, { changeRequestedBy: [standing(`${UNNAMED_REVIEWER}7`, 7)] }),
     })
     await t.step()
     assert.deepEqual(t.w.approved(), [])

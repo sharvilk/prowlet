@@ -145,11 +145,22 @@ const LIVE_HOLD = `(kind = 'unconfirmed' OR (kind = 'held' AND EXISTS (
  * This is a second copy, in SQL, of what the head-move pass watches (`outcomeStands` and `holdMayBeLive` in
  * `core/approvalHolds.ts`); a test runs both over the same rows so they cannot drift apart. Change one, change the other.
  */
-export const STANDING_SQL = `SELECT DISTINCT repo, number FROM (
-  SELECT repo, number FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL AND outcome_forgotten_at IS NULL
+const APPROVALS_STANDING = `SELECT repo, number FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL AND outcome_forgotten_at IS NULL
   UNION ALL
-  SELECT repo, number FROM approval_holds WHERE settled_at IS NULL AND ${LIVE_HOLD}
+  SELECT repo, number FROM approval_holds WHERE settled_at IS NULL AND ${LIVE_HOLD}`
+
+/** A request for changes of PRowlet's own that is live: its ledger row is `writing` or `standing` (`requestStands` in `core/changeRequests.ts` says the same). */
+const LIVE_REQUEST = `state IN ('writing', 'standing')`
+
+/** The pull requests with a standing approval or a live request for changes: everything a reset keeps watching. */
+export const STANDING_SQL = `SELECT DISTINCT repo, number FROM (
+  ${APPROVALS_STANDING}
+  UNION ALL
+  SELECT repo, number FROM change_requests WHERE ${LIVE_REQUEST}
 ) ORDER BY repo, number`
+
+const APPROVAL_PULL_SQL = `SELECT count(*) AS n FROM (${APPROVALS_STANDING}) WHERE lower(repo) = lower(?) AND number = ?`
+const REQUEST_PULL_SQL = `SELECT count(*) AS n FROM change_requests WHERE ${LIVE_REQUEST} AND lower(repo) = lower(?) AND number = ?`
 
 const OPEN_APPROVED_SQL = `SELECT count(*) AS n FROM jobs WHERE outcome = 'approved' AND approval_settled_at IS NULL
   AND outcome_forgotten_at IS NULL AND lower(repo) = lower(?) AND number = ?`
@@ -317,7 +328,7 @@ export function nodeHistory(
               collectRows(
                 db,
                 'jobs',
-                `lower(repo) = lower(?) AND number = ? AND ((outcome IS NOT NULL AND outcome_forgotten_at IS NULL) OR id IN (SELECT job_id FROM approval_holds WHERE ${holds}))`,
+                `lower(repo) = lower(?) AND number = ? AND ((outcome IS NOT NULL AND outcome_forgotten_at IS NULL) OR id IN (SELECT job_id FROM approval_holds WHERE ${holds}) OR id IN (SELECT job_id FROM change_requests WHERE ${LIVE_REQUEST}))`,
                 one,
                 pull,
               ),
@@ -328,10 +339,20 @@ export function nodeHistory(
                 one,
                 pull,
               ),
+              collectRows(
+                db,
+                'change_requests',
+                `lower(repo) = lower(?) AND number = ? AND ${LIVE_REQUEST}`,
+                one,
+                pull,
+              ),
               collectRows(db, 'head_seen', 'lower(repo) = lower(?) AND number = ?', one, pull),
             )
             const approved = (db.prepare(OPEN_APPROVED_SQL).get(...one) as Row)['n'] as number
-            pulls.push({ ...p, approved })
+            const watchesApproval =
+              ((db.prepare(APPROVAL_PULL_SQL).get(...one) as Row)['n'] as number) > 0
+            const requests = (db.prepare(REQUEST_PULL_SQL).get(...one) as Row)['n'] as number
+            pulls.push({ ...p, approved, requests, watchesApproval })
           }
           // a job the recovery closed because its approval could not be watched: the job and its notice come across, so
           // the owner still hears of it and a later review of that head finds the record
@@ -430,10 +451,17 @@ export function nodeHistory(
           const got = (to.prepare(OPEN_APPROVED_SQL).get(p.repo, p.number) as Row)['n']
           if (got !== p.approved)
             throw Object.assign(new Error('copy mismatch'), { code: 'MISMATCH' })
+          const requests = (to.prepare(REQUEST_PULL_SQL).get(p.repo, p.number) as Row)['n']
+          if (requests !== p.requests)
+            throw Object.assign(new Error('copy mismatch'), { code: 'MISMATCH' })
         }
         to.exec('COMMIT')
         const pins = carry.parts.find((part) => part.table === 'repo_pins')?.rows.length ?? 0
-        return { approvals: carry.pulls.length, pins }
+        return {
+          approvals: carry.pulls.filter((p) => p.watchesApproval).length,
+          requests: carry.pulls.filter((p) => p.requests > 0).length,
+          pins,
+        }
       } catch (error) {
         try {
           to?.exec('ROLLBACK')

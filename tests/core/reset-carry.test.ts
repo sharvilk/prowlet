@@ -324,6 +324,173 @@ describe('the approvals that still stand keep being watched', () => {
   })
 })
 
+/** PRowlet requested changes on pull request `n` at OLD: a finished job with a posted outcome and a ledger row (standing, or settled). */
+function requested(store: WatchStore, n: number, settled = false): number {
+  const job: NewJob = {
+    repo: REPO,
+    number: n,
+    headSha: OLD,
+    baseSha: sha(0xb1),
+    baseRef: 'main',
+    title: `pull ${n}`,
+    author: 'sam-author',
+    via: 'user',
+    state: 'queued',
+    source: 'notification',
+  }
+  store.saveCheck(
+    {
+      repo: REPO,
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: T0 - 60_000,
+      fingerprint: null,
+      detail: null,
+    },
+    job,
+  )
+  const claimed = store.claimNext(T0 - 50_000)
+  assert.ok(claimed)
+  store.finish(claimed.id, 'done', T0 - 40_000, 0, false, undefined, {
+    kind: 'posted',
+    reviewId: 8000 + n,
+    postedHead: OLD,
+    repositoryId: '5001',
+  })
+  store.noteHeadSeen(REPO, n, OLD, T0 - 40_000)
+  assert.equal(
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: REPO,
+      number: n,
+      headSha: OLD,
+      repositoryId: '5001',
+      now: T0 - 40_000,
+    }),
+    'logged',
+  )
+  store.recordChangeRequest(claimed.id, 8000 + n, T0 - 40_000)
+  if (settled) store.settleChangeRequest(claimed.id, 'fixed', T0 - 30_000)
+  return claimed.id
+}
+
+describe('the requests for changes that still stand keep being watched', () => {
+  const seedRequests = {
+    plain: true,
+    write: (s: WatchStore) => {
+      s.patchState(OWNER_LOGIN)
+      s.pinRepository(REPO, '5001', T0)
+      approve(s, 1)
+      requested(s, 4)
+      requested(s, 5, true)
+    },
+  }
+
+  it('a standing request is copied with its job and head record, a settled one is not, and the output counts them apart from approvals', async () => {
+    await seedFolder(seedRequests)
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('approvals  kept watching 1 approval PRowlet posted'), out)
+    assert.ok(out.includes('requests   kept watching 1 request for changes PRowlet made'), out)
+    const store = await freshState()
+    assert.deepEqual(
+      store
+        .listJobs()
+        .map((j) => j.number)
+        .sort(),
+      [1, 4],
+      'the standing approval’s and the standing request’s jobs came across; the settled request’s did not',
+    )
+    const row = store.liveChangeRequest(REPO, 4)
+    assert.deepEqual([row?.state, row?.reviewId, row?.headSha], ['standing', 8004, OLD])
+    assert.equal(store.liveChangeRequest(REPO, 5), null)
+    assert.equal(store.headSeenAt(REPO, 4, OLD), T0 - 40_000, 'its head record came with it')
+    assert.deepEqual(
+      store.listStandingChangeRequests().map((r) => r.number),
+      [4],
+    )
+    store.close()
+  })
+
+  it('a request alone makes no approval count: only requests stand', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        requested(s, 4)
+      },
+    })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    assert.ok(out.includes("none of PRowlet's approvals was standing"), out)
+    assert.ok(out.includes('requests   kept watching 1 request for changes'), out)
+  })
+
+  it('no request standing prints no request line', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        approve(s, 1)
+        requested(s, 5, true)
+      },
+    })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    assert.ok(!out.includes('request for changes PRowlet made'), out)
+  })
+
+  it('the pass over the fresh history still takes the carried request back when its pull request closes', async () => {
+    await seedFolder(seedRequests)
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    const gh = new FakeGithub()
+    const w = fakeWriter()
+    gh.on('/repos/acme/api/pulls/', (p) => {
+      const n = Number(p.split('/')[5])
+      if (p.includes('/reviews')) {
+        return json(200, [
+          {
+            id: 8000 + n,
+            state: 'CHANGES_REQUESTED',
+            user: { login: OWNER },
+            body: `PRowlet, an automated reviewer working for @${OWNER} found 1 problem it double-checked and requests changes.\n\n${markerFor(OLD)}`,
+          },
+        ])
+      }
+      return json(200, pullJson({ number: n, head: OLD, state: 'closed', users: [OWNER] }))
+    })
+    const report = await headMovePass({
+      http: gh,
+      store,
+      clock: fixedClock(T0),
+      dry: false,
+      account: OWNER,
+      limits: NO_LIMITS,
+      approval: {
+        writer: () => w.writer,
+        readState: () => Promise.resolve(clearState(OLD)),
+        readSettings: () => Promise.resolve({ ...SETTINGS, requestChanges: true }),
+        readNoteIds: () => Promise.resolve(new Set<string>()),
+        sleep: () => Promise.resolve(),
+      },
+    })
+    assert.equal(report.cleared, 1)
+    assert.deepEqual(
+      w.dismissed().map((d) => [d.number, d.reviewId]),
+      [[4, 8004]],
+    )
+    store.close()
+  })
+})
+
 describe('a database that cannot be read does not block a reset', () => {
   const cases: [string, 'corrupt' | 'empty' | 'newer', () => Promise<void>][] = [
     ['corrupt', 'corrupt', () => writeFile(at('state.db'), 'this is not a database')],
@@ -348,7 +515,12 @@ describe('a database that cannot be read does not block a reset', () => {
       const { code, out, err } = await m.prowlet('reset', '--yes')
       assert.equal(code, 0, err)
       assert.ok(out.includes(`could not be read (${why})`), out)
-      assert.ok(out.includes('no approval of PRowlet’s is being watched'.replace('’', "'")), out)
+      assert.ok(
+        out.includes(
+          'no approval or request for changes of PRowlet’s is being watched'.replace('’', "'"),
+        ),
+        out,
+      )
       assert.ok(out.includes('backups/reset-'), out)
       const store = await freshState()
       assert.equal(store.getState().paused, true)

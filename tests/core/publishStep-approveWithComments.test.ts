@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 
 import { APPROVED_WITH_COMMENTS_HEADLINE, isOwnApprovalBody } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
-import { clearState } from '../approvalFixtures.js'
+import { clearState, standing } from '../approvalFixtures.js'
 import { finding } from '../findingFixtures.js'
 import { HEAD, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -15,7 +15,7 @@ import type { Finding } from '../../src/core/findings.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
 const PENDING = clearState(HEAD, { checks: 'pending' })
-const REQUESTED = clearState(HEAD, { changeRequestedBy: ['quinn-reviewer'] })
+const REQUESTED = clearState(HEAD, { changeRequestedBy: [standing('quinn-reviewer')] })
 
 const minor = (id: string, over: Partial<Finding> = {}): Finding =>
   finding(id, { severity: 'minor', ...over })

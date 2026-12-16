@@ -1,0 +1,190 @@
+// The publish step with the request ledger: an approval waits while a request for changes of PRowlet's own stands (at the
+// decision and again at the last look, and an unreadable ledger holds it too), and a review that shows the problems gone
+// takes the request back before it is decided, so it can approve in the same breath. Each rule is shown both ways.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { APPROVED_HEADLINE, NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import { REQUEST_NOTICES } from '../../src/core/changeRequests.js'
+import { TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
+import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
+import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
+import type { Setup } from '../publishStepRig.js'
+import { sha } from '../fixtures/github.js'
+
+const ROW: StoredChangeRequest = {
+  jobId: 9,
+  repo: 'acme/api',
+  number: 1,
+  headSha: sha(0xc3),
+  repositoryId: '5001',
+  state: 'standing',
+  reviewId: 100,
+  loggedAt: 1,
+  standingAt: 1,
+  settledAt: null,
+  settledWhy: null,
+  refusedAt: null,
+  nextCheckAt: 1,
+}
+
+/** A repository that approves and asks for changes, with the request standing. */
+const APPROVE: Setup = { publish: 'post', approve: true, requestChanges: true }
+
+describe('an approval while a request of PRowlet’s own stands', () => {
+  it('waits: a Comment goes out that says why, and leaves a hold the head-move pass lifts when the request is gone', async () => {
+    const t = build({
+      ...APPROVE,
+      requestChanges: false,
+      requestRow: ROW,
+      outcome: outcomeOf({ kept: [nit()] }),
+    })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0, 'no approval record')
+    assert.equal(t.w.commented().length, 1)
+    assert.match(t.w.commented()[0]?.body ?? '', /still stands/)
+    assert.equal(
+      step.notification?.summary,
+      `Not approved because: ${NOT_APPROVED_SENTENCES.request_standing}.`,
+    )
+    assert.equal(step.outcome?.kind, 'posted')
+  })
+
+  it('a clean review with no request standing approves as it always did', async () => {
+    const none = build({ ...APPROVE, requestRow: null })
+    await none.step()
+    assert.equal(none.w.approved().length, 1)
+    const absent = build({ publish: 'post', approve: true })
+    await absent.step()
+    assert.equal(absent.w.approved().length, 1, 'a step with no ledger at all')
+  })
+
+  it('leaves a hold on a clean review, so the approval is given once the request is gone', async () => {
+    const t = build({
+      ...APPROVE,
+      requestChanges: false,
+      requestRow: ROW,
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.holdsApproval, true)
+  })
+
+  it('a ledger that cannot be read holds it too, in the safe direction', async () => {
+    const t = build({ ...APPROVE, requestRow: 'throws' })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0)
+  })
+
+  it('a request that appears between the decision and the write stops the approval at the last look', async () => {
+    const t = build({ ...APPROVE, requestChanges: false, requestRow: null })
+    const requests = t.input.requests
+    assert.ok(requests)
+    let asked = 0
+    t.input.requests = { ...requests, live: () => (asked++ < 1 ? null : ROW) }
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0, 'no approval record was written')
+    assert.equal(t.w.commented().length, 1)
+  })
+
+  it('and a ledger that becomes unreadable at the last look stops it too', async () => {
+    const t = build({ ...APPROVE, requestChanges: false, requestRow: null })
+    const requests = t.input.requests
+    assert.ok(requests)
+    let asked = 0
+    t.input.requests = {
+      ...requests,
+      live: () => {
+        if (asked++ >= 1) throw new Error('the ledger cannot be read')
+        return null
+      },
+    }
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0)
+  })
+})
+
+describe('a review that shows the problems gone takes the request back first', () => {
+  it('an approval goes out in the same review, its body opening with the line that says so', async () => {
+    const t = build({ ...APPROVE, requestRow: ROW })
+    const step = await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => [c.row.jobId, c.why]),
+      [[9, 'fixed']],
+    )
+    const [approval] = t.w.approved()
+    assert.ok(approval, 'approved in the same review')
+    assert.ok(approval.body.startsWith(TOOK_BACK_LINE), approval.body)
+    assert.ok(approval.body.includes(APPROVED_HEADLINE), approval.body)
+    assert.ok(step.events.some((e) => e.includes('took back its request for changes')))
+  })
+
+  it('a Comment that is not an approval says so too', async () => {
+    const t = build({
+      publish: 'post',
+      approve: false,
+      requestChanges: true,
+      requestRow: ROW,
+      outcome: outcomeOf({ kept: [nit()] }),
+    })
+    await t.step()
+    assert.equal(t.cleared.length, 1)
+    assert.ok((t.w.commented()[0]?.body ?? '').startsWith(TOOK_BACK_LINE))
+  })
+
+  it('a review that does not take one back does not say so', async () => {
+    const t = build({ ...APPROVE, requestRow: null })
+    await t.step()
+    assert.equal(t.cleared.length, 0)
+    assert.ok(!(t.w.approved()[0]?.body ?? '').includes(TOOK_BACK_LINE))
+  })
+
+  const stays: [string, Setup][] = [
+    ['a finding still asks for changes', { outcome: outcomeOf({ kept: [blocker()] }) }],
+    ['PRowlet is paused', { pausedLater: true }],
+    ['the repository no longer asks for changes', { requestChanges: false }],
+    ['the repository no longer posts', { publishLater: 'draft' }],
+    ['the settings cannot be read', { publishLater: null }],
+    [
+      'the row is still being written',
+      { requestRow: { ...ROW, state: 'writing', reviewId: null } },
+    ],
+    ['the pull request moved on', { pull: { head: sha(0xdd) } }],
+    ['the pull request is closed', { pull: { head: HEAD, state: 'closed' } }],
+    ['it is a dry run', { dry: true }],
+  ]
+  for (const [name, over] of stays) {
+    it(`leaves it standing when ${name}`, async () => {
+      const t = build({ ...APPROVE, requestRow: ROW, ...over })
+      await t.step()
+      assert.deepEqual(t.cleared, [])
+      assert.deepEqual(t.w.approved(), [], 'and nothing approves over it')
+    })
+  }
+
+  it('when taking it back fails, the request still stands: the approval waits and the review goes out as the Comment it is', async () => {
+    for (const answer of [
+      { kind: 'failed' as const, failure: 'forbidden' as const, refused: true },
+      { kind: 'unsure' as const, reason: 'review_missing' as const },
+      { kind: 'unreadable' as const },
+    ]) {
+      const t = build({ ...APPROVE, requestRow: ROW, clearAnswer: answer })
+      const step = await t.step()
+      assert.equal(t.cleared.length, 1, answer.kind)
+      assert.deepEqual(t.w.approved(), [], answer.kind)
+      assert.equal(t.w.commented().length, 1, answer.kind)
+      assert.ok(!(t.w.commented()[0]?.body ?? '').includes(TOOK_BACK_LINE), answer.kind)
+      assert.ok(!step.events.some((e) => e.includes('took back')), answer.kind)
+    }
+  })
+
+  it('the sentences the owner reads for a request are fixed words', () => {
+    for (const sentence of Object.values(REQUEST_NOTICES)) {
+      assert.ok(!/[<>{}]|\$\{/.test(sentence), sentence)
+    }
+  })
+})

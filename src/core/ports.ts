@@ -147,7 +147,15 @@ export type CarryPart = {
 /** Everything a reset copies into the fresh database: the rows, and for each standing pull request how many approvals stand. */
 export type CarryData = {
   parts: CarryPart[]
-  pulls: { repo: string; number: number; approved: number }[]
+  pulls: {
+    repo: string
+    number: number
+    approved: number
+    /** How many live requests for changes of PRowlet's own the pull request has. */
+    requests: number
+    /** An approval or an approval hold that may be live stands on it (a pull request with only a request does not). */
+    watchesApproval: boolean
+  }[]
 }
 
 /** A job the start-up recovery could not turn into a watched approval: `closed` when it was ended as failed, false when it stayed claimed. */
@@ -196,12 +204,12 @@ export type HistoryPort = {
    */
   moveAside(stamp: string): Promise<MovedAside>
   /**
-   * Copies what `readOld` read (the rows that keep each standing approval watched: its outcome rows, its unconfirmed
-   * holds, its approval log and its head record; and the repository pins) into the fresh database, in one
+   * Copies what `readOld` read (the rows that keep each standing approval or request for changes watched: its outcome
+   * rows, its unconfirmed holds, its approval log, its ledger row and its head record; and the repository pins) into the fresh database, in one
    * transaction, and checks every standing approval came across. Rejects with `CarryError` when anything cannot be
    * copied whole.
    */
-  carryOver(carry: CarryData): Promise<{ approvals: number; pins: number }>
+  carryOver(carry: CarryData): Promise<{ approvals: number; requests: number; pins: number }>
 }
 
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */

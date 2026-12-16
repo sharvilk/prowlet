@@ -31,6 +31,7 @@ import { markerFor } from './marker.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
+import { AGAIN_LINE, TOOK_BACK_LINE } from './reviewLines.js'
 import type { StateNote } from './prState.js'
 import type {
   ApprovalWriter,
@@ -187,6 +188,8 @@ type Shared = {
   reviewedHead: string
   /** How many times the owner has asked for a review of this head again (0 or absent: the first review); the marker carries it and the body says it is a second look. */
   again?: number
+  /** PRowlet took back its own earlier request for changes just before this review: the body says so first. */
+  tookBack?: true
   job: { repo: string; number: number; head: string }
   findings: PublishFindings
   lensesRan: readonly string[]
@@ -687,12 +690,6 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   ]
 }
 
-/**
- * The first line of a review the owner asked for again: at a head that already has one, and at a new head the ask was
- * carried to because the head moved before the review ran.
- */
-const AGAIN_LINE = 'Reviewed again at your request.'
-
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
 
@@ -822,6 +819,7 @@ function render(
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
+  if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
   if (input.since !== undefined) {
     const section = sinceLines(
       input.since,
@@ -1126,6 +1124,7 @@ function readInput(given: PublishInput): ReadInput | null {
       decision,
       reviewedHead,
       again,
+      tookBack,
       job,
       findings,
       lensesRan,
@@ -1159,6 +1158,7 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(repo) || !isCount(number) || !isText(head)) return null
     const asks = again === undefined ? 0 : again
     if (typeof asks !== 'number') return null
+    if (tookBack !== undefined && tookBack !== true) return null
     if (!isText(reviewedHead) || markerFor(reviewedHead, asks) === null) return null
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
@@ -1256,6 +1256,7 @@ function readInput(given: PublishInput): ReadInput | null {
       },
       reviewedHead,
       again: asks,
+      ...(tookBack === true ? { tookBack: true as const } : {}),
       job: { repo, number, head },
       findings: {
         blocking: groups.blocking,
