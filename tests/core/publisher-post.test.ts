@@ -654,6 +654,7 @@ describe('no input can produce an approval or a request for changes', () => {
         )
         assert.ok(!('event' in (call.input as object)), `run ${i}`)
       }
+      assert.deepEqual(w.changed(), [], `run ${i}: a Comment decision never requests changes`)
       assert.ok(!JSON.stringify(w.calls).match(/APPROVE|REQUEST_CHANGES/))
     }
     assert.ok(posted > 20, 'the random runs reach the post often enough to mean something')

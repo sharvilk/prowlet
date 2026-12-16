@@ -79,6 +79,7 @@ describe('the GitHub reader and the review writer', () => {
           createPendingReview: () => Promise.reject(new Error('no request in this test')),
           createCommentReview: () => Promise.reject(new Error('no request in this test')),
           createApprovalReview: () => Promise.reject(new Error('no request in this test')),
+          createChangesReview: () => Promise.reject(new Error('no request in this test')),
           submitPendingReview: () => Promise.reject(new Error('no request in this test')),
           dismissReview: () => Promise.reject(new Error('no request in this test')),
           deletePendingReview: () => Promise.reject(new Error('no request in this test')),
@@ -97,12 +98,13 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal(seen.writer[0], tokens)
   })
 
-  it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
+  it('hand out the publish path’s writer with exactly its five calls, one instance', () => {
     const a = app()
     assert.deepEqual(Object.keys(a.approvalWriter(openGate())), [
       'createPendingReview',
       'createCommentReview',
       'createApprovalReview',
+      'createChangesReview',
       'dismissReview',
     ])
     assert.equal('deletePendingReview' in a.approvalWriter(openGate()), false)
@@ -124,6 +126,7 @@ describe('the GitHub reader and the review writer', () => {
         createPendingReview: ok,
         createCommentReview: ok,
         createApprovalReview: ok,
+        createChangesReview: ok,
         dismissReview: () => Promise.resolve({ ok: true, reviewId: 1, state: 'DISMISSED' }),
         deletePendingReview: () => Promise.resolve({ ok: true }),
         submitPendingReview: () => Promise.resolve({ ok: true, reviewId: 1 }),
@@ -134,6 +137,7 @@ describe('the GitHub reader and the review writer', () => {
       () => w.createPendingReview(input),
       () => w.createCommentReview(input),
       () => w.createApprovalReview(input),
+      () => w.createChangesReview(input),
       () => w.dismissReview({ repo: 'a/b', number: 1, reviewId: 2, message: 'm' }),
     ]
     // A stop asked for before the attempt's first call: every call is refused and nothing is sent.
@@ -151,7 +155,7 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal((await writer.createCommentReview(input)).ok, true)
     late.abort()
     for (const call of calls(writer)) assert.equal((await call()).ok, true)
-    assert.equal(sent, 4, 'the whole attempt that had begun was sent')
+    assert.equal(sent, 5, 'the whole attempt that had begun was sent')
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {

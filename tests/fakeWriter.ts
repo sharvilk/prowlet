@@ -23,6 +23,8 @@ export type FakeWriter = {
   commentWith: (answer: CreateAnswer) => void
   /** Replace what `createApprovalReview` answers. */
   approveWith: (answer: CreateAnswer) => void
+  /** Replace what `createChangesReview` answers. */
+  changeWith: (answer: CreateAnswer) => void
   /** Replace what `submitPendingReview` answers. */
   submitWith: (answer: (input: SubmitPendingReview) => WriteResult<{ reviewId: number }>) => void
   /** The calls to `submitPendingReview` only: every draft that was posted. */
@@ -33,6 +35,8 @@ export type FakeWriter = {
   commented: () => CreatePendingReview[]
   /** The calls to `createApprovalReview` only: every approval that was posted. */
   approved: () => CreatePendingReview[]
+  /** The calls to `createChangesReview` only: every request for changes that was posted. */
+  changed: () => CreatePendingReview[]
   /** The calls to `dismissReview` only. */
   dismissed: () => DismissReview[]
 }
@@ -49,6 +53,7 @@ export function fakeWriter(): FakeWriter {
   let pendingAnswer = done
   let commentAnswer = done
   let approvalAnswer = done
+  let changesAnswer = done
   let submitAnswer = (input: SubmitPendingReview): WriteResult<{ reviewId: number }> => ({
     ok: true,
     reviewId: input.reviewId,
@@ -61,6 +66,7 @@ export function fakeWriter(): FakeWriter {
     createPendingReview: (input) => record('createPendingReview', input, pendingAnswer(input)),
     createCommentReview: (input) => record('createCommentReview', input, commentAnswer(input)),
     createApprovalReview: (input) => record('createApprovalReview', input, approvalAnswer(input)),
+    createChangesReview: (input) => record('createChangesReview', input, changesAnswer(input)),
     dismissReview: (input) =>
       record('dismissReview', input, { ok: true, reviewId: input.reviewId, state: 'DISMISSED' }),
     deletePendingReview: (input) => record('deletePendingReview', input, { ok: true }),
@@ -81,11 +87,13 @@ export function fakeWriter(): FakeWriter {
     createWith: (next) => void (pendingAnswer = next),
     commentWith: (next) => void (commentAnswer = next),
     approveWith: (next) => void (approvalAnswer = next),
+    changeWith: (next) => void (changesAnswer = next),
     submitWith: (next) => void (submitAnswer = next),
     submitted: () => inputsOf<SubmitPendingReview>('submitPendingReview'),
     created: () => inputsOf<CreatePendingReview>('createPendingReview'),
     commented: () => inputsOf<CreatePendingReview>('createCommentReview'),
     approved: () => inputsOf<CreatePendingReview>('createApprovalReview'),
+    changed: () => inputsOf<CreatePendingReview>('createChangesReview'),
     dismissed: () => inputsOf<DismissReview>('dismissReview'),
   }
 }

@@ -10,7 +10,12 @@ import type { OpenLinksWith } from './openLinks.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
 import type { AttemptGate } from './stopGate.js'
-import type { ApprovalWriter, SubmitWriter, WithdrawWriter } from './review-writer-types.js'
+import type {
+  ApprovalWriter,
+  RequestWriter,
+  SubmitWriter,
+  WithdrawWriter,
+} from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
@@ -259,12 +264,12 @@ export type AppPorts = {
   /** GitHub, read-only; signs in with `tokens()`. */
   github(): GithubHttp
   /**
-   * The approval path's writer: the drafts and Comments, the fixed-event approval, and the dismissal of
+   * The publish path's writer: the drafts and Comments, the fixed-event approval and request for changes, and the dismissal of
    * PRowlet's own approval; built on first use, then the same instance. Held only by the publish step's approval branch and the head-move pass; same token source.
    * Each call hands out a writer behind the attempt's gate (`attemptGate`): once the gate has said no, every call answers
    * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
-  approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
+  approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter & RequestWriter
   /**
    * The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the gate it is given;
    * the same token source. The window's confirmed action is not part of a review attempt, so it passes a gate that

@@ -215,6 +215,7 @@ export function world(folder: string) {
       if (hit('after-approval')) return hang()
       return { ok: true, reviewId: id }
     },
+    createChangesReview: () => Promise.reject(new Error('the crash rig never requests changes')),
     async dismissReview(input) {
       writes.dismissReview++
       const review = reviews.find((r) => r.id === input.reviewId)

@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
 import type {
   ApprovalWriter,
+  RequestWriter,
   ReviewWriter,
   SubmitWriter,
   WithdrawWriter,
@@ -109,7 +110,7 @@ export function nodeApp(deps: {
     log: join(folder, LOG_NAME),
   }
   let http: ReturnType<typeof githubHttp> | undefined
-  let approvalWriter: (ApprovalWriter & WithdrawWriter) | undefined
+  let approvalWriter: (ApprovalWriter & WithdrawWriter & RequestWriter) | undefined
   let submitWriter: SubmitWriter | undefined
   let fullWriter: ReviewWriter | undefined
   const builtWriter = (): ReviewWriter => {
@@ -185,11 +186,12 @@ export function nodeApp(deps: {
     approvalWriter(gate) {
       if (approvalWriter === undefined) {
         const full = builtWriter()
-        // The approval path's calls and nothing more: the fixed-event approval and the dismissal of PRowlet's own approval.
+        // The publish path's calls and nothing more: the fixed-event approval and request for changes, and the dismissal of PRowlet's own approval.
         approvalWriter = {
           createPendingReview: (...args) => full.createPendingReview(...args),
           createCommentReview: (...args) => full.createCommentReview(...args),
           createApprovalReview: (...args) => full.createApprovalReview(...args),
+          createChangesReview: (...args) => full.createChangesReview(...args),
           dismissReview: (...args) => full.dismissReview(...args),
         }
       }

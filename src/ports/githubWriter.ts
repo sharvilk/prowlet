@@ -1,8 +1,8 @@
 // The one place PRowlet writes to GitHub: review calls over the owner's token. A review is
-// created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`
-// or `createApprovalReview`, created and submitted in the one request with the event fixed to COMMENT or
-// APPROVE, or an existing pending review is submitted through `submitPendingReview` with the event fixed to
-// COMMENT. No call takes an event from its caller and none can request changes. Each operation returns a
+// created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`,
+// `createApprovalReview` or `createChangesReview`, created and submitted in the one request with the event fixed
+// by the call (a Comment, an approval, a request for changes), or an existing pending review is submitted through
+// `submitPendingReview` with the event fixed to COMMENT. No call takes an event from its caller. Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.
@@ -313,13 +313,13 @@ export function githubWriter(options: {
   const notAnObject = (input: unknown): boolean => typeof input !== 'object' || input === null
 
   /**
-   * One create request. No `event` leaves the review pending (a draft); `COMMENT` or `APPROVE` submits it
-   * in the same request, so nothing is left pending. The reply must say the state that was asked for
-   * (PENDING, COMMENTED or APPROVED) and the commit that was sent.
+   * One create request. No `event` leaves the review pending (a draft); a fixed event submits it in the same
+   * request, so nothing is left pending. The reply must say the state that event produces and the commit that
+   * was sent. The event and its state are written by the calls below, never taken from the input.
    */
   function createReview(
     input: CreatePendingReview,
-    event: 'COMMENT' | 'APPROVE' | null,
+    fixed: { event: string; state: string; textRequired: boolean } | null,
   ): Promise<WriteResult<{ reviewId: number }>> {
     return guarded(async () => {
       if (notAnObject(input)) return refuse('the request is not an object')
@@ -327,6 +327,12 @@ export function githubWriter(options: {
       if (isFailure(ids)) return ids
       if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
         return refuse('the commit id is not 40 hex digits')
+      if (
+        fixed?.textRequired === true &&
+        typeof input.body === 'string' &&
+        input.body.trim() === ''
+      )
+        return refuse('the review text is empty')
       if (!text(input.body, true)) return refuse('the review text is too long')
       if (!Array.isArray(input.comments)) return refuse('the comments are not a list')
       if (input.comments.length > MAX_COMMENTS) return refuse('there are more than 100 comments')
@@ -341,12 +347,12 @@ export function githubWriter(options: {
         commit_id: commitId,
         body: input.body,
         comments,
-        ...(event === null ? {} : { event }),
+        ...(fixed === null ? {} : { event: fixed.event }),
       })
       if (!sent.ok) return sent
       const review = reviewOf(sent.body)
       if (review === null) return fail('bad_response')
-      const state = event === null ? 'PENDING' : event === 'COMMENT' ? 'COMMENTED' : 'APPROVED'
+      const state = fixed === null ? 'PENDING' : fixed.state
       if (review.state !== state || review.commitId.toLowerCase() !== commitId)
         return fail('bad_response', { reviewId: review.id })
       return { ok: true, reviewId: review.id }
@@ -356,9 +362,18 @@ export function githubWriter(options: {
   return {
     createPendingReview: (input) => createReview(input, null),
 
-    createCommentReview: (input) => createReview(input, 'COMMENT'),
+    createCommentReview: (input) =>
+      createReview(input, { event: 'COMMENT', state: 'COMMENTED', textRequired: false }),
 
-    createApprovalReview: (input) => createReview(input, 'APPROVE'),
+    createApprovalReview: (input) =>
+      createReview(input, { event: 'APPROVE', state: 'APPROVED', textRequired: false }),
+
+    createChangesReview: (input) =>
+      createReview(input, {
+        event: 'REQUEST_CHANGES',
+        state: 'CHANGES_REQUESTED',
+        textRequired: true,
+      }),
 
     dismissReview: (input: DismissReview) =>
       guarded(async () => {
