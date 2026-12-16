@@ -1,7 +1,17 @@
-// The Memory screen: the notes the owner keeps about each repository, read only. Pure functions: data from the local
-// API in, nodes out. Adding and removing a note is done in the terminal; nothing here writes. A note's text is the
-// owner's own but is only ever drawn as text.
-import { absoluteDate, absoluteTime, agoWords, compact, h, panel } from './render.js'
+// The Memory screen: the notes the owner keeps about each repository, with a field to add one and a button to remove
+// one (the same two things `prowlet remember` and `prowlet memory remove` do). Pure functions: data from the local API
+// in, nodes out; the buttons only ask, and the page's shell sends the request. A note's text is the owner's own but is
+// only ever drawn as text.
+import {
+  absoluteDate,
+  absoluteTime,
+  agoWords,
+  compact,
+  h,
+  panel,
+  removeNoteButton,
+  NOTE_MAX,
+} from './render.js'
 import { title } from './screens.js'
 
 export const MEMORY_HREF = '#/memory'
@@ -12,24 +22,28 @@ const WHAT_A_NOTE_DOES =
   'A note is told to every review of its repository. It may set a finding aside, but never one about security.'
 const WHAT_A_NOTE_CANNOT =
   'That includes findings on security-sensitive files, and in any file where the same review found a security problem.'
-const HOW_TO = [
-  'Add one in a terminal: ',
+/** What the page says about changing notes: here on a repository's page, or in a terminal. */
+const howTo = (onRepoPage) => [
+  onRepoPage
+    ? 'Add one below, or in a terminal: '
+    : 'Open a repository to add or remove its notes. In a terminal: ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
-  '. Remove one: ',
+  onRepoPage ? '. Remove one on its row, or with ' : '. Remove one with ',
   h('code', {}, 'prowlet memory remove <id>'),
-  '. This window only shows them.',
+  '.',
 ]
 const EMPTY = [
   'No notes yet. Add one in a terminal with ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
   '; every review of that repository is then told it.',
 ]
+const EMPTY_HERE = ['No notes yet. Add one below; every review of this repository is then told it.']
 const REFRESH_WORDS = 'Your notes are read again about every ten seconds.'
 
-const intro = () => [
+const intro = (onRepoPage) => [
   h('p', { class: 'big' }, WHAT_A_NOTE_DOES),
   h('p', { class: 'quiet' }, WHAT_A_NOTE_CANNOT),
-  h('p', { class: 'quiet' }, ...HOW_TO),
+  h('p', { class: 'quiet' }, ...howTo(onRepoPage)),
 ]
 
 /** The list of repositories that have notes. */
@@ -38,14 +52,14 @@ export function memoryIndexView(doc) {
   if (doc.problem !== null) {
     return [
       title('Memory'),
-      ...intro(),
+      ...intro(false),
       h('p', { class: 'quiet', role: 'alert' }, doc.problem),
       h('p', { class: 'quiet' }, REFRESH_WORDS),
     ]
   }
   return compact([
     title('Memory'),
-    ...intro(),
+    ...intro(false),
     panel(
       'mem-repos-h',
       'Repositories with notes',
@@ -138,7 +152,7 @@ function lastUsedNode(note, now) {
 
 const figure = (count) => (count === null ? 'Unknown' : String(count))
 
-function noteRow(note, limit, now) {
+function noteRow(note, limit, now, repo) {
   return h(
     'tr',
     {},
@@ -155,6 +169,7 @@ function noteRow(note, limit, now) {
             { class: 'note-meta' },
             `Not given to reviews: only the newest ${limit} notes are.`,
           ),
+      h('span', { class: 'note-actions' }, removeNoteButton(`remove-${note.id}`, repo, note.id)),
     ),
     h('td', {}, whenNode(note.written, now)),
     h('td', {}, lastUsedNode(note, now)),
@@ -178,7 +193,7 @@ function notesPanel(doc, now) {
   const note = (text) => h('p', { class: 'panel-text quiet' }, text)
   if (doc.unreadable !== null) return panel('mem-notes-h', 'Notes', null, note(doc.unreadable))
   if (doc.notes.length === 0) {
-    return panel('mem-notes-h', 'Notes', 0, h('p', { class: 'panel-text quiet' }, ...EMPTY))
+    return panel('mem-notes-h', 'Notes', 0, h('p', { class: 'panel-text quiet' }, ...EMPTY_HERE))
   }
   return panel(
     'mem-notes-h',
@@ -202,7 +217,7 @@ function notesPanel(doc, now) {
         h(
           'tbody',
           {},
-          doc.notes.map((n) => noteRow(n, doc.reviewLimit, now)),
+          doc.notes.map((n) => noteRow(n, doc.reviewLimit, now, doc.repository)),
         ),
       ),
     ),
@@ -311,8 +326,56 @@ function filesPanel(files) {
   )
 }
 
-/** One repository's notes, the entries set aside and what its own files gave the last review. */
-export function memoryRepoView(doc, now) {
+/** How many characters a note's text holds, counted as the command counts them (one for each character, not each code unit). */
+export const noteLength = (text) => Array.from(text).length
+
+/** The words under the field: what the limit is and how much of it the text uses. */
+export const noteCount = (text) => `${noteLength(text)} of ${NOTE_MAX} characters`
+
+/**
+ * The form that keeps a new note: one field with its limit shown, and the button. `draft` is what was typed so far; the
+ * page's shell holds it, so a redraw of the screen does not lose it and a refusal leaves it for the owner to fix.
+ */
+function addNotePanel(doc, draft) {
+  return panel(
+    'mem-add-h',
+    'Keep a note',
+    null,
+    h(
+      'div',
+      { class: 'dialog-field note-form' },
+      h(
+        'label',
+        { for: 'note-text' },
+        `A fact about ${doc.repository}, up to ${NOTE_MAX} characters, on one line`,
+      ),
+      h(
+        'textarea',
+        { id: 'note-text', rows: '3', 'data-key': 'note-text', 'data-repo': doc.repository },
+        draft === '' ? null : draft,
+      ),
+      h('p', { class: 'field-note', id: 'note-count' }, noteCount(draft)),
+      h(
+        'div',
+        { class: 'finding-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn small pri',
+            'data-key': 'add-note',
+            'data-action': 'add-note',
+            'data-repo': doc.repository,
+          },
+          'Keep this note',
+        ),
+      ),
+    ),
+  )
+}
+
+/** One repository's notes, the entries set aside and what its own files gave the last review. `ui.noteDraft` is the text in the add field. */
+export function memoryRepoView(doc, now, ui = {}) {
   return compact([
     h(
       'p',
@@ -321,7 +384,8 @@ export function memoryRepoView(doc, now) {
       h('span', {}, doc.repository),
     ),
     title(doc.repository),
-    ...intro(),
+    ...intro(true),
+    addNotePanel(doc, ui.noteDraft ?? ''),
     notesPanel(doc, now),
     ignoredPanel(doc),
     doc.files === null && doc.notes.length === 0 ? null : filesPanel(doc.files),

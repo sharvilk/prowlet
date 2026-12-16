@@ -1780,7 +1780,7 @@ describe('what an action asks and says', () => {
     const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(script, /showNotice\(outcome\.say, noticeLifetime\(outcome\)\)/)
     assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
-    assert.match(script, /actionOutcome\(0, null, action\.kind\)/)
+    assert.match(script, /actionOutcome\(0, null, outcomeKind\(action\)\)/)
   })
 
   it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {

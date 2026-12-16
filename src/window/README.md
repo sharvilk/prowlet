@@ -1,8 +1,8 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do seven things
-(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding and Undo dismissal) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do ten things
+(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding, Remember this (a dismissal that also keeps the reason as a note), Undo dismissal, Keep a note and Remove a note) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
@@ -513,8 +513,42 @@ with no finding focused it offers neither. Focus returns to where it was when th
 ## Memory
 
 `memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
-screen" in `src/core/README.md`). Read only: it has no button, form or field; adding and removing a note are the terminal's
-`prowlet remember` and `prowlet memory remove`, and the screen says so.
+screen" in `src/core/README.md`). It shows the notes and has two ways to change them, the same two things the terminal
+does: **Keep this note** (`prowlet remember`) and **Remove note** (`prowlet memory remove`); the page says the terminal
+commands are the other way. The list of repositories has no control (a note belongs to one repository's page).
+
+```
+ repository page                          app.js                         local API                       the terminal's command
+ ┌───────────────────────────┐   click    ┌───────────────────┐  POST    ┌─────────────────────────┐    ┌───────────────────┐
+ │ [ field, N of 500 ] [Keep]│ ─────────► │ perform(add-note) │ ───────► │ /api/memory/remember    │ ─► │ prowlet remember  │
+ │ row: note text  [Remove]  │ ─► dialog ►│ perform(remove)   │ ───────► │ /api/memory/remove      │ ─► │ prowlet memory    │
+ └───────────────────────────┘  (confirm) └───────────────────┘          └─────────────────────────┘    │   remove          │
+                                                                                                        └───────────────────┘
+ pull request page: [Dismiss finding] [Remember this] ─► dialog (reason, N of 300) ─► /api/findings/dismiss { remember: true }
+                                                                                    ─► prowlet dismiss-finding --remember
+```
+
+- **Keep this note** sits under a field on a repository's page. The field shows its limit ("up to 500 characters", and
+  "N of 500 characters" under it, counted as the command counts: one for each character) and starts empty. The button
+  sends what is in the field; there is no further dialog, because typing the note and pressing the button is the
+  decision. The text the owner typed is held by the page (`noteDraft` in `app.js`), so the ten-second read and a refusal
+  leave it in the field; it is cleared when the note is kept or the owner goes to another screen. Every refusal is the
+  command's own sentence (a line break, a hidden or look-alike character, an empty text, more than 500 characters, 50
+  notes already, a repository that is not on the allow-list), shown whole after "Could not do that:". The window sends
+  at most 2,000 characters and the command decides the rest.
+- **Remove note** sits in the note's row and asks first: the dialog shows the note's text and says that reviews are
+  no longer told it and that any finding it set aside holds again. Escape and Cancel keep it, and focus goes back to the
+  button. A note that is already gone (removed in a terminal meanwhile) is the command's "no note" sentence.
+- **Remember this** (pull request page, beside Dismiss finding, only on a finding that holds the approval and is not
+  dismissed) opens the dialog of the dismissal with the note's words: "Dismisses this finding and keeps your reason as a
+  note. Every later review of <repository> is told it, and it may set similar findings aside." The reason field starts
+  empty (it is never filled from the finding), shows "N of 300 characters" and is required. For a security finding the
+  dialog adds, before the click, that the dismissal applies and the note is kept but a note can never set a security
+  finding aside. The page shows both results: "The finding is dismissed and your reason is kept as note m-... for
+  <repository>", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be
+  used), "Could not do that: The finding is dismissed, but the note was not kept: ..." with the command's reason. When the
+  command refuses before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and
+  the reason the owner typed is put back in the dialog the next time the same button opens it.
 
 - `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
   security, which includes findings on security-sensitive files and in any file where the same review found a security
@@ -539,8 +573,10 @@ screen" in `src/core/README.md`). Read only: it has no button, form or field; ad
 - Live: the notes are plain files, so the store's change mark does not move when one is added in the terminal; the page's
   ten-second full read, or the window coming back to the front, shows it. The screen says so in one line.
 
-Tests: `tests/window/memory.test.ts` (each state, text-only, no control, the addresses), `tests/window/pull.test.ts` (the
-note link) and the flow `memory`, which takes the screenshots.
+Tests: `tests/window/memory.test.ts` (each state, text-only, the add field and the Remove buttons, the addresses),
+`tests/window/memoryActions.test.ts` (what the three actions ask and say), `tests/window/pull.test.ts` (the note link and
+the Remember this button), `tests/core/memoryWrite.test.ts` (every guard on each route, the parity with the terminal,
+the edges) and the flows `memory` and `remember a finding, keep a note and remove one`, which take the screenshots.
 
 ## What each screen shows
 
@@ -557,7 +593,7 @@ note link) and the flow `memory`, which takes the screenshots.
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
 | Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
-| Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding** and **Remember this**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
@@ -595,6 +631,11 @@ note link) and the flow `memory`, which takes the screenshots.
 | Dismiss                      | nothing waits (stale card)                      | "nothing to dismiss for X: ..." (success styling)                                                                                        | `tests/core/dismiss-command.test.ts` (`says so, and exits 0, when nothing is waiting`) |
 | Dismiss finding              | a finding of the newest review holds the approval | the command's sentence ("dismissed F1 (...) of X on this Mac only: ... nothing changes on GitHub until the next review posts; ..."); the card shows the reason and Undo at the re-read | `tests/window/findingActions.test.ts`; `tests/core/localApi.test.ts` (`the finding actions`); the flow `dismiss a finding` |
 | Dismiss finding              | the findings changed since the page was drawn (head or `ref` differs) | "Could not do that: The findings of this pull request changed since you looked. They are shown again; choose the finding again." Nothing is dismissed | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Remember this               | a finding of the newest review holds the approval | the dismissal as above and the reason kept as a note: "The finding is dismissed and your reason is kept as note m-... for acme/api. Every later review of it is told the note." (for a security finding: "... A note can never set a security finding aside.") | `tests/window/memoryActions.test.ts`; `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Remember this               | the dismissal worked and the note could not be kept | "Could not do that: The finding is dismissed, but the note was not kept: <the command's reason>"; the dismissal stands | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Keep this note               | a repository page, text in the field | "Kept note m-.... The next review of a pull request in acme/api is told it."; the field empties | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Keep this note               | the command refuses | "Could not do that: " and its sentence whole; the text stays in the field | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Remove note                  | a note in its row, after the dialog | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
@@ -628,11 +669,14 @@ cannot give is left out, not guessed.
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
 | Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
+| Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; the text names a security finding's rule before the click |
+| Remove note | Note (its text), On this Mac ("the notes log keeps a line with its text") |
 | Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
 | Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |
 
-A finding action sends `POST /api/findings/dismiss` or `/api/findings/undismiss` with the pull request, the finding's id,
+Keeping and removing a note send `POST /api/memory/remember { repository, text }` and `POST /api/memory/remove { id }`
+(the exact keys, nothing else; the first takes up to 8 KiB, the second 1 KiB). A finding action sends `POST /api/findings/dismiss` (with `remember: true` for Remember this) or `/api/findings/undismiss` with the pull request, the finding's id,
 the head of the review record the page was drawn from and the finding's `ref` (a short code of its fingerprint, severity
 and security flag), so the command refuses when the findings changed since the owner looked. The body may be up to 8 KiB
 (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters can exceed it and gets 413); the other actions' bodies are `{}` and stay at 1 KiB.

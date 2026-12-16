@@ -1,12 +1,13 @@
-// The PRowlet window's shell: connects the page to the local API (read-only apart from seven actions) and to the pure
+// The PRowlet window's shell: connects the page to the local API (read-only apart from its actions) and to the pure
 // functions in render.js (which screen an address names, what to announce, the banner, the stale-reply counter). It
 // shows one screen at a time. While the window is visible it asks the service every 2 seconds whether anything changed
 // (a cheap poll that also carries the status bar's figures) and reads the screen's documents again only when something
 // did, or after 10 seconds at the latest. Around the screen it keeps
 // the frame drawn from the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes
-// nothing by itself: the only writes are the seven buttons (pause, resume, review again, dismiss, post the draft, dismiss a finding, undo a dismissal), each
-// behind a confirmation dialog that names what will happen, each one request to the service's own endpoint, built from
-// the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
+// nothing by itself: the only writes are the buttons (pause, resume, review again, dismiss, post the draft, dismiss a
+// finding with or without keeping its reason as a note, undo a dismissal, remove a note, and the Memory page's one
+// field that keeps a note), each behind a confirmation dialog that names what will happen (the field that keeps a note
+// is its own confirmation), each one request to the service's own endpoint, built from the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
 // clipboard and redraw the screen.
 //
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
@@ -17,6 +18,7 @@
 import {
   actionOutcome,
   actionRequest,
+  outcomeKind,
   bannerText,
   confirmView,
   NeedsOpen,
@@ -83,7 +85,7 @@ import {
   settingsView,
   usageView,
 } from './screens.js'
-import { memoryIndexView, memoryRepoView } from './memory.js'
+import { memoryIndexView, memoryRepoView, noteCount } from './memory.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -112,7 +114,7 @@ const VIEWS = {
   usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
   memory: (doc, now, route) =>
-    route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now),
+    route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
   next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
@@ -153,6 +155,9 @@ let listsUi = newListsUi(null)
 // Activity's chips; reset whenever the address changes, kept for the life of the page only.
 let activityUi = newActivityUi()
 let last = null
+// What the owner has typed into the Memory page's field for a new note; it survives a redraw and a refusal, and is
+// cleared when the note is kept or the owner goes to another screen.
+let noteDraft = ''
 let state = newRefreshState()
 // What the cheap poll and the full reads have told the page: the store's change mark, when each last worked, and the health block the status bar shows.
 let poll = newPoll()
@@ -492,6 +497,7 @@ function schedule() {
 async function navigate() {
   shown = null
   last = null
+  noteDraft = ''
   listsUi = newListsUi(parseRoute(location.hash))
   activityUi = newActivityUi()
   copyField.hidden = true
@@ -508,12 +514,15 @@ async function perform(action, key) {
   try {
     const request = actionRequest(action)
     const reply = await post(request.path, request.body)
-    outcome = actionOutcome(reply.status, reply.body, action.kind)
+    outcome = actionOutcome(reply.status, reply.body, outcomeKind(action))
   } catch {
-    outcome = actionOutcome(0, null, action.kind)
+    outcome = actionOutcome(0, null, outcomeKind(action))
   }
   gate.release()
   if (outcome.signedOut) return stop(NEEDS_OPEN)
+  if (action.kind === 'add-note' && outcome.ok) noteDraft = ''
+  // the reason typed for "Remember this" is kept when the command refused it, for the next time that dialog opens
+  keptReason = action.remember === true && !outcome.ok ? { key, reason: action.reason } : null
   showNotice(outcome.say, noticeLifetime(outcome))
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
@@ -544,7 +553,17 @@ const reasonBox = document.getElementById('confirm-reason-box')
 const reasonField = document.getElementById('confirm-reason')
 const includeBox = document.getElementById('confirm-include-box')
 const includeField = document.getElementById('confirm-include')
+const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
+// The reason the owner typed in "Remember this" that the command then refused; the dialog for the same button opens with it again.
+let keptReason = null
+
+/** Says how much of the reason's limit the text uses, under the field, while the dialog asks for a note. */
+function countReason() {
+  if (asked === null || asked.view.reason?.counted !== true) return
+  reasonCount.textContent = `${reasonField.value.length} of ${asked.view.reason.max} characters`
+}
+reasonField.addEventListener('input', countReason)
 
 /** Shows the fields a finding action asks for (a reason, the box for findings with the same title) and clears them. */
 function showFields(view) {
@@ -558,6 +577,8 @@ function showFields(view) {
     siblings.length === 0
       ? ''
       : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file.`
+  reasonCount.hidden = view.reason?.counted !== true
+  reasonCount.textContent = ''
   confirmError.hidden = true
   confirmError.textContent = ''
 }
@@ -565,7 +586,7 @@ function showFields(view) {
 function ask(action, key) {
   const view = confirmView(
     action,
-    last?.route.name === 'pull' ? last.data : null,
+    last?.route.name === 'pull' || last?.route.name === 'memory' ? last.data : null,
     Date.now(),
     lastInbox?.home?.kpis?.today ?? null,
   )
@@ -574,6 +595,8 @@ function ask(action, key) {
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
   showFields(view)
+  if (action.remember === true && keptReason?.key === key) reasonField.value = keptReason.reason
+  countReason()
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
   dialog.showModal()
@@ -936,12 +959,27 @@ topActions.addEventListener('click', (event) => {
   askFor(target?.closest('button[data-action]') ?? null)
 })
 
-/** Opens the confirmation for an action button, unless another action is still running. */
+/** Opens the confirmation for an action button, unless another action is still running; the Memory page's add button has its field beside it instead and sends what is in it. */
 function askFor(button) {
   if (!(button instanceof HTMLElement) || gate.busy()) return
   const action = parseAction(button.dataset)
-  if (action !== null) ask(action, button.dataset.key)
+  if (action === null) return
+  if (action.kind === 'add-note') {
+    const field = document.getElementById('note-text')
+    perform(
+      { ...action, text: field instanceof window.HTMLTextAreaElement ? field.value : noteDraft },
+      button.dataset.key,
+    )
+  } else ask(action, button.dataset.key)
 }
+// What is typed in the Memory page's field is kept in `noteDraft`, so a redraw puts it back; the count under it follows.
+screen.addEventListener('input', (event) => {
+  const field = event.target
+  if (!(field instanceof window.HTMLTextAreaElement) || field.id !== 'note-text') return
+  noteDraft = field.value
+  const count = document.getElementById('note-count')
+  if (count !== null) count.textContent = noteCount(noteDraft)
+})
 
 document.getElementById('refresh').addEventListener('click', async () => {
   await render({ moveFocus: false, manual: true })

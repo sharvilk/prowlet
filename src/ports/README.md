@@ -713,9 +713,12 @@ file holds: `getPin` answers null for a missing row or a stored value that is no
 null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
 A pull request answer with no usable id is still read and queued; it only pins nothing.
 
+`knowsRepo(repo)` says whether PRowlet has ever held a job for a repository or pinned it (one indexed read of `jobs` by its
+`(repo, number, head_sha)` key and one of `repo_pins`); the window uses it to accept a note for a repository it has seen.
+
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from seven actions (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from ten actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 

@@ -49,6 +49,10 @@ const ATTRIBUTES = new Set([
   'data-head',
   'data-ref',
   'data-dismissed',
+  'data-remember',
+  'data-note',
+  'for',
+  'rows',
   'open',
   'aria-expanded',
   'aria-pressed',
@@ -86,6 +90,10 @@ export function toDom(doc, node) {
     if (name === 'data-head' && !HEAD_TEXT.test(text)) continue
     if (name === 'data-ref' && !REF_TEXT.test(text)) continue
     if (name === 'data-dismissed' && text !== 'yes' && text !== 'no') continue
+    if (name === 'data-remember' && text !== 'yes') continue
+    if (name === 'data-note' && !NOTE_ID_TEXT.test(text)) continue
+    if (name === 'for' && text !== 'note-text') continue
+    if (name === 'rows' && !/^[1-9]$/.test(text)) continue
     if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
@@ -394,7 +402,8 @@ export function githubLink(repo, num, key, primary = false) {
 // actions: the things the window may ask the service to do. A button carries only which action it is and, for the ones
 // that name a pull request, the repository and number it was drawn for (and, for a finding, its id, its `ref` and the
 // head of the review record it was drawn from); `parseAction` checks them again before anything is asked, and
-// `actionRequest` builds the one path from them. The only text of the owner's own in a request is a finding's reason.
+// `actionRequest` builds the one path from them. The only text of the owner's own in a request is a finding's reason
+// and a note.
 
 /** The actions, in the words of the buttons. */
 export const ACTION_KINDS = [
@@ -405,6 +414,8 @@ export const ACTION_KINDS = [
   'post-draft',
   'dismiss-finding',
   'undismiss-finding',
+  'add-note',
+  'remove-note',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
 /** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
@@ -414,6 +425,11 @@ export const BACKLOG_LATER_ORIGIN = 'backlog-later'
 const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
+/** The two actions on a repository's notes. */
+export const NOTE_ACTIONS = ['add-note', 'remove-note']
+/** The most characters of a note the command keeps; shown beside the field. */
+export const NOTE_MAX = 500
+const NOTE_ID_TEXT = /^m-[0-9a-f]{8}$/
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
 const FINDING_ID_TEXT = /^[FD][1-9][0-9]{0,3}$/
 const HEAD_TEXT = /^[0-9a-f]{40}$/
@@ -428,7 +444,10 @@ const BUTTON_WORDS = {
   'post-draft': 'Post as a Comment review',
   'dismiss-finding': 'Dismiss finding',
   'undismiss-finding': 'Undo dismissal',
+  'add-note': 'Keep this note',
+  'remove-note': 'Remove note',
 }
+const REMEMBER_WORDS = 'Remember this'
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
 export function actionButton(kind, key, pull, fromBacklog = null) {
@@ -468,6 +487,44 @@ export function findingButton(kind, key, pull, finding) {
   )
 }
 
+/** The button that dismisses a finding and keeps the reason as a note; it asks the same dialog as Dismiss, with the note's words. */
+export function rememberButton(key, pull, finding) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'dismiss-finding',
+      'data-remember': 'yes',
+      'data-repo': pull.repo,
+      'data-number': String(pull.number),
+      'data-finding': finding.id,
+      'data-head': finding.head,
+      'data-ref': finding.ref,
+    },
+    REMEMBER_WORDS,
+    h('span', { class: 'sr' }, ` (finding ${finding.id} of ${pull.repo} number ${pull.number})`),
+  )
+}
+
+/** The button that removes one note of a repository; its note's text is read from the screen's document when the dialog opens. */
+export function removeNoteButton(key, repo, id) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'remove-note',
+      'data-repo': repo,
+      'data-note': id,
+    },
+    BUTTON_WORDS['remove-note'],
+    h('span', { class: 'sr' }, ` (note ${id} of ${repo})`),
+  )
+}
+
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
 export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
   if (githubUrl(repo, num) === null) return []
@@ -486,6 +543,14 @@ export function parseAction(data) {
   if (data === null || typeof data !== 'object') return null
   const kind = data['action']
   if (!ACTION_KINDS.includes(kind)) return null
+  if (NOTE_ACTIONS.includes(kind)) {
+    const home = data['repo']
+    if (typeof home !== 'string' || githubUrl(home, 1) === null) return null
+    if (kind === 'add-note') return { kind, repo: home }
+    const note = data['note']
+    if (typeof note !== 'string' || !NOTE_ID_TEXT.test(note)) return null
+    return { kind, repo: home, id: note }
+  }
   if (!PULL_ACTIONS.includes(kind) && !FINDING_ACTIONS.includes(kind)) return { kind }
   const repo = data['repo']
   const text = data['number']
@@ -504,8 +569,20 @@ export function parseAction(data) {
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
   if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return null
   if (typeof ref !== 'string' || !REF_TEXT.test(ref)) return null
-  return { kind, repo, number: Number(text), id: finding, head, ref }
+  return {
+    kind,
+    repo,
+    number: Number(text),
+    id: finding,
+    head,
+    ref,
+    ...(kind === 'dismiss-finding' && data['remember'] === 'yes' ? { remember: true } : {}),
+  }
 }
+
+/** The name an action's answer is worded under: a dismissal that also keeps a note has words of its own. */
+export const outcomeKind = (action) =>
+  action.kind === 'dismiss-finding' && action.remember === true ? 'remember-finding' : action.kind
 
 /**
  * What the owner typed into the dialog of a finding action, checked: a reason (to dismiss) is needed and is cut to
@@ -540,6 +617,54 @@ function findingOf(doc, mine, { id }) {
   return [...doc.findings.holding, ...doc.findings.gone].find((f) => f.id === id)
 }
 
+/** The dialog of "Remember this": a dismissal that also keeps the owner's reason as a note; nothing of the finding fills the field. */
+function rememberView(action, name, finding, doc, mine) {
+  const security = finding !== undefined && finding.security === true
+  const siblings = (finding?.siblings ?? [])
+    .map((id) => findingOf(doc, mine, { id }))
+    .filter((f) => f !== undefined)
+    .map((f) => ({ id: f.id, title: f.title, path: f.path }))
+  return {
+    title: 'Dismiss and remember?',
+    text: `Dismisses this finding and keeps your reason as a note. Every later review of ${action.repo} is told it, and it may set similar findings aside.${
+      security
+        ? ' This is a security finding: the dismissal applies to it and the note is kept, but a note can never set a security finding aside.'
+        : ''
+    }`,
+    facts: [
+      [
+        'Finding',
+        finding === undefined ? `${action.id} of ${name}` : `${finding.id} · ${finding.path}`,
+      ],
+      ['Dismissal', 'on this Mac, for this pull request only; you can undo it'],
+      [
+        'Note',
+        `kept for ${action.repo}; remove it on the Memory screen or with prowlet memory remove`,
+      ],
+    ],
+    reason: { max: REASON_MAX, counted: true },
+    siblings,
+    confirm: 'Dismiss and remember',
+  }
+}
+
+/** The dialog of "Remove note": the note's text from the screen on show, and what follows. */
+function removeNoteView(action, doc) {
+  const note =
+    doc !== undefined && doc !== null && doc.repository === action.repo && Array.isArray(doc.notes)
+      ? doc.notes.find((n) => n.id === action.id)
+      : undefined
+  return {
+    title: 'Remove this note?',
+    text: `Remove note ${action.id} from ${action.repo}? Reviews are no longer told it, and any finding it set aside holds again.`,
+    facts: [
+      note === undefined ? null : ['Note', note.fact],
+      ['On this Mac', 'the notes log keeps a line with its text'],
+    ].filter((row) => row !== null),
+    confirm: 'Remove note',
+  }
+}
+
 /**
  * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
@@ -549,6 +674,7 @@ function findingOf(doc, mine, { id }) {
  * must include); the page checks both with `checkAnswers`.
  */
 export function confirmView(action, doc, now = Date.now(), today = null) {
+  if (action.kind === 'remove-note') return removeNoteView(action, doc)
   const name = `${action.repo}#${action.number}`
   const mine =
     doc !== undefined && doc !== null && doc.repo === action.repo && doc.number === action.number
@@ -631,6 +757,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       }
     case 'dismiss-finding': {
       const finding = findingOf(doc, mine, action)
+      if (action.remember === true) return rememberView(action, name, finding, doc, mine)
       const siblings = (finding?.siblings ?? [])
         .map((id) => findingOf(doc, mine, { id }))
         .filter((f) => f !== undefined)
@@ -678,6 +805,15 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
 
 /** The one request an action makes: its path (built from the checked parts) and the fixed body. */
 export function actionRequest(action) {
+  if (action.kind === 'add-note') {
+    return {
+      path: '/api/memory/remember',
+      body: JSON.stringify({ repository: action.repo, text: action.text }),
+    }
+  }
+  if (action.kind === 'remove-note') {
+    return { path: '/api/memory/remove', body: JSON.stringify({ id: action.id }) }
+  }
   if (FINDING_ACTIONS.includes(action.kind)) {
     const dismiss = action.kind === 'dismiss-finding'
     return {
@@ -690,6 +826,7 @@ export function actionRequest(action) {
         ref: action.ref,
         ...(dismiss ? { reason: action.reason } : {}),
         ...(dismiss && action.includeSameTitle === true ? { includeSameTitle: true } : {}),
+        ...(dismiss && action.remember === true ? { remember: true } : {}),
       }),
     }
   }
@@ -718,7 +855,7 @@ const ANSWER_MAX = 400
 export const NOTICE_FADE_MS = 15000
 
 /**
- * The window's own sentence for each known result of the seven actions; the commands print these for a terminal, where
+ * The window's own sentence for each known result of its actions; the commands print these for a terminal, where
  * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
  */
 const FINDINGS_CHANGED =
@@ -737,13 +874,52 @@ const WINDOW_SENTENCES = {
   ],
   'post-draft': [[/^posted the draft /, 'Posted the draft as a Comment review.']],
   'dismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
+  'remember-finding': [
+    [/^the findings of .* changed since you looked/, FINDINGS_CHANGED],
+    [
+      /^the finding was dismissed, but the note was not kept: /,
+      (text) =>
+        `The finding is dismissed, but the note was not kept: ${text.replace(/^the finding was dismissed, but the note was not kept: /, '')}`,
+    ],
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);.*a note can never set a security finding aside/,
+      (_text, [id, repo]) =>
+        `The finding is dismissed and your reason is kept as note ${id} for ${repo}. A note can never set a security finding aside.`,
+    ],
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);/,
+      (_text, [id, repo]) =>
+        `The finding is dismissed and your reason is kept as note ${id} for ${repo}. Every later review of it is told the note.`,
+    ],
+    [
+      /^already remembered for (\S+) as (m-[0-9a-f]{8})/,
+      (_text, [repo, id]) =>
+        `The finding is dismissed. The same note was already kept for ${repo} as ${id}.`,
+    ],
+  ],
+  'add-note': [
+    [
+      /^noted (m-[0-9a-f]{8}) for (\S+?);/,
+      (_text, [id, repo]) =>
+        `Kept note ${id}. The next review of a pull request in ${repo} is told it.`,
+    ],
+  ],
+  'remove-note': [
+    [
+      /^removed (m-[0-9a-f]{8}) from (\S+?);/,
+      (_text, [id]) =>
+        `Removed note ${id}. Reviews are no longer told it, and what it set aside holds again.`,
+    ],
+  ],
   'undismiss-finding': [[/^the findings of .* changed since you looked/, FINDINGS_CHANGED]],
 }
 
 /** The sentence the window shows for a command's sentence: its own for a known result, else the command's without backticks. */
 function windowSentence(kind, text) {
   for (const [pattern, sentence] of WINDOW_SENTENCES[kind] ?? []) {
-    if (pattern.test(text)) return sentence
+    const found = pattern.exec(text)
+    if (found !== null)
+      return typeof sentence === 'function' ? sentence(text, found.slice(1)) : sentence
   }
   return text.replaceAll('`', '')
 }

@@ -2762,7 +2762,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
  command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the local API (reads, plus the window's seven actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's ten actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -4070,7 +4070,7 @@ the question needs its own key press (the runner's typed-ahead guard). `u` asks 
 `undismissFindingCommand`. The reason is held in `UiState.reasonInput` and the question in `UiState.confirm`; both close
 when the item leaves the list. `loadSnapshot` reads the record and the dismissals with the store's own reads.
 
-**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "head", "ref", "reason" }` and
+**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "head", "ref", "reason" }` (and optionally `"includeSameTitle"` and `"remember"`, each a boolean; `remember: true` adds `--remember`, so the reason is also kept as a note for the repository) and
 `POST /api/findings/undismiss` with `{ "repository", "number", "id", "head", "ref" }` pass every guard of an action (a session, `Sec-Fetch-Site`
 `same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
 plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number (`isFindingId`, the one check), `head` 40 lower-case hex digits, `ref` 8, the reason a
@@ -4115,6 +4115,17 @@ read their text are the finders of a review of that repository.
                                               ├─ state database: one `note_added` / `note_removed` row for `prowlet log`
                                               └─ config.toml: `remember` needs the repository on the allow-list
 ```
+
+**From the window.** The window's Keep this note, Remove note and Remember this buttons run these same commands
+(`rememberCommand`, `memoryCommand` with `remove`, `dismissFindingCommand` with `--remember`) through `WindowActions`, so
+the files, the log line and the history row are exactly what the terminal leaves. The window's actions run one at a time
+(a double click, or two windows open at once, are two writes in turn, each of which reads the file after the one before
+it wrote). A terminal command in another process is not in that line: a note is added or removed by reading the
+repository's file, then writing the whole file, with no lock between the two, so a window action and a terminal command
+that begin in the same few milliseconds can each read the same file and the later write wins, losing the earlier change.
+The log line is appended first and holds the text of every note added or removed, so a note lost this way is still
+in `log.md` and can be put back by hand. Outside that overlap, a note written in the terminal between two window actions
+is read by the next one and kept.
 
 **Files.** `profile/` is made on the first note, mode 0700; every file in it is 0600 and written whole (a temporary file,
 then renamed over the old one). A symbolic link is refused wherever it sits: as a note file, as `profile/` itself or as `profile/repos/`
@@ -4551,7 +4562,9 @@ says the id is ambiguous). The notes are typed by one person, so there is no loc
 
 ### The Memory screen (`memoryView.ts`, `localApi.ts`, `src/window/memory.js`)
 
-The window shows the notes, read only; adding and removing stay in the terminal (`prowlet remember`, `prowlet memory remove`).
+The window shows the notes and can keep and remove one, the same two things the terminal does (`prowlet remember`,
+`prowlet memory remove`); it can also dismiss a finding and keep its reason as a note (`prowlet dismiss-finding
+--remember`). The reads below stay read only; the three writes are actions (see "The local API").
 
 ```text
  profile/repos/*.md ──► memoryStore.ts (list, repos) ──┐
@@ -4563,7 +4576,7 @@ The window shows the notes, read only; adding and removing stay in the terminal 
 `noteRows` makes every figure (the last-use words, review count, findings set aside, the scope, whether a review reads the
 note) from the parsed file and the use rows, and both the command and the endpoint print from it, so they cannot
 disagree. `reviewedNotes` (in `memory.ts`) picks the newest `REPO_NOTES_MAX` notes a review is given; a review, the
-command and the screen all use it. The window gets only `ApiNotes` (`list` and `repos`), so no write is reachable from it.
+command and the screen all use it. The GET routes hold only `ApiNotes` (`list` and `repos`), so no write is reachable from them; the three note actions run the terminal's own commands through `WindowActions`, never a write of their own.
 What each answer says when something is wrong: a notes file that cannot be read as notes is that repository's sentence
 (`NOTES_UNREADABLE`: no path, no error text) and the list shows it with no count; a folder that cannot be listed is
 `NOTES_FOLDER_UNREADABLE` in the list's `problem`; use figures that cannot be read leave `usageKnown` false and each
@@ -4784,8 +4797,8 @@ service started with and what config.toml says now:
 | off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
-reviews, the settings and the GitHub token, and the faces read from it. The window can also do seven fixed things (pause,
-resume, review again, dismiss, dismiss a finding, undo that, and post a waiting draft as a Comment), the first six by running the terminal's own command and the seventh its own (below); it can do nothing else. The window is the page in `src/window/`
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do ten fixed things (pause,
+resume, review again, dismiss, dismiss a finding, dismiss a finding and keep its reason as a note, undo that, post a waiting draft as a Comment, keep a note and remove a note), all but the post by running the terminal's own command, and the post its own (below); it can do nothing else. The window is the page in `src/window/`
 that the same server serves (below); the menu bar owl reads the same records through `prowlet menubar model --json`, not through this server (see "The menu bar", below). It runs inside `prowlet start`, beside the loop.
 
 ```text
@@ -4823,15 +4836,15 @@ that the same server serves (below); the menu bar owl reads the same records thr
 
 The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
 `listJobUsage`, `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
-`changeMark`, `getLatestReviewRecord`, `listDismissals`, `listNoteUse`, `getLatestRepoMemory`) and an `ApiNotes`: a `Pick` of the notes store's two reads (`list`, `repos`), built by `readOnlyNotes`, so
+`changeMark`, `getLatestReviewRecord`, `listDismissals`, `listNoteUse`, `getLatestRepoMemory`, `knowsRepo`) and an `ApiNotes`: a `Pick` of the notes store's two reads (`list`, `repos`), built by `readOnlyNotes`, so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
 for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps is the one-time codes `POST /api/code` makes, in the handler's memory; a session is a signed cookie and is kept nowhere.
-The seven actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+The ten actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
 (`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand`,
-`dismissCommand`, `dismissFindingCommand` and `undismissFindingCommand` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding` and `undismiss-finding` and the terminal UI call) and
+`dismissCommand`, `dismissFindingCommand`, `undismissFindingCommand`, `rememberCommand` and `memoryCommand` with `remove` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember` and `memory remove` and the terminal UI call) and
 `postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
-`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. Six of the seven never write to GitHub
+`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. Nine of the ten never write to GitHub
 (`dismiss`, `pause` and `resume` only write the state database; `review`, `dismiss-finding` and `undismiss-finding` also queue a job, and ask GitHub once, read only,
 whether PRowlet's own draft is still pending; the process that reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
 it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
@@ -4839,7 +4852,7 @@ running service's own; the service moves its pin only in `turn()`, at the next w
 `config.toml`, and clears the stored login, team ids and identity check in the same step. Moving the pin outside `turn()`
 would leave the new account's token with the old stored login until the next pass. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
 nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
-account meanwhile, which is safe because those six write nothing to GitHub, and the seventh refuses unless the stored login is
+account meanwhile, which is safe because those nine write nothing to GitHub, and the tenth refuses unless the stored login is
 the pinned account (a test records the pins).
 `dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
 and it never calls GitHub, so a draft left on GitHub stays. The store is the service's own connection: every read is a synchronous call that runs
@@ -4856,7 +4869,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
-| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`, `/api/post-draft/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`, `/api/post-draft/...`, `/api/memory/remember`, `/api/memory/remove`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
@@ -4955,6 +4968,8 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/memory` | `{ repositories: { repository, notes }[], problem }`: each repository that has a notes file, by name, with its count of notes; `notes` is null for a file that cannot be read as notes, and `problem` is a sentence when the notes folder cannot be listed (the list is then empty). Read from the notes files on every request (not cached), so a note added in the terminal shows at the window's next read |
 | `GET /api/memory/<owner>/<repo>` | `MemoryDocument` (`memoryView.ts`): the repository's notes in file order, each with `id`, `fact`, `from`, `knownOrigin`, `written`, `lastUsed` (the words `prowlet memory` prints), `lastUsedAt`, `reviews`, `setAside`, `categories`, `paths`, `broad` and `reachesReview`; `ignored` (line and reason); `reviewLimit` and `capped` (a hand-edited file may hold more notes than the newest 50 a review is given, and the older ones say so); `usageKnown` (false when the state store cannot say when notes were used); `unreadable` (a sentence, with no path and no error text, when the file cannot be read as notes) and `files`, what the repository's own files gave the newest review of the repository (names, outcome words and character counts from the review record, never a file's text; null when that review read none or the record predates it). A repository with no file is an empty list, not an error; a name that is not a plain owner and repository is 404 |
 | `GET /api/activity` | `{ "zone": string, "activity": ActivityDocument[], "truncated": boolean }`: the newest 200 history rows, newest first, each cleaned like `prowlet log` and carrying its `kind` (the window sorts rows into its filter chips by it), `at` as ISO text; `zone` is the owner's time zone; `truncated` is true when older rows exist |
+| `POST /api/memory/remember` | the command's answer (below). Body exactly `{ "repository", "text" }`: no other key and none missing (else `400`), the repository a plain `owner/name` (lower-cased), the text a string of at most 2,000 characters (the command keeps 500 and refuses longer text in its own words); the repository must be one the store knows (a job or pin of PRowlet's, `knowsRepo`) or one that already has a notes file, else `404`; whether it is on the allow-list, and everything about the text (an empty one, a line break or a hidden or look-alike character, 50 notes already), is the command's, and its sentence comes back whole in a `422`. The body may be up to 8 KiB (`MAX_FINDING_BODY_BYTES`). Runs `prowlet remember` |
+| `POST /api/memory/remove` | the command's answer (below). Body exactly `{ "id" }`, a note id of `m-` and 8 lower-case hex digits (else `400`); a note that is already gone is the command's refusal in a `422`. Runs `prowlet memory remove` |
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>`, `POST /api/post-draft/<owner>/<repo>/<number>` | the command's answer (below).  The same session, `Sec-Fetch-Site: same-origin`, JSON content type and `{}` body guards apply to all three, and a refusal of any of them is logged as one of the fixed refusal lines. The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |

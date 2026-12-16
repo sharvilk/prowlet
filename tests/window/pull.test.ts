@@ -684,8 +684,17 @@ describe('the page kept readable', () => {
         ],
       },
     })
-    const buttons = nodesOf(nodes, (n) => n.attrs['data-action'] === 'dismiss-finding')
+    const buttons = nodesOf(
+      nodes,
+      (n) => n.attrs['data-action'] === 'dismiss-finding' && n.attrs['data-remember'] === undefined,
+    )
     assert.equal(buttons.length, 1)
+    // beside it, once, the button that also keeps the reason as a note
+    const remember = nodesOf(nodes, (n) => n.attrs['data-remember'] === 'yes')
+    assert.equal(remember.length, 1)
+    assert.equal(remember[0]?.attrs['data-action'], 'dismiss-finding')
+    assert.equal(remember[0]?.attrs['data-finding'], 'F1')
+    assert.equal(textOf(remember[0] as Node).startsWith('Remember this'), true)
     const cards = nodesOf(nodes, (n) => n.attrs['data-finding-card'] === 'F1')
     assert.equal(cards.length, 1)
     assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'panel holding-block').length, 0)

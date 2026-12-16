@@ -2921,6 +2921,9 @@ dialog.palette .palette-keys {
   gap: var(--space-6);
   margin: var(--space-12) 0 0;
 }
+.dialog-field[hidden] {
+  display: none;
+}
 .dialog-field label {
   font-size: 12px;
   color: var(--text-2);
@@ -2935,6 +2938,18 @@ dialog.palette .palette-keys {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   padding: var(--space-8) var(--space-10);
+}
+.field-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.note-actions {
+  display: flex;
+  margin-top: var(--space-6);
+}
+.note-form .finding-actions {
+  margin-top: var(--space-6);
 }
 .dialog-check label {
   display: flex;

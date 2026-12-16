@@ -1,6 +1,6 @@
-// The local API, read-only apart from seven actions: what the PRowlet window and the menu-bar icon read from the
-// running service, and the window's pause, resume, review-again, dismiss, dismiss-finding, undismiss-finding and
-// post-draft. The
+// The local API, read-only apart from ten actions: what the PRowlet window and the menu-bar icon read from the
+// running service, and the window's pause, resume, review-again, dismiss, dismiss-finding (which can also keep the
+// reason as a note), undismiss-finding, post-draft, add-a-note and remove-a-note. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
@@ -27,11 +27,16 @@
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs a fixed command, through `WindowActions` (the terminal's
 //                      own for all but post-draft, which is the window's own), and answers with its sentence.
-//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason, includeSameTitle? }   the same guards; the pull request must
+//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason, includeSameTitle?, remember? }   the same guards; the pull request must
 //   POST /api/findings/undismiss  { repository, number, id, head, ref }           be in the store (else 404); a field of
 //                      another shape or any other field is a 400. `head` is the head of the review record the finding was
 //                      read from and `ref` the finding's own code in the findings list; the command refuses when either no
-//                      longer matches. They run `prowlet dismiss-finding` and `undismiss-finding`.
+//                      longer matches. They run `prowlet dismiss-finding` (with `--remember` when `remember` is true) and
+//                      `undismiss-finding`.
+//   POST /api/memory/remember  { repository, text }   the same guards, and exactly these two keys; the repository must be a
+//                      plain `owner/name` that the store knows or that already has notes (else 404), and the allow-list is
+//                      checked by the command (else 422). Runs `prowlet remember`.
+//   POST /api/memory/remove    { id }                 exactly this key, a note id `m-` and 8 hex digits. Runs `prowlet memory remove`.
 //   GET  /api/memory                 the repositories that have notes, and each one's count
 //   GET  /api/memory/:o/:r           that repository's notes with the figures `prowlet memory` prints, the entries set aside,
 //                                    and what the repository's own files gave the newest review (names and reasons only)
@@ -39,8 +44,9 @@
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes) and of the owner's notes (`ApiNotes`:
 // list and repos, nothing that adds or removes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve. The seven actions (pause, resume, review again,
-// dismiss, dismiss a finding, undo a dismissal, post the draft) are the only writes a session can ask for (post-draft is
+// setting, the approvals switch or a repository's publish or approve. The ten actions (pause, resume, review again,
+// dismiss, dismiss a finding, undo a dismissal, post the draft, keep a note, remove a note, and the finding dismissal
+// that also keeps its reason as a note) are the only writes a session can ask for (post-draft is
 // the only one that writes to GitHub: it submits PRowlet's own pending review as a Comment), and they are carried out by
 // `WindowActions`, which the shell builds from the terminal's own commands;
 // nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
@@ -49,7 +55,7 @@
 import type { ProwletConfig } from './config.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import type { LockPort } from './lockfile.js'
-import { repoKey } from './memory.js'
+import { NOTE_ID_PATTERN, repoKey } from './memory.js'
 import type { ApiNotes } from './memoryStore.js'
 import {
   NOTES_FOLDER_UNREADABLE,
@@ -345,6 +351,7 @@ export type ApiStore = Pick<
   | 'listDismissals'
   | 'listNoteUse'
   | 'getLatestRepoMemory'
+  | 'knowsRepo'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -354,9 +361,9 @@ export type ActionResult = { exit: number; message: string }
 export type FindingSeen = { head: string; ref: string }
 
 /**
- * The seven things a session may ask for: six are the very command the terminal runs (`prowlet pause`, `resume`,
- * `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`) with the same checks, and post-draft is the window's
- * own, with the checks in `postDraft.ts`. `repo` is the lower-case `owner/name` the path named.
+ * The things a session may ask for: all but one are the very command the terminal runs (`prowlet pause`, `resume`,
+ * `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember`, `memory remove`) with the same checks, and
+ * post-draft is the window's own, with the checks in `postDraft.ts`. `repo` is the lower-case `owner/name` the path named.
  */
 export type WindowActions = {
   pause(): Promise<ActionResult>
@@ -383,6 +390,10 @@ export type WindowActions = {
   ): Promise<ActionResult>
   /** Posts PRowlet's private draft on the pull request as a Comment review, after every check in `postDraft.ts`. */
   postDraft(repo: string, number: number): Promise<ActionResult>
+  /** `prowlet remember`: keeps one note for the repository, after the command's own checks of the repository and the text. */
+  rememberNote(repo: string, text: string): Promise<ActionResult>
+  /** `prowlet memory remove`: takes the note with this id out of its file. */
+  removeNote(id: string): Promise<ActionResult>
 }
 
 export type LocalApiDeps = {
@@ -442,10 +453,15 @@ const FINDING_PATHS: ReadonlySet<string> = new Set([
   '/api/findings/dismiss',
   '/api/findings/undismiss',
 ])
+const MEMORY_REMEMBER_PATH = '/api/memory/remember'
+const MEMORY_REMOVE_PATH = '/api/memory/remove'
+const MEMORY_WRITE_PATHS: ReadonlySet<string> = new Set([MEMORY_REMEMBER_PATH, MEMORY_REMOVE_PATH])
 const HEAD_TEXT = /^[0-9a-f]{40}$/
 const REF_TEXT = /^[0-9a-f]{8}$/
 /** The longest reason a request may carry; the command keeps far fewer characters of it. */
 const MAX_REASON_CHARS = 2_000
+/** The longest note text a request may carry; the command keeps far fewer characters and refuses longer text in its own words. */
+const MAX_NOTE_TEXT_CHARS = 2_000
 const ACTION_PATH = /^\/api\/(review-again|dismiss|post-draft)\/([^/]+)\/([^/]+)\/([^/]+)$/
 const JSON_TYPE = /^application\/json\s*(;.*)?$/i
 const FORM = 'application/x-www-form-urlencoded'
@@ -1123,6 +1139,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (request.secFetchSite !== 'same-origin') return refuse('site')
     if (!JSON_TYPE.test(request.contentType ?? '')) return refuse('type')
     if (FINDING_PATHS.has(path)) return findingAction(request, path)
+    if (MEMORY_WRITE_PATHS.has(path)) return memoryAction(request, path)
     let run: () => Promise<ActionResult>
     let pull: { repo: string; number: number } | null = null
     if (path === PAUSE_PATH) run = () => deps.actions.pause()
@@ -1181,10 +1198,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (isAnswer(body)) return body
     const dismiss = path === '/api/findings/dismiss'
     const allowed = dismiss
-      ? ['repository', 'number', 'id', 'head', 'ref', 'reason', 'includeSameTitle']
+      ? ['repository', 'number', 'id', 'head', 'ref', 'reason', 'includeSameTitle', 'remember']
       : ['repository', 'number', 'id', 'head', 'ref']
     if (Object.keys(body).some((key) => !allowed.includes(key))) return answer(400, BAD_REQUEST)
-    const { repository, number, id, head, ref, reason, includeSameTitle } = body
+    const { repository, number, id, head, ref, reason, includeSameTitle, remember } = body
     if (typeof repository !== 'string' || !isPlainRepo(repository)) return answer(400, BAD_REQUEST)
     if (typeof number !== 'number' || !PULL_NUMBER.test(String(number))) {
       return answer(400, BAD_REQUEST)
@@ -1198,6 +1215,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (includeSameTitle !== undefined && typeof includeSameTitle !== 'boolean') {
       return answer(400, BAD_REQUEST)
     }
+    if (remember !== undefined && typeof remember !== 'boolean') return answer(400, BAD_REQUEST)
     const repo = repository.toLowerCase()
     if (!knownPull(deps.read().store, repo, number)) return answer(404, NOT_FOUND)
     return carryOut(() =>
@@ -1209,9 +1227,52 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
             reason as string,
             { head, ref },
             includeSameTitle === true,
+            remember === true,
           )
         : deps.actions.undismissFinding(repo, number, id, { head, ref }),
     )
+  }
+
+  /** Whether a note may be kept for this repository from the window: the notes folder has a file for it, or the store knows it. */
+  const repoKnownForNotes = async (repo: string): Promise<boolean> => {
+    if (deps.read().store.knowsRepo(repo)) return true
+    try {
+      return (await deps.notes.repos()).some((r) => r.repo === repo)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Keeps a note or removes one. The add names the repository and the text, the removal the note's id; each key is
+   * required and nothing else may be in the body. Whether the repository is on the allow-list, and everything about the
+   * text, is the command's to decide, and its sentence comes back whole.
+   */
+  const memoryAction = async (
+    request: LocalApiRequest,
+    path: string,
+  ): Promise<LocalApiResponse> => {
+    const adding = path === MEMORY_REMEMBER_PATH
+    const body = await readJson(request, adding ? MAX_FINDING_BODY_BYTES : MAX_SESSION_BODY_BYTES)
+    if (isAnswer(body)) return body
+    const keys = adding ? ['repository', 'text'] : ['id']
+    const given = Object.keys(body)
+    if (given.length !== keys.length || given.some((key) => !keys.includes(key))) {
+      return answer(400, BAD_REQUEST)
+    }
+    if (!adding) {
+      const { id } = body
+      if (typeof id !== 'string' || !NOTE_ID_PATTERN.test(id)) return answer(400, BAD_REQUEST)
+      return carryOut(() => deps.actions.removeNote(id))
+    }
+    const { repository, text } = body
+    if (typeof repository !== 'string' || !isPlainRepo(repository)) return answer(400, BAD_REQUEST)
+    if (typeof text !== 'string' || text.length > MAX_NOTE_TEXT_CHARS)
+      return answer(400, BAD_REQUEST)
+    const repo = repoKey(repository)
+    if (repo === null) return answer(400, BAD_REQUEST)
+    if (!(await repoKnownForNotes(repo))) return answer(404, NOT_FOUND)
+    return carryOut(() => deps.actions.rememberNote(repo, text))
   }
 
   return async (request) => {
@@ -1240,7 +1301,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         path === PAUSE_PATH ||
         path === RESUME_PATH ||
         ACTION_PATH.test(path) ||
-        FINDING_PATHS.has(path)
+        FINDING_PATHS.has(path) ||
+        MEMORY_WRITE_PATHS.has(path)
           ? await act(request, path)
           : request.method !== 'GET'
             ? answer(405, NOT_ALLOWED)

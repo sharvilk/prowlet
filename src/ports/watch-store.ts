@@ -2019,6 +2019,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    knowsRepo(repo) {
+      checkRepo(repo)
+      return (
+        get('SELECT 1 AS found FROM jobs WHERE repo = ? LIMIT 1', repo) !== undefined ||
+        get('SELECT 1 AS found FROM repo_pins WHERE repo = ?', repo) !== undefined
+      )
+    },
+
     listPins() {
       return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
     },

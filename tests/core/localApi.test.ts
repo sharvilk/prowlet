@@ -148,9 +148,10 @@ function rig(
       reason: string,
       seen: { head: string; ref: string },
       includeSameTitle: boolean,
+      remember?: boolean,
     ) =>
       recorded.actions
-        .dismissFinding(repo, number, id, reason, seen, includeSameTitle)
+        .dismissFinding(repo, number, id, reason, seen, includeSameTitle, remember)
         .then(() => actionResult),
     undismissFinding: (
       repo: string,
@@ -160,6 +161,9 @@ function rig(
     ) => recorded.actions.undismissFinding(repo, number, id, seen).then(() => actionResult),
     postDraft: (repo: string, number: number) =>
       recorded.actions.postDraft(repo, number).then(() => actionResult),
+    rememberNote: (repo: string, text: string) =>
+      recorded.actions.rememberNote(repo, text).then(() => actionResult),
+    removeNote: (id: string) => recorded.actions.removeNote(id).then(() => actionResult),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -886,7 +890,7 @@ describe('the guards', () => {
     }
   })
 
-  it('has no write but the seven actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
+  it('has no write but the ten actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
@@ -2718,6 +2722,8 @@ describe('the actions', () => {
         dismissFinding: () => Promise.reject(new Error('no')),
         undismissFinding: () => Promise.reject(new Error('no')),
         postDraft: () => Promise.reject(new Error('no')),
+        rememberNote: () => Promise.reject(new Error('no')),
+        removeNote: () => Promise.reject(new Error('no')),
       },
       clock: fixedClock(T0),
       refused: () => undefined,
@@ -3046,6 +3052,29 @@ describe('the finding actions', () => {
     }
     const undo = await r.handle(act(UNDISMISS, { ...UNDO, includeSameTitle: true }))
     assert.equal(undo.status, 400, 'an undo takes no such field')
+    assert.equal(r.actionCalls.length, 2)
+  })
+
+  it('passes remember on to the command only when it is true, and refuses a value that is not a boolean', async () => {
+    const r = rig()
+    assert.equal((await r.handle(act(DISMISS, { ...GOOD, remember: true }))).status, 200)
+    assert.equal((await r.handle(act(DISMISS, { ...GOOD, remember: false }))).status, 200)
+    assert.deepEqual(r.actionCalls, [
+      `dismiss-finding acme/api#412 F1 by design ${SEEN} remember`,
+      `dismiss-finding acme/api#412 F1 by design ${SEEN}`,
+    ])
+    for (const bad of ['yes', 1, null]) {
+      assert.equal(
+        (await r.handle(act(DISMISS, { ...GOOD, remember: bad }))).status,
+        400,
+        String(bad),
+      )
+    }
+    assert.equal(
+      (await r.handle(act(UNDISMISS, { ...UNDO, remember: true }))).status,
+      400,
+      'an undo takes no such field',
+    )
     assert.equal(r.actionCalls.length, 2)
   })
 

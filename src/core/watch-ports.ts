@@ -491,6 +491,8 @@ export type WatchStore = NotificationStore & {
   ): 'recorded' | 'readable' | 'absent'
   /** The pinned id of the repository; null when there is no pin or the stored value is not 1 to 20 digits. Never throws for what the file holds. */
   getPin(repo: string): string | null
+  /** Whether any job or repository pin of PRowlet's carries this repository (lower-case `owner/name`). Reads only, by index. */
+  knowsRepo(repo: string): boolean
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
   /** What is known of the owner's notes being given to reviews: one row per note that was ever shown. Empty for a file from before the table. */

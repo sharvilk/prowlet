@@ -1061,7 +1061,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   Undo dismissal) for a finding that has keyboard focus. Each action asks the same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly seven things. Six are the very command the terminal runs, with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly ten things. Nine are the very command the terminal runs, with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
@@ -1069,6 +1069,9 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve (see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 | **Dismiss finding** and **Undo dismissal** | each finding that holds the approval, on the pull request screen | `prowlet dismiss-finding`, `prowlet undismiss-finding` | the command's sentence, for instance "dismissed F1 (...) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; ..."; a finding set that changed since the page was drawn is refused and nothing is dismissed |
+| **Remember this** | each finding that holds the approval and is not dismissed, beside Dismiss finding | `prowlet dismiss-finding --remember` | "The finding is dismissed and your reason is kept as note m-... for acme/api", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be used), both facts and the command's reason. The dialog says what happens in plain words, starts with an empty reason, shows its 300-character limit, and for a security finding says before the click that a note can never set a security finding aside |
+| **Keep this note** | a repository's Memory page, under a field that shows its 500-character limit | `prowlet remember <owner/repo> "<fact>"` | "Kept note m-.... The next review of a pull request in acme/api is told it.", or the command's own sentence whole (a line break, a hidden or look-alike character, 50 notes already, a repository not on the allow-list); what you typed stays in the field |
+| **Remove note** | on the note's row on the Memory page, after a confirmation that shows the note | `prowlet memory remove <id>` | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." |
 | **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
@@ -1202,7 +1205,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from seven actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from ten actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -1224,7 +1227,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `home.outcomes24h`), their rows are bounded (300, 50 and 200; the backlog's 200 are the oldest first) and a cut is
   said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from seven actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from ten actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
@@ -1234,10 +1237,12 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body
   `{ "repository": "acme/api", "number": 412, "id": "F2", "head": "<40 hex>", "ref": "<8 hex>", "reason": "..." }` (no
   `reason` to undo; `head` and `ref` are the record's head and the finding's `ref` from the pull request's `findings`;
-  any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
+  any other field is refused; a dismissal may also carry `"remember": true`, which adds `--remember`), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way;
+  `POST /api/memory/remember` with exactly `{ "repository": "acme/api", "text": "..." }` runs `prowlet remember` (the repository must be one PRowlet knows or that already has notes; the command checks the allow-list and the text) and
+  `POST /api/memory/remove` with exactly `{ "id": "m-3f9a1c20" }` runs `prowlet memory remove`; both answer the same way and take the same guards; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
-  The two findings paths take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
+  The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
   and Approved gains `tiles`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no

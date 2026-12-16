@@ -20,7 +20,8 @@ type Methods = {
 }
 type MemoryScreen = {
   memoryIndexView(doc: unknown): Node[]
-  memoryRepoView(doc: unknown, now: number): Node[]
+  memoryRepoView(doc: unknown, now: number, ui?: { noteDraft?: string }): Node[]
+  noteCount(text: string): string
 }
 type Render = {
   toDom(doc: Doc, node: Node | string): Fake | string
@@ -362,7 +363,7 @@ describe('what the page draws', () => {
   })
 })
 
-describe('a note is text and the screen only reads', () => {
+describe('a note is text and the screen draws it only as text', () => {
   it('draws hostile note text, repository names and reasons as text nodes, never as elements', () => {
     const view = [
       ...screen.memoryRepoView(
@@ -400,24 +401,60 @@ describe('a note is text and the screen only reads', () => {
     }
   })
 
-  it('has no button, form, field or action: nothing on the screen writes', () => {
-    const views = [
-      screen.memoryRepoView(repoDoc({ ignored: [{ line: 3, why: 'no provenance' }] }), NOW),
-      screen.memoryIndexView({
-        repositories: [{ repository: 'acme/api', notes: 1 }],
-        problem: null,
-      }),
-      screen.memoryRepoView(repoDoc({ notes: [] }), NOW),
-    ]
-    for (const view of views) {
-      for (const n of flat(view)) {
-        assert.equal(
-          ['button', 'form', 'input', 'textarea', 'select'].includes(n.tag),
-          false,
-          n.tag,
-        )
-        assert.equal('data-action' in n.attrs, false)
+  it('has no control on the list of repositories, and on a repository page only the field that keeps a note and the buttons that keep and remove one', () => {
+    const index = screen.memoryIndexView({
+      repositories: [{ repository: 'acme/api', notes: 1 }],
+      problem: null,
+    })
+    for (const n of flat(index)) {
+      assert.equal(['button', 'form', 'input', 'textarea', 'select'].includes(n.tag), false, n.tag)
+      assert.equal('data-action' in n.attrs, false)
+    }
+    for (const over of [{ ignored: [{ line: 3, why: 'no provenance' }] }, { notes: [] }, {}]) {
+      for (const n of flat(screen.memoryRepoView(repoDoc(over), NOW))) {
+        assert.equal(['form', 'input', 'select'].includes(n.tag), false, n.tag)
+        if (n.tag === 'button') {
+          assert.ok(['add-note', 'remove-note'].includes(String(n.attrs['data-action'])))
+        }
       }
+    }
+  })
+
+  it('draws the add field with its limit, the typed text back in it, and one Remove on each note', () => {
+    const none = flat(screen.memoryRepoView(repoDoc(), NOW))
+    const fields = none.filter((n) => n.tag === 'textarea')
+    assert.equal(fields.length, 1)
+    assert.equal(fields[0]?.attrs['id'], 'note-text')
+    assert.deepEqual(fields[0]?.children, [])
+    const text = said(screen.memoryRepoView(repoDoc(), NOW))
+    assert.ok(text.includes('up to 500 characters'), 'the limit is on the label')
+    assert.ok(text.includes('0 of 500 characters'), 'and under the field')
+    const typed = screen.memoryRepoView(repoDoc(), NOW, { noteDraft: 'Retries are on purpose' })
+    assert.deepEqual(flat(typed).find((n) => n.tag === 'textarea')?.children, [
+      'Retries are on purpose',
+    ])
+    assert.ok(said(typed).includes('22 of 500 characters'))
+    const add = flat(typed).filter((n) => n.attrs['data-action'] === 'add-note')
+    assert.equal(add.length, 1)
+    assert.equal(add[0]?.attrs['data-repo'], 'acme/api')
+    const two = flat(
+      screen.memoryRepoView(repoDoc({ notes: [note(), note({ id: 'm-00000002' })] }), NOW),
+    ).filter((n) => n.attrs['data-action'] === 'remove-note')
+    assert.deepEqual(
+      two.map((b) => b.attrs['data-note']),
+      ['m-3f9a1c20', 'm-00000002'],
+    )
+  })
+
+  it('counts characters the way the command does: one for each character, not each code unit', () => {
+    assert.equal(screen.noteCount('😀😀'), '2 of 500 characters')
+    assert.equal(screen.noteCount(''), '0 of 500 characters')
+  })
+
+  it('draws the add field for a repository with no notes and one whose file is unreadable', () => {
+    for (const over of [{ notes: [] }, { notes: [], unreadable: 'x' }]) {
+      const view = screen.memoryRepoView(repoDoc(over), NOW)
+      assert.equal(flat(view).filter((n) => n.tag === 'textarea').length, 1)
     }
   })
 

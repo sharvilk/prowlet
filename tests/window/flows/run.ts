@@ -540,7 +540,13 @@ flow(
       await has(page, 'The cursor is never released')
       assert.equal(await page.count('.holding-block'), 0, 'one set of cards')
       assert.equal(await page.count('article[data-finding-card]'), 2)
-      assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
+      assert.equal(
+        await page.count(
+          `${card('F1')} button[data-action="dismiss-finding"]:not([data-remember])`,
+        ),
+        1,
+      )
+      assert.equal(await page.count(`${card('F1')} button[data-remember="yes"]`), 1)
       await has(page, 'src/db/cursor.ts')
       await page.shot('holding-findings')
     })
@@ -1499,7 +1505,10 @@ flow('memory', async ({ page, server }, step) => {
           const fact = row.querySelector('.note-fact > span')
           if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
           short++
-          worst = Math.max(worst, row.offsetHeight - 3 * line - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
+          // the Remove button's own row sits under the note's two lines of text
+          const remove = row.querySelector('.note-actions')
+          const buttonRow = remove === null ? 0 : remove.offsetHeight + parseFloat(getComputedStyle(remove).marginTop)
+          worst = Math.max(worst, row.offsetHeight - 3 * line - buttonRow - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
         }
         return { short, worst }
       })()`,
@@ -1614,6 +1623,333 @@ flow('memory', async ({ page, server }, step) => {
     await hasNot(page, 'No notes yet')
   })
 })
+
+flow(
+  'remember a finding, keep a note and remove one',
+  async ({ page, server }, step) => {
+    const N = OWN_PULLS.remember
+    const dismissals = (n: number) => server.store.listDismissals('acme/api', n)
+    const NOTE_LIMIT = 500
+    const field = "document.getElementById('note-text')"
+    const confirmText = (): Promise<string> => page.text('#confirm')
+    const active = (): Promise<string> =>
+      page.eval<string>('document.activeElement?.dataset?.key ?? document.activeElement?.id ?? ""')
+    // The cards are found by their titles: the ids F1, F2 ... are positions in the review and depend on its order.
+    const idOf = (words: string): Promise<string> =>
+      page.eval<string>(
+        `[...document.querySelectorAll('article[data-finding-card]')].find((a) => a.innerText.includes(${JSON.stringify(words)})).dataset.findingCard`,
+      )
+    const ORDINARY = 'The upload retries forever'
+    const SECURITY = 'The token is written to the log'
+    const LAST = 'The page size is not validated'
+    const card = (id: string): string => `article[data-finding-card="${id}"]`
+    const remember = (id: string): string => `${card(id)} button[data-remember="yes"]`
+    const open = async (button: string): Promise<void> => {
+      await page.click(button)
+      await page.waitFor("document.getElementById('confirm').open", 'the dialog')
+    }
+    const notesOf = async (file: string): Promise<string> =>
+      (await server.profile.read(`repos/${file}.md`)) ?? ''
+    const clearReason = (): Promise<unknown> =>
+      page.eval(
+        `(() => { const r = document.getElementById('confirm-reason'); r.value = ''; r.dispatchEvent(new Event('input')) })()`,
+      )
+    const setField = (text: string): Promise<unknown> =>
+      page.eval(
+        `(() => { const f = ${field}; f.value = ${JSON.stringify(text)}; f.dispatchEvent(new Event('input', { bubbles: true })) })()`,
+      )
+    const noteIds = (): Promise<string[]> =>
+      page.eval<string[]>(
+        `[...document.querySelectorAll('#screen tbody tr td:first-child .mono')].map((n) => n.innerText)`,
+      )
+    const both = async (name: string): Promise<void> => {
+      for (const width of [1440, 1024]) {
+        await page.viewport(width, 900)
+        await sleep(200)
+        await page.shot(`${name}-${width}`)
+      }
+      await page.viewport(1440, 900)
+    }
+    let ordinary = ''
+    let security = ''
+    let last = ''
+
+    await step('each holding finding has Dismiss and Remember this side by side', async () => {
+      await page.viewport(1440, 900)
+      await go(page, `#/pull/acme/api/${N}`, title(`Own pull request ${N}`))
+      ordinary = await idOf(ORDINARY)
+      security = await idOf(SECURITY)
+      last = await idOf(LAST)
+      for (const id of [ordinary, security, last]) {
+        assert.equal(await page.count(`${card(id)} button[data-action="dismiss-finding"]`), 2, id)
+        assert.equal(await page.count(remember(id)), 1, id)
+      }
+      assert.ok(
+        (
+          await page.eval<string>(
+            `document.querySelector('${remember(ordinary)}').innerText.trim()`,
+          )
+        ).startsWith('Remember this'),
+      )
+      await both('remember-cards')
+    })
+    await step('the dialog says what happens, shows the limit, and starts empty', async () => {
+      await open(remember(ordinary))
+      const said = await confirmText()
+      assert.ok(
+        said.includes(
+          'Dismisses this finding and keeps your reason as a note. Every later review of acme/api is told it, and it may set similar findings aside.',
+        ),
+        said,
+      )
+      assert.ok(!said.includes('can never set a security finding aside'), 'an ordinary finding')
+      assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
+      assert.equal(await page.eval('document.activeElement.id'), 'confirm-reason')
+      assert.equal(await page.text('#confirm-reason-count'), '0 of 300 characters')
+      await page.type('The retry is bounded by the caller')
+      assert.equal(await page.text('#confirm-reason-count'), '34 of 300 characters')
+      await clearReason()
+      await both('remember-dialog')
+    })
+    await step('Escape and Cancel keep nothing, and focus goes back to the button', async () => {
+      await page.press('Escape')
+      await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      assert.equal(dismissals(N).length, 0)
+      assert.ok(!(await notesOf('acme__api')).includes('retry is bounded'))
+      assert.equal(await active(), `remember-${ordinary}`)
+      await open(remember(ordinary))
+      await page.click('#confirm-no')
+      await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      assert.equal(await active(), `remember-${ordinary}`)
+      assert.equal(dismissals(N).length, 0)
+    })
+    await step(
+      'a security finding says before the click that a note can never set it aside',
+      async () => {
+        await open(remember(security))
+        const said = await confirmText()
+        assert.ok(said.includes('a note can never set a security finding aside'), said)
+        assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
+        await both('remember-dialog-security')
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      },
+    )
+    await step(
+      "a refusal is shown in the command's words, nothing is kept, and the typed reason is there on reopening",
+      async () => {
+        // a later review of the pull request at another head: what the page shows is out of date
+        const record = server.store.getLatestReviewRecord('acme/api', N)
+        assert.ok(record)
+        // it borrows the id of the queued job, which has no record, so no list changes
+        const borrowed = server.store.listPullJobs('acme/api', NUMBERS.queued, 1)[0]
+        assert.ok(borrowed)
+        server.store.saveReviewRecord({
+          ...record,
+          jobId: borrowed.id,
+          headSha: headOf(998),
+          createdAt: Date.now() + 1000,
+        })
+        await open(remember(ordinary))
+        await page.type('Bounded by the caller, which checks the size first')
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'Could not do that')
+        assert.match(said, /changed since you looked/)
+        assert.equal(dismissals(N).length, 0)
+        assert.ok(!(await notesOf('acme__api')).includes('Bounded by the caller'))
+        await page.shot('remember-refused')
+        // the page reads again and the card carries the new head; the same dialog opens with what was typed
+        await page.waitFor(
+          `document.querySelector('${card(ordinary)}')?.dataset.head === '${headOf(998)}'`,
+          'the card to be drawn again',
+        )
+        await open(remember(ordinary))
+        assert.equal(
+          await page.eval<string>("document.getElementById('confirm-reason').value"),
+          'Bounded by the caller, which checks the size first',
+        )
+        assert.equal(await page.text('#confirm-reason-count'), '50 of 300 characters')
+      },
+    )
+    await step(
+      'with the page read again it dismisses and keeps the note, and says both',
+      async () => {
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'your reason is kept as note')
+        assert.match(
+          said,
+          /^The finding is dismissed and your reason is kept as note m-[0-9a-f]{8} for acme\/api/,
+        )
+        assert.equal(dismissals(N).length, 1)
+        const file = await notesOf('acme__api')
+        assert.ok(file.includes('fact: Bounded by the caller, which checks the size first'))
+        assert.ok(file.includes(`from: dismiss-finding acme/api#${N}`))
+        await page.waitFor(
+          `document.querySelector('${card(ordinary)}')?.dataset.dismissed === 'yes'`,
+          'the card to show the dismissal',
+        )
+        assert.equal(await page.count(`${card(ordinary)} button[data-remember]`), 0)
+        await both('remember-done')
+      },
+    )
+    await step(
+      'a security finding is dismissed, its note is kept, and the sentence says it can never set a security finding aside',
+      async () => {
+        await open(remember(security))
+        await page.type('The token shown is a test token')
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'your reason is kept as note')
+        assert.match(said, /A note can never set a security finding aside\.$/)
+        await page.shot('remember-security-done')
+      },
+    )
+    await step(
+      'when the repository already holds 50 notes the page says the finding is dismissed and the note is not kept',
+      async () => {
+        const have = (await notesOf('acme__api')).split('\n## ').length - 1
+        const filler = Array.from(
+          { length: 50 - have },
+          (_, i) =>
+            `\n## m-f${String(i).padStart(7, '0')}\nfact: filler note ${i}\nfrom: remember\nadded: 2026-12-01T10:00:00Z\n`,
+        ).join('')
+        await server.profile.write('repos/acme__api.md', (await notesOf('acme__api')) + filler)
+        await open(remember(last))
+        await page.type('Validated by the caller')
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'Could not do that')
+        assert.match(
+          said,
+          /The finding is dismissed, but the note was not kept: .*already has 50 notes/,
+        )
+        assert.equal(dismissals(N).length, 3, 'the dismissal stands')
+        assert.ok(!(await notesOf('acme__api')).includes('Validated by the caller'))
+        await both('remember-not-kept')
+      },
+    )
+
+    await step('the repository page has the add form empty, with its limit', async () => {
+      await go(page, '#/memory/acme/web', title('acme/web'))
+      assert.equal(await page.eval<string>(`${field}.value`), '')
+      await has(page, 'up to 500 characters')
+      assert.equal(await page.text('#note-count'), '0 of 500 characters')
+      assert.equal(await page.count('#screen button[data-action="remove-note"]'), 1)
+      await both('note-form-empty')
+    })
+    await step('at the limit the count says so', async () => {
+      await page.click(`#note-text`)
+      await setField('x'.repeat(NOTE_LIMIT))
+      assert.equal(await page.text('#note-count'), '500 of 500 characters')
+      await both('note-form-limit')
+    })
+    await step(
+      'over the limit the command refuses in its own words, the text stays, and a refresh keeps it',
+      async () => {
+        await setField('x'.repeat(NOTE_LIMIT + 1))
+        assert.equal(await page.text('#note-count'), '501 of 500 characters')
+        await page.click('button[data-action="add-note"]')
+        const said = await waitNotice(page, 'Could not do that')
+        assert.match(said, /a note holds up to 500 characters/)
+        assert.equal(await page.eval<number>(`${field}.value.length`), NOTE_LIMIT + 1)
+        await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+        await sleep(600)
+        assert.equal(await page.eval<number>(`${field}.value.length`), NOTE_LIMIT + 1)
+        assert.ok(!(await notesOf('acme__web')).includes('xxxxxxxxxx'))
+        await both('note-form-refused')
+      },
+    )
+    await step('a line break is refused whole too', async () => {
+      await setField('first line\nsecond line')
+      await page.click('button[data-action="add-note"]')
+      const said = await waitNotice(page, 'Could not do that')
+      assert.match(
+        said,
+        /cannot hold the control or hidden character U\+000A at character 11 \(a line break included\)/,
+      )
+    })
+    await step(
+      'a note is kept with one click even when pressed twice, the field empties, and the page shows it',
+      async () => {
+        const before = await noteIds()
+        await setField('Dates are stored in UTC')
+        await page.eval(
+          `(() => { const b = document.querySelector('button[data-action="add-note"]'); b.click(); b.click() })()`,
+        )
+        await waitNotice(page, 'Kept note m-')
+        await page.waitFor(
+          `document.getElementById('screen').innerText.includes('Dates are stored in UTC')`,
+          'the new note',
+        )
+        const after = await noteIds()
+        assert.equal(after.length, before.length + 1, 'exactly one note was kept')
+        assert.equal(await page.eval<string>(`${field}.value`), '')
+        assert.equal(await page.text('#note-count'), '0 of 500 characters')
+        assert.equal((await notesOf('acme__web')).split('Dates are stored in UTC').length, 2)
+        await both('note-kept')
+      },
+    )
+    await step(
+      'the remove dialog shows the note and what follows; Escape keeps it and focus returns',
+      async () => {
+        const [id] = (await noteIds()).filter((n) => n !== 'm-b0000001')
+        assert.ok(id !== undefined)
+        await open(`button[data-key="remove-${id}"]`)
+        const said = await confirmText()
+        assert.ok(said.includes('Dates are stored in UTC'), said)
+        assert.ok(
+          said.includes('Reviews are no longer told it, and any finding it set aside holds again.'),
+          said,
+        )
+        await both('note-remove-dialog')
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        assert.ok((await notesOf('acme__web')).includes(id))
+        assert.equal(await active(), `remove-${id}`)
+      },
+    )
+    await step('confirming removes it, says so, and the page no longer lists it', async () => {
+      const [id] = (await noteIds()).filter((n) => n !== 'm-b0000001')
+      assert.ok(id !== undefined)
+      await open(`button[data-key="remove-${id}"]`)
+      await confirmAndWait(page)
+      await waitNotice(page, 'Removed note')
+      await page.waitFor(
+        `!document.getElementById('screen').innerText.includes('Dates are stored in UTC')`,
+        'the note to go',
+      )
+      assert.ok(!(await notesOf('acme__web')).includes(id))
+      assert.deepEqual(await noteIds(), ['m-b0000001'])
+      await both('note-removed')
+    })
+    await step("removing a note that is already gone says so in the command's words", async () => {
+      await setField('A note that will be gone')
+      await page.click('button[data-action="add-note"]')
+      await waitNotice(page, 'Kept note m-')
+      await page.waitFor(
+        `document.getElementById('screen').innerText.includes('A note that will be gone')`,
+        'the note',
+      )
+      const [id] = (await noteIds()).filter((n) => n !== 'm-b0000001')
+      assert.ok(id !== undefined)
+      await open(`button[data-key="remove-${id}"]`)
+      // the owner removes it in a terminal while the dialog is open
+      const file = await notesOf('acme__web')
+      await server.profile.write(
+        'repos/acme__web.md',
+        file.replace(new RegExp(`## ${id}\\n[^#]*`), ''),
+      )
+      await page.click('#confirm-yes')
+      await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      const said = await waitNotice(page, 'Could not do that')
+      assert.match(said, new RegExp(id))
+    })
+  },
+  false,
+  /status of 422/,
+)
 
 flow('backlog', async ({ page, server }, step) => {
   const rows = (): Promise<string[]> =>
@@ -2288,7 +2624,9 @@ async function main(): Promise<number> {
           console.log(`  ok    ${f.name}: ${name}`)
         } catch (error) {
           await page.shot(`${label}-FAILED`).catch(() => undefined)
-          failures.push(`${f.name}: ${name}: ${(error as Error).message.split('\n')[0]}`)
+          failures.push(
+            `${f.name}: ${name}: ${(error as Error).message.split('\n').slice(0, 5).join(' ').slice(0, 400)}`,
+          )
           console.log(
             `  FAIL  ${f.name}: ${name}\n        ${(error as Error).message.split('\n')[0]}`,
           )

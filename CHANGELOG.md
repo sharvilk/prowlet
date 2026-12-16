@@ -12,11 +12,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window can keep and remove the notes you keep about a repository, and can keep one when it dismisses a finding,
+  each by running the terminal's own command with the same checks. On a repository's Memory page, a field with its
+  500-character limit and a button keep a note (`prowlet remember`), and each note has a button that asks first, showing
+  the note, and then removes it (`prowlet memory remove`). On a pull request's page a finding that holds the approval has
+  **Remember this** beside Dismiss: it dismisses the finding and keeps your reason as a note for the repository (`prowlet
+  dismiss-finding --remember`), says in plain words what that does, starts with an empty reason, and says before the click
+  that a note can never set a security finding aside. A refusal is shown whole and what you typed stays; when the dismissal
+  worked and the note could not be kept, the page says both.
 - The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
-  repository, read only: each note with where it came from, when it was written, when and how often a review was given it,
+  repository: each note with where it came from, when it was written, when and how often a review was given it,
   how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the
-  repository's own files the last review used. It shows the same figures as `prowlet memory`. Adding and removing a note
-  stay in the terminal. The note that set a finding aside on a pull request's page now links to it. The screen lists the
+  repository's own files the last review used. It shows the same figures as `prowlet memory`. The note that set a finding aside on a pull request's page now links to it. The screen lists the
   newest notes first, says how a note was kept in plain words, shows "Unknown" rather than 0 when PRowlet cannot read its
   record of reviews, and says plainly that a note never sets aside a finding about security, one on a security-sensitive
   file, or any finding in a file where the same review found a security problem.

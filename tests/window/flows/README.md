@@ -63,6 +63,14 @@ repository name` (every heading over its cells and the reason whole at 1280, 144
 unscrolled at 1280 by 800; the row menu's button reading only "Actions" at 1024; the long name cut in the middle, with its end
 kept and the full name in the title, in the sidebar, the Backlog, Needs you and Home at 1024, 1440 and 1920).
 
+`remember a finding, keep a note and remove one` (the Remember this button beside Dismiss on a pull request with an ordinary
+and a security finding: the dialog's words, an empty reason with its 300-character count, Escape and Cancel keeping nothing
+with focus back on the button, the security rule said before the click, a refusal in the command's words with the typed
+reason back on reopening, the kept note, a dismissal whose note could not be kept because the repository holds 50 notes; then
+a repository's Memory page: the add field empty, at its limit and refused with its text still there after a refresh, a line
+break refused, a double click keeping one note, the remove dialog, Escape, the removal and a note already gone). The
+commands write into the harness's own temporary notes folder.
+
 Measured flows: `references` draws reference rows through the page's own render code and measures what is cut at 1024,
 1440 and 1920 (the number whole, two long names under one owner told apart, a short name never cut, the Usage attempts
 and the sidebar the same); `tabs at 1024` checks a tab that does not fit is counted in a visible button; `screens at
