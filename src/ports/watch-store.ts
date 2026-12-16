@@ -713,6 +713,10 @@ export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ?
   ORDER BY created_at DESC, id DESC LIMIT ?`
 
+/** The statement behind `getLatestRepoMemory`: a repository's newest record, by its `(repo, ...)` index prefix; exported so a test can read its query plan. */
+export const LATEST_REPO_MEMORY_SQL = `SELECT number, created_at, coverage FROM review_records
+  WHERE repo = ? ORDER BY created_at DESC, job_id DESC LIMIT 1`
+
 /** The statement behind `getLatestRecordFindings`; exported so a test can read its query plan. */
 export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_records
   WHERE repo = ? AND number = ? ORDER BY created_at DESC, job_id DESC LIMIT 1`
@@ -2015,6 +2019,20 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    knowsRepo(repo) {
+      checkRepo(repo)
+      return (
+        get('SELECT 1 AS found FROM jobs WHERE repo = ? LIMIT 1', repo) !== undefined ||
+        get('SELECT 1 AS found FROM repo_pins WHERE repo = ?', repo) !== undefined
+      )
+    },
+
+    listKnownRepos() {
+      return all('SELECT repo FROM jobs UNION SELECT repo FROM repo_pins ORDER BY repo').map(
+        (row) => String(row['repo']),
+      )
+    },
+
     listPins() {
       return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
     },
@@ -2344,6 +2362,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         number,
       )
       return row === undefined ? null : toReviewRecord(row)
+    },
+
+    getLatestRepoMemory(repo) {
+      checkRepo(repo)
+      const row = get(LATEST_REPO_MEMORY_SQL, repo)
+      if (row === undefined) return null
+      const coverage = readJson<KeptCoverage | null>(row['coverage'], null, isObject)
+      return {
+        number: row['number'] as number,
+        createdAt: row['created_at'] as number,
+        repoMemory: coverage?.repoMemory,
+      }
     },
 
     getLatestRecordFindings(repo, number) {

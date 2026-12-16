@@ -15,15 +15,10 @@
 
 import type { CommandContext } from './commands.js'
 import { errorCodeOf } from './engineTypes.js'
-import {
-  SENTENCES,
-  NOTE_ID_PATTERN,
-  checkFact,
-  isKnownOrigin,
-  isoSeconds,
-  repoKey,
-} from './memory.js'
+import { SENTENCES, NOTE_ID_PATTERN, checkFact, repoKey } from './memory.js'
 import { notesStore } from './memoryStore.js'
+import { NOT_GIVEN, noteRows, scopeWords, setAsideWords, usedMap } from './memoryView.js'
+import type { Used } from './memoryView.js'
 import type { OwnerNote } from './memory.js'
 import type { WatchStore } from './watch-ports.js'
 import type { EventKind } from './watch-types.js'
@@ -99,8 +94,6 @@ export async function logNote(
   }
 }
 
-type Used = Map<string, { lastUsedAt: number; timesShown: number; timesSetAside: number }> | null
-
 /** When each note was last given to a review; empty before the state database exists, null when it cannot be read. */
 async function noteUse(context: CommandContext): Promise<Used> {
   try {
@@ -108,27 +101,13 @@ async function noteUse(context: CommandContext): Promise<Used> {
     if (!(await context.ports.setup.files.exists(context.ports.app.paths.state))) return new Map()
     const reader = await context.ports.app.openStateReadOnly()
     try {
-      return new Map(reader.listNoteUse().map((u) => [u.noteId, u]))
+      return usedMap(reader.listNoteUse())
     } finally {
       reader.close()
     }
   } catch {
     return null
   }
-}
-
-function lastUsed(used: Used, id: string): string {
-  if (used === null) return 'unknown (the state database could not be read)'
-  const row = used.get(id)
-  return row === undefined
-    ? 'never'
-    : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
-}
-
-/** How many findings a note has set aside, as the line that follows a note says it; empty when none. */
-function setAsideCount(used: Used, id: string): string {
-  const count = used?.get(id)?.timesSetAside ?? 0
-  return count === 0 ? '' : ` · set aside ${count} ${count === 1 ? 'finding' : 'findings'}`
 }
 
 /**
@@ -215,13 +194,11 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
       context.io.out(`${repo}: no notes; add one with prowlet remember ${repo} "<fact>"\n`)
     } else {
       context.io.out(`${repo}: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}\n`)
-      for (const note of notes) {
-        const scope = [
-          ...(note.categories === undefined ? [] : [`categories ${note.categories.join(', ')}`]),
-          ...(note.paths === undefined ? [] : [`paths ${note.paths.join(', ')}`]),
-        ]
+      const { rows } = noteRows(opened.file, used)
+      for (const row of rows) {
+        const scope = scopeWords(row)
         context.io.out(
-          `${note.id}  ${note.fact}\n    written ${note.added} · from ${note.from}${isKnownOrigin(note.from) ? '' : ' (not an origin this version writes)'} · last used ${lastUsed(used, note.id)}${setAsideCount(used, note.id)}\n${scope.length === 0 ? '' : `    may set aside only: ${scope.join(' · ')}\n`}`,
+          `${row.id}  ${row.fact}\n    written ${row.written} · from ${row.from}${row.knownOrigin ? '' : ' (not an origin this version writes)'} · last used ${row.lastUsed}${setAsideWords(row.setAside)}${row.reachesReview ? '' : ` · ${NOT_GIVEN}`}\n${scope.length === 0 ? '' : `    may set aside only: ${scope.join(' · ')}\n`}`,
         )
       }
     }

@@ -47,7 +47,7 @@ export type FindingTarget = {
   title: string
   head: string
   ref: string
-  /** The other findings the dismissal would also reach: their ids (the same title in the same file) and the files of the other places of the same problem; the question names them. */
+  /** The ids of the other findings the dismissal would also reach (the same title in the same file); the question names them. */
   siblings: string[]
 }
 
@@ -178,7 +178,7 @@ export function findingEntries(state: UiState): FindingEntry[] {
       title: plainTitle(f.title),
       ref: f.ref,
       dismissed: f.dismissed !== null,
-      siblings: [...f.siblings, ...f.places.map((place) => place.path)],
+      siblings: f.siblings,
     })),
     ...findings.gone.map((f) => ({
       id: f.id,

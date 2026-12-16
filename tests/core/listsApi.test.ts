@@ -29,7 +29,7 @@ import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../src/core/watch-ports.js'
 import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { FAKE_PAGES, fixedClock, NO_ACTIONS } from '../fakes.js'
+import { NO_NOTES, FAKE_PAGES, fixedClock, NO_ACTIONS } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -49,6 +49,7 @@ const resolved = resolveConfig('[github]\naccount = "octocat"\n', 'UTC')
 assert.ok(resolved.ok)
 
 const handle = createLocalApi({
+  notes: NO_NOTES,
   token: TOKEN,
   safeEqual,
   sessionMac: hmacBase64Url,

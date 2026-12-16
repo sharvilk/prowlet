@@ -6,9 +6,10 @@
 //   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
 //   and `prowlet open` say the window cannot open.
 //
-// The window's seven actions (pause, resume, review again, dismiss, dismiss a finding, undo a dismissal, post the draft)
-// run the terminal's own command handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`,
-// `dismissFindingCommand`, `undismissFindingCommand`; `postDraftCommand` is the window's own) with the same ports,
+// The window's actions (pause, resume, review again, dismiss, dismiss a finding with or without keeping its reason as a
+// note, undo a dismissal, post the draft, keep a note, remove a note) run the terminal's own command handlers
+// (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`, `dismissFindingCommand`,
+// `undismissFindingCommand`, `rememberCommand`, `memoryCommand`; `postDraftCommand` is the window's own) with the same ports,
 // each with an `Io` that keeps what the command printed; the answer is the command's last line, cleaned like the
 // terminal UI's notice.
 //
@@ -28,6 +29,8 @@ import { postDraftCommand } from './postDraft.js'
 import { reviewCommand } from './command-review.js'
 import type { CommandContext, Handler } from './commands.js'
 import { LAUNCHER_STALE_MS, launcherName, sweepLaunchers } from './launcher.js'
+import { memoryCommand, rememberCommand } from './command-memory.js'
+import { readOnlyNotes } from './memoryStore.js'
 import { WINDOW_TOKEN_NAME, createLocalApi, createRefusalLog } from './localApi.js'
 import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
 import { cleanLine } from './notifyEvent.js'
@@ -36,6 +39,8 @@ import type { WatchState } from './watch-types.js'
 
 /** The longest sentence an action answers with. */
 const ANSWER_MAX = 400
+/** What a dismissal's line says when no review could be queued: the reason is in the parentheses. */
+const QUEUE_REFUSED = /no review could be queued \((.*)\); ask for one with/
 
 /**
  * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
@@ -49,7 +54,10 @@ const ANSWER_MAX = 400
  * pull request and its reviews and then submits the one draft, all with the service's own port and stored login,
  * which change together in `turn()`.
  *
- * Dismissing a finding reads and writes the state database and then makes the same ask as `review`.
+ * Dismissing a finding reads and writes the state database and then makes the same ask as `review`. Keeping or
+ * removing a note reads and writes only the owner's notes folder (and, best effort, one history row); neither is
+ * held back by a paused service. Every window action runs in its turn, one at a time; a terminal command in another
+ * process is not in that line (see the notes store for what a read-modify-write of one file can lose).
  *
  * An action therefore still runs when config.toml names another account than the one the service runs with, and never
  * pairs a new token with the old login.
@@ -62,7 +70,11 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
       app: { ...serviceContext.ports.app, pinAccount: () => undefined },
     },
   }
-  const run = async (handler: Handler, args: readonly string[]): Promise<ActionResult> => {
+  const run = async (
+    handler: Handler,
+    args: readonly string[],
+    keepQueueRefusal = false,
+  ): Promise<ActionResult> => {
     const lines: string[] = []
     const keep = (text: string): void => {
       lines.push(...text.split('\n').filter((line) => line.trim() !== ''))
@@ -73,7 +85,19 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
       ports: context.ports,
     })
     const last = (lines[lines.length - 1] ?? '').replace(/^prowlet: /, '')
-    return { exit, message: cleanLine(last, ANSWER_MAX) || `finished with exit code ${exit}` }
+    // A dismissal that also keeps a note ends on the note's line; the line before it says whether a review was queued,
+    // and a refusal to queue one is carried on the end so the window can say it.
+    const why = keepQueueRefusal
+      ? lines
+          .slice(0, -1)
+          .map((line) => QUEUE_REFUSED.exec(line)?.[1])
+          .find((found) => found !== undefined)
+      : undefined
+    const clause = why === undefined ? '' : `; no review could be queued (${why})`
+    return {
+      exit,
+      message: cleanLine(`${last}${clause}`, ANSWER_MAX) || `finished with exit code ${exit}`,
+    }
   }
   return {
     pause: () => run(pauseCommand, []),
@@ -81,18 +105,22 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
     dismissFinding: (repo, number, id, reason, seen, includeSameTitle, remember) =>
-      run(dismissFindingCommand, [
-        `${repo}#${number}`,
-        id,
-        '--reason',
-        reason,
-        '--head',
-        seen.head,
-        '--ref',
-        seen.ref,
-        ...(includeSameTitle ? ['--include-same-title'] : []),
-        ...(remember === true ? ['--remember'] : []),
-      ]),
+      run(
+        dismissFindingCommand,
+        [
+          `${repo}#${number}`,
+          id,
+          '--reason',
+          reason,
+          '--head',
+          seen.head,
+          '--ref',
+          seen.ref,
+          ...(includeSameTitle ? ['--include-same-title'] : []),
+          ...(remember === true ? ['--remember'] : []),
+        ],
+        remember === true,
+      ),
     undismissFinding: (repo, number, id, seen) =>
       run(undismissFindingCommand, [
         `${repo}#${number}`,
@@ -103,6 +131,8 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
         seen.ref,
       ]),
     postDraft: (repo, number) => run(postDraftCommand, [`${repo}#${number}`]),
+    rememberNote: (repo, text) => run(rememberCommand, [repo, text]),
+    removeNote: (id) => run(memoryCommand, ['remove', id]),
   }
 }
 
@@ -177,6 +207,7 @@ export async function openWindow(args: {
     hmac: window.hmac,
     pages,
     read,
+    notes: readOnlyNotes(app.profile),
     lock: app.lock,
     actions: windowActions(context),
     clock,

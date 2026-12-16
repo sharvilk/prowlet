@@ -15,7 +15,7 @@ import type { Ports } from '../../src/core/ports.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
-import { FAKE_PAGES, fakePorts, fixedClock } from '../fakes.js'
+import { NO_NOTES, FAKE_PAGES, fakePorts, fixedClock } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const HOUR = 60 * 60_000
@@ -218,6 +218,7 @@ describe('the window actions run the terminal commands', () => {
     const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
     assert.ok(resolved.ok)
     const handle = createLocalApi({
+      notes: NO_NOTES,
       token: 'T'.repeat(43),
       safeEqual,
       sessionMac: hmacBase64Url,

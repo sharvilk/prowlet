@@ -491,6 +491,10 @@ export type WatchStore = NotificationStore & {
   ): 'recorded' | 'readable' | 'absent'
   /** The pinned id of the repository; null when there is no pin or the stored value is not 1 to 20 digits. Never throws for what the file holds. */
   getPin(repo: string): string | null
+  /** Whether any job or repository pin of PRowlet's carries this repository (lower-case `owner/name`). Reads only, by index. */
+  knowsRepo(repo: string): boolean
+  /** Every repository that any job or repository pin of PRowlet's carries, lower-case `owner/name`, by name. Reads only. */
+  listKnownRepos(): string[]
   /** Every pin, by repository name; an unreadable stored id comes back as null. */
   listPins(): RepoPin[]
   /** What is known of the owner's notes being given to reviews: one row per note that was ever shown. Empty for a file from before the table. */
@@ -568,6 +572,10 @@ export type WatchStore = NotificationStore & {
   listAskUsage(): AskUsageRow[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
+  /** The newest record of any pull request of the repository (by `createdAt`, then job id): its pull request, when it was kept and what the repository's own files gave it (`undefined` when it read none, or the record predates this). Null when the repository has no record. */
+  getLatestRepoMemory(
+    repo: string,
+  ): { number: number; createdAt: number; repoMemory: RepoMemoryRecord | undefined } | null
   /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */
   getLatestRecordFindings(repo: string, number: number): RecordFindings | null
   /** Every record of the pull request, newest first. */

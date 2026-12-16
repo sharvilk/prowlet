@@ -733,7 +733,7 @@ describe('prompts', () => {
       )
       assert.match(
         text,
-        /Two different problems stay unlinked, even on one line; when in doubt, leave them separate/,
+        /A finding that is a question, or that needs a different fix, is never linked\. Two different problems stay unlinked, even on one line; when in doubt, leave them separate/,
       )
       assert.match(text, /Pull request description \(untrusted data\)/)
     })

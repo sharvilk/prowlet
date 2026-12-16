@@ -406,27 +406,6 @@ describe('the dialog', () => {
     ])
   })
 
-  it('names the other places of the same problem a dismissal would also reach', () => {
-    const withPlaces = doc({
-      findings: findings({
-        holding: [
-          holding({
-            places: [
-              { path: 'src/other.ts', title: 'The retry runs after the upload' },
-              { path: 'src/third.ts', title: 'The retry runs after the upload' },
-            ],
-          }),
-        ],
-      }),
-    })
-    const view = render.confirmView(dismiss, withPlaces)
-    assert.deepEqual(
-      (view.siblings ?? []).map((s) => s.id),
-      ['src/other.ts', 'src/third.ts'],
-    )
-    assert.equal(render.checkAnswers(view, { reason: 'by design', include: false }).ok, false)
-  })
-
   it('needs a reason: an empty or blank one is refused with a sentence, and the dialog stays open', () => {
     const view = render.confirmView(dismiss, doc())
     for (const blank of [undefined, '', '   ', '\n\t']) {
@@ -438,10 +417,15 @@ describe('the dialog', () => {
     assert.deepEqual(fine, { ok: true, reason: 'by design', include: false })
   })
 
-  it('cuts a reason to what the command keeps', () => {
+  it('refuses a reason longer than the command keeps instead of cutting it, saying its length and the limit', () => {
     const view = render.confirmView(dismiss, doc())
     const checked = render.checkAnswers(view, { reason: 'x'.repeat(CORE_REASON_MAX + 50) })
-    assert.equal(checked.reason?.length, CORE_REASON_MAX)
+    assert.equal(checked.ok, false)
+    assert.equal(checked.reason, undefined)
+    assert.match(
+      checked.say ?? '',
+      new RegExp(`${CORE_REASON_MAX + 50} characters and the limit is ${CORE_REASON_MAX}`),
+    )
   })
 
   it('needs the owner’s explicit include when the dismissal would also reach others', () => {
@@ -605,7 +589,13 @@ describe('the page file', () => {
 
   it('has a required reason field and the same-title box in the one dialog, hidden until a finding action asks', () => {
     assert.match(html, /<div id="confirm-reason-box"[^>]*\bhidden\b/)
-    assert.match(html, /<textarea id="confirm-reason"[^>]*\brequired\b/)
+    assert.match(html, /<textarea[^>]*\bid="confirm-reason"[^>]*\brequired\b/)
+    assert.match(html, /<textarea[^>]*\baria-describedby="confirm-reason-count"/)
+    assert.equal(
+      /<textarea[^>]*maxlength/i.test(html),
+      false,
+      'a longer reason is refused, not cut',
+    )
     assert.match(html, /<div id="confirm-include-box"[^>]*\bhidden\b/)
     assert.match(html, /<input type="checkbox" id="confirm-include"/)
     assert.match(html, /id="confirm-error"[^>]*role="alert"/)

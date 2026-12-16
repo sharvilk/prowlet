@@ -20,6 +20,7 @@ import { stateFolder } from '../../src/ports/app.js'
 import {
   COUNT_NOTIFICATIONS_SQL,
   LATEST_RECORD_FINDINGS_SQL,
+  LATEST_REPO_MEMORY_SQL,
   COUNT_FINISHED_BY_REPO_SQL,
   LIST_KIND_SINCE_SQL,
   FORGET_OUTCOMES_SQL,
@@ -4077,6 +4078,65 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .join(' ')
     assert.match(plan, /SEARCH review_records USING INDEX review_records_by_pull/)
     assert.doesNotMatch(plan, /SCAN|TEMP B-TREE/)
+    raw.close()
+  })
+
+  it("reads the newest record of any pull request of a repository for the files its review read: it seeks by the repository's index and accepts a sort of that repository's records", async () => {
+    const store = await openWatchStore(':memory:')
+    const memory = {
+      tip: 'a'.repeat(40),
+      files: [{ kind: 'agents' as const, status: 'used' as const }],
+    }
+    const coverage = { readInFull: [], diffOnly: [], deleted: [], binary: [] }
+    store.saveReviewRecord(
+      record({
+        jobId: 1,
+        number: 7,
+        createdAt: 1000,
+        coverage: { ...coverage, repoMemory: memory },
+      }),
+    )
+    store.saveReviewRecord(record({ jobId: 2, number: 8, createdAt: 3000, coverage }))
+    store.saveReviewRecord(
+      record({
+        jobId: 3,
+        number: 9,
+        createdAt: 2000,
+        coverage: { ...coverage, repoMemory: memory },
+      }),
+    )
+    assert.deepEqual(store.getLatestRepoMemory('acme/api'), {
+      number: 8,
+      createdAt: 3000,
+      repoMemory: undefined,
+    })
+    store.saveReviewRecord(
+      record({
+        jobId: 4,
+        number: 9,
+        createdAt: 4000,
+        coverage: { ...coverage, repoMemory: memory },
+      }),
+    )
+    assert.deepEqual(store.getLatestRepoMemory('acme/api'), {
+      number: 9,
+      createdAt: 4000,
+      repoMemory: memory,
+    })
+    assert.equal(store.getLatestRepoMemory('acme/web'), null)
+    store.close()
+    const path = join(dir, 'repo-memory.db')
+    ;(await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = (
+      raw.prepare(`EXPLAIN QUERY PLAN ${LATEST_REPO_MEMORY_SQL}`).all('acme/api') as {
+        detail: string
+      }[]
+    )
+      .map((r) => r.detail)
+      .join(' ')
+    assert.match(plan, /SEARCH review_records USING INDEX review_records_by_pull \(repo=\?\)/)
     raw.close()
   })
 

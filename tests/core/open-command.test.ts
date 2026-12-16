@@ -26,7 +26,15 @@ import { nodeFiles } from '../../src/ports/files.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { WINDOW_TOKEN_NAME, hmacHex, nodeWindow } from '../../src/ports/window.js'
 import { nodeWindowClient } from '../../src/ports/windowClient.js'
-import { NO_ACTIONS, fakeBrowser, fakePorts, fakeSetup, fixedClock, memoryFiles } from '../fakes.js'
+import {
+  NO_NOTES,
+  NO_ACTIONS,
+  fakeBrowser,
+  fakePorts,
+  fakeSetup,
+  fixedClock,
+  memoryFiles,
+} from '../fakes.js'
 import type { FakeWindow } from '../fakes.js'
 
 const PINNED: ConfigFile = { kind: 'text', text: '[github]\naccount = "octo-owner"\n' }
@@ -746,6 +754,7 @@ describe('prowlet open against the real server and client', () => {
     const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
     assert.ok(resolved.ok)
     const handle = createLocalApi({
+      notes: NO_NOTES,
       token,
       safeEqual: window.safeEqual,
       sessionMac: window.sessionMac,

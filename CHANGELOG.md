@@ -10,17 +10,26 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
+  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
+  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
+  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
+  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
+  shows your reason again. A note never sets a security finding aside.
+- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
+  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
+  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
+  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
+
 ### Changed
 
 - When a review reports one problem several times (the same mistake in several files, say), the examiner that
   weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
-  clear them all, every repeat points at the lowest-numbered one, and two different problems on one line stay apart.
-  The review text and the approval's count of minors already fold what it links; a merged entry still counts as its
-  most serious member.
-- `prowlet findings`, the terminal UI and the window now list such a problem once, with its other places under it, so
-  it has one number everywhere. Dismissing it also dismisses its other places, and asks first (with
-  `--include-same-title`, or the box in the window) naming them and saying when one is a security finding; undoing it
-  brings every place back.
+  clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different
+  fix, is never linked. Two different problems on one line stay apart. The review text and the approval's count of
+  minors already fold what it links; a merged entry still counts as its most serious member.
 
 ## [0.1.0-beta.13] - 2026-12-16
 
