@@ -9,6 +9,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { codeLines } from './code-lines.js'
+
 const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
 
 function sources(dir: string): string[] {
@@ -19,15 +21,6 @@ function sources(dir: string): string[] {
         ? [join(dir, entry.name)]
         : [],
   )
-}
-
-/** The source without comments, as lines. */
-export function codeLines(source: string): string[] {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .filter((l) => !l.trimStart().startsWith('//'))
-    .map((l) => l.replace(/\s\/\/.*$/, ''))
 }
 
 const NETWORK_MODULE =

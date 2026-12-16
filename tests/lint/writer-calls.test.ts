@@ -28,16 +28,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
+import { codeLines } from './code-lines.js'
 
-/** The source without comments, as lines. */
-function codeLines(source: string): string[] {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .filter((l) => !l.trimStart().startsWith('//'))
-    .map((l) => l.replace(/\s\/\/.*$/, ''))
-}
+const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
 
 const WRITER_FILES = [join('ports', 'githubWriter.ts'), join('core', 'review-writer-types.ts')]
 
