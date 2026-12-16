@@ -269,7 +269,11 @@ describe('the page script', () => {
     assert.equal(/reasonField\.value = (view|finding|action)\b/.test(app), false)
   })
 
-  it("reads the dialog's remove confirmation from the one confirm dialog", () => {
-    assert.match(app, /else ask\(action, button\.dataset\.key\)/)
+  it('asks first for every button but the add button: the only action run straight from a button is the add', () => {
+    const body = /function askFor\(button\) \{[\s\S]*?\n\}/.exec(app)?.[0] ?? ''
+    assert.ok(body.length > 0)
+    assert.equal(body.split('perform(').length - 1, 1, 'one direct run, for the add button')
+    assert.match(body, /action\.kind === 'add-note'/)
+    assert.match(body, /else ask\(action, button\.dataset\.key\)/)
   })
 })
