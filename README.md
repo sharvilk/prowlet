@@ -719,6 +719,20 @@ acme/api#412: 1 of 2 findings hold the approval in its newest review (head 3fa91
       dismissed by you 2026-12-09 10:05: the last row is a footer by design
 ```
 
+When the review's posted Comment shows several findings as one problem (the examiner linked them as the same problem),
+`prowlet findings` marks every one after the first, and the first line counts problems apart from findings. Each finding
+keeps its own number, rating and dismissal; the marks are only words:
+
+```text
+acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91c0): 1 problem
+  F1  major  src/upload.ts  The retry never stops
+  F2  major  src/queue.ts  The retry never stops here either    same problem as F1
+```
+
+Dismissing one of them says which others are the same problem and still hold the approval, and names a security one as
+such: "F2 (major, security) is the same problem and still holds the approval; dismiss it too if it is not a problem." The
+window and the terminal screen show the same sentence. Nothing is dismissed for you.
+
 What a dismissal does, for that pull request only:
 
 - The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of

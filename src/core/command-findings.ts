@@ -39,6 +39,8 @@ import {
   findingsViewOf,
   holdSettingsOf,
   holdingKeysOf,
+  linkedStillHolding,
+  sameProblemSentence,
 } from './findingDismissals.js'
 import type { FindingsView, GoneDismissal, HoldingFinding } from './findingDismissals.js'
 import { keepNote } from './command-memory.js'
@@ -108,14 +110,18 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     const open = view.holding.filter(
       (finding) => finding.dismissed === null && finding.setAsideByNote === null,
     ).length
+    const holds = view.holding.filter(
+      (finding) => finding.dismissed === null && finding.setAsideByNote === null,
+    )
+    const problems = new Set(holds.map((finding) => finding.sameProblemAs ?? finding.id)).size
     const lines = [
       view.holding.length === 0
         ? `${label(ref)}: no finding holds the approval in its newest review (head ${shortSha(view.head)})`
-        : `${label(ref)}: ${open} of ${view.holding.length} findings hold the approval in its newest review (head ${shortSha(view.head)})`,
+        : `${label(ref)}: ${open} of ${view.holding.length} findings hold the approval in its newest review (head ${shortSha(view.head)})${problems === open ? '' : `: ${problems} problem${problems === 1 ? '' : 's'}`}`,
     ]
     for (const finding of view.holding) {
       lines.push(
-        `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}`,
+        `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
       )
       if (finding.setAsideByNote !== null) {
         lines.push(
@@ -398,8 +404,9 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       )
       const queued = await queueReview(context, config, store, ref)
       const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
+      const same = sameProblemSentence(linkedStillHolding(view.holding, finding))
       context.io.out(
-        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
+        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
       )
       if (!remember) return EXIT_OK
       const note = await noteFor(store, finding, now)

@@ -17,6 +17,7 @@ import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isSecurityFinding } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
+import { postedView } from './postedFindings.js'
 import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
 import { cleanLine } from './notifyEvent.js'
@@ -73,6 +74,10 @@ export type HoldingFinding = {
   storedIds: readonly string[]
   /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
   siblings: string[]
+  /** The ids of the other holding findings the posted Comment shows as the same problem as this one (display only: each keeps its own number, rating and dismissal). */
+  sameProblemWith: string[]
+  /** The id of the first finding of the group when this is not the first one, else null. */
+  sameProblemAs: string | null
 }
 
 /** The dismissals that stand: the ones not undone, by fingerprint. */
@@ -94,7 +99,10 @@ export function holdingFindingsOf(
 ): HoldingFinding[] {
   const live = liveDismissals(dismissals)
   const earlier = earlierFindingsOf(record, settings)
+  const groups = problemGroupsOf(record, earlier)
   return earlier.map((finding, index) => {
+    const group = groups[index] ?? [index]
+    const others = group.filter((at) => at !== index).map((at) => `F${at + 1}`)
     const dismissal = live.get(finding.key)
     const security = isSecurityFinding(finding.category, finding.lens)
     const reach =
@@ -133,8 +141,64 @@ export function holdingFindingsOf(
             ) === 'covers',
         )
         .map(({ id }) => id),
+      sameProblemWith: others,
+      sameProblemAs: group[0] === index ? null : `F${(group[0] as number) + 1}`,
     }
   })
+}
+
+/**
+ * For each holding finding, the positions of the holding findings that make up its problem (itself included, in list
+ * order), as the posted Comment shows it: one entry with the others folded into it. Findings that stand alone, or that
+ * the Comment does not fold (a refuted one, one that was already set aside), are a group of one. Display only.
+ */
+function problemGroupsOf(
+  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  earlier: readonly { storedIds?: readonly string[] }[],
+): number[][] {
+  const posted = postedView(
+    record.findings,
+    'comment',
+    record.coverage?.foldDuplicates ?? true,
+  ).byId
+  const rootOf = (storedIds: readonly string[]): string | null => {
+    for (const id of storedIds) {
+      const entry = posted.get(id)
+      if (entry?.role === 'folded' && entry.foldedInto !== null) return entry.foldedInto
+      if (entry?.role === 'listed' || entry?.role === 'question') return id
+    }
+    return null
+  }
+  const roots = earlier.map((finding) => rootOf(finding.storedIds ?? []))
+  return roots.map((root, index) =>
+    root === null ? [index] : roots.flatMap((other, at) => (other === root ? [at] : [])),
+  )
+}
+
+/** The findings of the same problem as `finding` that still hold the approval, apart from the ones its dismissal reaches too (same title in the same file). */
+export function linkedStillHolding(
+  list: readonly HoldingFinding[],
+  finding: HoldingFinding,
+): HoldingFinding[] {
+  return finding.sameProblemWith
+    .filter((id) => !finding.siblings.includes(id))
+    .flatMap((id) => list.filter((other) => other.id === id))
+    .filter((other) => other.dismissed === null && other.setAsideByNote === null)
+}
+
+/** The sentence a dismissal adds for the same-problem findings that still hold; '' when there are none. A security one is named as such. */
+export function sameProblemSentence(others: readonly HoldingFinding[]): string {
+  if (others.length === 0) return ''
+  const names = others.map(
+    (other) => `${other.id} (${other.severity}${other.security ? ', security' : ''})`,
+  )
+  const named =
+    names.length === 1
+      ? (names[0] as string)
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] as string}`
+  return others.length === 1
+    ? `${named} is the same problem and still holds the approval; dismiss it too if it is not a problem.`
+    : `${named} are the same problem and still hold the approval; dismiss them too if they are not a problem.`
 }
 
 /**

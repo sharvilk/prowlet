@@ -23,6 +23,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
   repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
 
+### Changed
+
+- `prowlet findings` marks findings that the posted Comment shows as one problem ("same problem as F1"), and its first
+  line says how many problems the findings are. Dismissing one says which others are the same problem and still hold the
+  approval, naming a security one as such, in the terminal, the window and the terminal screen. Numbers, ratings,
+  dismissals, notes and what holds an approval are unchanged.
+
 ## [0.1.0-beta.13] - 2026-12-16
 
 ### Added
