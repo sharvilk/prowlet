@@ -2124,9 +2124,9 @@ towards posting more.
 
 **Which one stays.** Within a linked set the entry that ranks first stays: its section (blocking, then questions, then
 nits, then refuted), its severity (highest first), an inline anchor with a line over a general one, then the lowest
-F-number. So a member only ever folds into an equal or higher section: a question linked to a blocking finding is
-absorbed (the problem is confirmed, so the question is moot) and a nit into a blocking finding or a question. The
-kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
+F-number. So a member only ever folds into an equal or higher section: a nit into a blocking finding, and a
+question into another question. A question and a finding that stands never share a set (see above), so a question is
+never absorbed by a blocking finding or a nit. The kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
 posted; the kept record has it. A refuted member is folded silently and never named, in a draft too; a set that is all
 refuted is one refuted entry (a draft lists it, with no sentence). Unlinked refuted members stay under the refuted
 findings in a draft and never appear in a Comment.

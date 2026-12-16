@@ -541,11 +541,22 @@ describe('which findings still hold, as the sentence counts them', () => {
     assert.doesNotMatch(done.out, /F2 \(/)
   })
 
-  it('the findings folded into a question are one problem, and the question itself is not one of them', async () => {
+  it('a question is never one problem with the findings that stand, so linking to it makes no group', async () => {
     seed([
       place('f1', 'src/p1.ts', { kept: false, verdict: 'unsure' }),
       place('f2', 'src/p2.ts', { sameAs: 'f1' }),
       place('f3', 'src/p3.ts', { sameAs: 'f1' }),
+    ])
+    const out = await findings()
+    assert.deepEqual(marks(out), [])
+    assert.match(out, /F3 .*p1\.ts/)
+  })
+
+  it('two findings that stand and are linked to each other are one problem, a question linked to them is not', async () => {
+    seed([
+      place('f1', 'src/p1.ts', { kept: false, verdict: 'unsure' }),
+      place('f2', 'src/p2.ts', { sameAs: 'f1' }),
+      place('f3', 'src/p3.ts', { sameAs: 'f2' }),
     ])
     const out = await findings()
     assert.deepEqual(marks(out), ['F2'])
