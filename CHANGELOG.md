@@ -10,6 +10,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
+  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
+  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
+  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
+  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
+  shows your reason again. A note never sets a security finding aside.
+- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
+  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
+  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
+  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
+
 ### Fixed
 
 - A finding from an earlier review that the second check had never confirmed is no longer shown as "checked and

@@ -20,9 +20,11 @@ import type {
   LocalApiResponse,
 } from '../../../src/core/localApi.js'
 import { markerFor } from '../../../src/core/marker.js'
-import type { Ports } from '../../../src/core/ports.js'
+import type { Ports, ProfilePort } from '../../../src/core/ports.js'
 import type { WatchStore } from '../../../src/core/watch-ports.js'
+import { readOnlyNotes } from '../../../src/core/memoryStore.js'
 import { nodeFiles } from '../../../src/ports/files.js'
+import { nodeProfile } from '../../../src/ports/profile.js'
 import { openWatchStore } from '../../../src/ports/watch-store.js'
 import { nodeWindow } from '../../../src/ports/window.js'
 import { FakeGithub, json } from '../../fake-github.js'
@@ -30,6 +32,7 @@ import { fakePorts } from '../../fakes.js'
 import { fakeWriter } from '../../fakeWriter.js'
 import type { FakeWriter } from '../../fakeWriter.js'
 import { pullJson } from '../../fixtures/github.js'
+import { seedNotes } from './notes.js'
 import { ME, NUMBERS, OWN_PULLS, draftIdOf, harnessZone, headOf, seed } from './seed.js'
 
 /** The page's own folder: the same files the build copies into the package. */
@@ -44,6 +47,8 @@ export type Server = {
   store: WatchStore
   writer: FakeWriter
   github: FakeGithub
+  /** The owner's notes folder, written the way the terminal's commands write it. */
+  profile: ProfilePort
   token: string
   /** Makes the API answer every `/api/*` read with this status until `null`. */
   failWith(status: number | null): void
@@ -67,6 +72,8 @@ export async function startServer(): Promise<Server> {
   const store = await openWatchStore(':memory:')
   const now = Date.now()
   await seed(store, now)
+  const profile = nodeProfile(folder, nodeFiles)
+  await seedNotes(profile, store, now)
 
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
@@ -101,12 +108,13 @@ export async function startServer(): Promise<Server> {
       )
   }
 
-  const base = fakePorts({ clock: { now: () => Date.now() } })
+  const base = fakePorts({ clock: { now: () => Date.now() }, rng: { next: () => Math.random() } })
   const ports: Ports = {
     ...base,
     app: {
       ...base.app,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText }),
+      profile,
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       github: () => github,
       submitWriter: () => writer.writer,
@@ -121,6 +129,7 @@ export async function startServer(): Promise<Server> {
 
   let failing: number | null = null
   const raw: LocalApiHandle = createLocalApi({
+    notes: readOnlyNotes(profile),
     token,
     safeEqual: window.safeEqual,
     sessionMac: window.sessionMac,
@@ -181,6 +190,7 @@ export async function startServer(): Promise<Server> {
     store,
     writer,
     github,
+    profile,
     token,
     failWith: (status) => {
       failing = status

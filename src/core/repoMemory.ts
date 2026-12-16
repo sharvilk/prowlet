@@ -263,7 +263,7 @@ export async function fillRepoMemory(
   return { files, record: { tip, files: records } }
 }
 
-const KIND_NAMES: Record<RepoMemoryKind, string> = {
+export const KIND_NAMES: Record<RepoMemoryKind, string> = {
   agents: 'AGENTS',
   claude: 'CLAUDE',
   contributing: 'CONTRIBUTING',

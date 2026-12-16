@@ -43,7 +43,7 @@ import {
   requestListener,
   safeEqual,
 } from '../../src/ports/window.js'
-import { NO_ACTIONS } from '../fakes.js'
+import { NO_NOTES, NO_ACTIONS } from '../fakes.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const PAGE_FOLDER = join(ROOT, 'src', 'window')
@@ -122,6 +122,7 @@ async function serve(
   const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
   assert.ok(resolved.ok)
   const handle = createLocalApi({
+    notes: NO_NOTES,
     token,
     safeEqual: window.safeEqual,
     sessionMac: window.sessionMac,
@@ -618,6 +619,7 @@ describe('the peer address', () => {
       socket: { remoteAddress: '203.0.113.9', localPort: 4000 },
     }) as unknown as IncomingMessage
     const real = createLocalApi({
+      notes: NO_NOTES,
       token: 'T'.repeat(43),
       safeEqual,
       sessionMac: hmacBase64Url,

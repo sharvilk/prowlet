@@ -1,12 +1,13 @@
-// The PRowlet window's shell: connects the page to the local API (read-only apart from seven actions) and to the pure
+// The PRowlet window's shell: connects the page to the local API (read-only apart from its actions) and to the pure
 // functions in render.js (which screen an address names, what to announce, the banner, the stale-reply counter). It
 // shows one screen at a time. While the window is visible it asks the service every 2 seconds whether anything changed
 // (a cheap poll that also carries the status bar's figures) and reads the screen's documents again only when something
 // did, or after 10 seconds at the latest. Around the screen it keeps
 // the frame drawn from the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes
-// nothing by itself: the only writes are the seven buttons (pause, resume, review again, dismiss, post the draft, dismiss a finding, undo a dismissal), each
-// behind a confirmation dialog that names what will happen, each one request to the service's own endpoint, built from
-// the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
+// nothing by itself: the only writes are the buttons (pause, resume, review again, dismiss, post the draft, dismiss a
+// finding with or without keeping its reason as a note, undo a dismissal, remove a note, and the Memory page's one
+// field that keeps a note), each behind a confirmation dialog that names what will happen (the field that keeps a note
+// is its own confirmation), each one request to the service's own endpoint, built from the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
 // clipboard and redraw the screen.
 //
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
@@ -17,13 +18,16 @@
 import {
   actionOutcome,
   actionRequest,
+  outcomeKind,
   bannerText,
   confirmView,
+  countWords,
   NeedsOpen,
   answeredBadly,
   copyLink,
   copyTarget,
   canSelectTab,
+  charCount,
   checkAnswers,
   closeTab,
   comesNextView,
@@ -83,6 +87,7 @@ import {
   settingsView,
   usageView,
 } from './screens.js'
+import { memoryIndexView, memoryRepoView, noteCount, noteOver } from './memory.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -110,6 +115,8 @@ const VIEWS = {
   activity: (doc, now) => activityView(doc, now, activityUi),
   usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
+  memory: (doc, now, route) =>
+    route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
   next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
@@ -150,6 +157,9 @@ let listsUi = newListsUi(null)
 // Activity's chips; reset whenever the address changes, kept for the life of the page only.
 let activityUi = newActivityUi()
 let last = null
+// What the owner has typed into the Memory page's field for a new note; it survives a redraw and a refusal, and is
+// cleared when the note is kept or the owner goes to another screen.
+let noteDraft = ''
 let state = newRefreshState()
 // What the cheap poll and the full reads have told the page: the store's change mark, when each last worked, and the health block the status bar shows.
 let poll = newPoll()
@@ -209,12 +219,16 @@ function markNav(name) {
   }
 }
 
+/** Whether this is the add-a-note button and the field has nothing to keep: over its limit, empty or only spaces. */
+const noteButtonOff = (button) =>
+  button.dataset.action === 'add-note' && (noteOver(noteDraft) || noteDraft.trim() === '')
+
 /** Buttons that change something are off while a request is in flight. */
 function markBusy() {
   const busy = gate.busy()
   screen.toggleAttribute('aria-busy', busy)
   for (const button of document.querySelectorAll('main button[data-action], #top-actions button'))
-    button.disabled = busy
+    button.disabled = busy || noteButtonOff(button)
 }
 
 /** Puts focus back on the element with this key, or on the screen's title when a redraw removed it. */
@@ -224,28 +238,64 @@ function focusKey(key) {
   ;(target ?? document.getElementById('title'))?.focus()
 }
 
+/** Where the owner is in a text field: the caret or selection with its direction, and how far the field is scrolled. */
+function fieldPlace(element) {
+  if (!(
+    element instanceof window.HTMLTextAreaElement || element instanceof window.HTMLInputElement
+  ))
+    return null
+  return {
+    start: element.selectionStart,
+    end: element.selectionEnd,
+    direction: element.selectionDirection ?? 'none',
+    top: element.scrollTop,
+    left: element.scrollLeft,
+  }
+}
+
+/** Puts a field's caret, selection and scroll back after a redraw made it anew; a field that cannot hold a selection is left. */
+function placeField(element, place) {
+  if (place === null || place === undefined) return
+  if (!(
+    element instanceof window.HTMLTextAreaElement || element instanceof window.HTMLInputElement
+  ))
+    return
+  try {
+    element.setSelectionRange(place.start, place.end, place.direction)
+  } catch {
+    // an input type that holds no selection
+  }
+  element.scrollTop = place.top
+  element.scrollLeft = place.left
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
-  const key =
-    focused instanceof HTMLElement && screen.contains(focused) ? focused.dataset.key : undefined
+  const inside = focused instanceof HTMLElement && screen.contains(focused)
+  const key = inside ? focused.dataset.key : undefined
+  const place = inside ? fieldPlace(focused) : null
   screen.replaceChildren(...nodes.map((node) => toDom(document, node)))
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined) {
-    screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus()
+    const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    again?.focus()
+    placeField(again, place)
   }
 }
 
 /** Draws a part of the frame again; focus that was inside it goes back to the same key, else to `fallback`. */
 function redraw(container, nodes, fallback) {
   const focused = document.activeElement
-  const key =
-    focused instanceof HTMLElement && container.contains(focused) ? focused.dataset.key : undefined
+  const inside = focused instanceof HTMLElement && container.contains(focused)
+  const key = inside ? focused.dataset.key : undefined
+  const place = inside ? fieldPlace(focused) : null
   container.replaceChildren(...nodes.map((node) => toDom(document, node)))
   if (key === undefined) return
   const target = container.querySelector(`[data-key="${CSS.escape(key)}"]`)
   ;(target ?? fallback())?.focus()
+  placeField(target, place)
 }
 
 /** Room the "more" button takes at the end of the tab strip. */
@@ -349,8 +399,9 @@ function say(sentences) {
 let noticeTimer
 
 /** Shows an action's answer where everyone can read it and says it once; clearing first makes a repeated sentence be heard again. */
-function showNotice(text, lifetimeMs = null) {
+function showNotice(text, lifetimeMs = null, warning = false) {
   clearTimeout(noticeTimer)
+  notice.classList.toggle('warn', warning)
   if (text !== null && lifetimeMs !== null)
     noticeTimer = setTimeout(() => showNotice(null), lifetimeMs)
   notice.hidden = text === null
@@ -489,6 +540,9 @@ function schedule() {
 async function navigate() {
   shown = null
   last = null
+  noteDraft = ''
+  noteWasOver = false
+  keptReason = null
   listsUi = newListsUi(parseRoute(location.hash))
   activityUi = newActivityUi()
   copyField.hidden = true
@@ -501,21 +555,44 @@ async function navigate() {
 async function perform(action, key) {
   if (!gate.start()) return
   markBusy()
+  // a removed note's row is gone after the redraw: focus goes to the next note's button, or to the heading
+  const next = action.kind === 'remove-note' ? nextRemoveKey(key) : undefined
+  const sent = action.kind === 'add-note' ? action.text : null
   let outcome
   try {
     const request = actionRequest(action)
     const reply = await post(request.path, request.body)
-    outcome = actionOutcome(reply.status, reply.body, action.kind)
+    outcome = actionOutcome(reply.status, reply.body, outcomeKind(action), action.reason)
   } catch {
-    outcome = actionOutcome(0, null, action.kind)
+    outcome = actionOutcome(0, null, outcomeKind(action), action.reason)
   }
   gate.release()
   if (outcome.signedOut) return stop(NEEDS_OPEN)
-  showNotice(outcome.say, noticeLifetime(outcome))
+  // only what was sent is cleared: text typed while the request was in flight stays in the field
+  if (sent !== null && outcome.ok && noteDraft === sent) {
+    noteDraft = ''
+    noteWasOver = false
+  }
+  // the reason typed for "Remember this" is kept when the command refused it, for the next time that dialog opens
+  keptReason =
+    action.remember === true && !outcome.ok
+      ? { key: reasonKey(action), reason: action.reason }
+      : null
+  showNotice(outcome.say, noticeLifetime(outcome), outcome.warning === true)
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
-  focusKey(key)
+  // an owner already typing the next note in the field keeps focus, caret and text
+  if (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text')
+    focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
   schedule()
+}
+
+/** The key of the Remove note button after this one on the screen, if any. */
+function nextRemoveKey(key) {
+  const keys = [...screen.querySelectorAll('button[data-action="remove-note"]')].map(
+    (button) => button.dataset.key,
+  )
+  return keys[keys.indexOf(key) + 1]
 }
 
 /** The dialog's facts as label and value rows; one pair per row, text only. */
@@ -541,13 +618,35 @@ const reasonBox = document.getElementById('confirm-reason-box')
 const reasonField = document.getElementById('confirm-reason')
 const includeBox = document.getElementById('confirm-include-box')
 const includeField = document.getElementById('confirm-include')
+const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
+// The reason the owner typed in "Remember this" that the command then refused; the dialog for the same button opens with it again.
+let keptReason = null
+/** What a kept reason belongs to: one finding of one pull request, never another one with the same number. */
+const reasonKey = (action) => `${action.repo}#${action.number}:${action.id}`
+
+// Whether each counted field is over its limit, so the page announces the crossing once and not on every key.
+let reasonWasOver = false
+let noteWasOver = false
+
+/** Says how much of the reason's limit the text uses, under the field; over it, the count says so, the button is off and a screen reader is told once. */
+function countReason() {
+  if (asked === null || asked.view.reason === undefined) return
+  const length = charCount(reasonField.value.trim())
+  const over = length > asked.view.reason.max
+  reasonCount.textContent = countWords(length, asked.view.reason.max)
+  reasonCount.classList.toggle('over', over)
+  document.getElementById('confirm-yes').disabled = over
+  if (over && !reasonWasOver) say([reasonCount.textContent])
+  reasonWasOver = over
+}
+reasonField.addEventListener('input', countReason)
 
 /** Shows the fields a finding action asks for (a reason, the box for findings with the same title) and clears them. */
 function showFields(view) {
   reasonBox.hidden = view.reason === undefined
   reasonField.value = ''
-  if (view.reason !== undefined) reasonField.maxLength = view.reason.max
+  reasonWasOver = false
   const siblings = view.siblings ?? []
   includeBox.hidden = siblings.length === 0
   includeField.checked = false
@@ -555,6 +654,10 @@ function showFields(view) {
     siblings.length === 0
       ? ''
       : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file.`
+  reasonCount.hidden = view.reason === undefined
+  reasonCount.textContent = ''
+  reasonCount.classList.remove('over')
+  document.getElementById('confirm-yes').disabled = false
   confirmError.hidden = true
   confirmError.textContent = ''
 }
@@ -562,7 +665,7 @@ function showFields(view) {
 function ask(action, key) {
   const view = confirmView(
     action,
-    last?.route.name === 'pull' ? last.data : null,
+    last?.route.name === 'pull' || last?.route.name === 'memory' ? last.data : null,
     Date.now(),
     lastInbox?.home?.kpis?.today ?? null,
   )
@@ -571,6 +674,10 @@ function ask(action, key) {
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
   showFields(view)
+  if (action.remember === true && keptReason?.key === reasonKey(action)) {
+    reasonField.value = keptReason.reason
+  }
+  countReason()
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
   dialog.showModal()
@@ -933,12 +1040,34 @@ topActions.addEventListener('click', (event) => {
   askFor(target?.closest('button[data-action]') ?? null)
 })
 
-/** Opens the confirmation for an action button, unless another action is still running. */
+/** Opens the confirmation for an action button, unless another action is still running; the Memory page's add button has its field beside it instead and sends what is in it. */
 function askFor(button) {
   if (!(button instanceof HTMLElement) || gate.busy()) return
   const action = parseAction(button.dataset)
-  if (action !== null) ask(action, button.dataset.key)
+  if (action === null) return
+  if (action.kind === 'add-note') {
+    const field = document.getElementById('note-text')
+    perform(
+      { ...action, text: field instanceof window.HTMLTextAreaElement ? field.value : noteDraft },
+      button.dataset.key,
+    )
+  } else ask(action, button.dataset.key)
 }
+// What is typed in the Memory page's field is kept in `noteDraft`, so a redraw puts it back; the count under it follows.
+screen.addEventListener('input', (event) => {
+  const field = event.target
+  if (!(field instanceof window.HTMLTextAreaElement) || field.id !== 'note-text') return
+  noteDraft = field.value
+  const count = document.getElementById('note-count')
+  const over = noteOver(noteDraft)
+  if (count !== null) {
+    count.textContent = noteCount(noteDraft)
+    count.classList.toggle('over', over)
+  }
+  if (over && !noteWasOver) say([noteCount(noteDraft)])
+  noteWasOver = over
+  markBusy()
+})
 
 document.getElementById('refresh').addEventListener('click', async () => {
   await render({ moveFocus: false, manual: true })

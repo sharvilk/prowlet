@@ -1,8 +1,8 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do seven things
-(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding and Undo dismissal) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do ten things
+(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding, Remember this (a dismissal that also keeps the reason as a note), Undo dismissal, Keep a note and Remove a note) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
@@ -68,7 +68,7 @@ held (not Alt or Shift), no confirmation dialog or palette open, and the key not
 editable text. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
 Refresh stays.
 
-**Sidebar.** The four screens (the one on screen is an inset rounded pill in the active-panel colour), then lists whose
+**Sidebar.** The five screens (Home, Activity, Usage, Memory and Settings; the one on screen is an inset rounded pill in the active-panel colour), then lists whose
 counts all come from the one inbox reply (`sideCounts` in `render.js`). Each list row has a small coloured square before
 its words, aria-hidden because the words carry the meaning: amber Needs you and Your call, green Drafts ready and
 Approved, coral Blockers and Failed, blue Commented and People, grey No findings and Bots; a repository has none and
@@ -510,6 +510,102 @@ the same facts, and nothing happens until it is confirmed. On a pull request's p
 finding F2** (or **Undo dismissal of F2**) while keyboard focus is inside a finding's card (its button, for instance);
 with no finding focused it offers neither. Focus returns to where it was when the palette closes.
 
+## Memory
+
+`memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
+screen" in `src/core/README.md`). It shows the notes and has two ways to change them, the same two things the terminal
+does: **Keep this note** (`prowlet remember`) and **Remove note** (`prowlet memory remove`); the page says the terminal
+commands are the other way. The list of repositories has no control (a note belongs to one repository's page).
+
+```
+ repository page                          app.js                         local API                       the terminal's command
+ ┌───────────────────────────┐   click    ┌───────────────────┐  POST    ┌─────────────────────────┐    ┌───────────────────┐
+ │ [ field, N of 500 ] [Keep]│ ─────────► │ perform(add-note) │ ───────► │ /api/memory/remember    │ ─► │ prowlet remember  │
+ │ row: note text  [Remove]  │ ─► dialog ►│ perform(remove)   │ ───────► │ /api/memory/remove      │ ─► │ prowlet memory    │
+ └───────────────────────────┘  (confirm) └───────────────────┘          └─────────────────────────┘    │   remove          │
+                                                                                                        └───────────────────┘
+ pull request page: [Dismiss finding] [Remember this] ─► dialog (reason, N of 300) ─► /api/findings/dismiss { remember: true }
+                                                                                    ─► prowlet dismiss-finding --remember
+```
+
+- **Keep this note** sits under a field on a repository's page. The field shows its limit ("up to 500 characters", and
+  "N of 500 characters" under it, counted as the command counts: one for each character) and starts empty. The button
+  sends what is in the field; there is no further dialog, because typing the note and pressing the button is the
+  decision. The text the owner typed is held by the page (`noteDraft` in `app.js`), so the ten-second read and a refusal
+  leave it in the field; it is cleared when the note is kept (text typed while the request was still on its way stays) or the
+  owner goes to another screen. A redraw rebuilds the field, so `show` and `redraw` in `app.js` save the caret or
+  selection (start, end and direction) and the field's scroll of the focused text field and put them back: the page
+  redraws at every minute and whenever the data changes, and typing across one must not scramble. The Memory page's note
+  field is the only text field inside the redrawn screen; the reason field of the dialog and the palette's field are
+  outside it and are never rebuilt. When the answer to a kept note arrives while the owner is already typing the next one
+  in the field, focus, caret and text are left alone (otherwise focus goes back to the button that was pressed). Over 500 characters the count turns amber and says it in words ("501 of 500 characters: 1
+  too many"), the button is off (it is also off while the field is empty or only spaces, so a second click of a double
+  click, which finds the field emptied, sends nothing and cannot end in "a note cannot be empty" after the note was
+  kept), the field is tied to the count with `aria-describedby`, and a screen reader is told once
+  when the limit is crossed, not on every key. The form sits inside the panel's padding and its button is the window's
+  primary style. Every refusal is the
+  command's own sentence (a line break, a hidden or look-alike character, an empty text, more than 500 characters, 50
+  notes already, a repository that is not on the allow-list), shown whole after "Could not do that:"; where the command's
+  sentence tells the owner to type a command (the 50-note limit, a note already gone) the window says what to press
+  instead ("remove one first with Remove note on the repository's Memory page"; the terminal keeps its own words). The
+  window sends at most 2,000 characters and the command decides the rest.
+- **Remove note** sits in the note's row and asks first: the dialog shows the note's text and says that reviews are
+  no longer told it and that any finding it set aside holds again from the next review (the answer says the same). Escape and Cancel keep it, and focus goes back to the
+  button. A note that is already gone (removed in a terminal meanwhile) is the command's "no note" sentence.
+- **Remember this** (pull request page, beside Dismiss finding, only on a finding that holds the approval and is not
+  dismissed) opens the dialog of the dismissal with the note's words: "Dismisses this finding and keeps your reason as a
+  note. Every later review of <repository> is told it, and it may set similar findings aside." The reason field starts
+  empty (it is never filled from the finding), shows "N of 300 characters" (amber, "N of 300 characters: M too many",
+  with the confirm button off over the limit) and is required. A reason over 300 characters is never cut: if the button is
+  pressed anyway the page refuses with "The reason is N characters and the limit is 300. Shorten it by M and try again;
+  nothing was dismissed." and the typed text stays; the plain Dismiss finding dialog works the same way (the field has no
+  `maxlength`, because a browser would cut a pasted text without saying so). For a security finding the dialog says one
+  thing: the dismissal works as usual, the reason is kept as a note that later reviews are told, and a note never sets a
+  security finding aside. The page shows both results: "The finding is dismissed and your reason is kept as note m-...
+  for <repository>", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be
+  used), "The finding is dismissed. Its note was not kept: <why> Your reason, to keep yourself: "<the reason>"", shown as
+  a warning (the notice's amber style: not an error, not a success) that stays until the next action; the reason is in
+  the message so it is not lost, and the owner can keep it from the repository's Memory page. When the dismissal could
+  not queue a new review (for instance, nothing was waiting to review), the page says "No new review could be queued
+  (<why>); ask for one with Review again on the pull request", as Dismiss does. When the service stopped before it
+  answered, the page does not promise the note: it says the finding may be dismissed and that whether the note was kept
+  shows on the repository's Memory page. Adding a note for a repository PRowlet has no record of says "PRowlet has no
+  record of this repository." (a pull request is not what it does not know). When the command refuses
+  before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and the reason the
+  owner typed is put back in the dialog the next time the same button opens it for the same finding of the same pull
+  request (`app.js` keys it by repository, number and finding, and clears it when the owner goes to another screen).
+
+- `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
+  security, which includes findings on security-sensitive files and in any file where the same review found a security
+  problem; the same two sentences head each repository's page), how to add and remove one, and a table of the repositories that have notes with their counts. A file that cannot be read
+  as notes is listed with that instead of a count. A repository PRowlet has held a job or a pin for, and the allow-list
+  accepts, is listed with 0 when it has no notes yet, linked to its page and its add form; one with no review and no note
+  yet is not listed, and the page says to keep its first note in a terminal (the write route's answer for such a
+  repository stays 404). With no repository at all it says how to add the first note. When the folder
+  itself cannot be listed, the screen says so in one sentence and nothing else (no empty state, no count).
+- `#/memory/<owner>/<repo>`: a table of the notes, newest first, so the notes a review is not given (only the newest 50 are)
+  come last and say so. Columns: id; the text with how it was kept ("kept with prowlet remember", "kept when you
+  dismissed a finding on acme/api#412", any other origin as written); written and last given to a review, each as the
+  relative time with the date alone under it on one line (the date and time in full are the tooltip); reviews; findings
+  set aside ("Unknown" in both when the state database could not be read, never 0); and what it may set aside ("Any
+  finding not about security" for a note with no categories or paths, else its categories and paths). Then the entries
+  PRowlet does not use, one line each with the reason in words ("it has no usable from: line", "it is not in the notes
+  format", "its categories: line names security, which a note may never set aside"), then, when the newest review of the
+  repository kept it, which of the repository's own files it used, left out or cut and why, under a heading that says they
+  inform reviews only and never set a finding aside (names and reasons only, never a file's text). The answer carries at
+  most the newest 200 notes and the screen says how many older ones are not shown. A notes file past the one-million
+  character read limit is the unreadable-file sentence, not a partial list.
+- A note's text is only ever a text node. The sidebar's Memory link is lit on both addresses (both are the `memory` screen;
+  the one with a repository has `route.repo`). The note id on a pull request's set-aside finding links to
+  `#/memory/<repository>`.
+- Live: the notes are plain files, so the store's change mark does not move when one is added in the terminal; the page's
+  ten-second full read, or the window coming back to the front, shows it. The screen says so in one line.
+
+Tests: `tests/window/memory.test.ts` (each state, text-only, the add field and the Remove buttons, the addresses),
+`tests/window/memoryActions.test.ts` (what the three actions ask and say), `tests/window/pull.test.ts` (the note link and
+the Remember this button), `tests/core/memoryWrite.test.ts` (every guard on each route, the parity with the terminal,
+the edges) and the flows `memory` and `remember a finding, keep a note and remove one`, which take the screenshots.
+
 ## What each screen shows
 
 | Screen and state                                                 | What it shows                                                                                                                                                                                                                | Test (`tests/window/render.test.ts` unless named)                       |
@@ -525,7 +621,7 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
 | Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
-| Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding** and **Remember this**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
@@ -546,6 +642,7 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Pull page, Ask tab                                               | "Asking about this pull request comes in the next version." (not built)                                                                                                                                                      | `shows the Ask tab as one short line and nothing of the Detail tab` |
 | Activity, empty / cut at 200 (**fixed**)                         | "Nothing has happened yet." / "Older entries are not shown."                                                                                                                                                                | `says what an empty Usage and an empty Activity are`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
 | Usage, empty / one attempt / cut at 100 (**fixed**)              | "No review has run in this period." / "1 attempt" / "Older entries are not shown. The totals above count all of them."                                                                                                       | `counts attempts in the singular and the plural`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
+| Memory, list / one repository / empty / unreadable folder / unreadable file | the repositories with their note counts / the notes newest first with their figures, the entries not used and the files the last review read / "No notes yet" with how to add one / one sentence and no count / that repository's own sentence | `tests/window/memory.test.ts` |
 | Settings                                                         | read only                                                                                                                                                                                                                    | `Settings: read only, says to change them in the terminal, and has no control` |
 | Cannot reach the service                                         | banner "Could not reach PRowlet since HH:MM" over the last figures; the live region says it once                                                                                                                             | `shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works`; `counts only a fetch that rejects as unreachable` |
 | The service answered with an error (**fixed**)                   | banner "PRowlet answered with an error since HH:MM. The figures shown are the last it gave."                                                                                                                                 | `words a reply with an error apart from a service that cannot be reached`; `counts a 200 that the page then cannot draw as an answer` |
@@ -562,6 +659,11 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Dismiss                      | nothing waits (stale card)                      | "nothing to dismiss for X: ..." (success styling)                                                                                        | `tests/core/dismiss-command.test.ts` (`says so, and exits 0, when nothing is waiting`) |
 | Dismiss finding              | a finding of the newest review holds the approval | the command's sentence ("dismissed F1 (...) of X on this Mac only: ... nothing changes on GitHub until the next review posts; ..."); the card shows the reason and Undo at the re-read | `tests/window/findingActions.test.ts`; `tests/core/localApi.test.ts` (`the finding actions`); the flow `dismiss a finding` |
 | Dismiss finding              | the findings changed since the page was drawn (head or `ref` differs) | "Could not do that: The findings of this pull request changed since you looked. They are shown again; choose the finding again." Nothing is dismissed | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
+| Remember this               | a finding of the newest review holds the approval | the dismissal as above and the reason kept as a note: "The finding is dismissed and your reason is kept as note m-... for acme/api. Every later review of it is told the note." (for a security finding: "... A note can never set a security finding aside.") | `tests/window/memoryActions.test.ts`; `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Remember this               | the dismissal worked and the note could not be kept | a warning: "The finding is dismissed. Its note was not kept: <the reason, in the page's words> Your reason, to keep yourself: "<the owner's reason>""; the dismissal stands | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Keep this note               | a repository page, text in the field | "Kept note m-.... The next review of a pull request in acme/api is told it."; the field empties | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Keep this note               | the command refuses | "Could not do that: " and its sentence whole; the text stays in the field | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
+| Remove note                  | a note in its row, after the dialog | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
@@ -595,11 +697,14 @@ cannot give is left out, not guessed.
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
 | Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
+| Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; for a security finding the text says the dismissal works as usual, the note is told to later reviews and a note never sets a security finding aside |
+| Remove note | Note (its text), On this Mac ("Its text stays in PRowlet's notes log on this Mac") |
 | Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
 | Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |
 
-A finding action sends `POST /api/findings/dismiss` or `/api/findings/undismiss` with the pull request, the finding's id,
+Keeping and removing a note send `POST /api/memory/remember { repository, text }` and `POST /api/memory/remove { id }`
+(the exact keys, nothing else; the first takes up to 8 KiB, the second 1 KiB). A finding action sends `POST /api/findings/dismiss` (with `remember: true` for Remember this) or `/api/findings/undismiss` with the pull request, the finding's id,
 the head of the review record the page was drawn from and the finding's `ref` (a short code of its fingerprint, severity
 and security flag), so the command refuses when the findings changed since the owner looked. The body may be up to 8 KiB
 (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters can exceed it and gets 413); the other actions' bodies are `{}` and stay at 1 KiB.

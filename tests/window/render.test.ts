@@ -1778,9 +1778,12 @@ describe('what an action asks and says', () => {
 
   it('wires the notice timer and the pending sentence into the page script', () => {
     const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    assert.match(script, /showNotice\(outcome\.say, noticeLifetime\(outcome\)\)/)
+    assert.match(
+      script,
+      /showNotice\(outcome\.say, noticeLifetime\(outcome\), outcome\.warning === true\)/,
+    )
     assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
-    assert.match(script, /actionOutcome\(0, null, action\.kind\)/)
+    assert.match(script, /actionOutcome\(0, null, outcomeKind\(action\), action\.reason\)/)
   })
 
   it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {
