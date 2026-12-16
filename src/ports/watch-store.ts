@@ -30,6 +30,7 @@ import type {
   WaitingNotification,
 } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
+import { CHANGE_REQUEST_SETTLED } from '../core/watch-ports.js'
 import type {
   KeptCoverage,
   KeptFinding,
@@ -47,6 +48,7 @@ import type {
   RepoPin,
   SaveResult,
   StoredApprovalHold,
+  StoredChangeRequest,
   StoredDismissal,
   StoredOutcome,
   StoredReviewRecord,
@@ -541,6 +543,28 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE chat_turns ADD COLUMN notes TEXT;
   `,
+  // Version 26: the request ledger. One row per request for changes PRowlet wrote or is writing, written before the
+  // review is posted and kept after it is taken back, so nothing is ever dismissed that is not in it. The partial
+  // unique index lets one live row stand per pull request; a settled row is history. Nothing existing is rebuilt.
+  `
+  CREATE TABLE change_requests (
+    job_id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    repository_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('writing', 'standing', 'cleared', 'lost')),
+    review_id INTEGER,
+    logged_at INTEGER NOT NULL,
+    standing_at INTEGER,
+    settled_at INTEGER,
+    settled_why TEXT,
+    refused_at INTEGER,
+    next_check_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX change_requests_live ON change_requests (repo, number) WHERE state IN ('writing', 'standing');
+  CREATE INDEX change_requests_due ON change_requests (next_check_at, job_id) WHERE state IN ('writing', 'standing');
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -550,6 +574,29 @@ const FOLLOW_UP_OUTCOMES = "'approved', 'needs_you', 'draft', 'posted'"
 function nullable(value: unknown): number | null {
   return typeof value === 'number' ? value : null
 }
+
+/** One row of `change_requests` as a request. */
+function requestOf(r: Record<string, unknown>): StoredChangeRequest {
+  return {
+    jobId: r['job_id'] as number,
+    repo: r['repo'] as string,
+    number: r['number'] as number,
+    headSha: r['head_sha'] as string,
+    repositoryId: r['repository_id'] as string,
+    state: r['state'] as StoredChangeRequest['state'],
+    reviewId: nullable(r['review_id']),
+    loggedAt: r['logged_at'] as number,
+    standingAt: nullable(r['standing_at']),
+    settledAt: nullable(r['settled_at']),
+    settledWhy: (r['settled_why'] ?? null) as StoredChangeRequest['settledWhy'],
+    refusedAt: nullable(r['refused_at']),
+    nextCheckAt: r['next_check_at'] as number,
+  }
+}
+
+const REQUEST_COLUMNS = `job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at,
+  settled_at, settled_why, refused_at, next_check_at`
+const LIVE_REQUEST = `state IN ('writing', 'standing')`
 
 /** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
 function holdOf(r: Record<string, unknown>): StoredApprovalHold {
@@ -1867,6 +1914,147 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           repo,
           number,
           headSha,
+        ) !== undefined
+      )
+    },
+
+    logChangeRequest(input) {
+      checkJobId(input.jobId)
+      checkRepo(input.repo)
+      checkNumber(input.number)
+      checkNow(input.now)
+      checkHead(input.headSha)
+      if (typeof input.repositoryId !== 'string' || !PIN_PATTERN.test(input.repositoryId)) {
+        throw new StoreError('a repository id must be 1 to 20 digits')
+      }
+      // The row must survive a power loss, as an approval's record does: the search for a lost request starts from it.
+      db.exec(
+        `PRAGMA synchronous = FULL${process.platform === 'darwin' ? '; PRAGMA fullfsync = ON' : ''}`,
+      )
+      try {
+        const added = run(
+          `INSERT OR IGNORE INTO change_requests
+             (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at)
+           VALUES (?, ?, ?, ?, ?, 'writing', ?, ?)`,
+          input.jobId,
+          input.repo.toLowerCase(),
+          input.number,
+          input.headSha,
+          input.repositoryId,
+          input.now,
+          input.now,
+        )
+        return added > 0 ? 'logged' : 'already'
+      } finally {
+        db.exec(
+          `PRAGMA synchronous = NORMAL${process.platform === 'darwin' ? '; PRAGMA fullfsync = OFF' : ''}`,
+        )
+      }
+    },
+
+    recordChangeRequest(jobId, reviewId, now) {
+      checkJobId(jobId)
+      checkNow(now)
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
+        throw new StoreError('a request review id must be a positive integer')
+      }
+      return (
+        run(
+          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?
+           WHERE job_id = ? AND state = 'writing'`,
+          reviewId,
+          now,
+          now,
+          jobId,
+        ) > 0
+      )
+    },
+
+    liveChangeRequest(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      const row = get(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests WHERE repo = ? AND number = ? AND ${LIVE_REQUEST}`,
+        repo.toLowerCase(),
+        number,
+      )
+      return row === undefined ? null : requestOf(row)
+    },
+
+    liveChangeRequestIds(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        `SELECT review_id FROM change_requests
+         WHERE repo = ? AND number = ? AND ${LIVE_REQUEST} AND review_id IS NOT NULL ORDER BY job_id`,
+        repo.toLowerCase(),
+        number,
+      ).map((r) => r['review_id'] as number)
+    },
+
+    listLiveChangeRequests(limit, now) {
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      checkNow(now)
+      return all(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests
+         WHERE ${LIVE_REQUEST} AND next_check_at <= ? ORDER BY next_check_at, job_id LIMIT ?`,
+        now,
+        limit ?? -1,
+      ).map(requestOf)
+    },
+
+    listStandingChangeRequests() {
+      return all(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests WHERE ${LIVE_REQUEST} ORDER BY logged_at, job_id`,
+      ).map(requestOf)
+    },
+
+    settleChangeRequest(jobId, why, now) {
+      checkJobId(jobId)
+      checkNow(now)
+      if (!CHANGE_REQUEST_SETTLED.includes(why)) {
+        throw new StoreError('a request is settled for one of the listed reasons')
+      }
+      return (
+        run(
+          `UPDATE change_requests SET state = ?, settled_at = ?, settled_why = ?
+           WHERE job_id = ? AND ${LIVE_REQUEST}`,
+          why === 'not_found' ? 'lost' : 'cleared',
+          now,
+          why,
+          jobId,
+        ) > 0
+      )
+    },
+
+    deferChangeRequest(jobId, nextCheckAt) {
+      checkJobId(jobId)
+      checkNow(nextCheckAt)
+      run(
+        `UPDATE change_requests SET next_check_at = ? WHERE job_id = ? AND ${LIVE_REQUEST}`,
+        nextCheckAt,
+        jobId,
+      )
+    },
+
+    refuseChangeRequest(jobId, now) {
+      checkJobId(jobId)
+      checkNow(now)
+      run(
+        `UPDATE change_requests SET refused_at = ? WHERE job_id = ? AND ${LIVE_REQUEST} AND refused_at IS NULL`,
+        now,
+        jobId,
+      )
+    },
+
+    hasStuckChangeRequest(repo) {
+      checkRepo(repo)
+      return (
+        get(
+          `SELECT 1 AS found FROM change_requests WHERE repo = ? AND ${LIVE_REQUEST} AND refused_at IS NOT NULL LIMIT 1`,
+          repo.toLowerCase(),
         ) !== undefined
       )
     },

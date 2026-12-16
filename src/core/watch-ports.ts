@@ -261,6 +261,43 @@ export type StoredApprovalHold = {
   reviewId: number | null
 }
 
+/** Where a request for changes of PRowlet's own is in its life: `writing` (logged before the write), `standing`, then `cleared` or `lost` (nothing was found on GitHub). */
+export type ChangeRequestState = 'writing' | 'standing' | 'cleared' | 'lost'
+
+/** Why a request left the ledger: a closed list; `not_found` is the reason of a `lost` one. */
+export const CHANGE_REQUEST_SETTLED = [
+  'fixed',
+  'owner_dismissed',
+  'stopped',
+  'closed',
+  'merged',
+  'superseded',
+  'already_dismissed',
+  'not_found',
+] as const
+export type ChangeRequestSettled = (typeof CHANGE_REQUEST_SETTLED)[number]
+
+/** One row of the request ledger: a request for changes PRowlet wrote (or is writing) on one pull request. */
+export type StoredChangeRequest = {
+  /** The job whose review wrote it. */
+  jobId: number
+  repo: string
+  number: number
+  /** The head the request was written at: the head its marker names. */
+  headSha: string
+  repositoryId: string
+  state: ChangeRequestState
+  /** The review's id; null while `writing`. */
+  reviewId: number | null
+  loggedAt: number
+  standingAt: number | null
+  settledAt: number | null
+  settledWhy: ChangeRequestSettled | null
+  /** When a dismissal of it was refused; a request with this set blocks a new one in its repository. */
+  refusedAt: number | null
+  nextCheckAt: number
+}
+
 /** What the head-move pass read a pull request to be. */
 export type PullState = 'open' | 'closed' | 'merged'
 
@@ -635,6 +672,36 @@ export type WatchStore = NotificationStore & {
   logApproval(repo: string, number: number, headSha: string, now: number): 'logged' | 'already'
   /** Whether an approval record exists for this head: PRowlet counts an `APPROVED` review as its own only then. */
   approvalLogged(repo: string, number: number, headSha: string): boolean
+  /**
+   * Writes the ledger row of a request for changes before it is posted: `logged` the first time, `already` when this
+   * pull request has a live row (`writing` or `standing`), so a second request is never made while one stands.
+   */
+  logChangeRequest(input: {
+    jobId: number
+    repo: string
+    number: number
+    headSha: string
+    repositoryId: string
+    now: number
+  }): 'logged' | 'already'
+  /** The request's review was found or written: `writing` becomes `standing` with its id. False when the row is not `writing`. */
+  recordChangeRequest(jobId: number, reviewId: number, now: number): boolean
+  /** The pull request's live row (`writing` or `standing`), or null. */
+  liveChangeRequest(repo: string, number: number): StoredChangeRequest | null
+  /** The review ids of the pull request's live rows that have one: the only reviews of the owner's account that are PRowlet's own. */
+  liveChangeRequestIds(repo: string, number: number): number[]
+  /** The live rows whose next check is due, in due order; `limit` is a positive integer or null. */
+  listLiveChangeRequests(limit: number | null, now: number): StoredChangeRequest[]
+  /** Every live row, due or not, oldest first (for `pause`, `status` and the reset). */
+  listStandingChangeRequests(): StoredChangeRequest[]
+  /** The request is over: `cleared` (or `lost` for `not_found`), with why. False when the row is not live. */
+  settleChangeRequest(jobId: number, why: ChangeRequestSettled, now: number): boolean
+  /** Postpones a live row's next check. */
+  deferChangeRequest(jobId: number, nextCheckAt: number): void
+  /** A dismissal of the request was refused: the row says so (first time kept), and it blocks a new request in the repository. */
+  refuseChangeRequest(jobId: number, now: number): void
+  /** Whether a live row of the repository has a refused dismissal. */
+  hasStuckChangeRequest(repo: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
   /** The pull request's holds that are not settled, due or not. */
