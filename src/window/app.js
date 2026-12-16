@@ -554,7 +554,7 @@ function showFields(view) {
   document.getElementById('confirm-include-text').textContent =
     siblings.length === 0
       ? ''
-      : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file.`
+      : `Also dismiss ${siblings.map((f) => `${f.id} (${f.title})`).join(', ')}: the same title in the same file, or the same problem.`
   confirmError.hidden = true
   confirmError.textContent = ''
 }

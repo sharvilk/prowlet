@@ -918,7 +918,7 @@ function findingConfirmText(
 ): string {
   const also =
     confirm.action === 'dismiss-finding' && confirm.siblings.length > 0
-      ? ` and ${confirm.siblings.join(', ')} (the same title)`
+      ? ` and ${confirm.siblings.join(', ')} (the same title or problem)`
       : ''
   const name = safe(
     `${confirm.id} (${clip(safe(confirm.title), 40)})${also} of ${confirm.repo}#${confirm.number}`,

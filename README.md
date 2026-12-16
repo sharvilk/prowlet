@@ -740,6 +740,9 @@ What a dismissal does, for that pull request only:
   with its own text. So the command shows such findings beside the one you chose ("this also covers F1, which has the
   same title in the same file") and refuses until you confirm with `--include-same-title`; the terminal UI names them
   in its question and the local API takes `includeSameTitle`.
+- A problem the review reported at several places (the examiner linked them) is one entry in `prowlet findings`, with
+  `also at <path>` lines under it; dismissing it dismisses every place, asks with the same flag, names the files and
+  says when one of them is a security finding, and one undo brings them all back.
 - It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
   be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
   never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.) A review

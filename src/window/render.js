@@ -538,7 +538,7 @@ function findingOf(doc, mine, { id }) {
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
  * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
  * left out rather than guessed. Dismissing a finding also returns `reason` (a required text, at most `max` characters)
- * and `siblings` (the findings with the same title in the same file the dismissal would also reach, which the owner
+ * and `siblings` (the findings with the same title in the same file, and the other places of the same problem, the dismissal would also reach, which the owner
  * must include); the page checks both with `checkAnswers`.
  */
 export function confirmView(action, doc, now = Date.now(), today = null) {
@@ -628,6 +628,13 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         .map((id) => findingOf(doc, mine, { id }))
         .filter((f) => f !== undefined)
         .map((f) => ({ id: f.id, title: f.title, path: f.path }))
+        .concat(
+          (finding?.places ?? []).map((place) => ({
+            id: place.path,
+            title: 'the same problem',
+            path: place.path,
+          })),
+        )
       return {
         title: 'Dismiss this finding?',
         text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,

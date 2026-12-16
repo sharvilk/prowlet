@@ -10,8 +10,10 @@
 // Ids are positions in the newest review record, so the terminal and the window also send `--head <sha>` (the head of
 // that record) and `--ref <code>` (the finding's `ref`, a short code of its fingerprint, severity and security flag)
 // with the id; when either no longer matches, the command refuses and changes nothing. Typed by hand, both are optional.
-// A dismissal reaches every holding finding with the same title in the same file; when it would reach others than the
-// one chosen, the command names them and refuses unless `--include-same-title` says the owner saw that.
+// A dismissal reaches every holding finding with the same title in the same file, and every other place of the same
+// problem (the findings the cross-examiner linked to the chosen one, which the list shows as one entry); when it would
+// reach others than the one chosen, the command names them and refuses unless `--include-same-title` says the owner
+// saw that. An entry that stands for a security finding says so when it asks.
 //
 // `--remember` on a dismissal also keeps the reason, as cleaned, as a note for the pull request's repository
 // (see `command-memory.ts`), with the dismissal as its origin. The dismissal is made first; a note that cannot be
@@ -55,6 +57,26 @@ const DISMISS_SYNOPSIS =
   'dismiss-finding <owner/repo#N | link> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title] [--remember]'
 const UNDISMISS_SYNOPSIS =
   'undismiss-finding <owner/repo#N | link> <id> [--head <sha> --ref <code>]'
+
+/** Who else a dismissal of this finding reaches, in words; empty when it reaches only the finding itself. */
+export function alsoCoversOf(finding: HoldingFinding): string {
+  const parts: string[] = []
+  if (finding.siblings.length > 0) {
+    parts.push(
+      `${finding.siblings.join(', ')}, which ${finding.siblings.length === 1 ? 'has' : 'have'} the same title in the same file`,
+    )
+  }
+  if (finding.places.length > 0) {
+    const paths = [...new Set(finding.places.map((place) => place.path))]
+    const shown = paths.slice(0, 5).join(', ')
+    const more = paths.length > 5 ? ` and ${paths.length - 5} more files` : ''
+    const security = finding.security ? ', and it holds a security finding' : ''
+    parts.push(
+      `${finding.places.length === 1 ? 'the other place' : `${finding.places.length} other places`} of the same problem (${shown}${more})${security}`,
+    )
+  }
+  return parts.join('; and ')
+}
 
 export const FINDING_DISMISSED_LOG = (id: string): string =>
   `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval`
@@ -117,6 +139,9 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
       lines.push(
         `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}`,
       )
+      for (const place of finding.places) {
+        lines.push(`      also at ${place.path}  ${plainTitle(place.title)}`)
+      }
       if (finding.setAsideByNote !== null) {
         lines.push(
           `      set aside by note ${finding.setAsideByNote}; it holds again once the note is removed`,
@@ -366,8 +391,8 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
         return note.ok ? EXIT_OK : EXIT_FAILED
       }
-      const alsoCovers = `${finding.siblings.join(', ')}, which ${finding.siblings.length === 1 ? 'has' : 'have'} the same title in the same file`
-      if (finding.siblings.length > 0 && !given.flags.has(INCLUDE_SAME_TITLE)) {
+      const alsoCovers = alsoCoversOf(finding)
+      if (alsoCovers !== '' && !given.flags.has(INCLUDE_SAME_TITLE)) {
         context.io.err(
           `prowlet: ${shown}: this dismissal also covers ${alsoCovers}; if that is what you mean, add ${INCLUDE_SAME_TITLE}\n`,
         )
@@ -375,17 +400,22 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       }
       // An earlier dismissal that no longer reaches this finding is replaced by one at its present rating.
       if (finding.raised !== null) store.revokeDismissal(ref.repo, ref.number, finding.key, now)
-      store.dismissFinding({
-        repo: ref.repo,
-        number: ref.number,
-        fingerprint: finding.key,
-        title: cleanLine(finding.title, 300),
-        reason,
-        severity: finding.severity,
-        security: finding.security,
-        headSha: view.head,
-        now,
-      })
+      // The other places of the same problem are dismissed with it, at the rating the entry is shown at.
+      for (const fingerprint of [finding.key, ...finding.memberKeys]) {
+        if (fingerprint !== finding.key)
+          store.revokeDismissal(ref.repo, ref.number, fingerprint, now)
+        store.dismissFinding({
+          repo: ref.repo,
+          number: ref.number,
+          fingerprint,
+          title: cleanLine(finding.title, 300),
+          reason,
+          severity: finding.severity,
+          security: finding.security,
+          headSha: view.head,
+          now,
+        })
+      }
       store.addEvent(
         {
           kind: 'finding_dismissed',
@@ -397,7 +427,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         now,
       )
       const queued = await queueReview(context, config, store, ref)
-      const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
+      const covers = alsoCovers !== '' ? ` (it also covers ${alsoCovers})` : ''
       context.io.out(
         `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
       )
@@ -447,6 +477,9 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
       const title = plainTitle(entry.kind === 'holding' ? entry.finding.title : entry.entry.title)
       const now = context.ports.clock.now()
       // A live row is undone whether or not it still reaches its finding: one that does not reach it is still in the way.
+      // The other places of the same problem were dismissed with it and come back with it.
+      const members = entry.kind === 'holding' ? entry.finding.memberKeys : []
+      for (const member of members) store.revokeDismissal(ref.repo, ref.number, member, now)
       if (!store.revokeDismissal(ref.repo, ref.number, key, now)) {
         context.io.err(`prowlet: ${shownId} (${title}) of ${label(ref)} is not dismissed\n`)
         return EXIT_FAILED
@@ -461,7 +494,7 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
         },
         now,
       )
-      settleHeldApprovals(config, store, ref, key, now)
+      for (const each of [key, ...members]) settleHeldApprovals(config, store, ref, each, now)
       const queued = await queueReview(context, config, store, ref)
       context.io.out(
         `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,

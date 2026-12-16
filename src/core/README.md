@@ -2062,7 +2062,11 @@ entry per linked set.
 another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
 other's id (either direction), wherever they are: the same range, the same file or different files. Links join
 transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
-A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. The examiner is asked to point every
+finding of one problem at the lowest-numbered one (so a set of six is six pointers, not a chain of luck), to count the
+same mistake in several files as one problem when one sentence and one fix, or the same fix repeated at each place,
+clears them all, to leave two different problems apart even on one line, and to separate when in doubt; the fold below
+is unchanged and is what makes a wrong pointer cost a merged-away place rather than a lost count. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
 into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
 The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
@@ -3997,6 +4001,18 @@ and the day, never a finding's explanation or the owner's reason. So `holdingFin
 (the other holding findings the dismissal would also reach, rated the same or lower); the command refuses to dismiss
 one that has any until the owner confirms with `--include-same-title` (the terminal UI names them in its question and
 sends the flag on `y`; the local API takes `includeSameTitle`), and its line says which findings it also covered.
+
+**One problem, one number.** `holdingFindingsOf` also folds the holding findings the cross-examiner linked as one
+problem (the stored `sameAs`) with the same `foldLists` the posted Comment and the window use, so a problem reported at
+six places is one `F` number. The entry that ranks first stays; the others are its `places` (path and title, printed
+by `prowlet findings` as `also at <path>` lines under it) and their fingerprints its `memberKeys`. The entry weighs as
+its most serious member (its `security` is true when any member is a security finding, and its severity is the
+highest of the members that are not refuted). Every stored id of the members is among the entry's `storedIds`, so the
+chat and the page use the same number for each. A dismissal of the entry also needs `--include-same-title` when it has
+places (the question and the refusal name the files, and say "it holds a security finding" when one does) and writes
+one dismissal per fingerprint at the entry's rating; an undo revokes them all and settles the held approvals of each.
+A link to a finding the review did not hold (a nit, a finding of no weight) joins nothing. The follow-up pass and the
+holds still read the ungrouped `earlierFindingsOf`, so nothing about what holds an approval changes.
 
 **What the owner sees, every refusal** (standard error unless said; the window shows the same sentence):
 

@@ -1079,3 +1079,82 @@ describe('the same decisions with folding on and off, over many panels', () => {
     assert.ok(checked > 30, `${checked} folded findings were accounted for`)
   })
 })
+
+describe('sets of three, six and twelve linked as one problem', () => {
+  const files = (n: number) =>
+    cleaned(Array.from({ length: n }, (_, i) => finding(`F${i + 1}`, { path: `src/p${i + 1}.ts` })))
+  const ids = (list: readonly { id: string }[]) => list.map((f) => f.id)
+
+  for (const n of [3, 6, 12]) {
+    it(`folds a star of ${n} (all point at the lowest) into one entry naming the other ${n - 1} places`, () => {
+      const star = Array.from({ length: n - 1 }, (_, i): [string, string] => [`F${i + 2}`, 'F1'])
+      const out = foldDuplicates({ ...none, blocking: files(n) }, star)
+      assert.deepEqual(ids(out.lists.blocking), ['F1'])
+      assert.equal(out.folded['F1']?.length, n - 1)
+    })
+
+    it(`folds a chain of ${n} (each points at the one before) into one entry`, () => {
+      const chain = Array.from({ length: n - 1 }, (_, i): [string, string] => [
+        `F${i + 2}`,
+        `F${i + 1}`,
+      ])
+      const out = foldDuplicates({ ...none, blocking: files(n) }, chain)
+      assert.deepEqual(ids(out.lists.blocking), ['F1'])
+      assert.equal(out.folded['F1']?.length, n - 1)
+    })
+
+    it(`leaves a member of ${n} alone when its pointer names a finding that is not there`, () => {
+      const star = Array.from({ length: n - 2 }, (_, i): [string, string] => [`F${i + 2}`, 'F1'])
+      const out = foldDuplicates({ ...none, blocking: files(n) }, [...star, [`F${n}`, 'F99']])
+      assert.deepEqual(ids(out.lists.blocking), ['F1', `F${n}`])
+      assert.equal(out.folded['F1']?.length, n - 2)
+    })
+  }
+
+  it('keeps a major member visible when the lowest-numbered member is a minor', () => {
+    const list = cleaned([
+      finding('F1', { severity: 'minor', path: 'src/p1.ts' }),
+      finding('F2', { severity: 'minor', path: 'src/p2.ts' }),
+      finding('F3', { severity: 'major', path: 'src/p3.ts', title: 'the worst place' }),
+    ])
+    const out = foldDuplicates({ ...none, blocking: list }, pairs(['F2', 'F1'], ['F3', 'F1']))
+    assert.deepEqual(ids(out.lists.blocking), ['F3'])
+    assert.equal(out.lists.blocking[0]?.severity, 'major')
+    assert.deepEqual(ids(out.folded['F3'] ?? []), ['F1', 'F2'])
+  })
+
+  it('weighs a set of six as its most serious member: a security member and a major member still count', () => {
+    const members = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        onLens(finding(`F${i + 1}`, { severity: 'minor', path: `src/p${i + 1}.ts` }), 'trace'),
+      ),
+      onLens(finding('F5', { severity: 'minor', path: 'src/p5.ts' }), 'security'),
+      onLens(finding('F6', { severity: 'major', path: 'src/p6.ts' }), 'trace'),
+    ]
+    let panel = outcomeOf({ kept: members }).panel
+    for (let i = 2; i <= 6; i++) panel = link(panel, `F${i}`, 'F1')
+    const v = panelVerdict(panel)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blocking, 1)
+    assert.equal(v.verdict.blockingSecurity, 1)
+    assert.equal(v.verdict.blockingMajors, 0)
+    assert.equal(v.verdict.blockingMinors, 0)
+    assert.deepEqual(
+      v.findings.blocking.map((f) => [f.id, f.severity]),
+      [['F6', 'major']],
+    )
+    assert.equal(approvesWithMinors(v.verdict, null), false)
+
+    const withoutSecurity = outcomeOf({
+      kept: members.map((m) =>
+        m.id === 'F5' ? onLens(finding('F5', { severity: 'minor' }), 'trace') : m,
+      ),
+    }).panel
+    let linked = withoutSecurity
+    for (let i = 2; i <= 6; i++) linked = link(linked, `F${i}`, 'F1')
+    const w = panelVerdict(linked)
+    assert.ok(w.ok)
+    assert.equal(w.verdict.blockingMajors, 1, 'the major member holds the entry at major')
+    assert.equal(w.verdict.blockingMinors, 0)
+  })
+})

@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- When a review reports one problem several times (the same mistake in several files, say), the examiner that
+  weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
+  clear them all, every repeat points at the lowest-numbered one, and two different problems on one line stay apart.
+  The review text and the approval's count of minors already fold what it links; a merged entry still counts as its
+  most serious member.
+- `prowlet findings`, the terminal UI and the window now list such a problem once, with its other places under it, so
+  it has one number everywhere. Dismissing it also dismisses its other places, and asks first (with
+  `--include-same-title`, or the box in the window) naming them and saying when one is a security finding; undoing it
+  brings every place back.
+
 ## [0.1.0-beta.13] - 2026-12-16
 
 ### Added

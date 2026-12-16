@@ -406,6 +406,27 @@ describe('the dialog', () => {
     ])
   })
 
+  it('names the other places of the same problem a dismissal would also reach', () => {
+    const withPlaces = doc({
+      findings: findings({
+        holding: [
+          holding({
+            places: [
+              { path: 'src/other.ts', title: 'The retry runs after the upload' },
+              { path: 'src/third.ts', title: 'The retry runs after the upload' },
+            ],
+          }),
+        ],
+      }),
+    })
+    const view = render.confirmView(dismiss, withPlaces)
+    assert.deepEqual(
+      (view.siblings ?? []).map((s) => s.id),
+      ['src/other.ts', 'src/third.ts'],
+    )
+    assert.equal(render.checkAnswers(view, { reason: 'by design', include: false }).ok, false)
+  })
+
   it('needs a reason: an empty or blank one is refused with a sentence, and the dialog stays open', () => {
     const view = render.confirmView(dismiss, doc())
     for (const blank of [undefined, '', '   ', '\n\t']) {

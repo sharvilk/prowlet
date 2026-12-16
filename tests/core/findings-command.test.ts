@@ -1005,3 +1005,76 @@ describe('an undo settles the approval held back for the review that set the fin
     )
   })
 })
+
+describe('one problem has one number, and its other places are listed under it', () => {
+  const place = (id: string, file: string, over: Partial<KeptFinding> = {}): KeptFinding =>
+    kept({ id, file, text: `The same slip in ${file}\nThe slip is repeated here.`, ...over })
+
+  const star = (members: number, over: Partial<KeptFinding> = {}): NewReviewRecord =>
+    record({
+      findings: [
+        place('f1', 'src/p1.ts'),
+        ...Array.from({ length: members - 1 }, (_, i) =>
+          place(`f${i + 2}`, `src/p${i + 2}.ts`, { sameAs: 'f1', ...(i === 0 ? over : {}) }),
+        ),
+        kept({ id: 'other', file: 'src/z.ts', text: 'A different problem\nIt stands alone.' }),
+      ],
+    })
+
+  it('lists a set of six as one entry beside the finding that stands alone', async () => {
+    enqueue(412)
+    store.saveReviewRecord(star(6))
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(out, /2 of 2 findings hold the approval/)
+    assert.doesNotMatch(out, /F3/)
+    assert.equal(out.match(/^ {6}also at src\/p[2-6]\.ts/gm)?.length, 5)
+  })
+
+  it('refuses to dismiss it without the flag, names the places and what they hold', async () => {
+    enqueue(412)
+    store.saveReviewRecord(star(3, { category: 'security' }))
+    const { code, err } = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'x')
+    assert.equal(code, 1)
+    assert.match(err, /also covers 2 other places of the same problem \(src\/p2\.ts, src\/p3\.ts\)/)
+    assert.match(err, /holds a security finding/)
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+  })
+
+  it('dismisses every place with the flag and undoes every place with one undo', async () => {
+    enqueue(412)
+    store.saveReviewRecord(star(3))
+    const done = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'x',
+      '--include-same-title',
+    )
+    assert.equal(done.code, 0)
+    assert.match(done.out, /\(it also covers 2 other places of the same problem/)
+    assert.equal(store.listDismissals('acme/api', 412).length, 3)
+    const undone = await run('undismiss-finding', 'acme/api#412', 'F1')
+    assert.equal(undone.code, 0)
+    assert.ok(store.listDismissals('acme/api', 412).every((row) => row.revokedAt !== null))
+  })
+
+  it('numbers a chain, a star and a pointer to a missing member by the same rule', async () => {
+    enqueue(412)
+    const chain = record({
+      findings: [
+        place('a', 'src/a.ts'),
+        place('b', 'src/b.ts', { sameAs: 'a' }),
+        place('c', 'src/c.ts', { sameAs: 'b' }),
+        place('d', 'src/d.ts', { sameAs: 'missing' }),
+      ],
+    })
+    store.saveReviewRecord(chain)
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(
+      out,
+      /2 of 2 findings hold the approval/,
+      'a chain is one entry; the missing pointer joins nothing',
+    )
+  })
+})

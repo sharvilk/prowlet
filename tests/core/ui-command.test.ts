@@ -1045,7 +1045,7 @@ describe('prowlet tui: dismissing a finding', () => {
     rig.screen.press('\r')
     await shows(
       rig,
-      'Dismiss F2 (The loop skips the last row) and F1 (the same title) of acme/api#412',
+      'Dismiss F2 (The loop skips the last row) and F1 (the same title or problem) of acme/api#412',
     )
     rig.screen.press('y')
     await shows(rig, '(it also covers F1, which has the same title in the same file)')

@@ -14,7 +14,9 @@
 
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
-import type { EarlierKind, HoldSettings } from './earlierFindings.js'
+import type { EarlierFinding, EarlierKind, HoldSettings } from './earlierFindings.js'
+import { foldLists } from './foldDuplicates.js'
+import type { FoldLists, SamePair } from './foldDuplicates.js'
 import { isSecurityFinding } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import type { Category, Severity } from './findings.js'
@@ -59,7 +61,7 @@ export type HoldingFinding = {
   path: string
   title: string
   kind: EarlierKind
-  /** It is a security finding (security category or lens). */
+  /** It is a security finding (security category or lens), or one of the findings it stands for is. */
   security: boolean
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
@@ -73,6 +75,10 @@ export type HoldingFinding = {
   storedIds: readonly string[]
   /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
   siblings: string[]
+  /** The other places of the same problem (the cross-examiner linked them to this one), which a dismissal of this one also covers. */
+  places: { path: string; title: string }[]
+  /** The fingerprints of those other places; they are dismissed and undone together with this one. */
+  memberKeys: string[]
 }
 
 /** The dismissals that stand: the ones not undone, by fingerprint. */
@@ -93,17 +99,19 @@ export function holdingFindingsOf(
   dismissals: readonly StoredDismissal[],
 ): HoldingFinding[] {
   const live = liveDismissals(dismissals)
-  const earlier = earlierFindingsOf(record, settings)
-  return earlier.map((finding, index) => {
+  const earlier = grouped(record, earlierFindingsOf(record, settings))
+  return earlier.map(({ finding, absorbed }, index) => {
     const dismissal = live.get(finding.key)
-    const security = isSecurityFinding(finding.category, finding.lens)
+    const security =
+      isSecurityFinding(finding.category, finding.lens) ||
+      absorbed.some((member) => isSecurityFinding(member.category, member.lens))
     const reach =
       dismissal === undefined
         ? 'covers'
         : dismissalReach(dismissal, { severity: finding.severity, security })
     return {
       id: `F${index + 1}`,
-      storedIds: finding.storedIds ?? [],
+      storedIds: [...(finding.storedIds ?? []), ...absorbed.flatMap((m) => m.storedIds ?? [])],
       key: finding.key,
       severity: finding.severity,
       category: finding.category,
@@ -122,7 +130,7 @@ export function holdingFindingsOf(
           ? finding.asideNote
           : null,
       siblings: earlier
-        .map((other, at) => ({ other, id: `F${at + 1}` }))
+        .map((other, at) => ({ other: other.finding, id: `F${at + 1}` }))
         .filter(
           ({ other, id }) =>
             other.key === finding.key &&
@@ -133,8 +141,83 @@ export function holdingFindingsOf(
             ) === 'covers',
         )
         .map(({ id }) => id),
+      places: absorbed.map((member) => ({ path: member.path, title: member.title })),
+      memberKeys: [...new Set(absorbed.map((member) => member.key))].filter(
+        (key) => key !== finding.key,
+      ),
     }
   })
+}
+
+const SECTION_OF: Record<EarlierKind, keyof FoldLists<Fold>> = {
+  blocking: 'blocking',
+  question: 'questions',
+  lowered: 'nits',
+  refuted: 'dropped',
+}
+
+type Entry = { finding: EarlierFinding; absorbed: EarlierFinding[] }
+
+/**
+ * The holding findings with the ones the cross-examiner linked as one problem folded into one entry, by the same fold
+ * the posted Comment and the window use (`foldLists`): the entry that ranks first stays and the others are its
+ * `absorbed` places. A link between two findings the review did not hold (a nit, a finding of no weight) joins nothing.
+ */
+function grouped(
+  record: Pick<StoredReviewRecord, 'findings'>,
+  earlier: readonly EarlierFinding[],
+): Entry[] {
+  const owner = new Map<string, EarlierFinding>()
+  for (const entry of earlier) for (const id of entry.storedIds ?? []) owner.set(id, entry)
+  const pairs: SamePair[] = []
+  for (const kept of record.findings) {
+    const from = owner.get(kept.id)
+    const to = kept.sameAs === undefined ? undefined : owner.get(kept.sameAs)
+    if (from !== undefined && to !== undefined && from !== to) pairs.push([from.id, to.id])
+  }
+  const kinds: Record<keyof FoldLists<Fold>, Fold[]> = {
+    blocking: [],
+    questions: [],
+    nits: [],
+    dropped: [],
+  }
+  for (const entry of earlier) {
+    kinds[SECTION_OF[entry.kind]].push({
+      id: entry.id,
+      severity: entry.severity,
+      anchor: 'general',
+      line: null,
+      entry,
+    })
+  }
+  const result = foldLists(kinds, pairs, (item, severity) => ({ ...item, severity }))
+  const kept = new Map(
+    [
+      ...result.lists.blocking,
+      ...result.lists.questions,
+      ...result.lists.nits,
+      ...result.lists.dropped,
+    ].map((item) => [item.id, item]),
+  )
+  return earlier.flatMap((entry) => {
+    const item = kept.get(entry.id)
+    return item === undefined
+      ? []
+      : [
+          {
+            finding: { ...entry, severity: item.severity },
+            absorbed: (result.folded[entry.id] ?? []).map((absorbed) => absorbed.entry),
+          },
+        ]
+  })
+}
+
+type Fold = {
+  id: string
+  severity: Severity
+  anchor: 'general'
+  line: null
+  entry: EarlierFinding
 }
 
 /**
@@ -215,6 +298,10 @@ export function findingsViewOf(
     ...finding,
     path: cleanLine(finding.path, SHOWN_MAX),
     title: cleanLine(finding.title, SHOWN_MAX),
+    places: finding.places.map((place) => ({
+      path: cleanLine(place.path, SHOWN_MAX),
+      title: cleanLine(place.title, SHOWN_MAX),
+    })),
     dismissed:
       finding.dismissed === null
         ? null
