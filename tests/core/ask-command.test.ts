@@ -624,12 +624,31 @@ describe('finding numbers in an answer', () => {
         'sources:',
         '  1. finding F1: "The retry never stops on a 4xx -> it loops on required_reviewers" in src/retry.ts',
         '  2. finding U1: "Rename this" in src/n.ts (not listed by prowlet findings)',
-        '  Finding numbers are those prowlet findings showed when this was answered; a newer review or a dismissal can change them, so go by the title and file.',
+        '  A finding number is the one prowlet findings showed when this was answered; a newer review or a dismissal can change it, so check the title and file before you dismiss one.',
         '',
         '$0.10 API-equivalent · claude-opus-5-5 · 12.3 s',
         '',
       ].join('\n'),
     )
+  })
+
+  it('says a number can change when only the answer names a finding, and says nothing when no finding is named', async () => {
+    for (const [answer, sources, noted] of [
+      ['F2 matters most.', null, true],
+      ['F2 matters most.', JSON.stringify([{ kind: 'check', url: null }]), true],
+      ['The loop stops after three tries.', null, false],
+      ['Press F for help, see UTF8 and PDF2.', null, false],
+    ] as const) {
+      const r = rig()
+      serve(r, outcome({ answer, sources }))
+      const { out } = await r.run('ask', REF, 'q?')
+      assert.equal(
+        out.includes('A finding number is the one prowlet findings showed'),
+        noted,
+        answer,
+      )
+      assert.equal(out.includes('sources:'), sources !== null, answer)
+    }
   })
 
   it('keeps the same in --history and says in --json which numbering a source is in', async () => {

@@ -189,7 +189,10 @@ function describeFinding(source: StoredSource): string {
 const SHOWN_FILE_MAX = 300
 
 const FINDING_NUMBERS_NOTE =
-  'Finding numbers are those prowlet findings showed when this was answered; a newer review or a dismissal can change them, so go by the title and file.'
+  'A finding number is the one prowlet findings showed when this was answered; a newer review or a dismissal can change it, so check the title and file before you dismiss one.'
+
+/** A finding's number in the answer's own words: the note is due even when no source lists the finding. */
+const NAMES_A_NUMBER = /\bF\d{1,4}\b/
 
 function describeSource(source: StoredSource): string {
   const url = typeof source['url'] === 'string' ? `  ${source['url']}` : ''
@@ -245,14 +248,17 @@ const indent = (text: string, by: string): string[] =>
 
 function sourceLines(turn: ChatTurn, by: string): string[] {
   const sources = readSources(turn.sources)
-  if (sources.length === 0) return []
-  const numbered = sources.some((s) => s.kind === 'finding' && typeof s['numbered'] === 'boolean')
-  return [
-    '',
-    `${by}sources:`,
-    ...sources.map((s, i) => `${by}  ${i + 1}. ${plain(describeSource(s))}`),
-    ...(numbered ? [`${by}  ${FINDING_NUMBERS_NOTE}`] : []),
-  ]
+  const findings = sources.filter((s) => s.kind === 'finding')
+  // An older answer says on each source that its number is the record's own, so this note is not for it.
+  const numbered =
+    findings.some((s) => typeof s['numbered'] === 'boolean') ||
+    (findings.length === 0 && NAMES_A_NUMBER.test(turn.answer ?? ''))
+  const listed =
+    sources.length === 0
+      ? []
+      : [`${by}sources:`, ...sources.map((s, i) => `${by}  ${i + 1}. ${plain(describeSource(s))}`)]
+  const note = numbered ? [`${by}${listed.length === 0 ? '' : '  '}${FINDING_NUMBERS_NOTE}`] : []
+  return listed.length + note.length === 0 ? [] : ['', ...listed, ...note]
 }
 
 /** The notes under an answer, one fixed sentence each. */

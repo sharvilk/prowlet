@@ -153,6 +153,7 @@ function findingsOf(
   posted: PostedView,
 ): DetailFinding[] {
   const claimed = new Set<string>()
+  const named = holding.some((h) => (h.storedIds?.length ?? 0) > 0)
   const byId = new Map(all.map((f) => [f.id, f]))
   return bySeverity(all)
     .slice(0, DETAIL_FINDINGS)
@@ -170,12 +171,14 @@ function findingsOf(
       const { first: title, rest: explanation } = splitFirstLine(prose, DETAIL_TITLE_CHARS)
       const body =
         diagram === null ? explanation : `${explanation}${explanation === '' ? '' : '\n'}${diagram}`
-      // The holding finding that lists this stored id. Without that (a view that does not say), matched by fingerprint
-      // (file, category, title): findings that share one pair with the holding findings in order. Only a finding that
+      // The holding finding that lists this stored id; two stored findings joined into one entry both carry its number,
+      // since dismissing it covers both. Only a view that names no stored id at all is matched by fingerprint (file,
+      // category, title), where findings that share one pair with the holding findings in order. Only a finding that
       // stood can hold the approval, so a refuted one never takes the id of its kept sibling.
       const hold = f.kept
-        ? (holding.find((h) => h.storedIds?.includes(f.id) === true) ??
-          holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id)))
+        ? named
+          ? holding.find((h) => h.storedIds?.includes(f.id) === true)
+          : holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
         : undefined
       if (hold !== undefined) claimed.add(hold.id)
       const wrote = posted.byId.get(f.id) ?? UNPOSTED

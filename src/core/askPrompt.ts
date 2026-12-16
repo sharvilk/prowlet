@@ -113,7 +113,7 @@ function findingsBlock(context: AskContext): string {
   const { record } = context
   const lines = [
     `Reasons for the gate: ${record.reasons.join('; ') || 'none'}`,
-    'Findings are named by the number the owner sees in `prowlet findings` (F1, F2, ...). A finding named U1, U2, ... is not listed there (a nit, a refuted finding that holds nothing, or one folded into another); cite it by that name.',
+    'Findings are named by the number the owner sees in `prowlet findings` (F1, F2, ...). A finding named U1, U2, ... is not listed there (a nit, or a refuted finding that holds nothing); cite it by that name. Two findings with one number are one entry there.',
     '',
   ]
   for (const f of record.findings) {

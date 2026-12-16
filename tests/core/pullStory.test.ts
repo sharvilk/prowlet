@@ -420,6 +420,42 @@ describe('which finding carries Dismiss when two findings share a title', () => 
   })
 })
 
+describe('which finding carries Dismiss when the view names its stored ids', () => {
+  const titled = (id: string, severity: string, body: string): KeptFinding =>
+    ({ ...finding(id, severity, 'same.ts', 5, true), text: `same title\n${body}` }) as KeptFinding
+  const heldBy = (holding: { id: string; storedIds: string[] }[]): (string | null)[][] => {
+    const rec = record({ findings: [titled('s1', 'major', 'one'), titled('n1', 'nit', 'two')] })
+    const key = keyOfKept(rec.findings[0] as KeptFinding)
+    const detail = pullDetail({
+      record: rec,
+      usage: [],
+      holding: holding.map((h) => ({ ...h, key })),
+    })
+    assert.ok(detail)
+    return detail.findings.map((f) => [f.id, f.holdId])
+  }
+
+  it('never gives a finding the view leaves out the Dismiss of one that shares its title', () => {
+    assert.deepEqual(
+      heldBy([
+        { id: 'F1', storedIds: ['s1'] },
+        { id: 'F2', storedIds: ['other'] },
+      ]),
+      [
+        ['s1', 'F1'],
+        ['n1', null],
+      ],
+    )
+  })
+
+  it('gives both findings of one entry its number', () => {
+    assert.deepEqual(heldBy([{ id: 'F1', storedIds: ['s1', 'n1'] }]), [
+      ['s1', 'F1'],
+      ['n1', 'F1'],
+    ])
+  })
+})
+
 describe('a dropped job and a dry needs-you notice', () => {
   it('gives the reason a job was dropped', () => {
     const story = pullStory(

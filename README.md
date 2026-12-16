@@ -881,7 +881,7 @@ The loop is bounded by MAX_TRIES in src/retry.ts, which the change sets to 3 ...
 sources:
   1. src/retry.ts:42  https://github.com/acme/api/blob/<commit>/src/retry.ts#L<line>
   2. finding F2: "The retry charges twice" in src/b.ts
-  Finding numbers are those prowlet findings showed when this was answered; a newer review or a dismissal can change them, so go by the title and file.
+  A finding number is the one prowlet findings showed when this was answered; a newer review or a dismissal can change it, so check the title and file before you dismiss one.
 
 $0.10 API-equivalent · claude-opus-5-5 · 12.3 s
 ```
