@@ -20,7 +20,7 @@ import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
 import { entriesOf, pullKey, selectedRow } from './tui-state.js'
 import { formatCount, formatUsd } from './usage.js'
-import { INBOX_CANDIDATE_LIMIT } from './views.js'
+import { INBOX_CANDIDATE_LIMIT, plainTitle } from './views.js'
 import type { InboxItem, PullView, ReviewNow } from './views.js'
 
 export type ColorMode = 'none' | '256' | 'truecolor'
@@ -606,13 +606,13 @@ function findingLines(
   const entries = [
     ...findings.holding.map((f) => ({
       id: f.id,
-      what: `${f.severity}  ${f.path}  ${f.title}`,
+      what: `${f.severity}  ${f.path}  ${plainTitle(f.title)}`,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
     })),
     ...findings.gone.map((f) => ({
       id: f.id,
-      what: `${f.title}  (not in the newest review)`,
+      what: `${plainTitle(f.title)}  (not in the newest review)`,
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
     })),

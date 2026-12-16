@@ -69,6 +69,8 @@ export type HoldingFinding = {
   raised: 'severity' | 'security' | null
   /** The id of the owner's note that set this finding aside in the newest review, or null. The finding is listed because it holds again once the note is removed. */
   setAsideByNote: string | null
+  /** The ids the review record stored for the finding or findings this one stands for (`F5`, `F6`, ... in the order they were made). */
+  storedIds: readonly string[]
   /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
   siblings: string[]
 }
@@ -101,6 +103,7 @@ export function holdingFindingsOf(
         : dismissalReach(dismissal, { severity: finding.severity, security })
     return {
       id: `F${index + 1}`,
+      storedIds: finding.storedIds ?? [],
       key: finding.key,
       severity: finding.severity,
       category: finding.category,
@@ -230,6 +233,42 @@ export function findingsViewOf(
       at: entry.dismissedAt,
     }))
   return { head: record.headSha, holding, gone }
+}
+
+/** What a finding of a review record is called on a screen: the number the findings view gives it, or a label no command accepts. */
+export type FindingLabel = {
+  /** `F2` when the findings view numbers it; `U1`, `U2`, ... (in the record's order) when it does not. `isFindingId` is false for the second kind. */
+  label: string
+  /** The findings view lists it under that number, so `dismiss-finding` takes it. */
+  numbered: boolean
+}
+
+/**
+ * The label of every finding of a review record, by the id the record stored for it. A finding the findings view
+ * lists (`holding`, from `holdingFindingsOf`) has that view's number; any other (a nit, a refuted finding that holds
+ * nothing, one that folded into another) gets `U1`, `U2`, ... so it never borrows the number of a finding that is
+ * listed.
+ */
+export function labelsOf(
+  findings: readonly { id: string }[],
+  holding: readonly Pick<HoldingFinding, 'id' | 'storedIds'>[],
+): Map<string, FindingLabel> {
+  const numbers = new Map<string, string>()
+  for (const entry of holding)
+    for (const storedId of entry.storedIds)
+      if (!numbers.has(storedId)) numbers.set(storedId, entry.id)
+  const labels = new Map<string, FindingLabel>()
+  let unlisted = 0
+  for (const finding of findings) {
+    const number = numbers.get(finding.id)
+    labels.set(
+      finding.id,
+      number === undefined
+        ? { label: `U${++unlisted}`, numbered: false }
+        : { label: number, numbered: true },
+    )
+  }
+  return labels
 }
 
 /** The finding an id names, or undefined (the id is `F` and a number, in either case). */

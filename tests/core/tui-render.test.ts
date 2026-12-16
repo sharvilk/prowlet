@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 
 import { clip, maxScroll, render, widthOf, wrap } from '../../src/core/tui-render.js'
 import type { View } from '../../src/core/tui-render.js'
-import { initialState, reduce, withNotice } from '../../src/core/tui-state.js'
+import { findingEntries, initialState, reduce, withNotice } from '../../src/core/tui-state.js'
 import type { UiState } from '../../src/core/tui-state.js'
 import {
   NEEDS_FIRST,
@@ -656,6 +656,33 @@ describe('the findings on the detail screen', () => {
       /set aside by your note m-3f9a1c20; it holds again once the note is removed/,
     )
     assert.doesNotMatch(text(detail()), /set aside by your note/)
+  })
+
+  it('shows a title as plain text, not as GitHub escaped it, in the list and in the question before a dismissal', () => {
+    const snap = snapshotWithFindings()
+    const pull = snap.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const escaped = 'A 4xx -&gt; loops on required\\_reviewers'
+    const rigged = keys(
+      initialState({
+        ...snap,
+        pulls: {
+          ...snap.pulls,
+          'acme/api#412': {
+            ...pull,
+            findings: {
+              ...pull.findings,
+              holding: pull.findings.holding.map((f) =>
+                f.id === 'F1' ? { ...f, title: escaped } : f,
+              ),
+            },
+          },
+        },
+      }),
+      'enter',
+    )
+    assert.match(text(rigged, 140, 60), /A 4xx -> loops on required_reviewers/)
+    assert.equal(findingEntries(rigged)[0]?.title, 'A 4xx -> loops on required_reviewers')
   })
 
   it('a pull request with no record has no such section', () => {

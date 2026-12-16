@@ -65,7 +65,7 @@ function fenced(prompt: string): { outside: string; blocks: { fence: string; tex
 }
 
 const TURN = { repo: REPO, number: NUMBER, question: 'Why does this need me?' }
-const OK = answerText('A code owner has to look at this change.', [{ kind: 'finding', id: 'f1' }])
+const OK = answerText('A code owner has to look at this change.', [{ kind: 'finding', id: 'F1' }])
 const FAILED_EXIT = { exit: { code: 1, signal: null } }
 const LIMIT = "You've hit your session limit · resets 3pm (America/Los_Angeles)"
 
@@ -234,7 +234,7 @@ describe('the answer is checked and cleaned', () => {
     const sources = [
       { kind: 'file', path: 'src/retry.ts', line: 42 },
       { kind: 'file', path: 'src/my file#1.ts', line: 2 },
-      { kind: 'finding', id: 'f1' },
+      { kind: 'finding', id: 'F1' },
       { kind: 'comment', id: 'c-1' },
       { kind: 'review' },
       { kind: 'file', path: '../x', line: 1 },
@@ -374,7 +374,7 @@ describe('the notes an answer is stored with', () => {
           replies: [
             stream(
               answerText('It does.', [
-                { kind: 'finding', id: 'f1' },
+                { kind: 'finding', id: 'F1' },
                 { kind: 'finding', id: 'f99' },
                 { kind: 'comment', id: 'c-99' },
               ]),
