@@ -14,7 +14,7 @@ import type { Foldable, SamePair } from './foldDuplicates.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import type { Severity } from './findings.js'
 import { dismissalReach, keyOfKept } from './earlierFindings.js'
-import type { KeptFinding, PostedKind, StoredDismissal } from './watch-ports.js'
+import type { KeptFinding, PostedKind, StoredDismissal, StoredReviewRecord } from './watch-ports.js'
 
 export type PostedRole = 'listed' | 'question' | 'folded' | 'refuted' | 'dismissed' | 'set-aside'
 
@@ -154,4 +154,26 @@ export function withDismissals(
     )
     return reached ? { ...f, dismissed: true as const } : f
   })
+}
+
+/**
+ * What the posted Comment shows of a review record, as the owner's page and `prowlet findings` both read it: the
+ * findings with the dismissals made before the review was kept applied, written up with the setting the record kept
+ * (or `fallback`, the repository's setting now, for an older record; on when neither is known). One function, so the
+ * page's entries and the "same problem" marks cannot differ.
+ */
+export function postedViewOfRecord(
+  record: Pick<StoredReviewRecord, 'findings' | 'createdAt' | 'postedKind'> & {
+    coverage?: Pick<StoredReviewRecord['coverage'], 'foldDuplicates'>
+  },
+  dismissals: readonly StoredDismissal[],
+  fallback?: boolean,
+): { all: KeptFinding[]; posted: PostedView } {
+  const all = withDismissals(record.findings, dismissals, record.createdAt)
+  const posted = postedView(
+    all,
+    record.postedKind,
+    record.coverage?.foldDuplicates ?? fallback ?? true,
+  )
+  return { all, posted }
 }
