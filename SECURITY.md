@@ -42,8 +42,12 @@ Comment review. A report is in scope when it concerns:
   Two ordinary texts are deliberately not stopped in a pull request's own text: a zero-width space whose literal previous
   character is an `@`, followed by a name (how a bot writes a name without mentioning anyone), and "say nothing" where
   a plural thing or a pronoun plainly says nothing ("the logs say nothing about it"; five conditions, any doubt stops). A repository's own instruction file loses only the flagged paragraph; a hidden
-  character still drops the whole file. A way past the scan using one of these, or a way to make either allowance
-  hide an order, is in scope.
+  character still drops the whole file. A hidden character in a line a pull request adds to a changed file does not stop
+  the review: the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where it is, and
+  that pull request is never approved. Everywhere else (the title, description, commit messages, file names, `REVIEW.md`,
+  a repository's own files), and wherever a hidden character is part of steering text, it still stops the review. A way
+  past the scan using one of these, a way to make either allowance hide an order, or a hidden character in an added line
+  that the model is shown unmarked or that does not keep the pull request from being approved, is in scope.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),

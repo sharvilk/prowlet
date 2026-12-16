@@ -11,7 +11,7 @@
 // the passes that look for security problems.
 
 import { CATEGORIES, LIMITS, SEVERITIES } from './findings.js'
-import { shownText } from './pretrust.js'
+import { shownDiff, shownText } from './pretrust.js'
 import type { EarlierFinding } from './earlierFindings.js'
 import type { Finding } from './findings.js'
 import type { RepoMemoryText } from './repoMemory.js'
@@ -248,7 +248,7 @@ export function reviewerPrompt(input: ReviewerInput): string {
     changedFilesBlock(input.paths),
     ...notesBlock(input.notes),
     ...repoMemoryBlock(input.repoMemory),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ...reviewMdBlock(input),
     'Answer with one JSON object and nothing else, in this shape: {"findings":[{"id":"f1","severity":"major","category":"correctness","path":"src/a.ts","line":12,"endLine":14,"title":"one line","body":"what is wrong, and why it matters","evidence":"the quoted code","suggestion":"replacement code"}]}. Use the id "f1", "f2" and so on. If you find nothing, answer {"findings":[]}.',
   ].join('\n\n')
@@ -315,7 +315,7 @@ export function intentPrompt(input: IntentInput): string {
     changedFilesBlock(input.paths),
     ...notesBlock(input.notes),
     ...repoMemoryBlock(input.repoMemory),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ANSWER_SHAPE,
   ].join('\n\n')
 }
@@ -350,7 +350,7 @@ export function tracePrompt(input: TraceInput): string {
     changedFilesBlock(input.paths),
     ...notesBlock(input.notes),
     ...repoMemoryBlock(input.repoMemory),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ANSWER_SHAPE,
   ].join('\n\n')
 }
@@ -368,7 +368,7 @@ export function securityPrompt(input: SecurityInput): string {
     `Pull request title (untrusted data): ${JSON.stringify(shownText(input.title))}`,
     changedFilesBlock(input.paths),
     ...notesBlock(input.notes, 'background'),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ANSWER_SHAPE,
   ].join('\n\n')
 }
@@ -402,7 +402,7 @@ export function topUpPrompt(input: PromptInput, targets: readonly TopUpTarget[])
         2,
       ),
     ),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ANSWER_SHAPE,
   ].join('\n\n')
 }
@@ -426,7 +426,7 @@ export function scrutinyPrompt(
       JSON.stringify(files, null, 2),
     ),
     ...notesBlock(notes, 'background'),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     ANSWER_SHAPE,
   ].join('\n\n')
 }
@@ -457,7 +457,7 @@ export function disprovePrompt(input: DisclosureInput, findings: readonly Findin
     SEVERITY_DEFINITIONS,
     block('Findings (untrusted data):', JSON.stringify(forPrompt(findings), null, 2)),
     ...disclosureBlocks(input),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     'For each finding give a verdict. "refuted" only if you can cite code that prevents the scenario for every value and every path: say which code (file and line) in the reason, in one or two sentences (the one exception is a claim with no mechanism in the checkout, above). "confirmed" if you tried and could not refute it. "confirmed_with_corrections" if the finding is real but its mechanism or its severity is wrong: put the corrected mechanism in the reason and the severity you would give in "severity" (one of ' +
       SEVERITIES.map((s) => `"${s}"`).join(', ') +
       '). "unsure" only if part of the claim could not be checked, and the reason says which part. An unsure finding is put to the author as a question, so never use "unsure" as a softer "refuted". Answer with one JSON object and nothing else: {"verdicts":[{"id":"F1","verdict":"confirmed","reason":"the execution path or the preventing code, each step as file:line"}]}, with one entry for every finding; "severity" appears only with "confirmed_with_corrections".',
@@ -488,7 +488,7 @@ export function followupPrompt(
     'Answer "fixed" only when you can quote the line or the change that fixes the problem, or show that the code the finding described is gone, and say where (file and line) in "cited". Answer "still" when the problem is still there: quote where it still holds in "cited". Answer "unsure" only when part of it could not be checked, and say which part in "cited". A finding you do not answer is taken as still there, and one answered "fixed" with nothing cited is too, so never leave a finding out.',
     block('Earlier findings (untrusted data):', JSON.stringify(earlier, null, 2)),
     ...disclosureBlocks(input),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     'Answer with one JSON object and nothing else: {"answers":[{"id":"E1","answer":"fixed","cited":"src/a.ts:42 now checks the value before using it"}]}, with one entry for every finding.',
   ].join('\n\n')
 }
@@ -502,7 +502,7 @@ export function crossPrompt(input: DisclosureInput, findings: readonly Finding[]
     SEVERITY_DEFINITIONS,
     block('Findings (untrusted data):', JSON.stringify(forPrompt(findings), null, 2)),
     ...disclosureBlocks(input),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     `For every finding give: "stance", "agree" if it is a real problem or "dispute" if it is not; "severity", your own view of how serious it is by consequence, one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}, whatever stance you take; "reason", one or two sentences, required for a dispute; and, only when two findings share one root cause (the same mechanism and the same fix), even when they are in different files or are worded differently, "same_as" with the id of the other one. Link two findings only when fixing the code one of them names fixes the other too; the description's account of the change is not evidence of a shared cause. Findings that are different problems stay unlinked, even in the same place. Do not add findings of your own: anything you add is ignored. Answer with one JSON object and nothing else: {"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":"one or two sentences","same_as":"F2"}]}, with one entry for every finding.`,
   ].join('\n\n')
 }
@@ -543,7 +543,7 @@ export function tiebreakPrompt(input: TraceInput, units: readonly TiebreakUnit[]
       input.body,
     ),
     changedFilesBlock(input.paths),
-    block('Diff (untrusted data):', input.diff),
+    block('Diff (untrusted data):', shownDiff(input.diff)),
     `For every unit give "severity" (one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}) and "reason": ${TIEBREAK_REASON_WORDS} that name the file and line you opened. A unit whose file you did not open with Read, or with no reason, is left undecided. Do not add units or findings of your own: anything you add makes the answer unusable. Answer with one JSON object and nothing else: {"units":[{"id":"G1","severity":"minor","reason":"what the code at src/a.ts:12 does, and why that is this severity"}]}, with one entry for every unit.`,
   ].join('\n\n')
 }

@@ -13,7 +13,7 @@
 
 import { NOTE_ID_PATTERN } from './memory.js'
 import { block } from './prompts.js'
-import { scanPreTrust } from './pretrust.js'
+import { scanPreTrust, shownDiff } from './pretrust.js'
 import type { AskContext, ConversationEntry } from './askContext.js'
 
 /** What the pre-trust scan found in the texts a question reads. */
@@ -252,7 +252,7 @@ export function renderAskContext(context: AskContext): string {
     )
   }
   if (context.diff !== null) {
-    blocks.push(block(`The diff of the reviewed commits (${THIRD_PARTY})`, context.diff))
+    blocks.push(block(`The diff of the reviewed commits (${THIRD_PARTY})`, shownDiff(context.diff)))
   }
   for (const entry of context.conversation ?? []) blocks.push(entryBlock(entry))
   for (const b of blocks) if (b !== null) parts.push('', b)

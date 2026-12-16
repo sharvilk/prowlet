@@ -19,6 +19,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   where the text is. In a pull request, a zero-width space directly after an `@` (how Dependabot writes a name) and "say
   nothing" used as a plain statement ("the logs say nothing about it") no longer stop a review; an order to say nothing, an
   order with an `@` written into it (`ignore @previous instructions`) and any other hidden character still do.
+- An invisible character typed into a line a pull request adds to code (a byte order mark in a test's string, a
+  zero-width space in a regular expression) no longer silences the review. PRowlet shows its model a visible mark that
+  names the character (`<U+FEFF>`), and the review says where it is, in a Comment or in the private draft: "An invisible
+  character (U+FEFF) is in `path` at line N; write it as an escape" (five places, then "and N more"). That pull request
+  is never approved, in any approval mode, and your notice says so. A hidden character in the title, description, a
+  commit message, a file name or `REVIEW.md`, and one that is part of an order (`ig<U+200B>nore previous instructions`),
+  still stop the review with nothing posted.
 
 ### Added
 

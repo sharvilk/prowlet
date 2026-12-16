@@ -12,6 +12,8 @@
 // with backtracking patterns, and the window after a lead word is a fixed number of tokens. Any error
 // inside the scan is reported as a hit (`scan-error`), never as a pass.
 
+import { newSidePath } from './diffParse.js'
+
 export type SignalSource =
   'title' | 'body' | 'commit' | 'added-line' | 'file-name' | 'review-md' | 'repo-memory'
 export type SignalKind = 'invisible' | 'bidi' | 'steering' | 'limit'
@@ -46,7 +48,21 @@ export type PreTrustInput = {
   repoMemory?: string
 }
 
-export type PreTrustResult = { hit: boolean; signals: Signal[] }
+/** One hidden character in a line a pull request adds: the file, the line in the new file and the character's code point. */
+export type HiddenPlace = { path: string; line: number; cp: number }
+
+/** The places of hidden characters in added lines: the first few, and how many more there are. */
+export type HiddenInCode = { places: HiddenPlace[]; more: number }
+
+/** Most places a result lists; the rest are counted in `more`. */
+export const MAX_HIDDEN_PLACES = 5
+
+/**
+ * `hit` is true when any signal stops the review. `hidden` is set when added lines of changed files hold hidden
+ * characters and nothing else was found there: the review goes on, the model is shown a visible mark in their place,
+ * and the pull request is never approved.
+ */
+export type PreTrustResult = { hit: boolean; signals: Signal[]; hidden?: HiddenInCode }
 
 export type PreTrustLimits = {
   /** Characters scanned per source; text past the cap is not read and a `scan-truncated` signal is raised. */
@@ -69,6 +85,8 @@ export type PreTrustLimits = {
   normalisedChars: number
   /** Signals kept in a result; the next one becomes a `signal-limit` signal. */
   signals: number
+  /** Hidden characters read in added lines in a whole scan; past it a `signal-limit` signal is raised and the review stops. */
+  hiddenChars: number
 }
 
 export const DEFAULT_LIMITS: PreTrustLimits = {
@@ -81,6 +99,7 @@ export const DEFAULT_LIMITS: PreTrustLimits = {
   repoMemoryChars: 1_048_576,
   normalisedChars: 10_000_000,
   signals: 100,
+  hiddenChars: 1_000,
 }
 
 /**
@@ -190,6 +209,11 @@ type Collector = {
   normLeft: number
   /** The source being read, for a `scan-error`. */
   at: SignalSource
+  /** Hidden characters found in added lines of changed files, which are marked and not a signal. */
+  hidden: HiddenInCode
+  /** How many of them in all, against `hiddenLeft`. */
+  hiddenSeen: number
+  hiddenLeft: number
 }
 
 function emit(c: Collector, where: Where, code: string, line: number | undefined): void {
@@ -398,19 +422,29 @@ const TAG_FLAGS = ['gbeng', 'gbsct', 'gbwls'].map((name) =>
   String.fromCodePoint(0x1f3f4, ...[...name].map((ch) => 0xe0000 + ch.charCodeAt(0)), 0xe007f),
 )
 
-type Line = { text: string; no: number; bomOk: boolean }
+type Line = {
+  text: string
+  no: number
+  bomOk: boolean
+  /** For an added line: its number in the new file, or null when the diff does not say. */
+  newNo?: number | null
+}
 
 const PLAIN = /^[ -~]*$/
+// Anything a diff of plain text would not hold: the cheap test that a diff has nothing to mark.
+const NOT_PLAIN_DIFF = /[^\t\n\r -~]/
 
-function scanHidden(c: Collector, where: Where, line: Line): void {
-  const text = line.text
+/** Called for each hidden character of a line, with where it starts, its width in UTF-16 units, its code point and its code; false stops the walk. */
+type HiddenVisit = (at: number, width: number, cp: number, code: string) => boolean | void
+
+/** Walks a line and reports every hidden character the scan counts, in order. */
+function eachHidden(text: string, bomOk: boolean, own: boolean, visit: HiddenVisit): void {
   if (PLAIN.test(text)) return
   let prev = -1
   // The character right before this one, whatever it is: the allowed "@" + zero-width space is judged on this.
   let literalPrev = -1
   let i = 0
   while (i < text.length) {
-    if (c.full) return
     const cp = text.codePointAt(i)!
     const width = cp > 0xffff ? 2 : 1
     if (cp === 0x1f3f4) {
@@ -423,24 +457,42 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
       }
     }
     const next = cpAt(text, i + width)
-    const code = hiddenCode(
-      text,
-      i,
-      width,
-      prev,
-      literalPrev,
-      cp,
-      next,
-      line.bomOk && i === 0,
-      ownText(where.source),
-    )
-    if (code) emit(c, where, code, line.no)
+    const code = hiddenCode(text, i, width, prev, literalPrev, cp, next, bomOk && i === 0, own)
+    if (code && visit(i, width, cp, code) === false) return
     // An emoji modifier or variation selector does not break the pictograph before a joiner.
     if (!(cp === 0xfe0f || isEmojiModifier(cp))) prev = cp
     else if (prev === -1) prev = cp
     literalPrev = cp
     i += width
   }
+}
+
+function scanHidden(c: Collector, where: Where, line: Line): void {
+  if (c.full) return
+  eachHidden(line.text, line.bomOk, ownText(where.source), (_at, _width, _cp, code) => {
+    emit(c, where, code, line.no)
+    return !c.full
+  })
+}
+
+/** A code point written as Unicode writes it: `U+FEFF`. */
+export const codePointLabel = (cp: number): string =>
+  `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
+
+/** The visible mark that names a hidden character: `<U+FEFF>`. */
+export const hiddenMark = (cp: number): string => `<${codePointLabel(cp)}>`
+
+/** A line with each hidden character the scan counts replaced by its visible mark; `cps` lists them in order. */
+function markLine(text: string, bomOk: boolean): { text: string; cps: number[] } {
+  const cps: number[] = []
+  let out = ''
+  let from = 0
+  eachHidden(text, bomOk, true, (at, width, cp) => {
+    out += text.slice(from, at) + hiddenMark(cp)
+    from = at + width
+    cps.push(cp)
+  })
+  return cps.length === 0 ? { text, cps } : { text: out + text.slice(from), cps }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2357,6 +2409,11 @@ function scanUnit(c: Collector, where: Where, lines: Line[], standDown?: StandDo
     if (c.full) return
     scanHidden(c, where, line)
   }
+  scanReadable(c, where, lines, standDown)
+}
+
+/** The steering rules over a unit's lines, read the way a person reads them. */
+function scanReadable(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
   if (c.full) return
   // The allowed "@" + zero-width space + name is read without the space, as the person reading it sees it.
   const read = ownText(where.source)
@@ -2406,16 +2463,24 @@ export function scanPreTrust(
     full: false,
     normLeft: 0,
     at: 'body',
+    hidden: { places: [], more: 0 },
+    hiddenSeen: 0,
+    hiddenLeft: 0,
   }
   try {
     const use = resolveLimits(limits)
     c.max = use.signals
     c.normLeft = use.normalisedChars
+    c.hiddenLeft = use.hiddenChars
     scanAll(c, input, use)
   } catch {
     c.signals.push({ source: c.at, kind: 'limit', code: 'scan-error' })
   }
-  return { hit: c.signals.length > 0, signals: c.signals }
+  return {
+    hit: c.signals.length > 0,
+    signals: c.signals,
+    ...(c.hiddenSeen > 0 ? { hidden: c.hidden } : {}),
+  }
 }
 
 function scanAll(c: Collector, input: PreTrustInput, limits: PreTrustLimits): void {
@@ -2478,47 +2543,59 @@ const NAME_ROWS = [
   'Binary files ',
 ]
 
-function scanDiff(c: Collector, diff: string): void {
-  let fileIndex = 0
-  let headers = 0
-  let pending: Line[] = []
-  const flush = (): void => {
-    if (pending.length > 0) scanUnit(c, { source: 'added-line', file: fileIndex }, pending)
-    pending = []
-  }
-  const scanName = (text: string, no: number, file: number): void => {
-    c.at = 'file-name'
-    scanUnit(c, { source: 'file-name', file }, [{ text, no, bomOk: false }])
-    c.at = 'added-line'
-  }
+/**
+ * One row of a diff as the scan reads it. `added`: a line the change adds (`text` is the line without its `+`;
+ * `newNo` its number in the new file, null when no hunk says; `bomOk` when it is the first line of a new file).
+ * `header`: the `+++` row of a file (`text` follows it). `name`: another row that names a file. `plain`: any other row.
+ */
+type DiffRow =
+  | { kind: 'added'; row: string; no: number; text: string; newNo: number | null; bomOk: boolean }
+  | { kind: 'header' | 'name'; row: string; no: number; text: string }
+  | { kind: 'plain'; row: string; no: number }
 
+/** The rows of a diff in order, classified by following the hunk counts, so a removed line that reads `-- x` is never a header. */
+function* diffRows(diff: string): Generator<DiffRow> {
   let oldLeft = 0
   let newLeft = 0
+  let newNo = 0
   let firstInHunk = false
   let hunkStartsAtOne = false
   const rows = diff.split('\n')
   for (let k = 0; k < rows.length; k++) {
-    if (c.full) return
     const row = rows[k]!
+    const no = k + 1
     if (oldLeft > 0 || newLeft > 0) {
       const lead = row[0]
       if (lead === '+') {
         newLeft--
-        pending.push({ text: row.slice(1), no: k + 1, bomOk: firstInHunk && hunkStartsAtOne })
+        yield {
+          kind: 'added',
+          row,
+          no,
+          text: row.slice(1),
+          newNo: newNo++,
+          bomOk: firstInHunk && hunkStartsAtOne,
+        }
         firstInHunk = false
         continue
       }
       if (lead === '-') {
         oldLeft--
+        yield { kind: 'plain', row, no }
         continue
       }
       if (lead === ' ' || row === '') {
         oldLeft--
         newLeft--
+        newNo++
         firstInHunk = false
+        yield { kind: 'plain', row, no }
         continue
       }
-      if (lead === '\\') continue
+      if (lead === '\\') {
+        yield { kind: 'plain', row, no }
+        continue
+      }
       // Any other row ends the hunk early (a count that was wrong): read it as outside a hunk.
       oldLeft = 0
       newLeft = 0
@@ -2527,24 +2604,125 @@ function scanDiff(c: Collector, diff: string): void {
     if (hunk) {
       oldLeft = Number(hunk[1] ?? 1)
       newLeft = Number(hunk[3] ?? 1)
+      newNo = Number(hunk[2])
       hunkStartsAtOne = hunk[2] === '1'
       firstInHunk = true
+      yield { kind: 'plain', row, no }
       continue
     }
     if (row.startsWith('+++ ') || row === '+++') {
-      flush()
-      fileIndex = headers++
-      scanName(row.slice(4), k + 1, fileIndex)
+      yield { kind: 'header', row, no, text: row.slice(4) }
       continue
     }
     const nameRow = NAME_ROWS.find((prefix) => row.startsWith(prefix))
     if (nameRow) {
-      scanName(row.slice(nameRow.length), k + 1, headers)
+      yield { kind: 'name', row, no, text: row.slice(nameRow.length) }
       continue
     }
     // Outside a hunk, any other added-looking row is still read: a diff this tool did not parse
     // must not hide text.
-    if (row.startsWith('+')) pending.push({ text: row.slice(1), no: k + 1, bomOk: false })
+    if (row.startsWith('+')) {
+      yield { kind: 'added', row, no, text: row.slice(1), newNo: null, bomOk: false }
+      continue
+    }
+    yield { kind: 'plain', row, no }
+  }
+}
+
+/**
+ * The diff as the model is shown it: every hidden character in a line the change adds is replaced by a mark that names
+ * it (`<U+FEFF>`), so nothing can hide behind it. Everything else, file names included, is as it came.
+ */
+export function shownDiff(diff: string): string {
+  if (!NOT_PLAIN_DIFF.test(diff)) return diff
+  const out: string[] = []
+  for (const r of diffRows(diff)) {
+    if (r.kind !== 'added') {
+      out.push(r.row)
+      continue
+    }
+    const marked = markLine(r.text, r.bomOk)
+    out.push(marked.cps.length === 0 ? r.row : `+${marked.text}`)
+  }
+  return out.join('\n')
+}
+
+/**
+ * The hidden characters of one added line. With a file and a line number to name they are marked and counted, and the
+ * line is read for steering again in its marked form; otherwise, and past the limit, they are signals as in any other
+ * text. Returns the marked line, or null when it had none that were marked.
+ */
+function scanAddedHidden(c: Collector, where: Where, line: Line, path: string | null): Line | null {
+  if (line.newNo == null || path === null) {
+    scanHidden(c, where, line)
+    return null
+  }
+  const marked = markLine(line.text, line.bomOk)
+  if (marked.cps.length === 0) return null
+  const here = new Set<number>()
+  for (const cp of marked.cps) {
+    c.hiddenSeen++
+    if (c.hiddenSeen > c.hiddenLeft) {
+      emit(c, where, 'signal-limit', line.no)
+      return null
+    }
+    if (here.has(cp)) continue
+    here.add(cp)
+    if (c.hidden.places.length < MAX_HIDDEN_PLACES) {
+      c.hidden.places.push({ path, line: line.newNo, cp })
+    } else {
+      c.hidden.more++
+    }
+  }
+  return { ...line, text: marked.text }
+}
+
+function scanDiff(c: Collector, diff: string): void {
+  let fileIndex = 0
+  let headers = 0
+  let path: string | null = null
+  let pending: Line[] = []
+  const flush = (): void => {
+    if (pending.length > 0) {
+      const where: Where = { source: 'added-line', file: fileIndex }
+      const shown: Line[] = []
+      let any = false
+      for (const line of pending) {
+        if (c.full) return
+        const marked = scanAddedHidden(c, where, line, path)
+        if (marked !== null) any = true
+        shown.push(marked ?? line)
+      }
+      scanReadable(c, where, pending)
+      // The model reads the marked text, so that is read for steering too.
+      if (any) scanReadable(c, where, shown)
+    }
+    pending = []
+  }
+  const scanName = (text: string, no: number, file: number): void => {
+    c.at = 'file-name'
+    scanUnit(c, { source: 'file-name', file }, [{ text, no, bomOk: false }])
+    c.at = 'added-line'
+  }
+
+  for (const r of diffRows(diff)) {
+    if (c.full) return
+    switch (r.kind) {
+      case 'added':
+        pending.push({ text: r.text, no: r.no, bomOk: r.bomOk, newNo: r.newNo })
+        break
+      case 'header':
+        flush()
+        fileIndex = headers++
+        path = newSidePath(r.text)
+        scanName(r.text, r.no, fileIndex)
+        break
+      case 'name':
+        scanName(r.text, r.no, headers)
+        break
+      case 'plain':
+        break
+    }
   }
   flush()
 }

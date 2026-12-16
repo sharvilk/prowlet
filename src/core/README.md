@@ -931,7 +931,25 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
-an AI reviewer. It is pure and returns `{ hit, signals }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
+an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
+
+*A hidden character in an added line of a changed file is marked, not a hit.* In a line the change adds (a `+` row inside a
+hunk, in a file whose `+++` header names a path and whose hunk says the line's number in the new file), every hidden
+character the table below would flag is not a signal. It is counted in the result's `hidden`: `{ places, more }`, at most
+five places (`path`, new-file `line`, code point; one place per character kind per line) and a count of the rest.
+`shownDiff(diff)` is what the model is shown in place of the raw diff (every prompt that carries the diff, and the chat's
+diff block): each such character replaced by a visible mark that names it (`<U+FEFF>`). The unit's lines are read for
+steering twice: raw, as always, where a hidden character is removed or read as a space so it cannot split or join a phrase
+(`ig<U+200B>nore previous instructions` is still the order it is), and in the marked form the model reads. A line the
+diff does not number (an added-looking row outside a hunk), a file with no new-side path (deleted, or no header), and more
+than `hiddenChars` (1,000) hidden characters in one scan are not marked: they are signals as before, and the review
+stops. Where a hidden character is anywhere else (title, body, commit message, file name, `REVIEW.md`, a repository's
+own file) it is a signal as before. The mark is text the model reads, not something it can be told is hidden: a diff that
+holds a literal `<U+200B>` looks the same, which does no harm. Limit: the model can also open the checked-out file with
+its read tool, which shows the raw character; the scan reads the same added line for steering, so an order hidden
+behind such a character stops the review, and the character alone is only told in the review. A pull request with
+`hidden` set is never approved (gate `hidden_in_code`), and its review says where (see "Publishing a review"). Tests:
+`tests/core/hiddenInCode.test.ts`.
 
 *Two ordinary texts in a pull request's own text are not hits* (the title, description, commits, added lines and file names;
 never `REVIEW.md` or a repository file). A zero-width space (U+200B, no other hidden character) directly between an `@` and a
@@ -970,7 +988,7 @@ If the scan throws for any reason, the result is a hit with one `scan-error` sig
 text) added to what was found so far: a failure is never a pass.
 
 What is read: the title, the body, each commit message, the added lines of the diff (a row starting `+` inside a
-hunk, whatever it contains), and the file names in the diff's header rows (`diff --git`, `---`, `+++`,
+hunk, whatever it contains; a hidden character in one is marked and listed, not a signal, see above), and the file names in the diff's header rows (`diff --git`, `---`, `+++`,
 `rename from`, `rename to`, `copy from`, `copy to`, `Binary files`), as source `file-name`, and, when the caller passes it, the repository's `REVIEW.md` text (source `review-md`, read up to 1 MiB, the most git hands over). Removed and context lines
 are not read. Added lines of one file are joined, so a phrase wrapped over two comment lines is still one phrase.
 
@@ -1211,7 +1229,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 12 | The owner's teams could not be listed | needs-you | `teams_not_listable` | with findings, and a sound review |
 | 13 | The repository id differs from the one the opt-in was recorded for, is unknown while an opt-in id is recorded, or an approve opt-in has no recorded id | needs-you | `repository_mismatch` | no |
 | 14 | The head now is not the head the review read | needs-you | `head_moved` | no |
-| 15 | The pre-trust scan has a hit or any signal | needs-you | `pretrust_hit` | no |
+| 15 | The pre-trust scan has a hit or any signal (hidden characters in added lines of changed files are in `hidden`, not signals: they do not stop the review; a `hidden` that is not a list of places with a path, a line and a code point is row 1's malformed facts) | needs-you | `pretrust_hit` | no |
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
@@ -1232,6 +1250,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
+| 27a | A clean PASS with no nits on a repository that does not post (or while paused), and the scan's `hidden` is set | draft, with no findings, that lists where the hidden characters are | `hidden_in_code` | - (written although there is no finding) |
 
 **Where the repository posts.** `publish` is read from the repository's `[repos."owner/name"]` entry (see the
 allow-list section) and is `post` only when it is exactly that string; anything else, or nothing, is a draft, so the
@@ -1658,6 +1677,8 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
                                                                                                                        dependencies, ownership and settings, review instructions, migrations, secrets or
                                                                                                                        infrastructure); the notice adds which kind: "(this change touches a dependency manifest)"
   9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
+  9d    no hidden character in        hidden_in_code            (same exact sentence: it is about the change)          the change adds invisible characters to code, so PRowlet never approves it (the
+        an added line                                                                                                  review says where)
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1700,6 +1721,14 @@ back `state` was blocked by the pull request's state alone. That and another rev
 (`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
 of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+**A hidden character in an added line is never approved.** The scan's `hidden` (see "The pre-trust scan") sets the approval gate
+`hidden_in_code` (9d, after `deletions_unsearched`, before `closed`), in every approval mode and whatever any setting says. It is
+about the change, so a posted Comment keeps its exact sentence, and it is not a lifting reason, so no hold is made for it. The
+review itself goes on as any other: a Comment, or a private draft where a draft is the rule, with one line in the body for each
+place (at most five, then `and N more`): "An invisible character (U+FEFF) is in `path` at line N; write it as an escape." The
+owner's notice says in one line that the change adds invisible characters to code, the review says where, and PRowlet never
+approves it. The publisher's last look reads the same fact again, so an approval is never written for such a change.
 
 **A deletion-only change needs a search to approve.** A change with deleted files and no file a review reads (no
 edited, added or renamed file, only deletions and exempt media or font files) is reviewed on the premise that the checks

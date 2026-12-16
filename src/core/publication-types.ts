@@ -184,7 +184,8 @@ export type NeedsYouReason =
   | 'files_not_ordinary'
   | 'note_set_aside'
 
-export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits'
+export type DraftReason =
+  'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits' | 'hidden_in_code'
 
 /**
  * `findings`: a finding above a nit stands or a question is open, so the Comment carries it.
