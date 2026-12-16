@@ -952,6 +952,7 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       foldDuplicates: config.publishing.foldDuplicates,
+      foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
       dry,

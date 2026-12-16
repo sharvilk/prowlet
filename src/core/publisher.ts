@@ -9,12 +9,15 @@
 //                                                        beforeApprove says no ─► the comment path above, with the reason
 //
 // An approval whose reason is `approved_with_comments` carries the minors and nits like a Comment does: the same inline
-// comments on the changed lines and the same lists in the body, under a neutral first line.
+// comments on the changed lines and the same lists in the body, under a neutral first line. In a posted review the nits
+// are not inline: they are one closed `<details>` section at the end of the body, one line each (`[publishing] fold_nits`);
+// a private draft keeps them inline and in full.
 //
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
 import {
+  AGAIN_LINE,
   APPROVED_HEADLINE,
   APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
@@ -193,8 +196,14 @@ type Shared = {
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
   /**
-   * `[publishing] nit_detail`: a posted Comment lists a nit by its place and title, then its first sentence (`short`,
-   * the default); by its place and title alone (`title`); or with its whole body (`full`). Either way a folded nit
+   * `[publishing] fold_nits`: a posted review lists every nit as one line in a closed section at the end of the body and
+   * posts none inline (true, the default); false posts them as inline comments and a list in the open body. A draft never
+   * folds: it shows its nits inline, in full.
+   */
+  foldNits?: boolean
+  /**
+   * `[publishing] nit_detail`: a posted review lists a nit by its place and title alone (`title`, the default); by its
+   * place and title, then its first sentence (`short`); or with its whole body (`full`). Either way a folded nit
    * names where the same problem also shows. A draft always has the body.
    */
   nitDetail?: NitDetail
@@ -601,7 +610,34 @@ function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }
 
+/** Whether a finding is listed in the closed nits section: a nit of a review that folds them. */
+const foldedNit = (input: ReadInput, finding: CleanedFinding): boolean =>
+  input.foldNits && !isAboveNit(finding.severity)
+
+/** A title that ends a sentence already needs no full stop before the sentence that follows it. */
+const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
+
+/**
+ * A nit in the closed section: one line, its place and its title. A folded nit also names where the same problem shows,
+ * on the same line under `title`; under `short` its first sentence and that sentence follow as indented paragraphs, and
+ * under `full` (when the size allows) its whole body does.
+ */
+function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
+  const title = finding.title.replace(/\s+/g, ' ').trim()
+  const head = `- ${place(finding)} ${title}`
+  if (input.nitDetail === 'full') {
+    return full ? `${head}\n\n${indent(bodyOf(finding, 'finding', detailOf(input)))}` : head
+  }
+  const also = alsoShows(finding, input.findings.folded)
+  if (input.nitDetail === 'title') {
+    return also === null ? head : `${head}${ENDS_SENTENCE.test(title) ? '' : '.'} ${also}`
+  }
+  const rest = nitText(input, finding)
+  return rest.length === 0 ? head : `${head}\n\n${indent(rest.join('\n\n'))}`
+}
+
 function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
+  if (foldedNit(input, finding)) return nitLine(input, finding, full)
   const head = `- ${place(finding)} ${heading(finding, kind)}`
   if (compactNit(input, finding)) {
     const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
@@ -682,12 +718,6 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   ]
 }
 
-/**
- * The first line of a review the owner asked for again: at a head that already has one, and at a new head the ask was
- * carried to because the head moved before the review ran.
- */
-const AGAIN_LINE = 'Reviewed again at your request.'
-
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
 
@@ -719,8 +749,18 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         ? [APPROVED_HEADLINE]
         : [`No blocking findings. Not approved because: ${sentence}.`]
     const { nits } = input.findings
-    if (nits.length > 0) lines.push(`${plural(nits.length, 'nit', 'nits')}; ${where}`)
+    if (nits.length > 0) {
+      lines.push(
+        input.foldNits
+          ? `${plural(nits.length, 'nit', 'nits')}; listed in the closed section at the end.`
+          : `${plural(nits.length, 'nit', 'nits')}; ${where}`,
+      )
+    }
     return lines
+  }
+  const { blocking, questions, nits } = input.findings
+  if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
+    return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
@@ -792,6 +832,7 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
 /** The groups in the order the body lists them, with how each item is labelled. */
 function groups(
   sections: Sections,
+  withNits = true,
 ): { title: string; items: readonly CleanedFinding[]; kind: Kind }[] {
   return [
     { title: 'Questions, listed here', items: sections.questions, kind: 'question' },
@@ -801,7 +842,35 @@ function groups(
       items: sections.dropped,
       kind: 'refuted',
     },
-    { title: 'Nits, listed here', items: sections.nits, kind: 'finding' },
+    ...(withNits
+      ? [{ title: 'Nits, listed here', items: sections.nits, kind: 'finding' as const }]
+      : []),
+  ]
+}
+
+/**
+ * The closed section that holds every nit of a review that folds them: a `<details>` block whose summary counts them,
+ * one list item each, after every other section. Empty when there is no nit or the nits are listed in the open body.
+ */
+function nitFold(
+  input: ReadInput,
+  nits: readonly CleanedFinding[],
+  full: ReadonlySet<CleanedFinding>,
+  limit: number,
+): string[] {
+  if (!input.foldNits || nits.length === 0) return []
+  const items = nits.slice(0, limit).map((nit) => nitLine(input, nit, full.has(nit)))
+  const hidden = nits.length - items.length
+  const list = items.join(input.nitDetail === 'title' ? '\n' : '\n\n')
+  return [
+    '<details>',
+    `<summary>${plural(nits.length, 'nit', 'nits')}</summary>`,
+    '',
+    ...(hidden === 0
+      ? [list]
+      : [...(list === '' ? [] : [list, '']), `and ${plural(hidden, 'more nit', 'more nits')}`]),
+    '',
+    '</details>',
   ]
 }
 
@@ -814,8 +883,11 @@ function render(
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
   fit: number = Infinity,
+  nitLimit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
+  // The closed nits section, last before the footer and the marker.
+  const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.since !== undefined) {
     const section = sinceLines(
@@ -836,7 +908,7 @@ function render(
       )
     : input.stateNotes.map((note) => note.text)
   if (notes.length > 0) lines.push('', ...notes.map((text) => `- ${text}`))
-  for (const { title, items, kind } of groups(sections)) {
+  for (const { title, items, kind } of groups(sections, !input.foldNits)) {
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
@@ -846,9 +918,10 @@ function render(
   // not posted (a refuted candidate, a dropped diagram) leaves nothing to explain.
   if (
     input.redacted &&
-    (sections.inlineMarker || SHOWN_MARKER.test([...lines, ...footer].join('\n')))
+    (sections.inlineMarker || SHOWN_MARKER.test([...lines, ...fold, ...footer].join('\n')))
   )
     lines.push('', REDACTED_LINE)
+  if (fold.length > 0) lines.push('', ...fold)
   lines.push('', ...footer)
   // The marker comes last, after every other line, so that it is the last non-blank line.
   const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
@@ -866,16 +939,40 @@ function bodyFor(
   marker: string,
   posted: boolean,
 ): string | null {
-  // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size.
-  const ordered = groups(sections).flatMap(({ items, kind }) =>
-    items.filter((item) => !compactNit(input, item)).map((item) => ({ item, kind })),
-  )
-  const all = ordered.map(({ item }) => item)
+  const candidates = (nitLimit: number) => {
+    const shown = new Set(sections.nits.slice(0, nitLimit))
+    // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size; a nit the
+    // fold leaves out is not listed at all.
+    return groups(sections).flatMap(({ items, kind }) =>
+      items
+        .filter((item) => !compactNit(input, item) && (!foldedNit(input, item) || shown.has(item)))
+        .map((item) => ({ item, kind })),
+    )
+  }
+  let ordered = candidates(Infinity)
+  let all = ordered.map(({ item }) => item)
   const everything = render(input, sections, marker, posted, new Set(all), 0)
   if (everything.length <= MAX_BODY_CHARS) return everything
+  // Nits are shortened first: when the titles alone overflow, the fold lists as many nits as fit and counts the rest.
+  let nitLimit = Infinity
+  const bare = (limit: number): number =>
+    render(input, sections, marker, posted, new Set(), candidates(limit).length, Infinity, limit)
+      .length
+  if (input.foldNits && bare(Infinity) > MAX_BODY_CHARS) {
+    let low = 0
+    let high = sections.nits.length
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (bare(middle) <= MAX_BODY_CHARS) low = middle
+      else high = middle - 1
+    }
+    nitLimit = low
+    ordered = candidates(nitLimit)
+    all = ordered.map(({ item }) => item)
+  }
   // The notice for every finding is the longest it can be, so a budget made with it always holds.
   const titles = (fit: number): number =>
-    render(input, sections, marker, posted, new Set(), all.length, fit).length
+    render(input, sections, marker, posted, new Set(), all.length, fit, nitLimit).length
   // Many long file names can overflow the body by themselves: list as many as the room allows, and
   // count the rest, before giving the review up.
   let fit = Infinity
@@ -901,7 +998,16 @@ function bodyFor(
       room -= extra
     }
   }
-  const body = render(input, sections, marker, posted, chosen, all.length - chosen.size, fit)
+  const body = render(
+    input,
+    sections,
+    marker,
+    posted,
+    chosen,
+    all.length - chosen.size,
+    fit,
+    nitLimit,
+  )
   return body.length <= MAX_BODY_CHARS ? body : null
 }
 
@@ -909,7 +1015,9 @@ function plan(
   input: ReadInput,
   allInBody: boolean,
 ): { comments: ReviewComment[]; sections: Sections } {
-  const wanted = [...input.findings.blocking, ...input.findings.nits]
+  const wanted = input.foldNits
+    ? input.findings.blocking
+    : [...input.findings.blocking, ...input.findings.nits]
   const inline: CleanedFinding[] = []
   const rest: CleanedFinding[] = []
   for (const finding of wanted) {
@@ -924,7 +1032,7 @@ function plan(
       blocking: rest.filter((f) => isAboveNit(f.severity)),
       questions: input.findings.questions,
       dropped: input.findings.dropped,
-      nits: rest.filter((f) => !isAboveNit(f.severity)),
+      nits: input.foldNits ? input.findings.nits : rest.filter((f) => !isAboveNit(f.severity)),
       inlineCount: inline.length,
     },
   }
@@ -948,6 +1056,7 @@ type ReadInput = Omit<Shared, 'readPull'> & {
     before: ApproveInput['beforeApprove']
     log: ApproveInput['logApproval']
   } | null
+  foldNits: boolean
   nitDetail: NitDetail
   diagrams: boolean
   redacted: boolean
@@ -1115,6 +1224,7 @@ function readInput(given: PublishInput): ReadInput | null {
       deleted,
       binary,
       footerFiles,
+      foldNits,
       nitDetail,
       diagrams,
       stateNotes,
@@ -1181,6 +1291,7 @@ function readInput(given: PublishInput): ReadInput | null {
       nitDetail !== 'full'
     )
       return null
+    if (foldNits !== undefined && typeof foldNits !== 'boolean') return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
     const { redacted } = given as unknown as Record<string, unknown>
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
@@ -1249,7 +1360,8 @@ function readInput(given: PublishInput): ReadInput | null {
       deleted: gone,
       binary: media,
       footerFiles: footerFiles ?? null,
-      nitDetail: nitDetail ?? 'short',
+      foldNits: foldNits ?? true,
+      nitDetail: nitDetail ?? 'title',
       diagrams: diagrams ?? true,
       redacted: redacted === true,
       stateNotes: notes,
@@ -1289,9 +1401,9 @@ function readInput(given: PublishInput): ReadInput | null {
   }
 }
 
-/** The input for a private draft: the owner reads and edits it, so nits keep their body and diagrams stay. */
+/** The input for a private draft: the owner reads and edits it, so nits stay inline with their body and diagrams stay. */
 function whole(input: ReadInput): ReadInput {
-  return { ...input, nitDetail: 'full', diagrams: true }
+  return { ...input, foldNits: false, nitDetail: 'full', diagrams: true }
 }
 
 /** The reader's answer tested the same way, with its own copy of what is used, or null. */

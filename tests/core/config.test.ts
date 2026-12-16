@@ -753,14 +753,16 @@ describe('the [rereview] table', () => {
 })
 
 describe('the [publishing] table', () => {
-  const DEFAULTS = { foldDuplicates: true, nitDetail: 'short', diagrams: true }
+  const DEFAULTS = { foldDuplicates: true, foldNits: true, nitDetail: 'title', diagrams: true }
 
-  it('folds duplicates, shows nits short and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
+  it('folds duplicates and nits, shows a nit by its title and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
     assert.deepEqual(load('').publishing, DEFAULTS)
     assert.deepEqual(load('[publishing]\n').publishing, DEFAULTS)
     assert.deepEqual(
       describeSettings(
-        load('[publishing]\nfold_duplicates = true\nnit_detail = "short"\ndiagrams = true\n'),
+        load(
+          '[publishing]\nfold_duplicates = true\nfold_nits = true\nnit_detail = "title"\ndiagrams = true\n',
+        ),
       ),
       [],
     )
@@ -773,10 +775,20 @@ describe('the [publishing] table', () => {
       'publishing.nit_detail = "full"',
       'publishing.diagrams = false',
     ])
-    assert.deepEqual(load('[publishing]\nnit_detail = "title"\n').publishing, {
-      ...DEFAULTS,
-      nitDetail: 'title',
-    })
+    const sentence = load('[publishing]\nnit_detail = "short"\nfold_nits = false\n')
+    assert.deepEqual(sentence.publishing, { ...DEFAULTS, foldNits: false, nitDetail: 'short' })
+    assert.deepEqual(describeSettings(sentence), [
+      'publishing.fold_nits = false',
+      'publishing.nit_detail = "short"',
+    ])
+  })
+
+  it('refuses a fold_nits that is not true or false', () => {
+    for (const bad of ['"yes"', '1', '"false"']) {
+      assert.deepEqual(problems(`[publishing]\nfold_nits = ${bad}\n`), [
+        "line 2: 'publishing.fold_nits': must be true or false (without quotes)",
+      ])
+    }
   })
 
   it('refuses a nit_detail that is not "short", "title" or "full", and a diagrams value that is not true or false', () => {

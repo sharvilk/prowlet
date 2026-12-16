@@ -162,7 +162,7 @@ describe('a repository that posts', () => {
     assert.deepEqual(step.notification?.counts, { major: 1 })
   })
 
-  it('nothing above a nit: a short Comment, approval not turned on for the repository, nits inline', async () => {
+  it('nothing above a nit: a short Comment, approval not turned on for the repository, nits in the closed section', async () => {
     const t = build({ ...POST, outcome: outcomeOf({ kept: [nit()] }) })
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
@@ -176,7 +176,8 @@ describe('a repository that posts', () => {
         "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
     )
-    assert.equal(sent?.comments.length, 1)
+    assert.equal(sent?.comments.length, 0, 'no nit is inline')
+    assert.ok(sent?.body.includes('<summary>1 nit</summary>'), sent?.body)
   })
 
   it('a clean review is a short Comment too, with the fixed reason and the notes that block an approval', async () => {

@@ -33,6 +33,28 @@ release. This file is not part of the npm package; each GitHub release quotes it
   same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
   repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
 
+### Changed
+
+- Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
+  `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
+  list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
+  finding above a nit is never in it. `[publishing] nit_detail` now defaults to `"title"` (it was `"short"`, the first
+  sentence of the nit's body): `"short"` and `"full"` still work, inside the section. The new `[publishing] fold_nits =
+  false` posts nits as before. Your private draft, and a draft you post from the window, still show nits inline and in
+  full.
+- `prowlet findings` marks findings that the posted Comment shows as one problem ("same problem as F1"), and its first
+  line says how many problems the findings are. Dismissing one says which others are the same problem and still hold the
+  approval, in the terminal, the window and the terminal screen, saying how many first and naming at most four (a
+  security one first, as such). The marks agree with the window's page, also for a review made before a dismissal and
+  for findings joined into one. Numbers, ratings, dismissals, notes and what holds an approval are unchanged.
+
+### Fixed
+
+- A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
+  many as fit and ends with "and K more nits"; the summary still counts them all.
+- An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
+  found and watched after the restart, like any other approval of its own.
+
 ## [0.1.0-beta.13] - 2026-12-16
 
 ### Added

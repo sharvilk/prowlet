@@ -1343,11 +1343,12 @@ counted at, so the owner's notice says once: "The checks disagreed whether one f
 settle, or `"hold"` (no pass), is counted like this and does not stop the review.
 
 **What is posted.** The decision `approve` with reason `approved_with_comments` is one `createApprovalReview` request (the
-same call as a clean approval, event fixed in the writer) that carries the review's comments: the minors and nits
-anchored on a changed line go inline, the rest are listed in the body under "Findings, listed here" and "Nits, listed
-here" with their place. The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
+same call as a clean approval, event fixed in the writer) that carries the review's comments: the minors
+anchored on a changed line go inline, the rest are listed in the body under "Findings, listed here" with their place, and
+the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they go inline and under
+"Nits, listed here" like the minors). The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
 comments on the changed lines: K, and the rest are listed below." The head-move pass and the claim of a lost approval
-recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings." If the last look refuses the
+recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings.", with or without the "Reviewed again at your request." line that opens an approval the owner asked for again (and nothing else, so a review written by hand is never claimed). If the last look refuses the
 approval, the same review is posted as the Comment that lists the findings. The owner's notice is `approved`, with the
 summary "Approved with N minor findings (balanced mode)." and, when a finding was split, the sentence above. `prowlet
 approvals status` and `prowlet doctor` show a mode that is not `balanced`.
@@ -1895,8 +1896,8 @@ made as a private draft with the drafted footer (`kept_as_draft`; the owner is t
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
 reviews for one that carries this head's marker, and one found is the posted Comment.
-Findings above a nit and nits that sit on a changed line go inline, highest first, up to the
-writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove; always shown, worded
+Findings above a nit that sit on a changed line go inline, highest first, up to the
+writer's `MAX_COMMENTS` (with `[publishing] fold_nits = false` nits on a changed line go inline too, after them); every nit is otherwise one line in the closed section at the end of the body; the rest, every question (a finding the verifier could not disprove; always shown, worded
 as a question: its heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it
 is a problem) and every finding that cannot be anchored go in the body. A draft also lists the findings the verifier
 dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Refuted (<severity>): <title>`; a Comment
@@ -1914,7 +1915,10 @@ opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (se
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
 counts it. A body over about 60,000 characters keeps as many full items as fit (questions first, then findings,
 then nits) and lists the rest by title under a fixed line, `N findings are shown by title only because the
-review is too long.`; nothing is cut without saying so. When even every title and the footer do not fit, the
+review is too long.`; nothing is cut without saying so. Nits are shortened before anything above them: when the nit
+lines alone overflow, the closed section lists as many nits as fit, in the order given, and ends with `and K more nits`
+(its summary and the first line still count every nit, and the owner's notice and the stored record keep them all). When
+even every title and the footer do not fit, the
 outcome is `review_too_long` and nothing is written.
 
 What it never writes: no request for changes, no `dismissReview`, no `deletePendingReview`. It writes an approval only for
@@ -1924,30 +1928,59 @@ over random decisions, findings and checks asserts that with the switch overridd
 `COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer, its type file and the few named in its
 table from naming the review calls.
 
-**What a posted review shows of a finding** (`[publishing] nit_detail` and `diagrams`; a private draft is not affected):
+**What a posted review shows of a finding** (`[publishing] fold_nits`, `nit_detail` and `diagrams`; a private draft is not affected):
 
 ```
- Comment, nit_detail = "short" (default)         "title"                              "full"
-   - `src/a.ts:20` **nit: title n**                 - `src/a.ts:20` **nit: title n**     - `src/a.ts:20` **nit: title n**
+ a posted Comment or approval, fold_nits = true (default)
 
-                                                      The same problem also shows at       Rename it to match the file.
-                                                      `src/a.ts:40`.                       The same problem also shows at
-                                                                                           `src/a.ts:40`.
-     Rename it to match the file.
-     The same problem also shows at
-     `src/a.ts:40`.
- inline: heading, first sentence, folded sentence   heading, folded sentence                heading, whole body
+   ...every other section: findings, questions...
+
+   <details>
+   <summary>4 nits</summary>                     nit_detail = "title" (default): one line each
+                                                   - `src/a.ts:20` Rename it to match the file
+   - `src/a.ts:20` Rename it to match the file     - `src/b.ts:9` Unused import. The same problem also shows
+   - `src/b.ts:9` Unused import                      at `src/b.ts:40`.
+   ...                                           "short": the line, then the first sentence, then the folded sentence
+   </details>                                    "full":  the line, then the whole body, then the folded sentence
+
+   Posted by PRowlet for @owner · reviewed at <head>      the footer
+   Lenses that ran: ...
+   <!-- prowlet:reviewed-head=<head> -->                  the marker, always the last line
+ fold_nits = false: the nit is an inline comment (heading, then what nit_detail says) where it anchors, and a list
+ item under "Nits, listed here" in the open body where it does not (set `nit_detail = "short"` for the layout before the fold)
  blocking finding or question: heading, body, and diagram (if any and diagrams = true), always
 ```
 
-A nit is short by default, in the Comment's list and as an inline comment: its place and title, then the first sentence of
-its body (cut at the first sentence end outside a code span, or at 200 characters with an ellipsis, never leaving a code
-span or escape half open), then the "also shows at" sentence when the nit absorbed others. `"title"` leaves the first
-sentence out and keeps the folded-places sentence; `"full"` posts the whole body. A nit never carries a diagram in the
-Comment unless it is `"full"`. A blocking finding and a question always keep their body. A short nit is not counted in the
-"shown by title only because the review is too long" notice. A private draft (and a Comment left as a draft because the
-last look said no) always has every nit's body and every diagram, and the kept record holds the title, body and diagram
-of every finding. A finding's `suggestion` (replacement code) is never posted.
+By default (`fold_nits = true`) no nit is an inline comment and none is in the open part of the body. All of them are
+in one closed `<details>` section, after every other section (the closing line about a redacted marker comes before it)
+and before the footer and the marker, one line each: the place and the title. The summary counts them ("1 nit", "4
+nits"); with none there is no section. The first line of the body says "N nits; listed in the closed section at the end."
+for a Comment with no blocking finding and an approval, and keeps "comments on the changed lines: K, and the rest are
+listed below." where there is a finding above a nit (K counts only those findings: a nit is never inline). A Comment of nits only
+says the same ("PRowlet found 2 nits; listed in the closed section at the end.") instead of counting inline comments. A finding above a
+nit never goes in the section; what is a nit is decided where it was before (the finding's severity). A title is cleaned
+text (`asCleanedFinding` refuses one that would change under cleaning, so a title cannot carry a tag, a comment opening, a
+mention, a link or a line break), and the line is built from it with `inert` and its whitespace made one space, so a
+title cannot close the section, hide a later one, mention anyone or break the marker. The marker stays the last non-blank
+line, so `readMarker` and the head-move pass read it as before.
+
+`nit_detail` says what follows the title. **The default changed from `"short"` to `"title"`** so that a line stays one
+line: a folded nit's "also shows at" sentence goes on the same line (after a full stop the title does not already end
+with). `"short"` puts the first sentence of the body (cut at the first sentence end outside a code span, or at 200
+characters with an ellipsis, never leaving a code span or escape half open) and the "also shows at" sentence beneath the
+line as indented paragraphs; `"full"` puts the whole body (and the diagram, with `diagrams = true`) there, and is the only
+value whose nits the size ladder may cut to a bare title. A blocking finding and a question always keep their body. A
+nit shown by `"title"` or `"short"` is not counted in the "shown by title only because the review is too long" notice.
+
+`fold_nits = false` posts nits as before: inline where they anchor, the rest under "Nits, listed here" in the open body,
+each as the heading `**nit: title**` and what `nit_detail` says. It is a host-wide `[publishing]` key like the others (the
+table has no per-repository form).
+
+A private draft (and a Comment left as a draft because the last look said no) never folds: it has every nit inline where it
+anchors, and every nit's body and diagram, whatever the settings say. The window's "Post as a Comment review" (`postDraft.ts`)
+submits that very pending review by its id and rebuilds nothing, so the text the owner read is the text that is posted and
+it goes out with its nits inline and in full; only a Comment that PRowlet writes itself is folded. The kept record holds
+the title, body and diagram of every finding. A finding's `suggestion` (replacement code) is never posted.
 
 A finding's `diagram` (at most 12 lines of at most 100 characters and 4,000 raw characters, plain ASCII, no HTML comment
 opening or closing, since one could forge PRowlet's marker; its first line keeps its indentation, line ends are made LF and
@@ -2019,11 +2052,14 @@ waits for the wiring.
 Comment refusals: GitHub's refusal for a line outside the diff does not name the comment, so on
 `line_not_in_diff` the publisher retries once with every inline comment moved into the body; a second refusal
 is reported as `write_failed`. Over `MAX_COMMENTS` (in `review-writer-types.ts`, shared with the writer) the
-first ones stay inline and the rest join the body.
+first ones stay inline and the rest join the body. With nits folded only findings above a nit are ever inline, so the cap
+and the refusal never involve a nit, and the nits are already in the body when the comments move there.
 
-Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question and one nit that
-cannot be anchored becomes one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body.
-Each listed item shows its body indented beneath it, until the review is too long and the rest are listed by title only:
+Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question and one nit becomes
+one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body; the nit is in the closed
+section whether or not it could be anchored. Each listed finding shows its body indented beneath it, until the review is
+too long and the rest are listed by title only (a nit is one line already, so under `nit_detail = "full"` it is the nit's
+body that is cut first, inside the section):
 
 ```
 PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lines: 1, and the rest are listed below.
@@ -2038,11 +2074,12 @@ PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lin
 
   <body of the question>
 
-**Nits, listed here**
+<details>
+<summary>1 nit</summary>
 
-- `src/a.ts` **nit: <title>**
+- `src/a.ts` <title of the nit>
 
-  <body of the nit>
+</details>
 
 Posted by PRowlet for @owner · reviewed at 0123...4567
 Lenses that ran: `correctness`, `security`.
@@ -2208,7 +2245,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`) and `note_set_aside`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
-| approve, posted | `createApprovalReview` once, after the approval record (with the review's minors and nits as inline comments when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
+| approve, posted | `createApprovalReview` once, after the approval record (with the review's minors as inline comments and its nits in the closed section when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` or `others_changes_requested` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.` | `needs_you`, no review id |
@@ -2953,7 +2990,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
-| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other three to `publish`. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
@@ -3065,7 +3102,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [publishing]                   # publishingSettings.ts
 # fold_duplicates = true       # findings the cross-examiner called the same problem are one entry; false posts every finding
-# nit_detail = "short"         # a posted nit shows place, title and first sentence; "title" drops the sentence; "full" posts its body (a draft always has it)
+# fold_nits = true             # a posted review lists every nit in one closed section at the end, never inline; false posts them inline (a draft never folds)
+# nit_detail = "title"         # what a posted nit shows after its place and title: nothing; "short" adds the first sentence; "full" posts its body (a draft always has it)
 # diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
@@ -3985,6 +4023,27 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
    the posted text: "Dismissed by you" (a posted Comment: "Dismissed by @owner") lists it with the day (UTC); the
    notice names a blocker or a security finding that was dismissed, and a dismissal that no longer reaches its finding
 ```
+
+**Same problem, shown only.** `holdingFindingsOf` also gives each holding finding `sameProblemWith` (the other holding
+findings of its group) and `sameProblemAs` (the first member's id, null for the first and for a finding that stands
+alone). The groups come from `postedViewOfRecord`, the one function the window's page (`pullDetail`) also calls: the
+record's findings with the dismissals made before the review was kept applied, written up with the setting the record
+kept (an older record takes the repository's `fold_duplicates` as it is now, as the page does; the callers pass it).
+A holding finding is in every entry its stood stored findings are in (it may stand for several, joined), and holding
+findings that share an entry are one problem. A finding the Comment does not fold (refuted, set aside by a note, or
+dismissed before the record was made) is a group of one. A parity test compares the page's entries with the marks over
+generated records. The
+first member is the lowest `F` number, and the order and numbers are exactly what `earlierFindingsOf` gives, so
+`prowlet findings`, `dismiss-finding`, the window, the terminal screen and `prowlet ask` agree; nothing reorders members
+next to each other. `prowlet findings` adds "same problem as F1" after each later member and, when the open findings are
+fewer problems than findings, ": N problems" to its first line. `dismiss-finding` appends, before the not-on-GitHub clause,
+`sameProblemSentence` of the members that
+`linkedStillHolding` finds: same problem, not dismissed, not set aside by a note, and not already reached by the same
+dismissal. The sentence starts with the claim and the count ("5 more findings are the same problem and still hold the
+approval: ...") and names at most four, security ones first, then "and N more", so the window's 400-character answer and
+the terminal's last line keep the claim even after a long title; when the dismissal also keeps a note, the window's
+answer ends on the note's line and carries the sentence after it. A dismissal still stores one row for the finding named; undo, notes and what holds an approval do not read the
+groups.
 
 **Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record (dismissals are not applied there) and renames `E1`, `E2`,
 ... to `F1`, `F2`, ...: the order is the severity order the follow-up pass uses, so an id is stable for as long as that
