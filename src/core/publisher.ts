@@ -17,6 +17,7 @@
 // model or from the pull request is ever put into an outcome.
 
 import {
+  AGAIN_LINE,
   APPROVED_HEADLINE,
   APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
@@ -716,12 +717,6 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
     `Reviewed from the diff only: ${files}.`,
   ]
 }
-
-/**
- * The first line of a review the owner asked for again: at a head that already has one, and at a new head the ask was
- * carried to because the head moved before the review ran.
- */
-const AGAIN_LINE = 'Reviewed again at your request.'
 
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`

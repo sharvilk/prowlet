@@ -37,6 +37,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
   many as fit and ends with "and K more nits"; the summary still counts them all.
+- An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
+  found and watched after the restart, like any other approval of its own.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

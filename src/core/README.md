@@ -1327,7 +1327,7 @@ anchored on a changed line go inline, the rest are listed in the body under "Fin
 the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they go inline and under
 "Nits, listed here" like the minors). The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
 comments on the changed lines: K, and the rest are listed below." The head-move pass and the claim of a lost approval
-recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings." If the last look refuses the
+recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings.", with or without the "Reviewed again at your request." line that opens an approval the owner asked for again (and nothing else, so a review written by hand is never claimed). If the last look refuses the
 approval, the same review is posted as the Comment that lists the findings. The owner's notice is `approved`, with the
 summary "Approved with N minor findings (balanced mode)." and, when a finding was split, the sentence above. `prowlet
 approvals status` and `prowlet doctor` show a mode that is not `balanced`.
