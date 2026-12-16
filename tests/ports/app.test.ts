@@ -98,16 +98,32 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal(seen.writer[0], tokens)
   })
 
-  it('hand out the publish path’s writer with exactly its five calls, one instance', () => {
+  it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
     const a = app()
     assert.deepEqual(Object.keys(a.approvalWriter(openGate())), [
       'createPendingReview',
       'createCommentReview',
       'createApprovalReview',
-      'createChangesReview',
       'dismissReview',
     ])
     assert.equal('deletePendingReview' in a.approvalWriter(openGate()), false)
+    assert.equal('createChangesReview' in a.approvalWriter(openGate()), false)
+  })
+
+  // Every object the port hands out has its keys pinned here: a call added to one of them is a red test, whatever
+  // the types and the lints say.
+  it('hand out the request path’s writer with its one call, and the window’s writer with its one call', () => {
+    const a = app()
+    assert.deepEqual(Object.keys(a.requestWriter(openGate())), ['createChangesReview'])
+    assert.deepEqual(Object.keys(a.submitWriter(openGate())), ['submitPendingReview'])
+  })
+
+  it('keep the request call off the approval path’s writer and off the window’s, at run time', () => {
+    const a = app()
+    for (const writer of [a.approvalWriter(openGate()), a.submitWriter(openGate())]) {
+      assert.equal('createChangesReview' in writer, false)
+      assert.equal(Reflect.get(writer, 'createChangesReview'), undefined)
+    }
   })
 
   it('a stop before an attempt starts refuses all of it; a stop after its first call refuses none of it', async () => {
@@ -137,7 +153,6 @@ describe('the GitHub reader and the review writer', () => {
       () => w.createPendingReview(input),
       () => w.createCommentReview(input),
       () => w.createApprovalReview(input),
-      () => w.createChangesReview(input),
       () => w.dismissReview({ repo: 'a/b', number: 1, reviewId: 2, message: 'm' }),
     ]
     // A stop asked for before the attempt's first call: every call is refused and nothing is sent.
@@ -155,7 +170,38 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal((await writer.createCommentReview(input)).ok, true)
     late.abort()
     for (const call of calls(writer)) assert.equal((await call()).ok, true)
-    assert.equal(sent, 5, 'the whole attempt that had begun was sent')
+    assert.equal(sent, 4, 'the whole attempt that had begun was sent')
+  })
+
+  it('refuse the request call after a stop and send it before one, behind the gate', async () => {
+    let sent = 0
+    const a = nodeApp({
+      env: {},
+      home: '/home/t',
+      processes: { run: () => Promise.reject(new Error('no program may be started')) },
+      clock: systemClock,
+      selfPid: 1,
+      makeWriter: () => ({
+        createPendingReview: () => Promise.reject(new Error('not this one')),
+        createCommentReview: () => Promise.reject(new Error('not this one')),
+        createApprovalReview: () => Promise.reject(new Error('not this one')),
+        createChangesReview: () => {
+          sent++
+          return Promise.resolve({ ok: true, reviewId: 1 })
+        },
+        dismissReview: () => Promise.reject(new Error('not this one')),
+        deletePendingReview: () => Promise.reject(new Error('not this one')),
+        submitPendingReview: () => Promise.reject(new Error('not this one')),
+      }),
+    })
+    const input = { repo: 'a/b', number: 1, commitId: 'c'.repeat(40), body: 'x', comments: [] }
+    const stopped = new AbortController()
+    stopped.abort()
+    const refused = await a.requestWriter(attemptGate(stopped.signal)).createChangesReview(input)
+    assert.equal(!refused.ok && refused.kind, 'refused_after_stop')
+    assert.equal(sent, 0)
+    assert.equal((await a.requestWriter(openGate()).createChangesReview(input)).ok, true)
+    assert.equal(sent, 1)
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {

@@ -264,12 +264,18 @@ export type AppPorts = {
   /** GitHub, read-only; signs in with `tokens()`. */
   github(): GithubHttp
   /**
-   * The publish path's writer: the drafts and Comments, the fixed-event approval and request for changes, and the dismissal of
+   * The approval path's writer: the drafts and Comments, the fixed-event approval, and the dismissal of
    * PRowlet's own approval; built on first use, then the same instance. Held only by the publish step's approval branch and the head-move pass; same token source.
    * Each call hands out a writer behind the attempt's gate (`attemptGate`): once the gate has said no, every call answers
    * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
-  approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter & RequestWriter
+  approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
+  /**
+   * The request path's writer: the one fixed-event request for changes and nothing else, made for the publisher alone.
+   * Built on first use from the same writer and token source, then the same instance; behind the attempt's gate like
+   * `approvalWriter`. It is a different object from `approvalWriter`'s, so no holder of that one can reach the call.
+   */
+  requestWriter(gate: AttemptGate): RequestWriter
   /**
    * The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the gate it is given;
    * the same token source. The window's confirmed action is not part of a review attempt, so it passes a gate that

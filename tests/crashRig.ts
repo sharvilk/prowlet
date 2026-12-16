@@ -333,6 +333,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     forgetToken: () => undefined,
     github: () => http,
     approvalWriter: () => writer,
+    requestWriter: () => writer,
     submitWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),

@@ -118,13 +118,11 @@ export type ApprovalWriter = Pick<
 >
 
 /**
- * What the request path may call: everything a Comment offers and the one fixed-event request for changes. Only the
- * publisher holds it; nothing outside the publisher may name the call.
+ * What the request path may call: the one fixed-event request for changes and nothing else. It is a separate object
+ * from the approval path's writer, made for the publisher alone, so the publish step, the head-move pass and the
+ * approval commands never hold the call.
  */
-export type RequestWriter = Pick<
-  ReviewWriter,
-  'createPendingReview' | 'createCommentReview' | 'createChangesReview'
->
+export type RequestWriter = Pick<ReviewWriter, 'createChangesReview'>
 
 /** The one call that takes an approval back: PRowlet's own approval, dismissed with a fixed message. */
 export type WithdrawWriter = Pick<ReviewWriter, 'dismissReview'>

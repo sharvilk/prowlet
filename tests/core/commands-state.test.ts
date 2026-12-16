@@ -180,6 +180,7 @@ function harness(
     forgetToken: () => void forgets++,
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
+    requestWriter: () => writerDouble.writer,
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
