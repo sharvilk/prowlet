@@ -560,7 +560,8 @@ export const MIGRATIONS: readonly string[] = [
     settled_at INTEGER,
     settled_why TEXT,
     refused_at INTEGER,
-    next_check_at INTEGER NOT NULL
+    next_check_at INTEGER NOT NULL,
+    finding_keys TEXT NOT NULL DEFAULT '[]'
   );
   CREATE UNIQUE INDEX change_requests_live ON change_requests (repo, number) WHERE state IN ('writing', 'standing');
   CREATE INDEX change_requests_due ON change_requests (next_check_at, job_id) WHERE state IN ('writing', 'standing');
@@ -591,11 +592,29 @@ function requestOf(r: Record<string, unknown>): StoredChangeRequest {
     settledWhy: (r['settled_why'] ?? null) as StoredChangeRequest['settledWhy'],
     refusedAt: nullable(r['refused_at']),
     nextCheckAt: r['next_check_at'] as number,
+    findingKeys: keysOf(r['finding_keys']),
   }
 }
 
+/** The finding keys a request rests on, read back defensively: anything that is not a list of text reads as none (a request resting on none is never taken back as fixed). */
+function keysOf(text: unknown): string[] {
+  if (typeof text !== 'string') return []
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return Array.isArray(parsed)
+      ? parsed.filter((key): key is string => typeof key === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** The most finding keys one request keeps, and the longest one. */
+const MAX_REQUEST_KEYS = 200
+const MAX_REQUEST_KEY_LENGTH = 500
+
 const REQUEST_COLUMNS = `job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at,
-  settled_at, settled_why, refused_at, next_check_at`
+  settled_at, settled_why, refused_at, next_check_at, finding_keys`
 const LIVE_REQUEST = `state IN ('writing', 'standing')`
 
 /** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
@@ -1927,6 +1946,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (typeof input.repositoryId !== 'string' || !PIN_PATTERN.test(input.repositoryId)) {
         throw new StoreError('a repository id must be 1 to 20 digits')
       }
+      const keys = [...new Set(input.findingKeys ?? [])]
+      if (
+        keys.length > MAX_REQUEST_KEYS ||
+        keys.some(
+          (key) => typeof key !== 'string' || key === '' || key.length > MAX_REQUEST_KEY_LENGTH,
+        )
+      ) {
+        throw new StoreError('the finding keys of a request must be text, at most 200 of them')
+      }
       // The row must survive a power loss, as an approval's record does: the search for a lost request starts from it.
       db.exec(
         `PRAGMA synchronous = FULL${process.platform === 'darwin' ? '; PRAGMA fullfsync = ON' : ''}`,
@@ -1934,8 +1962,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       try {
         const added = run(
           `INSERT OR IGNORE INTO change_requests
-             (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at)
-           VALUES (?, ?, ?, ?, ?, 'writing', ?, ?)`,
+             (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at, finding_keys)
+           VALUES (?, ?, ?, ?, ?, 'writing', ?, ?, ?)`,
           input.jobId,
           input.repo.toLowerCase(),
           input.number,
@@ -1943,6 +1971,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           input.repositoryId,
           input.now,
           input.now,
+          JSON.stringify(keys),
         )
         return added > 0 ? 'logged' : 'already'
       } finally {
@@ -1981,12 +2010,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row === undefined ? null : requestOf(row)
     },
 
-    liveChangeRequestIds(repo, number) {
+    changeRequestIds(repo, number) {
       checkRepo(repo)
       checkNumber(number)
       return all(
         `SELECT review_id FROM change_requests
-         WHERE repo = ? AND number = ? AND ${LIVE_REQUEST} AND review_id IS NOT NULL ORDER BY job_id`,
+         WHERE repo = ? AND number = ? AND review_id IS NOT NULL ORDER BY job_id`,
         repo.toLowerCase(),
         number,
       ).map((r) => r['review_id'] as number)

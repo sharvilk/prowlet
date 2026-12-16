@@ -306,7 +306,7 @@ approval_holds job_id (primary key), kind a posted Comment whose approval the pu
               held_at, next_check_at,
               settled_at
 change_requests job_id (primary key), repo, number, head_sha, repository_id, state, review_id, logged_at,
-              standing_at, settled_at, settled_why, refused_at, next_check_at
+              standing_at, settled_at, settled_why, refused_at, next_check_at, finding_keys
                                         a request for changes of PRowlet's own, from the moment before it is posted until it is taken back (below)
 review_records job_id (primary key),     what PRowlet kept of one finished review (below)
               repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage,
@@ -544,7 +544,8 @@ PRowlet's only when its id is in a live row, and nothing is ever dismissed on an
                         request was written at, the one its marker names), repository_id (the pinned id then), state
                         writing|standing|cleared|lost, review_id (null while writing), logged_at, standing_at, settled_at,
                         settled_why (fixed, owner_dismissed, stopped, closed, merged, superseded, already_dismissed, not_found),
-                        refused_at (a dismissal of it was refused), next_check_at
+                        refused_at (a dismissal of it was refused), next_check_at, finding_keys (JSON list of the keys, the
+                        fingerprints, of the findings the request rests on; at most 200, empty when none were given)
   change_requests_live  UNIQUE (repo, number) WHERE state IN ('writing', 'standing'): one live request per pull request, as a
                         fact of the store; a second `logChangeRequest` answers `already` and the publisher writes nothing
   change_requests_due   (next_check_at, job_id) WHERE live: what the head-move pass lists
@@ -552,10 +553,13 @@ PRowlet's only when its id is in a live row, and nothing is ever dismissed on an
 
 `logChangeRequest` commits with `synchronous = FULL` (and a full fsync on macOS), as the approval record does: the search for
 a request that may have landed starts from this row, so it must survive a power loss. `listLiveChangeRequests(limit, now)`
-gives the due rows, `listStandingChangeRequests` every live row (for `pause`, `status` and the reset), `liveChangeRequestIds`
-the review ids that are PRowlet's own on a pull request, and `hasStuckChangeRequest(repo)` whether a live row of the
+gives the due rows, `listStandingChangeRequests` every live row (for `pause`, `status` and the reset), `changeRequestIds`
+the review ids of every row of the pull request, live or settled, that are PRowlet's own, and `hasStuckChangeRequest(repo)` whether a live row of the
 repository has a refused dismissal. Nothing is deleted: a settled row stays, and is not pruned. A request and its job are
 separate: the job's own outcome is `posted`, one per reviewed head, while the request spans heads.
+
+`finding_keys` is what lets a request be taken back as fixed only when every finding it rests on is settled (a damaged
+list reads as none, and a request with none is never taken back as fixed).
 
 Migration 26 is additive: one table and two indexes, nothing rebuilt, so an upgrade does not move a row or change how any
 existing query reads. An older PRowlet refuses a version 26 file ("from a newer PRowlet").

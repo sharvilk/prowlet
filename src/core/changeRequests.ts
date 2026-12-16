@@ -18,13 +18,12 @@
 //   the head moved                     one re-review of the new head, after the quiet wait
 //   otherwise                          keep
 
-import { dismissalReach, keyOfKept } from './earlierFindings.js'
-import { requests } from './changeRequest.js'
-import type { RequestLevels } from './changeRequest.js'
+import { dismissalReach, fingerprintOf, keyOfKept } from './earlierFindings.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import { liveDismissals } from './findingDismissals.js'
 import type { HeadMoveReview } from './headMoves.js'
 import { asciiLower, readMarker } from './marker.js'
+import type { PanelResult } from './panelResult.js'
 import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import { AGAIN_LINE, REQUEST_HEADLINE_PREFIX } from './reviewLines.js'
@@ -126,41 +125,96 @@ export function findOwnRequestReview(
   return found.length === 1 ? (found[0]?.id ?? null) : null
 }
 
-/**
- * The ids of the findings of a stored review that still ask for changes under the levels, or null when the record cannot
- * say (its findings are unreadable, or the review stopped). Only findings that are in force count: kept, not dismissed by
- * the owner, not set aside by a note, not covered by a live dismissal now. A stored `confirmed` counts only in a record that
- * kept its verdicts. This is the evidence that clears a request: a record that cannot say clears nothing.
- */
-export function requestingFromRecord(
-  record: Pick<StoredReviewRecord, 'findings' | 'gate'> &
-    Partial<Pick<StoredReviewRecord, 'coverage' | 'findingsUnreadable'>>,
-  dismissals: readonly StoredDismissal[],
-  levels: RequestLevels,
-): string[] | null {
-  if (record.findingsUnreadable === true || record.gate === 'STOP') return null
-  const verdictsKept = record.coverage?.verdictsKept === true
-  const live = liveDismissals(dismissals)
-  const ids: string[] = []
-  for (const finding of record.findings) {
-    if (!finding.kept || finding.dismissed === true || finding.noteAside !== undefined) continue
-    const dismissal = live.get(keyOfKept(finding))
-    const severity = SEVERITIES.find((word) => word === finding.severity)
-    if (
-      dismissal !== undefined &&
-      severity !== undefined &&
-      dismissalReach(dismissal, {
-        severity,
-        security: isSecurityFinding(finding.category, finding.lens),
-      }) === 'covers'
-    ) {
-      continue
-    }
-    if (requests({ ...finding, verdict: verdictsKept ? finding.verdict : 'unverified' }, levels)) {
-      ids.push(finding.id)
-    }
+/** How the findings a request rests on stand: how many are still open, and how many were settled by a cited fix. */
+export type RequestStanding = { open: number; fixed: number }
+
+/** One finding key's state: answered fixed with a founded citation, set aside (dismissed by the owner or by a note), or still in force. */
+type KeyState = 'fixed' | 'aside' | 'open'
+
+function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState): RequestStanding {
+  const standing = { open: 0, fixed: 0 }
+  for (const key of keys) {
+    const state = stateOf(key)
+    if (state === 'open') standing.open++
+    else if (state === 'fixed') standing.fixed++
   }
-  return ids
+  return standing
+}
+
+/**
+ * How the findings the request rests on stand in the newest stored review of the pull request, or null when it cannot
+ * say. A request is never taken back on a guess, so a finding counts as settled only on positive evidence:
+ * - the owner's dismissal covers it now (a live dismissal), or the record marks it dismissed or set aside by a note;
+ * - it is gone from a record of a LATER review at the head the pull request is at, whose follow-up check ran: that check
+ *   asks about every finding that held, and carries every one it does not cite a fix for, so a carried finding is in the
+ *   record and one that is gone was answered fixed with a founded citation.
+ * Everything else leaves it open: still in the record (confirmed, unverified, a question, refuted, below the level),
+ * a record whose follow-up did not run, the request's own record (nothing was checked since). A request that rests on no
+ * findings cannot be shown settled, and a record that cannot say (unreadable, a review that stopped) is no evidence.
+ */
+export function requestStandingFromRecord(
+  row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'>,
+  record: Pick<StoredReviewRecord, 'jobId' | 'findings' | 'gate'> &
+    Partial<Pick<StoredReviewRecord, 'lenses' | 'findingsUnreadable'>>,
+  dismissals: readonly StoredDismissal[],
+): RequestStanding | null {
+  if (row.findingKeys.length === 0) return null
+  if (record.findingsUnreadable === true || record.gate === 'STOP') return null
+  const later = record.jobId > row.jobId
+  const checked =
+    later && (record.lenses ?? []).some((lens) => lens.lens === 'followup' && lens.ran)
+  const live = liveDismissals(dismissals)
+  const present = new Map<string, StoredReviewRecord['findings']>()
+  for (const finding of record.findings) {
+    const key = keyOfKept(finding)
+    present.set(key, [...(present.get(key) ?? []), finding])
+  }
+  return standingOf(row.findingKeys, (key) => {
+    const dismissal = live.get(key)
+    const found = present.get(key)
+    if (found === undefined) {
+      if (dismissal !== undefined) return 'aside'
+      return checked ? 'fixed' : 'open'
+    }
+    const allAside = found.every((finding) => {
+      if (finding.dismissed === true || finding.noteAside !== undefined) return true
+      const severity = SEVERITIES.find((word) => word === finding.severity)
+      return (
+        dismissal !== undefined &&
+        severity !== undefined &&
+        dismissalReach(dismissal, {
+          severity,
+          security: isSecurityFinding(finding.category, finding.lens),
+        }) === 'covers'
+      )
+    })
+    return allAside ? 'aside' : 'open'
+  })
+}
+
+/**
+ * How the findings the request rests on stand in the review that is being published: `fixed` for an earlier finding the
+ * follow-up check answered fixed with a founded citation, `aside` for one the owner's dismissal or a note set aside, open
+ * for everything else (still there, not asked about, not mentioned). No keys is never settled.
+ */
+export function requestStandingFromPanel(
+  row: Pick<StoredChangeRequest, 'findingKeys'>,
+  panel: Pick<PanelResult, 'earlier' | 'dismissed' | 'noteAside'>,
+): RequestStanding | null {
+  if (row.findingKeys.length === 0) return null
+  const fixed = new Set(
+    (panel.earlier?.entries ?? [])
+      .filter((entry) => entry.status === 'fixed')
+      .map((entry) => entry.key),
+  )
+  const aside = new Set(
+    [...(panel.dismissed ?? []), ...(panel.noteAside ?? [])].map(({ finding }) =>
+      fingerprintOf(finding.path, finding.category, finding.title),
+    ),
+  )
+  return standingOf(row.findingKeys, (key) =>
+    fixed.has(key) ? 'fixed' : aside.has(key) ? 'aside' : 'open',
+  )
 }
 
 /** Why PRowlet takes a request back. */
@@ -227,6 +281,11 @@ export function decideRequestStep(f: RequestStepFacts): RequestStep {
   const reReviewAfter = moved && !f.pull.draft && f.headSettled
   if (f.settings.stop) return { kind: 'clear', why: 'stopped', reReviewAfter: false }
   if (f.evidence !== 'none' && !f.evidence.requesting) {
+    // the owner's word on the request's own review, with a pushed head nobody has looked at: let the head settle first,
+    // so the request goes and the new head's one review is queued in the same step
+    if (f.evidence.own && moved && !f.pull.draft && !f.headSettled) {
+      return { kind: 'wait', reason: 'quiet' }
+    }
     return { kind: 'clear', why: f.evidence.own ? 'owner_dismissed' : 'fixed', reReviewAfter }
   }
   if (!moved) return { kind: 'keep' }
@@ -254,6 +313,8 @@ export type ClearEnv = {
   now: number
   /** The signed-in account: the owner's, which PRowlet writes as. */
   viewer: string
+  /** Whether PRowlet is paused right now; read again right before the dismissal. It throws when the database cannot be read, which counts as paused. */
+  pausedNow: () => boolean
 }
 
 /** Writes a failed dismissal as a refusal (the review will not go: say so, and block new requests) or as a fault that will pass. */
@@ -272,6 +333,8 @@ export type ClearResult =
   | { kind: 'settled'; why: 'already_dismissed' | 'superseded' }
   /** The reviews could not be read; nothing was done. */
   | { kind: 'unreadable' }
+  /** PRowlet was paused at the last look (or the pause could not be read): nothing was written. */
+  | { kind: 'paused' }
   /** The review is not provably PRowlet's own request: nothing was written. */
   | { kind: 'unsure'; reason: Extract<RequestProof, { kind: 'unsure' }>['reason'] }
   /** The dismissal failed. `refused`: GitHub answered and refused it (the row is stuck); otherwise a fault that passes. */
@@ -301,6 +364,12 @@ export async function clearRequest(
   } catch {
     return { kind: 'failed', failure: 'refused_after_stop', refused: false }
   }
+  // the last thing before the write: a pause set while the reviews were read still stops the dismissal
+  try {
+    if (env.pausedNow()) return { kind: 'paused' }
+  } catch {
+    return { kind: 'paused' }
+  }
   const done = await withdrawRequest(writer, {
     repo: row.repo,
     number: row.number,
@@ -309,7 +378,18 @@ export async function clearRequest(
   })
   if (!done.ok) {
     const refused = REFUSALS.has(done.kind)
-    if (refused) env.store.refuseChangeRequest(row.jobId, env.now)
+    if (refused) {
+      // GitHub refuses the second of two dismissals of one review: look once more before calling it a refusal
+      const again = await listReviews(env.http, row.repo, row.number)
+      if (again !== null) {
+        const proof = proveOwnRequest(row, again, env.viewer)
+        if (proof.kind === 'settle' && proof.why === 'already_dismissed') {
+          env.store.settleChangeRequest(row.jobId, proof.why, env.now)
+          return { kind: 'settled', why: proof.why }
+        }
+      }
+      env.store.refuseChangeRequest(row.jobId, env.now)
+    }
     return { kind: 'failed', failure: done.kind, refused }
   }
   env.store.settleChangeRequest(row.jobId, why satisfies ChangeRequestSettled, env.now)
@@ -324,7 +404,7 @@ export const REQUEST_NOTICES = {
     'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
   unsure:
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
-  lost: 'PRowlet could not find the request for changes it tried to write on this pull request; nothing is standing from it.',
+  lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',
 } as const

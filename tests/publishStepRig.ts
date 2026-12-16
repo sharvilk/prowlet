@@ -317,12 +317,10 @@ export function build(over: Setup = {}) {
             ids: () => {
               if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
               const row = over.requestRow
-              return gone
-                ? []
-                : (over.requestIds ??
-                    (row === null || row === undefined || row.reviewId === null
-                      ? []
-                      : [row.reviewId]))
+              return (
+                over.requestIds ??
+                (row === null || row === undefined || row.reviewId === null ? [] : [row.reviewId])
+              )
             },
             clear: (row: StoredChangeRequest, why: ClearWhy) => {
               cleared.push({ row, why })

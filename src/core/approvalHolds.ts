@@ -132,7 +132,7 @@ export type HoldEnv = {
     | 'logApproval'
     | 'approvalLogged'
     | 'liveChangeRequest'
-    | 'liveChangeRequestIds'
+    | 'changeRequestIds'
     | 'recordApproval'
     | 'touchJobNotifications'
     | 'settleApprovalHold'
@@ -594,7 +594,7 @@ export async function reDecideHold(
   try {
     own = {
       stands: store.liveChangeRequest(hold.repo, hold.number) !== null,
-      ids: store.liveChangeRequestIds(hold.repo, hold.number),
+      ids: store.changeRequestIds(hold.repo, hold.number),
     }
   } catch {
     // the ledger could not be read

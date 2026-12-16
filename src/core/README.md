@@ -2418,7 +2418,7 @@ proof that a request is PRowlet's, the ways to take it back, and the rule that i
  ledger row (change_requests)  writing ─► standing ─► cleared | lost          one live row per pull request
         │
         ├─ proveOwnRequest(row, the viewer's reviews)  ── clearable | settle (no write) | unsure (no write, tell the owner)
-        ├─ requestingFromRecord(newest stored review, dismissals, levels) ─ which findings still ask for changes, or null
+        ├─ requestStandingFromRecord(row, newest stored review, dismissals) ─ how many of the findings the request rests on are still open, or null
         └─ decideRequestStep(facts) ─ one step per live row, each pass
 ```
 
@@ -2433,7 +2433,8 @@ request for changes on this pull request, so it needs your own look."). A review
 
 **The owner's own request now holds an approval.** The state reader keeps, for each standing request, the id of the review
 that makes it. `othersRequestChanges` skips the author's request and a request of the viewer's account only when its review
-id is one of the ledger's; before this, every request of that account was skipped, so a request the owner wrote by hand was
+id is one of the ledger's, live or settled (`changeRequestIds`: a row settled as superseded keeps its id, so PRowlet's own
+review is never forgotten as the owner's); before this, every request of that account was skipped, so a request the owner wrote by hand was
 ignored. Now it holds an approval (`others_changes_requested`), and `hold_for_others = false` lets PRowlet approve over it, as
 over any other reviewer's. A new gate, `request_standing`, holds an approval while PRowlet's own request stands (whatever
 `hold_for_others` says), and a Comment held back by it leaves a hold the head-move pass lifts once the request is gone. A
@@ -2445,7 +2446,7 @@ with a fixed message and settles the row. It is called from two places:
 
 | Where | When |
 | --- | --- |
-| the publish step, before the review is decided | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. |
+| the publish step, before the review is decided | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. |
 | the head-move pass, one step per live row | the table below |
 
 ```text
@@ -2457,24 +2458,37 @@ with a fixed message and settles the row. It is called from two places:
               ├─ closed, not merged ────────────────────────────► clear (closed)
               ├─ configuration unreadable ──────────────────────► wait
               ├─ request_changes off, publish not post, a skip label or author ─► clear (stopped)
-              ├─ the newest review record of the pull request shows nothing that asks for changes
-              │     the request's own review (the owner dismissed the findings) ─► clear (owner_dismissed)
-              │     a later review, of the commit the pull request is at       ─► clear (fixed)
-              │     no record, an unreadable one, a review that stopped, a record of another commit ─► nothing: no evidence
+              ├─ every finding the request rests on is settled in the newest review record of the pull request
+              │     all by the owner's dismissal or a note (the request's own record or a later one) ─► clear (owner_dismissed)
+              │     a later review, of the commit the pull request is at, whose follow-up check ran,
+              │       no longer lists one of them (it was answered fixed with a cited fix)          ─► clear (fixed)
+              │     any finding still in the record (confirmed, unverified, a question, refuted), a record whose follow-up
+              │       did not run, a request that rests on no findings                                ─► keep
+              │     no record, an unreadable one, a review that stopped, a record of another commit  ─► nothing: no evidence
               ├─ the head moved ─► one re-review of the new head, after the quiet wait, whatever `on_new_commits` says
               │     (never twice for a head, never for a draft; the request took the owner off the reviewers, so the follow-up counts as requested)
               └─ otherwise ─► keep
 ```
 
-A push alone clears nothing, and nothing is cleared on a guess. A stored `confirmed` counts as asking for changes only in a
-record that says it kept its verdicts. A refused dismissal (`forbidden`, `rejected`, `not_found`, or an answer that is not
-`DISMISSED`) marks the row (`refused_at`), tells the owner once, is tried again at every pass, and blocks a new request in that
-repository until the row settles; a fault that passes (the network, a server error, a rate limit) marks nothing and says nothing,
+A push alone clears nothing, and nothing is cleared on a guess. A request rests on named findings: the ledger row keeps their keys
+(the fingerprints the owner's dismissals use, written with the row). It is taken back only when every one of them is settled by
+positive evidence: the owner's dismissal covers it, a note set it aside, or a later review of the head the pull request is at
+ran its follow-up check and no longer lists it (that check asks about every finding that held and carries every one it
+cannot cite a fix for, so a finding that is gone was answered fixed with a founded citation). A finding that is still in the
+record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
+request; so does a record whose follow-up did not run and a request whose row has no keys. Lowering a level in the settings
+does not take a request back by itself: the finding is still in force, so the owner dismisses it or the repository is told to
+stop. A moved head whose request the owner's dismissal settled waits for the head's quiet time, so the request goes and the new
+head's one review is queued in the same step. The pause is read again right before the dismissal (`ClearEnv.pausedNow`), in the pass and in the publish step, so a
+`prowlet pause` set while the reviews were read still stops it. A refused dismissal (`forbidden`, `rejected`, `not_found`, or an
+answer that is not `DISMISSED`) is first checked once more: when the review now reads as dismissed (another path dismissed it
+first) the row settles as already dismissed with no notice and no mark. Otherwise it marks the row (`refused_at`), tells the owner
+once (one history line, too), is tried again at every pass, and blocks a new request in that repository until the row settles; a fault that passes (the network, a server error, a rate limit) marks nothing and says nothing,
 and a rate limit or network fault ends the pass. The review's ledger rows are not pruned.
 
 **Paused writes nothing.** `prowlet pause` and `prowlet status` list the requests that still stand, in the words "N requests for
 changes of yours still stand and are not taken back while PRowlet is paused: owner/repo#12, ..." (at most ten, then "and N
-more"); `status` shows them as their own line when PRowlet is not paused.
+more"); `status` shows them as their own line in both cases (with the paused wording when paused).
 
 **What a pass costs.** With no live row the pass reads nothing it did not read before: the ledger is a local query. One live row
 adds one pull request read per pass while it is kept (every pass for an hour, then every 30 minutes), plus one read of the
@@ -3074,7 +3088,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting, whether `accept_stale_approval` accepts the stale-approval rule and, only when it is true, `lowered_holds_approval` and, only when it is `all`, `refuted_holds_approval` (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
-| `changeRequests.ts`, `requestPass.ts`, `reviewLines.ts` | A request for changes of PRowlet's own, after it is written (see "A request for changes of PRowlet's own"): `proveOwnRequest`, `decideRequestStep`, `clearRequest`, `requestingFromRecord`, and the pass's one step per live row. `reviewLines.ts` holds the fixed first lines of a review's body (`AGAIN_LINE`, `REQUEST_HEADLINE_PREFIX`, `TOOK_BACK_LINE`) so the code that writes them and the code that recognises them share one text. |
+| `changeRequests.ts`, `requestPass.ts`, `reviewLines.ts` | A request for changes of PRowlet's own, after it is written (see "A request for changes of PRowlet's own"): `proveOwnRequest`, `decideRequestStep`, `clearRequest`, `requestStandingFromRecord`, `requestStandingFromPanel`, and the pass's one step per live row. `reviewLines.ts` holds the fixed first lines of a review's body (`AGAIN_LINE`, `REQUEST_HEADLINE_PREFIX`, `TOOK_BACK_LINE`) so the code that writes them and the code that recognises them share one text. |
 | `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded: `waitUntilUnloaded` polls `launchctl print` every 500 ms for up to 30 s through the injected sleeper (only its exit 113, "not found", counts as gone; a timeout or any other failure keeps polling and at the bound counts as still loaded), and `bootstrapAgent` retries a bootstrap refused with exit 5 once, after a pause of one poll and the same wait (restart's rollback and install use both); the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
 

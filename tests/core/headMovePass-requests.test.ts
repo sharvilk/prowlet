@@ -8,9 +8,10 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { REQUEST_GIVE_UP_MS } from '../../src/core/changeRequests.js'
+import { REQUEST_GIVE_UP_MS, REQUEST_NOTICES } from '../../src/core/changeRequests.js'
 import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
+import { othersRequestChanges } from '../../src/core/prStateReviews.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
@@ -122,6 +123,10 @@ const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({
   ...over,
 })
 
+const keyOf = (f: KeptFinding): string => fingerprintOf(f.file, f.category, `Title ${f.id}`)
+
+const FOLLOWUP = [{ lens: 'followup', ran: true, findings: null, why: null }]
+
 const recordOf = (
   jobId: number,
   n: number,
@@ -218,10 +223,17 @@ const byHand = (id: number, state: string) => ({
 /** A request of PRowlet's own on pull request `n`, with the record of the review that wrote it. */
 function request(
   n: number,
-  over: { head?: string; findings?: KeptFinding[]; record?: boolean; writing?: boolean } = {},
+  over: {
+    head?: string
+    findings?: KeptFinding[]
+    record?: boolean
+    writing?: boolean
+    keys?: string[]
+  } = {},
 ): number {
   const head = over.head ?? OLD
   const jobId = finished(n, head)
+  const requesting = over.findings ?? [kept('F1')]
   assert.equal(
     store.logChangeRequest({
       jobId,
@@ -230,12 +242,13 @@ function request(
       headSha: head,
       repositoryId: '5001',
       now: T0,
+      findingKeys: over.keys ?? requesting.map(keyOf),
     }),
     'logged',
   )
   if (over.writing !== true) store.recordChangeRequest(jobId, REVIEW, T0)
   if (over.record !== false) {
-    store.saveReviewRecord(recordOf(jobId, n, head, over.findings ?? [kept('F1')]))
+    store.saveReviewRecord(recordOf(jobId, n, head, requesting))
   }
   return jobId
 }
@@ -395,7 +408,9 @@ describe('what the newest stored review shows', () => {
     r.reviews.set(1, [requestReview(OLD)])
     request(1, { head: OLD })
     const later = finished(1, NEW, T0 - 20_000)
-    store.saveReviewRecord(recordOf(later, 1, NEW, [], { createdAt: T0 - 10_000 }))
+    store.saveReviewRecord(
+      recordOf(later, 1, NEW, [], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+    )
     const report = await headMovePass(r.deps)
     assert.deepEqual(
       dismissals(r).map((d) => [d.reviewId, d.message]),
@@ -466,21 +481,79 @@ describe('what the newest stored review shows', () => {
     assert.notEqual(rowOf(1), null)
   })
 
-  it('a record from a version that did not keep verdicts clears nothing it cannot vouch for, and requests nothing either', async () => {
-    const r = rig()
-    r.reviews.set(1, [requestReview()])
-    const id = request(1, { record: false })
-    store.saveReviewRecord({
-      ...recordOf(id, 1, OLD, [kept('F1')]),
-      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  const laterWith = (findings: KeptFinding[], lenses: NewReviewRecord['lenses']) => {
+    const id = request(1, { head: OLD })
+    const later = finished(1, NEW, T0 - 20_000)
+    store.saveReviewRecord(recordOf(later, 1, NEW, findings, { createdAt: T0 - 10_000, lenses }))
+    return id
+  }
+
+  for (const verdict of ['confirmed', 'unverified', 'unsure', 'refuted']) {
+    it(`a later review that still lists the finding (${verdict}) keeps the request: only a cited fix or the owner’s word takes it back`, async () => {
+      const r = rig()
+      r.pulls.set(1, { head: NEW })
+      r.reviews.set(1, [requestReview(OLD)])
+      laterWith([kept('F1', { verdict })], FOLLOWUP)
+      const report = await headMovePass({ ...r.deps, quietMinutes: 0 })
+      assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+      assert.notEqual(rowOf(1), null)
     })
-    await headMovePass(r.deps)
-    assert.equal(
-      dismissals(r).length,
-      1,
-      'no confirmed finding is vouched for, so nothing requests',
-    )
+  }
+
+  it('a later review whose follow-up check did not run, or that has no follow-up lens, keeps the request even with the finding gone', async () => {
+    for (const lenses of [
+      [{ lens: 'followup', ran: false, findings: null, why: 'did not finish' }],
+      [],
+    ]) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig()
+      r.pulls.set(1, { head: NEW })
+      r.reviews.set(1, [requestReview(OLD)])
+      laterWith([], lenses)
+      await headMovePass({ ...r.deps, quietMinutes: 0 })
+      assert.deepEqual(dismissals(r), [], JSON.stringify(lenses))
+      assert.notEqual(rowOf(1), null)
+    }
   })
+
+  it('a request that rests on no findings is never taken back as fixed', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1, { head: OLD, keys: [] })
+    const later = finished(1, NEW, T0 - 20_000)
+    store.saveReviewRecord(
+      recordOf(later, 1, NEW, [], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+    )
+    await headMovePass({ ...r.deps, quietMinutes: 0 })
+    assert.deepEqual(dismissals(r), [])
+  })
+
+  for (const [name, listed, clears] of [
+    ['one fixed and one still listed keeps the request', ['b'], false],
+    ['both fixed takes it back', [], true],
+  ] as const) {
+    it(`with two findings, ${name}`, async () => {
+      const a = kept('F1')
+      const b = kept('F2', { file: 'src/b.ts' })
+      const r = rig()
+      r.pulls.set(1, { head: NEW })
+      r.reviews.set(1, [requestReview(OLD)])
+      request(1, { head: OLD, findings: [a, b] })
+      const later = finished(1, NEW, T0 - 20_000)
+      store.saveReviewRecord(
+        recordOf(later, 1, NEW, listed.length === 0 ? [] : [b], {
+          createdAt: T0 - 10_000,
+          lenses: FOLLOWUP,
+        }),
+      )
+      await headMovePass({ ...r.deps, quietMinutes: 0 })
+      assert.equal(dismissals(r).length, clears ? 1 : 0)
+    })
+  }
 })
 
 describe('paused', () => {
@@ -570,6 +643,7 @@ describe('never a review that is not proved its own', () => {
       r.pulls.set(1, { state: 'closed' })
       r.reviews.set(1, reviews)
       const id = request(1)
+      r.clock.set(T0 + 90 * 60_000)
       await headMovePass(r.deps)
       await headMovePass(r.deps)
       assert.deepEqual([dismissals(r), r.mutable.writerBuilds], [[], 0])
@@ -577,6 +651,11 @@ describe('never a review that is not proved its own', () => {
       const told = notices().filter((n) => n.episode === `request_unsure:${id}`)
       assert.equal(told.length, 1)
       assert.match(told[0]?.summary ?? '', /cannot confirm its earlier request for changes/)
+      assert.equal(
+        reads(r, 1),
+        1,
+        'after the first hour an unproven request is looked at every 30 minutes, not every pass',
+      )
     })
   }
 
@@ -630,6 +709,11 @@ describe('a dismissal that fails', () => {
       notices().filter((n) => n.episode === `request_refused:${id}`).length,
       1,
       'loud once',
+    )
+    assert.equal(
+      store.listEvents(50).filter((e) => e.detail.includes('could not take back')).length,
+      1,
+      'one history line for the refusal, not one per pass',
     )
     const third = await headMovePass(r.deps)
     assert.equal(third.cleared, 1)
@@ -715,6 +799,45 @@ describe('a request that may have landed', () => {
       assert.equal(notices().filter((n) => n.episode === `request_lost:${id}`).length, 1, name)
       assert.deepEqual(dismissals(r), [], name)
     }
+  })
+
+  it('the notice for a lost one says that a request that landed late is the owner’s to dismiss', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    request(1, { writing: true })
+    await headMovePass(r.deps)
+    const [notice] = notices()
+    assert.ok(JSON.stringify(notice).includes(REQUEST_NOTICES.lost), JSON.stringify(notice))
+    assert.match(REQUEST_NOTICES.lost, /dismiss it yourself/)
+  })
+
+  it('a request settled as superseded keeps its review id: it is still never mistaken for the owner’s own by hand', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [requestReview(), byHand(REVIEW + 5, 'APPROVED')])
+    request(1)
+    await headMovePass(r.deps)
+    assert.deepEqual(dismissals(r), [], 'the owner’s later opinion is never touched')
+    assert.equal(rowOf(1), null, 'the row is settled')
+    const ids = store.changeRequestIds(REPO, 1)
+    assert.deepEqual(ids, [REVIEW])
+    assert.equal(
+      othersRequestChanges([{ login: OWNER, reviewId: REVIEW }], {
+        author: 'someone',
+        viewer: OWNER,
+        ownIds: ids,
+      }),
+      false,
+    )
+    assert.equal(
+      othersRequestChanges([{ login: OWNER, reviewId: REVIEW + 9 }], {
+        author: 'someone',
+        viewer: OWNER,
+        ownIds: ids,
+      }),
+      true,
+      'a request by hand that is not in the ledger holds',
+    )
   })
 })
 
