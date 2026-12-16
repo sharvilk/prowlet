@@ -284,6 +284,33 @@ describe('a hard kill at each step of a review', () => {
     })
   })
 
+  it('an approval asked for again, written just before a crash, is found after the restart like any other', async () => {
+    const w = make()
+    const seed = await boot(w, { reviewer: () => panelReview({ kept: [finding('f1')] }) })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    await seed.start(POST, 2)
+    assert.equal(w.count('COMMENTED'), 1, 'the first review is a Comment')
+    assert.equal(seed.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    const first = await killAt(w, 'after-approval', APPROVE, 1, () => panelReview({}))
+    assert.equal(w.count('APPROVED'), 1, 'the second opinion approved')
+    assert.ok(
+      w.reviews
+        .find((r) => r.state === 'APPROVED')
+        ?.body?.startsWith('Reviewed again at your request.'),
+      'and its body opens with the asked-again line',
+    )
+    assert.deepEqual(jobStates(first.store), ['reviewing'])
+    const second = await boot(w, { reviewer: () => panelReview({}) })
+    await second.start(APPROVE, 3)
+    assert.equal(w.writes.createApprovalReview, 1, 'never written twice')
+    assert.deepEqual(
+      second.store.listOutcomes('acme/api', 1).map((o) => o.kind),
+      ['approved'],
+      'found by the head-move pass and recorded',
+    )
+  })
+
   it('after an approval record was written, before the approval was: needs you, no approval, no second paid review, the hold settles after a day', async () => {
     const w = make()
     const seed = await boot(w, { reviewer: () => panelReview({}) })

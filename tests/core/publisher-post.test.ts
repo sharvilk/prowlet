@@ -144,7 +144,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        'PRowlet found 1 major finding, 1 minor finding, 1 question and 1 nit; comments on the changed lines: 2, and the rest are listed below.',
+        'PRowlet found 1 major finding, 1 minor finding, 1 question and 1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Checks are still running; approval waits for them.',
         '',
@@ -162,6 +162,13 @@ describe('the body and footer of a posted review', () => {
         '',
         '  body g',
         '',
+        '<details>',
+        '<summary>1 nit</summary>',
+        '',
+        '- `src/a.ts:20` title n',
+        '',
+        '</details>',
+        '',
         `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
         'Lenses that ran: `correctness`, `security`.',
         'Reviewed from the diff only: `logo.png`, `old.txt` (deleted), `pic.png` (binary, not opened).',
@@ -171,10 +178,8 @@ describe('the body and footer of a posted review', () => {
     )
     assert.deepEqual(
       w.commented()[0]?.comments.map((c) => [c.path, c.line, c.body.split('\n')[0]]),
-      [
-        ['src/a.ts', 11, '**major: title a**'],
-        ['src/a.ts', 20, '**nit: title n**'],
-      ],
+      [['src/a.ts', 11, '**major: title a**']],
+      'no nit is an inline comment',
     )
   })
 
@@ -194,9 +199,16 @@ describe('the body and footer of a posted review', () => {
       bodyOf(w.commented()[0]),
       [
         "No blocking findings. Not approved because: approval is held by the reviewer's settings.",
-        '1 nit; comments on the changed lines: 1, and the rest are listed below.',
+        '1 nit; listed in the closed section at the end.',
         '',
         '- Not approvable until the checks pass.',
+        '',
+        '<details>',
+        '<summary>1 nit</summary>',
+        '',
+        '- `src/a.ts:20` title n',
+        '',
+        '</details>',
         '',
         `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
         'Lenses that ran: `correctness`, `security`.',

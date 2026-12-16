@@ -19,7 +19,7 @@ import type {
   StoredOutcome,
   StoredReviewRecord,
 } from './watch-ports.js'
-import { postedView, withDismissals } from './postedFindings.js'
+import { postedViewOfRecord } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
@@ -270,12 +270,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const { record } = input
   if (record === null) return null
   const { attempt, passes } = passesOf(record, input.usage)
-  const all = withDismissals(record.findings, input.dismissals ?? [], record.createdAt)
-  const posted = postedView(
-    all,
-    record.postedKind,
-    record.coverage.foldDuplicates ?? input.foldDuplicates ?? true,
-  )
+  const { all, posted } = postedViewOfRecord(record, input.dismissals ?? [], input.foldDuplicates)
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
   return {

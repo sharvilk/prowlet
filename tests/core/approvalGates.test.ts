@@ -5,17 +5,22 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  AGAIN_LINE,
+  APPROVED_HEADLINE,
+  APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
   NOT_APPROVED_VOICE,
   NO_APPROVE_LABEL,
   approvalBlock,
   changeApprovalBlock,
+  isOwnApprovalBody,
   localApprovalBlock,
   notApprovedSentence,
   publicNotApprovedSentence,
   publicStateLines,
 } from '../../src/core/approvalGates.js'
+import { TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
 import { stateBlocks, stateNotes } from '../../src/core/prState.js'
 import { UNNAMED_REVIEWER, othersRequestChanges } from '../../src/core/prStateReviews.js'
@@ -594,5 +599,56 @@ describe('an approval with no request of PRowlet’s own anywhere is decided exa
       }
     }
     assert.equal(cases, 16 * 5 * 3)
+  })
+})
+
+describe('which review bodies are the approval of PRowlet itself', () => {
+  const marker = '<!-- prowlet:reviewed-head=' + HEAD + ' -->'
+  for (const headline of [APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE]) {
+    it(`recognises "${headline}", plain and for a review the owner asked for again`, () => {
+      assert.equal(isOwnApprovalBody(`${headline}\n\nmore\n\n${marker}`), true)
+      assert.equal(isOwnApprovalBody(`${AGAIN_LINE}\n\n${headline}\n\nmore\n\n${marker}`), true)
+    })
+  }
+
+  for (const headline of [APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE]) {
+    it(`recognises "${headline}" after the line that says an earlier request was taken back`, () => {
+      assert.equal(isOwnApprovalBody(`${TOOK_BACK_LINE}\n\n${headline}\n\nmore\n\n${marker}`), true)
+    })
+    it(`recognises "${headline}" after both first lines, in either order`, () => {
+      assert.equal(
+        isOwnApprovalBody(`${TOOK_BACK_LINE}\n\n${AGAIN_LINE}\n\n${headline}\n\n${marker}`),
+        true,
+      )
+      assert.equal(
+        isOwnApprovalBody(`${AGAIN_LINE}\n\n${TOOK_BACK_LINE}\n\n${headline}\n\n${marker}`),
+        true,
+      )
+    })
+  }
+
+  it('does not recognise a taken-back line over a review the owner wrote by hand', () => {
+    for (const body of [
+      `${TOOK_BACK_LINE}\n\nLooks good to me.`,
+      `${TOOK_BACK_LINE}\n\n${TOOK_BACK_LINE}\n\n${APPROVED_HEADLINE}`,
+      `${TOOK_BACK_LINE}${APPROVED_HEADLINE}`,
+      `Thanks.\n\n${TOOK_BACK_LINE}\n\n${APPROVED_HEADLINE}`,
+    ]) {
+      assert.equal(isOwnApprovalBody(body), false, JSON.stringify(body))
+    }
+  })
+
+  it('does not recognise a review the owner wrote by hand', () => {
+    for (const body of [
+      '',
+      'Looks good to me.',
+      'Approved. Ship it.',
+      `${AGAIN_LINE}\n\nLooks good to me.`,
+      `${AGAIN_LINE}${APPROVED_HEADLINE}`,
+      `${AGAIN_LINE}\n\nReviewed again at your request.\n\n${APPROVED_HEADLINE}`,
+      `Thanks. ${APPROVED_HEADLINE}`,
+    ]) {
+      assert.equal(isOwnApprovalBody(body), false, JSON.stringify(body))
+    }
   })
 })

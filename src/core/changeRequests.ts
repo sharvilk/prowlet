@@ -26,7 +26,8 @@ import { asciiLower, readMarker } from './marker.js'
 import type { PanelResult } from './panelResult.js'
 import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
-import { AGAIN_LINE, REQUEST_HEADLINE_PREFIX } from './reviewLines.js'
+import { AGAIN_LINE } from './approvalGates.js'
+import { REQUEST_HEADLINE_PREFIX } from './reviewLines.js'
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 import type {
   ChangeRequestSettled,

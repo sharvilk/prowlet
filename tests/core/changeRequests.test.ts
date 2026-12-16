@@ -22,7 +22,8 @@ import type { RequestStepFacts } from '../../src/core/changeRequests.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { HeadMoveReview } from '../../src/core/headMoves.js'
 import { markerFor } from '../../src/core/marker.js'
-import { AGAIN_LINE, REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
+import { AGAIN_LINE } from '../../src/core/approvalGates.js'
+import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type {
   KeptFinding,
   StoredChangeRequest,

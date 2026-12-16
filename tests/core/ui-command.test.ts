@@ -1053,6 +1053,38 @@ describe('prowlet tui: dismissing a finding', () => {
     await rig.stop()
   })
 
+  it('a group of twelve of the same problem: the notice after a dismissal still says so', async () => {
+    seedPull()
+    const title = 'A long title about the same slip, '.repeat(5).slice(0, 150)
+    store.saveReviewRecord({
+      ...record,
+      jobId: 99,
+      createdAt: T0 - HOUR + 1000,
+      findings: Array.from({ length: 12 }, (_, i) =>
+        finding({
+          id: `g${i + 1}`,
+          file: `src/p${i + 1}.ts`,
+          text: `${title} ${i + 1}\nThe slip is repeated.`,
+          lens: 'security',
+          category: 'security',
+          ...(i === 0 ? {} : { sameAs: 'g1' }),
+        }),
+      ),
+    })
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(200, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F1 major src/p1.ts')
+    rig.screen.press('x')
+    rig.screen.press('by design')
+    rig.screen.press('\r')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, '11 more findings are the same problem and still hold the approval: F2 (')
+    await rig.stop()
+  })
+
   it('a reason pasted with its newline and a y in one read opens the question and does not run it', async () => {
     seedPull()
     const rig = await start()

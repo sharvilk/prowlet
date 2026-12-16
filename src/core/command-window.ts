@@ -41,6 +41,9 @@ import type { WatchState } from './watch-types.js'
 const ANSWER_MAX = 400
 /** What a dismissal's line says when no review could be queued: the reason is in the parentheses. */
 const QUEUE_REFUSED = /no review could be queued \((.*)\); ask for one with/
+/** The sentence a dismissal adds for findings of the same problem that still hold approval (`sameProblemSentence`). */
+const SAME_PROBLEM =
+  /\d+ more findings? (?:is|are) the same problem and still holds? the approval: [^;]*; dismiss (?:it|them) too if (?:it is|they are) not a problem/
 
 /**
  * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
@@ -94,9 +97,18 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
           .find((found) => found !== undefined)
       : undefined
     const clause = why === undefined ? '' : `; no review could be queued (${why})`
+    // The note's line ends the output, so the same-problem sentence of the line before it is carried on the end too.
+    const same = keepQueueRefusal
+      ? lines
+          .slice(0, -1)
+          .map((line) => SAME_PROBLEM.exec(line)?.[0])
+          .find((found) => found !== undefined)
+      : undefined
+    const more = same === undefined ? '' : `; ${same}`
     return {
       exit,
-      message: cleanLine(`${last}${clause}`, ANSWER_MAX) || `finished with exit code ${exit}`,
+      message:
+        cleanLine(`${last}${clause}${more}`, ANSWER_MAX) || `finished with exit code ${exit}`,
     }
   }
   return {
