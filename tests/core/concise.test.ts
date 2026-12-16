@@ -229,13 +229,22 @@ describe('a posted nit and diagram', () => {
       clean(finding('m', { severity: 'nit', line: null, anchor: 'general', body: NIT_BODY })),
     ],
   })
+  // The tests below that read nits inline run with `fold_nits = false`, and with the sentence as the detail where they
+  // do not name one; the folded layout has its own tests in nitsFolded.test.ts.
   const post = async (
-    settings: { nitDetail?: 'short' | 'title' | 'full'; diagrams?: boolean; redacted?: boolean },
+    settings: {
+      foldNits?: boolean
+      nitDetail?: 'short' | 'title' | 'full'
+      diagrams?: boolean
+      redacted?: boolean
+    },
     f = make(),
   ) => {
     const w = fakeWriter()
     const input: CommentInput = {
       ...shared(w),
+      foldNits: false,
+      nitDetail: 'short',
       ...settings,
       findings: f,
       decision: { kind: 'comment', reason: 'findings' },
@@ -275,7 +284,7 @@ describe('a posted nit and diagram', () => {
   }
   const ALSO = 'The same problem also shows at `src/a.ts:40`.'
 
-  it('posts a nit as its place, title and first sentence under "short" (the default), inline and in the list', async () => {
+  it('posts a nit as its place, title and first sentence under "short", inline and in the list, when nits are not folded', async () => {
     for (const settings of [{}, { nitDetail: 'short' as const }]) {
       const call = await post(settings, folded(LONG_NIT))
       assert.ok(!call.body.includes('The old name'), 'only the first sentence')

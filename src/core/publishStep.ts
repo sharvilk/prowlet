@@ -143,6 +143,8 @@ export type PublishStepInput = {
   footerFiles: number | null
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, in one file or several, as one entry. */
   foldDuplicates: boolean
+  /** `[publishing] fold_nits`: a posted review lists every nit in one closed section at its end, never inline. */
+  foldNits: boolean
   /** `[publishing] nit_detail`: what a posted nit shows. */
   nitDetail: NitDetail
   /** `[publishing] diagrams`: whether a posted finding carries its diagram. */
@@ -1064,6 +1066,7 @@ async function liveEffect(
     deleted: p.deleted,
     binary: p.binary,
     footerFiles: input.footerFiles,
+    foldNits: input.foldNits,
     nitDetail: input.nitDetail,
     diagrams: input.diagrams,
     redacted: p.redactions > 0,

@@ -29,10 +29,24 @@ export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
 /** The first line of an approval that lists minor findings; PRowlet's own approval like the one above. */
 export const APPROVED_WITH_COMMENTS_HEADLINE = 'Approved. A few things worth a look:'
 
-/** Whether a review's body opens PRowlet's own approval, with or without comments. */
+/**
+ * The first line of a review the owner asked for again, above the headline when the review is an approval too: at a head
+ * that already has a review, and at a new head the ask was carried to.
+ */
+export const AGAIN_LINE = 'Reviewed again at your request.'
+
+/**
+ * Whether a review's body opens PRowlet's own approval, with or without comments, with or without the line that says the
+ * owner asked for it. Anything else, a review the owner wrote by hand included, is not.
+ */
 export const isOwnApprovalBody = (body: string): boolean => {
   const start = body.trimStart()
-  return start.startsWith(APPROVED_HEADLINE) || start.startsWith(APPROVED_WITH_COMMENTS_HEADLINE)
+  const headline = start.startsWith(`${AGAIN_LINE}\n`)
+    ? start.slice(AGAIN_LINE.length).trimStart()
+    : start
+  return (
+    headline.startsWith(APPROVED_HEADLINE) || headline.startsWith(APPROVED_WITH_COMMENTS_HEADLINE)
+  )
 }
 
 /** The label that keeps a pull request from being approved. */

@@ -21,7 +21,7 @@ const minor = (id: string, over: Partial<Finding> = {}): Finding =>
   finding(id, { severity: 'minor', ...over })
 
 describe('an approval with comments', () => {
-  it('is one approval request that carries the minors and nits inline and says so under a neutral heading', async () => {
+  it('is one approval request that carries the minors inline, the nit in the closed section, and says so under a neutral heading', async () => {
     const t = build({
       ...APPROVE,
       outcome: outcomeOf({
@@ -42,13 +42,14 @@ describe('an approval with comments', () => {
     const body = sent?.body ?? ''
     assert.ok(body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), body)
     assert.ok(isOwnApprovalBody(body), 'the head-move pass can tell it is PRowlet’s own approval')
-    assert.match(body, /2 minor findings and 1 nit; comments on the changed lines: 3/)
+    assert.match(body, /2 minor findings and 1 nit; comments on the changed lines: 2/)
+    assert.match(body, /<details>\n<summary>1 nit<\/summary>\n\n- `src\/a.ts:\d+` title/)
     assert.ok(body.trimEnd().endsWith(markerFor(HEAD) ?? '?'), 'the marker is last')
     assert.doesNotMatch(body, /No blocking findings/)
     assert.equal(
       sent?.comments.length,
-      3,
-      'the minors and the nit are inline comments on the approval',
+      2,
+      'the minors are inline comments on the approval and the nit is not',
     )
     const inline = sent?.comments.map((c) => c.body).join('\n') ?? ''
     assert.match(inline, /first minor/)

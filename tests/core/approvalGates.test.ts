@@ -5,11 +5,15 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  AGAIN_LINE,
+  APPROVED_HEADLINE,
+  APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
   NOT_APPROVED_VOICE,
   NO_APPROVE_LABEL,
   approvalBlock,
+  isOwnApprovalBody,
   notApprovedSentence,
   publicNotApprovedSentence,
   publicStateLines,
@@ -411,5 +415,29 @@ describe('the public wording of state notes, from hand-built notes', () => {
 
   it('a headline that is about the pull request still gets the bullet', () => {
     assert.deepEqual(publicStateLines([limitA], NOT_APPROVED_SENTENCES.label), [BULLET])
+  })
+})
+
+describe('which review bodies are the approval of PRowlet itself', () => {
+  const marker = '<!-- prowlet:reviewed-head=' + HEAD + ' -->'
+  for (const headline of [APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE]) {
+    it(`recognises "${headline}", plain and for a review the owner asked for again`, () => {
+      assert.equal(isOwnApprovalBody(`${headline}\n\nmore\n\n${marker}`), true)
+      assert.equal(isOwnApprovalBody(`${AGAIN_LINE}\n\n${headline}\n\nmore\n\n${marker}`), true)
+    })
+  }
+
+  it('does not recognise a review the owner wrote by hand', () => {
+    for (const body of [
+      '',
+      'Looks good to me.',
+      'Approved. Ship it.',
+      `${AGAIN_LINE}\n\nLooks good to me.`,
+      `${AGAIN_LINE}${APPROVED_HEADLINE}`,
+      `${AGAIN_LINE}\n\nReviewed again at your request.\n\n${APPROVED_HEADLINE}`,
+      `Thanks. ${APPROVED_HEADLINE}`,
+    ]) {
+      assert.equal(isOwnApprovalBody(body), false, JSON.stringify(body))
+    }
   })
 })
