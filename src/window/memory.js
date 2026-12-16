@@ -66,7 +66,7 @@ export function memoryIndexView(doc) {
     ...intro(false),
     panel(
       'mem-repos-h',
-      'Repositories with notes',
+      'Repositories',
       repos.length,
       repos.length === 0
         ? h('p', { class: 'panel-text quiet' }, ...EMPTY)
