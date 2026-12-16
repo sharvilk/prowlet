@@ -109,7 +109,7 @@ function approvalModeResult(repo: string, mode: 'strict' | 'lenient'): CheckResu
     'ok',
     mode === 'strict'
       ? `${repo}: approval_mode is strict; PRowlet approves only a review with nothing above a nit (the default, balanced, also approves with comments when only up to 5 minors remain).`
-      : `${repo}: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a security finding, an intent finding or an open question that is more than a minor one.`,
+      : `${repo}: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a security finding, an intent finding, or an open question that is rated above minor, is a security question or is about the pull request's description.`,
   )
 }
 

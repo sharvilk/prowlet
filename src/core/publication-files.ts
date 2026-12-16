@@ -286,9 +286,36 @@ const isDocumentName = (name: string): boolean => /\.(md|markdown|rst|adoc|ascii
 /**
  * A folder whose files a tool renders, copies or loads whatever their extension (a chart's `templates/` and `crds/`,
  * Ansible's `templates/`, `files/` and `roles/`, a Terraform `.terraform/` cache): a document in one is not inert, so it
- * keeps the folder's infrastructure rule.
+ * keeps the folder's infrastructure rule. The allow-list in `isInertDocument` is the main rule; this is the second net
+ * under it, so a `docs/` folder or a readme file inside one of these folders is still held.
  */
 const LOADED_FOLDER = /(^|\/)(templates?|crds|files|roles|group_vars|host_vars|\.terraform)\//
+
+/** Ansible folders whose files are read as inventory, modules or plugins whatever their extension, `docs/` included. */
+const ANSIBLE_LOADED_FOLDER =
+  /(^|\/)(inventory|inventories|library|module_utils|roles|group_vars|host_vars|[^/]*_plugins)\//
+
+/** Names a project keeps its prose under, with one of the document extensions. */
+const DOCUMENT_BASE_NAMES =
+  /^(readme|changelog|contributing|changes|history)\.(md|markdown|rst|adoc|asciidoc)$/
+
+/**
+ * True when a document in an infrastructure folder is inert prose that nothing loads: a readme, changelog, contributing,
+ * CHANGES or HISTORY file, or a document under a `docs` or `doc` folder. Never inside a folder a tool loads; and in a
+ * Helm chart only the readme at the chart's own root (a chart's `.Files` reads every other file in it).
+ */
+function isInertDocument(p: string, chartRoots: string[]): boolean {
+  const name = baseName(p)
+  if (!isDocumentName(name)) return false
+  if (LOADED_FOLDER.test(p) || ANSIBLE_LOADED_FOLDER.test(p)) return false
+  const folders = p.split('/').slice(0, -1)
+  const root = chartRoots.find((r) => p.startsWith(r))
+  if (root !== undefined) return p === `${root}${name}` && /^readme\./.test(name)
+  // A chart found only by its folder name: its root is the `helm` or `charts` folder or the one under it.
+  const chartsAt = folders.findIndex((f) => f === 'helm' || f === 'charts')
+  if (chartsAt !== -1) return folders.length - chartsAt <= 2 && /^readme\./.test(name)
+  return DOCUMENT_BASE_NAMES.test(name) || folders.includes('docs') || folders.includes('doc')
+}
 
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
 function* matchingKinds(
@@ -399,11 +426,7 @@ function* matchingKinds(
   }
   if (isAccessPolicyPath(p, name)) yield 'access-policy'
   // A document in an infrastructure folder where documents are inert is a document: only the folder rules are lifted for it.
-  const folderMakesInfrastructure = !(
-    documentsAreDocuments &&
-    isDocumentName(name) &&
-    !LOADED_FOLDER.test(p)
-  )
+  const folderMakesInfrastructure = !(documentsAreDocuments && isInertDocument(p, chartRoots))
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||

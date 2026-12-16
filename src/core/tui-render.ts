@@ -628,7 +628,7 @@ function findingLines(
     if (entry.countsAsMinor) {
       lines.push(
         ...paragraph(
-          'a question: it counts as one minor toward the limit and does not hold the approval by itself',
+          'a question: it counts as one minor toward the limit of the approval mode (under strict, any minor holds the approval)',
           'normal',
           width,
           `${MARGIN}      `,

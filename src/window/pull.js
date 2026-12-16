@@ -236,7 +236,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
 }
 
 const COUNTS_WORDS =
-  'A question: it counts as one minor toward the limit of the approval mode and does not hold the approval by itself.'
+  'A question: it counts as one minor toward the limit of the approval mode, and under strict any minor holds the approval.'
 
 const RAISED_WORDS = {
   severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',

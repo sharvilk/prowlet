@@ -39,15 +39,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
   asks it in the open part of its body ("Approved with 1 question"). A question rated major or blocker, a security one and
   one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
   those kinds.
-  The window and the terminal screen show such a question as counted toward the limit, not as holding the approval.
-- A Markdown, reStructuredText or AsciiDoc file in an infrastructure folder (`infra/README.md`, `terraform/modules/vpc/README.md`,
-  a chart's `README.md`) is now judged as the document it is, so a pull request that changes only such files can be approved
-  like any other. Every other file of those folders is still infrastructure, and so is a document in a folder whose files a
-  tool renders or loads (a chart's `templates/` and `crds/`, Ansible's `templates/`, `files/` and `roles/`), a document that
-  is not a regular file (an executable, a link, a submodule, or one whose file mode the diff does not show), and an
-  executable document anywhere. The other sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a
-  workflow, a secret, a migration, even when named `README.md` or kept in an infrastructure folder). A rename between a
-  document and anything else counts as the something else.
+  The window and the terminal screen show such a question as one minor toward the mode's limit; under `strict` any minor stops the approval.
+- A Markdown, reStructuredText or AsciiDoc file in an infrastructure folder is now judged as the document it is, so a
+  pull request that changes only such files can be approved like any other, but only for a short list: a `README`,
+  `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY` file (`.md`, `.markdown`, `.rst`, `.adoc` or `.asciidoc`), or a
+  document under a `docs` or `doc` folder. Every other file of those folders is still infrastructure. In a Helm chart only
+  the `README` at the chart's own root is let through, and nothing in a folder a tool loads is: a chart's `templates/`,
+  `crds/` or `files/`, and Ansible's `inventory`, `inventories`, `library`, `module_utils`, `roles`, `group_vars`,
+  `host_vars` and `*_plugins` folders, `docs/` included. A document that is not a regular file (an executable, a link, a
+  submodule, or one whose file mode the diff does not show) and an executable document anywhere also stay held. The other
+  sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
+  named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the
+  something else.
 - Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
   `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
   list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
