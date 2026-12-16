@@ -891,6 +891,7 @@ describe('the staged package', () => {
       'lists.js',
       'pull.js',
       'screens.js',
+      'memory.js',
       'favicon.svg',
       'mascot-watching.svg',
       'mascot-problem.svg',

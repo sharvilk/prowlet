@@ -17,7 +17,7 @@ import type { Ports } from '../../src/core/ports.js'
 import { nodeFiles } from '../../src/ports/files.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { WINDOW_TOKEN_NAME, nodeWindow } from '../../src/ports/window.js'
-import { FAKE_PAGES, NO_ACTIONS, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
+import { NO_NOTES, FAKE_PAGES, NO_ACTIONS, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const PORT = 4321
@@ -98,6 +98,7 @@ describe('prowlet window sign-out', () => {
       assert.ok(resolved.ok)
       const clock = fixedClock(T0)
       const handle = createLocalApi({
+        notes: NO_NOTES,
         token,
         safeEqual: window.safeEqual,
         sessionMac: window.sessionMac,

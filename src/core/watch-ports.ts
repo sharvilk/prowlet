@@ -568,6 +568,10 @@ export type WatchStore = NotificationStore & {
   listAskUsage(): AskUsageRow[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
+  /** The newest record of any pull request of the repository (by `createdAt`, then job id): its pull request, when it was kept and what the repository's own files gave it (`undefined` when it read none, or the record predates this). Null when the repository has no record. */
+  getLatestRepoMemory(
+    repo: string,
+  ): { number: number; createdAt: number; repoMemory: RepoMemoryRecord | undefined } | null
   /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */
   getLatestRecordFindings(repo: string, number: number): RecordFindings | null
   /** Every record of the pull request, newest first. */

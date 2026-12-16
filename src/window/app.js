@@ -83,6 +83,7 @@ import {
   settingsView,
   usageView,
 } from './screens.js'
+import { memoryIndexView, memoryRepoView } from './memory.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -110,6 +111,8 @@ const VIEWS = {
   activity: (doc, now) => activityView(doc, now, activityUi),
   usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
+  memory: (doc, now, route) =>
+    route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now),
   next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
   needs: (doc, now) => needsYouView(doc, now, listsUi),

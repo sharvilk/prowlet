@@ -20,6 +20,7 @@ import {
   isoSeconds,
   mintId,
   parseRepoNotes,
+  reviewedNotes,
   repoFileName,
   repoOfFileName,
   serializeRepoNotes,
@@ -31,7 +32,12 @@ export const LOG_FILE = 'log.md'
 
 export type Opened = { ok: true; file: RepoNotes } | { ok: false; sentence: string }
 
+/** One repository that has a notes file: how many notes it holds, or that the file cannot be read as notes. */
+export type RepoListing = { repo: string; notes: number } | { repo: string; notes: null }
+
 export type NotesStore = {
+  /** Every repository that has a notes file, by repository name; a file that cannot be read is listed with `notes: null`. A folder that cannot be listed is an error. */
+  repos(): Promise<RepoListing[]>
   /** The repository's notes, or a sentence when its file cannot be used. A repository with no file has no notes. */
   list(repo: string): Promise<Opened>
   /** Adds one note written by the owner. `from` says which owner action it came from. */
@@ -128,6 +134,16 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
   return {
     list: open,
 
+    async repos() {
+      const listed = new Map<string, RepoListing>()
+      for (const { name, parsed } of await scan()) {
+        const repo = parsed.kind === 'ok' ? parsed.file.repo : repoOfFileName(name)
+        if (repo === null) continue
+        listed.set(repo, { repo, notes: parsed.kind === 'ok' ? parsed.file.notes.length : null })
+      }
+      return [...listed.values()].sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0))
+    },
+
     async add(repo, text, from) {
       const origin = checkNewProvenance(from)
       if (!origin.ok) return origin
@@ -194,6 +210,17 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
 }
 
 /**
+ * What the window may use of the notes: the reads and nothing that writes. It is built from the two read methods, so
+ * no write is reachable from it.
+ */
+export type ApiNotes = Pick<NotesStore, 'list' | 'repos'>
+
+export function readOnlyNotes(profile: ProfilePort): ApiNotes {
+  const store = notesStore({ profile, clock: { now: () => 0 }, rng: { next: () => 0 } })
+  return { list: (repo) => store.list(repo), repos: () => store.repos() }
+}
+
+/**
  * The notes a review is given for one repository, at most `REPO_NOTES_MAX` of them (the newest, when a hand-edited
  * file holds more; `capped` says so), with the repository the file itself says it belongs to (`repo`, from its first
  * line, not the one it was looked up for), or `ok: false` when they cannot be read (a file that is not readable, one that
@@ -211,18 +238,9 @@ export async function notesForReview(
       rng: { next: () => 0 },
     }).list(repo)
     if (!opened.ok) return { ok: false }
-    const all = opened.file.notes
     const { repo: filed } = opened.file
-    if (all.length <= REPO_NOTES_MAX) return { ok: true, notes: all, repo: filed, capped: false }
-    const newest = all
-      .map((note, index) => ({ note, index }))
-      .sort((a, b) =>
-        a.note.added === b.note.added ? b.index - a.index : a.note.added < b.note.added ? 1 : -1,
-      )
-      .slice(0, REPO_NOTES_MAX)
-      .sort((a, b) => a.index - b.index)
-      .map((x) => x.note)
-    return { ok: true, notes: newest, repo: filed, capped: true }
+    const { notes, capped } = reviewedNotes(opened.file.notes)
+    return { ok: true, notes, repo: filed, capped }
   } catch {
     return { ok: false }
   }

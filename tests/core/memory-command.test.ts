@@ -319,3 +319,22 @@ describe('refusals through the commands', () => {
     )
   })
 })
+
+describe('prowlet memory, a file with more notes than a review is given', () => {
+  it('says on each note past the newest 50 that a review is not given it', async () => {
+    const notes = Array.from(
+      { length: REPO_NOTES_MAX + 1 },
+      (_, i) =>
+        `## m-${String(i).padStart(8, '0')}\nfact: fact ${i}\nfrom: remember\nadded: 2026-12-${i === 0 ? '01' : '02'}T10:00:00Z\n`,
+    )
+    const { ports } = commandPorts(
+      CONFIG,
+      notesRig({ [`${PROFILE}/repos/acme__api.md`]: `repo: acme/api\n\n${notes.join('\n')}` }),
+    )
+    const out = (await run(ports, 'memory', 'acme/api')).out
+    const marked = out.split('\n').filter((line) => line.includes('not given to reviews'))
+    assert.equal(marked.length, 1)
+    assert.ok(marked[0]?.includes('only the newest 50 notes are'))
+    assert.ok(out.indexOf('m-00000000') < out.indexOf('not given to reviews'))
+  })
+})

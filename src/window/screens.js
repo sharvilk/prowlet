@@ -23,7 +23,7 @@ import {
   timeNode,
 } from './render.js'
 
-const title = (text) =>
+export const title = (text) =>
   h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, text)
 
 // ---------------------------------------------------------------------------------------------

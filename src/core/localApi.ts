@@ -32,9 +32,13 @@
 //                      another shape or any other field is a 400. `head` is the head of the review record the finding was
 //                      read from and `ref` the finding's own code in the findings list; the command refuses when either no
 //                      longer matches. They run `prowlet dismiss-finding` and `undismiss-finding`.
+//   GET  /api/memory                 the repositories that have notes, and each one's count
+//   GET  /api/memory/:o/:r           that repository's notes with the figures `prowlet memory` prints, the entries set aside,
+//                                    and what the repository's own files gave the newest review (names and reasons only)
 //   anything else      404 or 405
 //
-// The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
+// The handler holds a read-only slice of the store (`ApiStore`: no method that writes) and of the owner's notes (`ApiNotes`:
+// list and repos, nothing that adds or removes), so no endpoint can change a
 // setting, the approvals switch or a repository's publish or approve. The seven actions (pause, resume, review again,
 // dismiss, dismiss a finding, undo a dismissal, post the draft) are the only writes a session can ask for (post-draft is
 // the only one that writes to GitHub: it submits PRowlet's own pending review as a Comment), and they are carried out by
@@ -45,6 +49,16 @@
 import type { ProwletConfig } from './config.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import type { LockPort } from './lockfile.js'
+import { repoKey } from './memory.js'
+import type { ApiNotes } from './memoryStore.js'
+import {
+  NOTES_FOLDER_UNREADABLE,
+  memoryDocument,
+  repoFilesDocument,
+  unreadableMemoryDocument,
+  usedMap,
+} from './memoryView.js'
+import type { RepoListDocument, Used } from './memoryView.js'
 import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
@@ -178,6 +192,7 @@ export const PAGE_FILES = [
   'lists.js',
   'pull.js',
   'screens.js',
+  'memory.js',
   'favicon.svg',
   'mascot-watching.svg',
   'mascot-problem.svg',
@@ -212,6 +227,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/lists.js', { file: 'lists.js', type: JS }],
   ['/pull.js', { file: 'pull.js', type: JS }],
   ['/screens.js', { file: 'screens.js', type: JS }],
+  ['/memory.js', { file: 'memory.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
   ['/mascot-watching.svg', { file: 'mascot-watching.svg', type: SVG }],
   ['/mascot-problem.svg', { file: 'mascot-problem.svg', type: SVG }],
@@ -327,6 +343,8 @@ export type ApiStore = Pick<
   | 'getLatestReviewRecord'
   | 'changeMark'
   | 'listDismissals'
+  | 'listNoteUse'
+  | 'getLatestRepoMemory'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -392,6 +410,8 @@ export type LocalApiDeps = {
   pages: PageFiles | null
   /** What this request reads: the settings and the store in force now. */
   read(): { config: ProwletConfig; store: ApiStore }
+  /** The owner's notes, read only. */
+  notes: ApiNotes
   lock: LockPort
   /** Carries out the actions the window may ask for. */
   actions: WindowActions
@@ -416,6 +436,7 @@ const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
   /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
+const MEMORY_PATH = /^\/api\/memory(?:\/([^/]+)\/([^/]+))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const FINDING_PATHS: ReadonlySet<string> = new Set([
   '/api/findings/dismiss',
@@ -913,12 +934,67 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     const list = LISTS_PATH.exec(path)
     if (list !== null) return lists(list, store, zone, now, config)
+    const memory = MEMORY_PATH.exec(path)
+    if (memory !== null) return memoryAnswer(memory, store)
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
     const [, owner, name, digits] = pull as unknown as [string, string, string, string]
     const repo = `${owner}/${name}`
     if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
     return pulls(repo.toLowerCase(), Number(digits), store, config, zone, now)
+  }
+
+  /** When each note was last given to a review, from the store; null when the store cannot say. */
+  const noteUse = (store: ApiStore): Used => {
+    try {
+      return usedMap(store.listNoteUse())
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The Memory screen's answers: the repositories that have notes, or one repository's notes with the figures
+   * `prowlet memory` prints. A notes file or folder that cannot be read is a sentence in the answer, never an error
+   * of the page and never a path or an error's text.
+   */
+  const memoryAnswer = async (
+    match: RegExpExecArray,
+    store: ApiStore,
+  ): Promise<LocalApiResponse> => {
+    const [, owner, name] = match as unknown as [string, string | undefined, string | undefined]
+    if (owner === undefined || name === undefined) {
+      let listed: RepoListDocument
+      try {
+        listed = {
+          repositories: (await deps.notes.repos()).map((r) => ({
+            repository: r.repo,
+            notes: r.notes,
+          })),
+          problem: null,
+        }
+      } catch {
+        listed = { repositories: [], problem: NOTES_FOLDER_UNREADABLE }
+      }
+      return json(listed)
+    }
+    const text = `${owner}/${name}`
+    const repo = isPlainRepo(text) ? repoKey(text) : null
+    if (repo === null) return answer(404, NOT_FOUND)
+    let opened: Awaited<ReturnType<ApiNotes['list']>>
+    try {
+      opened = await deps.notes.list(repo)
+    } catch {
+      return json(unreadableMemoryDocument(repo))
+    }
+    if (!opened.ok) return json(unreadableMemoryDocument(repo))
+    let newest: ReturnType<ApiStore['getLatestRepoMemory']> = null
+    try {
+      newest = store.getLatestRepoMemory(repo)
+    } catch {
+      // the files a review read are a courtesy; the notes still show
+    }
+    return json(memoryDocument(repo, opened.file, noteUse(store), repoFilesDocument(newest)))
   }
 
   /** One pull request's document, reused for `INBOX_CACHE_MS` while the store's `changeMark()` is unchanged, like the lists. */

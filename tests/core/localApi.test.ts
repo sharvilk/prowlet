@@ -71,7 +71,7 @@ import type { ProcessPort, Ran, TokenRead } from '../../src/core/ports.js'
 import { fileLock } from '../../src/ports/lockfile.js'
 import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { FAKE_PAGES, fixedClock, recordingActions } from '../fakes.js'
+import { NO_NOTES, FAKE_PAGES, fixedClock, recordingActions } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -174,6 +174,7 @@ function rig(
     })
   let counted = count(store)
   const raw = createLocalApi({
+    notes: NO_NOTES,
     token: TOKEN,
     safeEqual,
     sessionMac: hmacBase64Url,
@@ -979,6 +980,7 @@ describe('the page', () => {
       ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
       ['/pull.js', 'pull.js', 'text/javascript; charset=utf-8'],
       ['/screens.js', 'screens.js', 'text/javascript; charset=utf-8'],
+      ['/memory.js', 'memory.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ['/mascot-watching.svg', 'mascot-watching.svg', 'image/svg+xml'],
       ['/mascot-problem.svg', 'mascot-problem.svg', 'image/svg+xml'],
@@ -2688,6 +2690,7 @@ describe('the actions', () => {
     const r = rig()
     // a rig whose first action waits: build a second handler over the same store
     const raw = createLocalApi({
+      notes: NO_NOTES,
       token: TOKEN,
       safeEqual,
       sessionMac: hmacBase64Url,
@@ -2850,6 +2853,7 @@ function bare(over: Partial<LocalApiDeps> = {}): {
   const clock = fixedClock(T0)
   const refusals: RefusalKind[] = []
   const handle = createLocalApi({
+    notes: NO_NOTES,
     token: TOKEN,
     safeEqual,
     sessionMac: hmacBase64Url,

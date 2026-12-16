@@ -1432,6 +1432,189 @@ flow('live', async ({ page, server }, step) => {
   })
 })
 
+flow('memory', async ({ page, server }, step) => {
+  const NOW = Date.now()
+  await step(
+    'the sidebar has Memory and the list shows each repository with its count',
+    async () => {
+      await page.viewport(1440, 900)
+      await go(page, '#/memory', title('Memory'))
+      assert.equal(
+        await page.eval<string>(
+          `document.querySelector('#side nav a[data-screen="memory"]').getAttribute('aria-current')`,
+        ),
+        'page',
+      )
+      for (const words of [
+        'told to every review of its repository',
+        'but never one about security',
+        'security-sensitive files',
+        'prowlet remember <owner/repo> "<fact>"',
+        'prowlet memory remove <id>',
+        'acme/api',
+        'Could not be read as notes',
+      ])
+        await has(page, words)
+      const rows = await page.eval<string[]>(
+        `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+      )
+      assert.deepEqual(rows, ['acme/api 12', 'acme/old Could not be read as notes', 'acme/web 1'])
+    },
+  )
+  await step('the list at 1024', async () => {
+    await page.viewport(1024, 800)
+    await sleep(200)
+    await page.shot('memory-list-1024')
+    await page.viewport(1440, 900)
+  })
+  await step('twelve notes with their figures; markup in a note is plain text', async () => {
+    await page.click('a[data-key="mem-acme/api"]')
+    await page.waitFor(title('acme/api'), 'the notes')
+    assert.equal(await page.count('#screen tbody tr'), 12)
+    await has(page, 'SQL migrations are applied by hand')
+    await has(page, 'categories reliability, tests · paths src/uploader.ts, src/jobs/**')
+    await has(page, 'Any finding not about security')
+    await has(page, 'kept with prowlet remember')
+    assert.ok(await visible(page, 'The <b>billing</b> module owns its tables', '#screen'))
+    assert.equal(await page.count('#screen td b, #screen td script'), 0)
+    const row = await page.eval<string>(
+      `[...document.querySelectorAll('#screen tbody tr')].find((r) => r.innerText.includes('m-a0000001')).innerText.replace(/\\s+/g, ' ')`,
+    )
+    assert.match(row, /Never|ago/)
+    assert.match(row, /2\b/)
+    await has(page, 'Files from the repository, last review')
+    await has(page, 'never set a finding aside')
+    await page.shot('memory-twelve-1440')
+    await page.viewport(1024, 800)
+    await sleep(200)
+    await page.shot('memory-twelve-1024')
+    // Rows whose note takes at most two lines (a note of one line is the shortest case) are at most three lines tall.
+    const over = await page.eval<{ short: number; worst: number }>(
+      `(() => {
+        let short = 0
+        let worst = -1000
+        for (const row of document.querySelectorAll('#screen tbody tr')) {
+          const cell = getComputedStyle(row.querySelector('td'))
+          const line = parseFloat(cell.lineHeight)
+          const fact = row.querySelector('.note-fact > span')
+          if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
+          short++
+          worst = Math.max(worst, row.offsetHeight - 3 * line - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
+        }
+        return { short, worst }
+      })()`,
+    )
+    assert.ok(over.short > 0, 'a row with a short note to measure')
+    assert.equal(
+      await page.eval<number>(
+        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+      ),
+      0,
+      'the notes table scrolls sideways at 1024',
+    )
+    assert.ok(
+      over.worst <= 2,
+      `a row with a short note is at most three lines tall at 1024 (over by ${over.worst}px)`,
+    )
+    await page.viewport(1440, 900)
+  })
+  await step('the files the last review read, once one is recorded', async () => {
+    server.store.saveReviewRecord({
+      jobId: 90001,
+      repo: 'acme/api',
+      number: 124,
+      headSha: headOf(124),
+      baseSha: headOf(1),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [],
+      draftText: null,
+      coverage: {
+        readInFull: [],
+        diffOnly: [],
+        deleted: [],
+        binary: [],
+        repoMemory: {
+          tip: 'a'.repeat(40),
+          files: [
+            { kind: 'agents', path: 'AGENTS.md', status: 'used', chars: 1800 },
+            { kind: 'claude', status: 'missing' },
+            { kind: 'readme', path: 'README.md', status: 'cut', chars: 4000, leftOut: 2500 },
+            {
+              kind: 'contributing',
+              path: 'CONTRIBUTING.md',
+              status: 'skipped-by-scan',
+              rule: 'hidden-text',
+            },
+          ],
+        },
+      },
+      lenses: [],
+      postedKind: 'draft',
+      reviewId: null,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: NOW + 5000,
+    })
+    await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+    await page.waitFor(
+      `document.getElementById('screen').innerText.includes('Used, cut at the size limit')`,
+      'the files',
+    )
+    await has(page, 'AGENTS.md')
+    await has(page, 'Left out: the safety scan flagged it (hidden-text)')
+    await page.eval("document.getElementById('mem-files-h').scrollIntoView()")
+    await page.shot('memory-files-1440')
+  })
+  await step('a long note whole, and an entry PRowlet does not use', async () => {
+    await go(page, '#/memory/acme/web', title('acme/web'))
+    assert.equal(await page.count('#screen tbody tr'), 1)
+    await has(page, 'The settlement export runs overnight')
+    await has(page, 'Line 8: it has no usable from: line')
+    assert.equal(
+      await page.eval<number>(
+        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+      ),
+      0,
+      'a table scrolls sideways at 1440',
+    )
+    await page.shot('memory-long-note-1440')
+    await page.viewport(1024, 800)
+    await sleep(200)
+    await page.shot('memory-long-note-1024')
+    await page.viewport(1440, 900)
+  })
+  await step('a file that is not a notes file is its own sentence', async () => {
+    await go(page, '#/memory/acme/old', title('acme/old'))
+    await has(page, 'could not be read as notes')
+    await hasNot(page, 'profile/')
+    await page.shot('memory-unreadable-1440')
+  })
+  await step('a repository with no notes has an empty state', async () => {
+    await go(page, '#/memory/acme/empty', title('acme/empty'))
+    await has(page, 'No notes yet')
+    await page.shot('memory-empty-1440')
+  })
+  await step('a note added in the terminal shows after the window reads again', async () => {
+    await server.profile.write(
+      'repos/acme__empty.md',
+      'repo: acme/empty\n\n## m-c0000001\nfact: added from the terminal\nfrom: remember\nadded: 2026-12-12T10:00:00Z\n',
+    )
+    await page.eval('document.dispatchEvent(new Event("visibilitychange"))')
+    await page.waitFor(
+      `document.getElementById('screen').innerText.includes('added from the terminal')`,
+      'the new note',
+    )
+    await hasNot(page, 'No notes yet')
+  })
+})
+
 flow('backlog', async ({ page, server }, step) => {
   const rows = (): Promise<string[]> =>
     page.eval<string[]>(

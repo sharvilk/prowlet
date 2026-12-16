@@ -177,6 +177,13 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
   return new Date(iso).toLocaleString('en-US', options)
 }
 
+/** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
+export function absoluteDate(iso, { zone = shownZone } = {}) {
+  if (typeof iso !== 'string' || !ISO.test(iso)) return ''
+  const options = { dateStyle: 'medium', ...(zone === undefined ? {} : { timeZone: zone }) }
+  return new Date(iso).toLocaleString('en-US', options)
+}
+
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
 export function timeNode(iso, now, withDate) {
   const words = agoWords(iso, now)
@@ -1488,6 +1495,7 @@ export function messageView(title, text) {
 // counter that drops a reply that arrives after a newer request. app.js only connects them to the page.
 
 const PULL_HASH = /^#\/pull\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})\/([1-9][0-9]{0,8})$/
+const MEMORY_HASH = /^#\/memory\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})$/
 const CODE_HASH = /^#c=([A-Za-z0-9_-]{16,128})$/
 const dotted = (part) => part === '.' || part === '..'
 
@@ -1598,6 +1606,12 @@ export function parseRoute(hash) {
   if (hash === BACKLOG_HASH) return { name: 'backlog', title: 'Backlog', api: '/api/lists/backlog' }
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
   if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
+  if (hash === '#/memory') return { name: 'memory', title: 'Memory', api: '/api/memory' }
+  const memory = MEMORY_HASH.exec(hash)
+  if (memory !== null && !dotted(memory[1]) && !dotted(memory[2])) {
+    const repo = `${memory[1]}/${memory[2]}`
+    return { name: 'memory', title: `Memory: ${repo}`, api: `/api/memory/${repo}`, repo }
+  }
   if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }
   return { name: 'home', title: 'Home', api: '/api/inbox' }
 }

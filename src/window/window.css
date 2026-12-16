@@ -3360,6 +3360,29 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   color: var(--text-strong);
 }
 
+/* Memory */
+.note-fact {
+  overflow-wrap: anywhere;
+  min-width: 22ch;
+}
+.tw .note-table th,
+.tw .note-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.note-scope {
+  overflow-wrap: break-word;
+  min-width: 16ch;
+}
+.when-cell {
+  white-space: nowrap;
+}
+.note-meta {
+  display: block;
+  color: var(--mut);
+  font-size: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

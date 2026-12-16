@@ -28,6 +28,7 @@ import { postDraftCommand } from './postDraft.js'
 import { reviewCommand } from './command-review.js'
 import type { CommandContext, Handler } from './commands.js'
 import { LAUNCHER_STALE_MS, launcherName, sweepLaunchers } from './launcher.js'
+import { readOnlyNotes } from './memoryStore.js'
 import { WINDOW_TOKEN_NAME, createLocalApi, createRefusalLog } from './localApi.js'
 import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
 import { cleanLine } from './notifyEvent.js'
@@ -177,6 +178,7 @@ export async function openWindow(args: {
     hmac: window.hmac,
     pages,
     read,
+    notes: readOnlyNotes(app.profile),
     lock: app.lock,
     actions: windowActions(context),
     clock,

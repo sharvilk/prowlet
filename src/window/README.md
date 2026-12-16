@@ -1,7 +1,7 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do seven things
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do seven things
 (Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding and Undo dismissal) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
@@ -68,7 +68,7 @@ held (not Alt or Shift), no confirmation dialog or palette open, and the key not
 editable text. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
 Refresh stays.
 
-**Sidebar.** The four screens (the one on screen is an inset rounded pill in the active-panel colour), then lists whose
+**Sidebar.** The five screens (Home, Activity, Usage, Memory and Settings; the one on screen is an inset rounded pill in the active-panel colour), then lists whose
 counts all come from the one inbox reply (`sideCounts` in `render.js`). Each list row has a small coloured square before
 its words, aria-hidden because the words carry the meaning: amber Needs you and Your call, green Drafts ready and
 Approved, coral Blockers and Failed, blue Commented and People, grey No findings and Bots; a repository has none and
@@ -510,6 +510,38 @@ the same facts, and nothing happens until it is confirmed. On a pull request's p
 finding F2** (or **Undo dismissal of F2**) while keyboard focus is inside a finding's card (its button, for instance);
 with no finding focused it offers neither. Focus returns to where it was when the palette closes.
 
+## Memory
+
+`memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
+screen" in `src/core/README.md`). Read only: it has no button, form or field; adding and removing a note are the terminal's
+`prowlet remember` and `prowlet memory remove`, and the screen says so.
+
+- `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
+  security, which includes findings on security-sensitive files and in any file where the same review found a security
+  problem; the same two sentences head each repository's page), how to add and remove one, and a table of the repositories that have notes with their counts. A file that cannot be read
+  as notes is listed with that instead of a count. With no notes at all it says how to add the first. When the folder
+  itself cannot be listed, the screen says so in one sentence and nothing else (no empty state, no count).
+- `#/memory/<owner>/<repo>`: a table of the notes, newest first, so the notes a review is not given (only the newest 50 are)
+  come last and say so. Columns: id; the text with how it was kept ("kept with prowlet remember", "kept when you
+  dismissed a finding on acme/api#412", any other origin as written); written and last given to a review, each as the
+  relative time with the date alone under it on one line (the date and time in full are the tooltip); reviews; findings
+  set aside ("Unknown" in both when the state database could not be read, never 0); and what it may set aside ("Any
+  finding not about security" for a note with no categories or paths, else its categories and paths). Then the entries
+  PRowlet does not use, one line each with the reason in words ("it has no usable from: line", "it is not in the notes
+  format", "its categories: line names security, which a note may never set aside"), then, when the newest review of the
+  repository kept it, which of the repository's own files it used, left out or cut and why, under a heading that says they
+  inform reviews only and never set a finding aside (names and reasons only, never a file's text). The answer carries at
+  most the newest 200 notes and the screen says how many older ones are not shown. A notes file past the one-million
+  character read limit is the unreadable-file sentence, not a partial list.
+- A note's text is only ever a text node. The sidebar's Memory link is lit on both addresses (both are the `memory` screen;
+  the one with a repository has `route.repo`). The note id on a pull request's set-aside finding links to
+  `#/memory/<repository>`.
+- Live: the notes are plain files, so the store's change mark does not move when one is added in the terminal; the page's
+  ten-second full read, or the window coming back to the front, shows it. The screen says so in one line.
+
+Tests: `tests/window/memory.test.ts` (each state, text-only, no control, the addresses), `tests/window/pull.test.ts` (the
+note link) and the flow `memory`, which takes the screenshots.
+
 ## What each screen shows
 
 | Screen and state                                                 | What it shows                                                                                                                                                                                                                | Test (`tests/window/render.test.ts` unless named)                       |
@@ -546,6 +578,7 @@ with no finding focused it offers neither. Focus returns to where it was when th
 | Pull page, Ask tab                                               | "Asking about this pull request comes in the next version." (not built)                                                                                                                                                      | `shows the Ask tab as one short line and nothing of the Detail tab` |
 | Activity, empty / cut at 200 (**fixed**)                         | "Nothing has happened yet." / "Older entries are not shown."                                                                                                                                                                | `says what an empty Usage and an empty Activity are`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
 | Usage, empty / one attempt / cut at 100 (**fixed**)              | "No review has run in this period." / "1 attempt" / "Older entries are not shown. The totals above count all of them."                                                                                                       | `counts attempts in the singular and the plural`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
+| Memory, list / one repository / empty / unreadable folder / unreadable file | the repositories with their note counts / the notes newest first with their figures, the entries not used and the files the last review read / "No notes yet" with how to add one / one sentence and no count / that repository's own sentence | `tests/window/memory.test.ts` |
 | Settings                                                         | read only                                                                                                                                                                                                                    | `Settings: read only, says to change them in the terminal, and has no control` |
 | Cannot reach the service                                         | banner "Could not reach PRowlet since HH:MM" over the last figures; the live region says it once                                                                                                                             | `shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works`; `counts only a fetch that rejects as unreachable` |
 | The service answered with an error (**fixed**)                   | banner "PRowlet answered with an error since HH:MM. The figures shown are the last it gave."                                                                                                                                 | `words a reply with an error apart from a service that cannot be reached`; `counts a 200 that the page then cannot draw as an answer` |
