@@ -25,6 +25,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A question PRowlet could not settle, rated minor, that is not a security finding and not about whether the pull request
+  does what it says, no longer stops an approval by itself: it counts as one minor toward the repository's
+  `approval_mode` (up to 5 minors in all under `balanced`, any number under `lenient`, none under `strict`), and the approval
+  asks it in the open part of its body ("Approved with 1 question"). A question rated major or blocker, a security one and
+  one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
+  those kinds.
 - A Markdown, reStructuredText or AsciiDoc file in an infrastructure folder (`infra/README.md`, `terraform/modules/vpc/README.md`,
   a chart's `NOTES.adoc`) is now judged as the document it is, so a pull request that changes only such files can be approved
   like any other. Every other file of those folders is still infrastructure, and the other sensitive kinds keep their rule

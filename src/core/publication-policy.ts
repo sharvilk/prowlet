@@ -200,6 +200,8 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.refutedTrace) ||
     v.refutedTrace > v.dropped ||
     !count(v.questions) ||
+    (v.questionMinors !== undefined &&
+      (!count(v.questionMinors) || v.questionMinors > v.questions)) ||
     !count(v.nits) ||
     !count(v.earlierFixed) ||
     !count(v.earlierStill) ||
@@ -420,10 +422,11 @@ const loweredHoldsOf = (approval: PolicyInput['approval'] | null): boolean =>
   loweredNitsHold(approval?.loweredHoldsApproval)
 
 /**
- * Whether a REVISE whose findings above a nit are all minors may still approve under the mode: no major or blocker,
+ * Whether a review whose findings above a nit are all minors may still approve under the mode: no major or blocker,
  * no security finding, no intent finding (from the intent lens, or tagged by any pass as an unmet claim), no open
- * question, nothing the verifier dropped that holds an
- * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors. This
+ * question that is not a plain minor (a minor question counts as one minor), nothing the verifier dropped that holds an
+ * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors, the
+ * questions among them. A REVISE has minors of its own; a PASS can only qualify through its minor questions. This
  * is the review's part of the answer: the approval gates and the repository's other settings come before it.
  */
 export function approvesWithMinors(
@@ -432,15 +435,17 @@ export function approvesWithMinors(
 ): boolean {
   const mode = approvalModeOf(approval)
   if (mode === 'strict') return false
-  if (verdict.gate !== 'REVISE') return false
+  if (verdict.gate !== 'REVISE' && verdict.gate !== 'PASS') return false
   if (malformed(verdict, verdict.reviewedHead)) return false
-  if (verdict.blockingMinors === 0) return false
+  const minorQuestions = verdict.questionMinors ?? 0
+  const minors = verdict.blockingMinors + minorQuestions
+  if (minors === 0) return false
   if (verdict.blockingMajors > 0 || verdict.blockingSecurity > 0 || verdict.blockingIntent > 0) {
     return false
   }
-  if (verdict.questions > 0 || holdingDroppedOf(verdict, approval) > 0) return false
+  if (verdict.questions > minorQuestions || holdingDroppedOf(verdict, approval) > 0) return false
   if (verdict.lowered > 0 && loweredHoldsOf(approval)) return false
-  return mode === 'lenient' || verdict.blockingMinors <= MAX_APPROVED_MINORS
+  return mode === 'lenient' || minors <= MAX_APPROVED_MINORS
 }
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
@@ -497,17 +502,20 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   const holdingDropped = holdingDroppedOf(verdict, approval)
   const loweredHolds = loweredHoldsOf(approval)
 
+  // Only minors survived, and the repository's approval mode lets a review carry them: it may approve, and the
+  // approval lists them. Every approval gate still applies; when one does not hold, this is the Comment below. A PASS
+  // gets here only through minor questions, which the approval asks in the open part of its body.
+  const approvedWithMinors = (): Decision => {
+    if (leftToOwnerByNote(input, approvalEnabled)) return needsYou('note_set_aside', true)
+    const stoppedBy = approvalWhy(input, approvalEnabled)
+    return stoppedBy === null
+      ? { kind: 'approve', reason: 'approved_with_comments' }
+      : { kind: 'comment', reason: 'findings', notApproved: stoppedBy }
+  }
+
   // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
   if (verdict.gate === 'REVISE') {
-    // Only minors survived, and the repository's approval mode lets a review carry them: it may approve, and the
-    // approval lists them. Every approval gate still applies; when one does not hold, this is the Comment below.
-    if (posting && approvesWithMinors(verdict, approval)) {
-      if (leftToOwnerByNote(input, approvalEnabled)) return needsYou('note_set_aside', true)
-      const stoppedBy = approvalWhy(input, approvalEnabled)
-      return stoppedBy === null
-        ? { kind: 'approve', reason: 'approved_with_comments' }
-        : { kind: 'comment', reason: 'findings', notApproved: stoppedBy }
-    }
+    if (posting && approvesWithMinors(verdict, approval)) return approvedWithMinors()
     // Not posting, the note is the only thing that keeps minors from "approved with comments": left to the owner, as a PASS with nits is.
     if (
       !posting &&
@@ -517,6 +525,9 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
       return needsYou('note_set_aside', true)
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
+  }
+  if (posting && verdict.questions > 0 && approvesWithMinors(verdict, approval)) {
+    return approvedWithMinors()
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).

@@ -42,6 +42,12 @@ export type ReviewVerdict = {
    * cross-examination said): posted as questions, and counted so a later approval can block on them.
    */
   questions: number
+  /**
+   * Of `questions`, the ones that are plain minors: rated minor, not a security finding and not about the pull request
+   * doing what it says. Such a question counts as one minor toward the approval mode's limit and does not stop an
+   * approval by itself; every other question does. Absent counts as 0: every question stops the approval.
+   */
+  questionMinors?: number
   nits: number
   /**
    * What the follow-up check settled about the findings of earlier reviews of this pull request: cited as fixed, still
