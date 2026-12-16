@@ -25,6 +25,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Groundwork for a minor security finding that was already there before a pull request: it will stop an approval only when
+  the pull request caused it, or PRowlet cannot tell. The verifier will answer, for each security finding it confirms,
+  whether the problem was there before the change and cite a place in a file it read that the change leaves alone; without
+  that, a finding that was not verified, or any major or blocker security finding, it still stops the approval, and a
+  finding accepted as "there before" is posted as before with the sentence "This was already there before this change."
+  and counts as an ordinary minor. This version does not switch it on: the verifier is not asked, so every security
+  finding still stops an approval until a replay of earlier reviews has shown the answers are right.
 - A question PRowlet could not settle, rated minor, that is not a security finding and not about whether the pull request
   does what it says, no longer stops an approval by itself: it counts as one minor toward the repository's
   `approval_mode` (up to 5 minors in all under `balanced`, any number under `lenient`, none under `strict`), and the approval

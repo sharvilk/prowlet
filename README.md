@@ -262,7 +262,7 @@ default is `balanced`.
 | Up to 5 minors | Comment | approves with comments | approves with comments |
 | 6 or more minors | Comment | Comment | approves with comments |
 | A major or a blocker | Comment | Comment | Comment |
-| A security finding above a nit (a finding the security lens reported counts too, whatever its category) | Comment | Comment | Comment |
+| A security finding above a nit (a finding the security lens reported counts too, whatever its category). A minor one the verifier shows was already there before the change will count as an ordinary minor instead; this version does not ask the verifier yet | Comment | Comment | Comment |
 | A finding above a nit that the pull request does not do what it says (from the intent lens, or tagged as such by any other pass) | Comment | Comment | Comment |
 | An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not security, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments (up to 5 minors in all) | approves with comments |

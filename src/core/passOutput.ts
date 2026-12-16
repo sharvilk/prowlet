@@ -15,6 +15,8 @@ import type {
   ValidatedFindings,
 } from './findings.js'
 import { isRecord } from './jsonShape.js'
+import { parseBefore } from './thereBefore.js'
+import type { BeforeAnswer } from './thereBefore.js'
 
 /** The most failed `{` starts tried while looking for the answer, and the number of latest starts tried when that runs out. */
 const MAX_FAILED_STARTS = 100
@@ -299,7 +301,10 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   if (!isRecord(json.value) || !Array.isArray(json.value.verdicts)) {
     return fail('bad-verdicts', 'the disprove answer has no "verdicts" list')
   }
-  const byId = new Map<string, { verdict: Verdict; reason: string; severity?: Severity }>()
+  const byId = new Map<
+    string,
+    { verdict: Verdict; reason: string; severity?: Severity; before?: BeforeAnswer }
+  >()
   let signals = NO_SIGNALS
   // A rejection names a position, never what the model wrote: its words could carry a link or a secret.
   for (const [index, item] of (json.value.verdicts as unknown[]).entries()) {
@@ -344,6 +349,9 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       ...(corrected && typeof item.severity === 'string'
         ? { severity: item.severity as Severity }
         : {}),
+      ...(parseBefore(item.before) === undefined
+        ? {}
+        : { before: parseBefore(item.before) as BeforeAnswer }),
     })
   }
   return {

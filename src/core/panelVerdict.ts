@@ -19,12 +19,17 @@
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
 //                   whether it examined the finding: it is posted as a question. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
+//                   questionMinors   how many of the questions are plain minors (rated minor, not a security finding, not
+//                               about the pull request doing what it says): each counts as one minor toward the mode's limit
+//                               and does not stop an approval by itself
 //                   blockingMinors / blockingMajors / blockingSecurity / blockingIntent
 //                               `blocking` split by what an approval mode needs to know, counted after folding: an
 //                               entry that absorbed others counts as the most serious of itself and them (a security
 //                               finding, then an intent finding (from the intent lens, or from any pass with the
 //                               `claim` tag: the change does not do what the pull request says), then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
+//                               A security finding the verifier showed was there before the change, rated minor, counts as a
+//                               minor (thereBefore.ts); the entries so marked are listed in `findings.before`
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
 //                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); `blocking` and its four parts are counted from these lists, and
@@ -87,6 +92,7 @@ const PANEL_ONLY = [
   'verifierReason',
   'split',
   'lowered',
+  'thereBefore',
   'tiebreak',
 ] as const
 
@@ -124,12 +130,22 @@ type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
 /**
+ * A security finding that is an ordinary minor: rated minor and confirmed by the verifier, which showed the problem was
+ * there before the change (thereBefore.ts). Every other security finding, a minor the verifier was not asked about or
+ * could not place before the change included, and every major or blocker, stays a security finding.
+ */
+const isOrdinaryMinor = (finding: PanelFinding): boolean =>
+  finding.thereBefore === true && finding.verdict === 'confirmed' && finding.severity === 'minor'
+
+/**
  * What an approval mode sees in one finding: a security finding (one in the security category, or one the security
  * lens reported) first, then one from the intent lens or tagged as an unmet claim of the pull request's text, then a
  * major or blocker, then a minor.
  */
 function weightOf(finding: PanelFinding): Weight {
-  if (finding.category === 'security' || finding.lens === 'security') return 'security'
+  if (isSecurityFinding(finding.category, finding.lens) && !isOrdinaryMinor(finding)) {
+    return 'security'
+  }
   if (finding.lens === 'intent' || finding.claim === true) return 'intent'
   return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
 }
@@ -154,6 +170,27 @@ function weighed(
     counts[WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'] += 1
   }
   return counts
+}
+
+/**
+ * The listed entries that are security findings counted as ordinary minors because the problem was there before the
+ * change: the entry itself, and no finding folded into it that is a security finding of any other kind.
+ */
+function thereBeforeIds(
+  findings: PublishFindings,
+  panelBlocking: readonly PanelFinding[],
+): string[] {
+  const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
+  return findings.blocking.flatMap((entry) => {
+    const own = byId.get(entry.id)
+    if (own === undefined || !isSecurityFinding(own.category, own.lens) || !isOrdinaryMinor(own)) {
+      return []
+    }
+    const others = (findings.folded?.[entry.id] ?? []).flatMap(
+      (member) => byId.get(member.id) ?? [],
+    )
+    return others.every((other) => weightOf(other) !== 'security') ? [entry.id] : []
+  })
 }
 
 /** The surviving findings that were rated on both sides of the nit line. */
@@ -295,11 +332,12 @@ export function panelVerdict(
         ? folded.lists
         : { ...folded.lists, folded: folded.folded }
   const weights = weighed(findings.blocking, panel.blocking, findings.folded ?? {})
+  const before = thereBeforeIds(findings, panel.blocking)
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
-    findings,
+    findings: before.length === 0 ? findings : { ...findings, before },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(

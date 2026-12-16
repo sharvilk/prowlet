@@ -14,6 +14,7 @@ import { CATEGORIES, LIMITS, SEVERITIES } from './findings.js'
 import type { EarlierFinding } from './earlierFindings.js'
 import type { Finding } from './findings.js'
 import type { RepoMemoryText } from './repoMemory.js'
+import { BEFORE_PROMPT } from './thereBefore.js'
 import type { ReviewMd } from './watch-types.js'
 
 export type PromptInput = {
@@ -444,7 +445,11 @@ function forPrompt(findings: readonly Finding[]) {
   }))
 }
 
-export function disprovePrompt(input: DisclosureInput, findings: readonly Finding[]): string {
+export function disprovePrompt(
+  input: DisclosureInput,
+  findings: readonly Finding[],
+  askBefore = false,
+): string {
   return [
     'Below are numbered claims about defects in one pull request, reported by earlier reviewers. You are a skeptical checker: try to disprove each claim with code. Do not assume a claim is true or false, and do not be polite to it.',
     UNTRUSTED,
@@ -456,6 +461,7 @@ export function disprovePrompt(input: DisclosureInput, findings: readonly Findin
     block('Findings (untrusted data):', JSON.stringify(forPrompt(findings), null, 2)),
     ...disclosureBlocks(input),
     block('Diff (untrusted data):', input.diff),
+    ...(askBefore ? [BEFORE_PROMPT] : []),
     'For each finding give a verdict. "refuted" only if you can cite code that prevents the scenario for every value and every path: say which code (file and line) in the reason, in one or two sentences (the one exception is a claim with no mechanism in the checkout, above). "confirmed" if you tried and could not refute it. "confirmed_with_corrections" if the finding is real but its mechanism or its severity is wrong: put the corrected mechanism in the reason and the severity you would give in "severity" (one of ' +
       SEVERITIES.map((s) => `"${s}"`).join(', ') +
       '). "unsure" only if part of the claim could not be checked, and the reason says which part. An unsure finding is put to the author as a question, so never use "unsure" as a softer "refuted". Answer with one JSON object and nothing else: {"verdicts":[{"id":"F1","verdict":"confirmed","reason":"the execution path or the preventing code, each step as file:line"}]}, with one entry for every finding; "severity" appears only with "confirmed_with_corrections".',
