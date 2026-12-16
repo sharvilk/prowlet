@@ -33,6 +33,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A question (a finding the double-check could not settle) is always asked on its own: it is never merged into a finding
   that stands, whichever way the examiner linked them, so it is no longer lost from the posted review. Two questions
   about one problem can still be one.
+- Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
+  `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
+  list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
+  finding above a nit is never in it. `[publishing] nit_detail` now defaults to `"title"` (it was `"short"`, the first
+  sentence of the nit's body): `"short"` and `"full"` still work, inside the section. The new `[publishing] fold_nits =
+  false` posts nits as before. Your private draft, and a draft you post from the window, still show nits inline and in
+  full.
+
+### Fixed
+
+- A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
+  many as fit and ends with "and K more nits"; the summary still counts them all.
+- An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
+  found and watched after the restart, like any other approval of its own.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

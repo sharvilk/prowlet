@@ -40,7 +40,7 @@ describe('a redacted review posts with markers', () => {
   })
 
   it('an approval carries the line and the owner notice has the clause', async () => {
-    const t = build({ ...APPROVE, outcome: redacted([SHOWN_NIT('n1')]) })
+    const t = build({ ...APPROVE, nitDetail: 'short', outcome: redacted([SHOWN_NIT('n1')]) })
     const step = await t.step()
     assert.equal(t.w.approved().length, 1)
     assert.ok(t.w.approved()[0]?.body.includes(REDACTED_LINE))
