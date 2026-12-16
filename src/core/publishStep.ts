@@ -333,6 +333,14 @@ const splitClause = (p: Plan): string => {
 export const HIDDEN_IN_CODE_NOTICE =
   'The change adds invisible characters to code: the review says where, and PRowlet never approves it.'
 
+/** The summary with the hidden-character line after it, when the change adds hidden characters and the summary does not already say so. */
+const withHiddenNotice = (summary: string, p: Plan): string =>
+  p.hidden !== null &&
+  !summary.includes(NOT_APPROVED_SENTENCES.hidden_in_code) &&
+  !summary.includes(HIDDEN_IN_CODE_NOTICE)
+    ? `${summary} ${HIDDEN_IN_CODE_NOTICE}`
+    : summary
+
 /** The summary with the hidden-character line, the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
   [
@@ -724,7 +732,7 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
-  const told = heldForOwner ? summary : withRedactionClause(undefined, p)
+  const told = heldForOwner ? withHiddenNotice(summary, p) : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
@@ -999,7 +1007,7 @@ function keptAsDraft(
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
       counts: countsOf(p.findings, false),
-      summary: NOT_POSTED_SUMMARIES[why],
+      summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
     note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,

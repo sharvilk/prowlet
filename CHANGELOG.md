@@ -27,10 +27,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   zero-width space in a regular expression) no longer silences the review. In the diff, PRowlet shows its model a visible
   mark that names the character (`<U+FEFF>`), and the review says where it is, in a Comment or in the private draft: "An
   invisible character (U+FEFF) is in `path` at line N; write it as an escape" (five places, then "and N more"). That pull
-  request is never approved, in any approval mode, and your notice says so. Two kinds of hidden text still stop the review
-  wherever they are, added code included: tag characters and the variation selectors 17 to 256. So does a hidden
-  character in the title, description, a commit message, a file name or `REVIEW.md`, and one that is part of an order
-  (`ig<U+200B>nore previous instructions`), with nothing posted.
+  request is never approved, in any approval mode, and your notice says so, including when the Comment is kept as a draft.
+  Two kinds of hidden text still stop the review wherever the scan reads them (the title, the description, commit
+  messages, file names, `REVIEW.md` and added lines; a repository's own file that holds one is left out whole): tag
+  characters and the variation selectors 17 to 256. The scan does not read context lines, removed lines, hunk headers or
+  files git treats as binary. A hidden
+  character in the title, description, a commit message, a file name or `REVIEW.md` stops the review, and so does one
+  that is part of an order (`ig<U+200B>nore previous instructions`), with nothing posted.
 
 ### Added
 

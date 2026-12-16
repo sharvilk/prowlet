@@ -9,7 +9,18 @@ import { NOT_APPROVED_SENTENCES, approvalBlock } from '../../src/core/approvalGa
 import { markerFor } from '../../src/core/marker.js'
 import { MAX_HIDDEN_PLACES, scanPreTrust, shownDiff } from '../../src/core/pretrust.js'
 import type { PreTrustInput, PreTrustResult } from '../../src/core/pretrust.js'
-import { intentPrompt } from '../../src/core/prompts.js'
+import {
+  crossPrompt,
+  disprovePrompt,
+  followupPrompt,
+  intentPrompt,
+  reviewerPrompt,
+  scrutinyPrompt,
+  securityPrompt,
+  tiebreakPrompt,
+  topUpPrompt,
+  tracePrompt,
+} from '../../src/core/prompts.js'
 import { decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { Decision, PolicyInput } from '../../src/core/publication-types.js'
 import { asCleanedFinding, hiddenLines, publish } from '../../src/core/publisher.js'
@@ -107,6 +118,32 @@ describe('what the model is shown', () => {
     } as unknown as Parameters<typeof intentPrompt>[0])
     assert.ok(prompt.includes('a<U+200B>b'))
     assert.ok(!prompt.includes(ZWSP))
+  })
+
+  it('reaches every prompt that shows a diff: each is shown the mark and never the character', () => {
+    const input = {
+      title: 'Fix it',
+      body: 'A change.',
+      commitMessages: ['fix: it'],
+      diff,
+      paths: ['src/a.ts'],
+    } as unknown as Parameters<typeof intentPrompt>[0]
+    const prompts: Record<string, string> = {
+      reviewer: reviewerPrompt(input),
+      intent: intentPrompt(input),
+      trace: tracePrompt(input),
+      security: securityPrompt(input),
+      topUp: topUpPrompt(input, []),
+      scrutiny: scrutinyPrompt(input, []),
+      disprove: disprovePrompt(input, []),
+      followup: followupPrompt(input, []),
+      cross: crossPrompt(input, []),
+      tiebreak: tiebreakPrompt(input, []),
+    }
+    for (const [name, prompt] of Object.entries(prompts)) {
+      assert.ok(prompt.includes('a<U+200B>b'), `${name} shows the mark`)
+      assert.ok(!prompt.includes(ZWSP), `${name} never shows the character`)
+    }
   })
 })
 

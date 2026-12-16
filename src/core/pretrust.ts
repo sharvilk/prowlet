@@ -2065,16 +2065,10 @@ function scanUnit(c: Collector, where: Where, lines: Line[], standDown?: StandDo
   scanReadable(c, where, lines, standDown)
 }
 
-/** The steering rules over a unit's lines, read the way a person reads them. */
+/** The steering rules over a unit's lines. */
 function scanReadable(c: Collector, where: Where, lines: Line[], standDown?: StandDown): void {
   if (c.full) return
-  // The allowed "@" + zero-width space + name is read without the space, as the person reading it sees it.
-  const read = atNameAllowed(where.source)
-    ? lines.map((l) =>
-        l.text.includes('\u200b') ? { ...l, text: l.text.replace(AT_ZWSP, '') } : l,
-      )
-    : lines
-  scanSteering(c, where, read, standDown)
+  scanSteering(c, where, lines, standDown)
 }
 
 function proseLines(text: string): Line[] {

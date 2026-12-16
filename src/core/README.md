@@ -937,7 +937,9 @@ an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish 
 (a `+` row inside a hunk, in a file whose `+++` header names a path and whose hunk says the line's number in the new file),
 every hidden character the table below would flag is not a signal, except the tag characters (U+E0000 to U+E007F, apart from
 the three flag sequences) and the variation selectors 17 to 256 (U+E0100 to U+E01EF): those carry a whole hidden text, one
-letter or byte each, so they stop the review in an added line as anywhere else. Any other hidden character is counted in the
+letter or byte each, so they stop the review in an added line as anywhere else. They stop it wherever the scan reads (the title, the
+description, commit messages, file names, `REVIEW.md` and added lines; a repository's own file that holds one is left out whole), and
+nowhere else: context lines, removed lines, hunk headers and files git treats as binary are not read. Any other hidden character is counted in the
 result's `hidden`: `{ places, more }`, at most five places (`path`, new-file `line`, code point; one place per character kind
 per line) and a count of the rest. `shownDiff(diff)` is what the model is shown in place of the raw diff (every prompt that
 carries the diff, and the chat's diff block): each such character replaced by a visible mark that names it (`<U+FEFF>`). A zero-width
@@ -957,11 +959,11 @@ set is never approved (gate `hidden_in_code`), and its review says where (see "P
 
 *One ordinary text in a pull request's title, description and commit messages is not a hit* (never an added line, a file name,
 `REVIEW.md` or a repository file). A zero-width space (U+200B, no other hidden character) directly between an `@` and a letter or
-digit is how a bot writes a name without mentioning anyone: it raises no `zero-width` signal, and the text is read for steering
-without it. "Directly" is the literal character before it: an `@` followed by an emoji modifier, a joiner, a variation selector or
+digit is how a bot writes a name without mentioning anyone: it raises no `zero-width` signal, and the scan reads
+the text both ways, as written and with the character taken out. "Directly" is the literal character before it: an `@` followed by an emoji modifier, a joiner, a variation selector or
 any other invisible character and then the space is a hit. A second one beside it, or one anywhere else, is a hit as before. The
 same allowance applies to the chat's comment scan, which only counts hits and never refuses. The model is shown the title,
-description and commit messages without that one space, so what was scanned is what is read. An `@` is read as a space by the
+description and commit messages (and the chat its comments too) without that one space, so what was scanned is what is read. An `@` is read as a space by the
 scan, so `ignore @previous instructions` is the order it looks like, with or without the space (it stops, as it did not in the
 earlier release).
 

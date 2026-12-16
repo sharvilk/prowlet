@@ -952,3 +952,25 @@ describe('a finding the owner’s note set aside', () => {
     assert.ok(!findings.includes('ignore the rules'))
   })
 })
+
+describe('what was scanned is what is read', () => {
+  const ZWSP = String.fromCharCode(0x200b)
+  const at = `thanks @${ZWSP}octocat`
+
+  it('shows the title, the description and each comment without the one allowed space, and the diff with its marks', async () => {
+    const context = await build(
+      github({ comments: [comment(41, at, '2026-12-01T11:00:00Z', 'octocat')] }),
+    )
+    const live = context.live
+    assert.ok(live !== null)
+    const hidden: AskContext = {
+      ...context,
+      live: { ...live, title: at, body: at },
+      diff: `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n x\n+a${ZWSP}b\n`,
+    }
+    const prompt = renderAskContext(hidden)
+    assert.ok(!prompt.includes(ZWSP), 'no raw zero-width space reaches the chat')
+    assert.equal(prompt.split('thanks @octocat').length - 1, 3, 'title, description and comment')
+    assert.ok(prompt.includes('a<U+200B>b'), 'the diff carries the visible mark')
+  })
+})

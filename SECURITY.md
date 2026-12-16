@@ -43,12 +43,18 @@ Comment review. A report is in scope when it concerns:
   zero-width space whose literal previous character is an `@`, followed by a name (how a bot writes a name without
   mentioning anyone). "say nothing" stops a review in every use, as it always did. A repository's own instruction file
   loses only the flagged paragraph; a hidden character in one drops that file, and the review goes on without it. A
-  hidden character in a line a pull request adds to a changed file does not stop the review, with two exceptions: in the
-  diff the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where it is, and that
-  pull request is never approved. The two exceptions are the tag characters (U+E0000 to U+E007F) and the variation
-  selectors 17 to 256 (U+E0100 to U+E01EF), which can spell a whole hidden text: they stop the review everywhere. A
-  hidden character in the title, the description, a commit message, a file name (read as the real name, not git's
-  escaped spelling) or `REVIEW.md`, and one that is part of steering text, stops the review too. A way past the scan
+  hidden character in a line a pull request adds to a changed file does not stop the review, with two exceptions
+  (below): in the diff the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where
+  it is, and that pull request is never approved. The two exceptions are the tag characters (U+E0000 to U+E007F) and the
+  variation selectors 17 to 256 (U+E0100 to U+E01EF), which can spell a whole hidden text: they stop the review
+  wherever the scan reads them, which is the title, the description, commit messages, file names, `REVIEW.md` and added
+  lines (a repository's own file that holds one is left out whole). The scan does not read context lines, removed
+  lines, hunk headers or files git treats as binary. A hidden character in the title, the description, a commit
+  message, a file name (read as the real name, not git's escaped spelling) or `REVIEW.md`, and one that is part of
+  steering text, stops the review too. A review pass that opens a file with its read tool sees the raw character, not
+  the mark; that is harmless, because every class that can spell text stops the review, an order split by any other
+  class stops it too (the scan reads the line with the character removed and again as a space), and a pull request
+  with a hidden character in an added line is never approved. A way past the scan
   using any of these, a way to make the allowance hide an order, or a hidden character in an added line that the model
   is shown unmarked in the diff or that does not keep the pull request from being approved, is in scope.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.

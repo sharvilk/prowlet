@@ -8,6 +8,8 @@ import { describe, it } from 'node:test'
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { HIDDEN_IN_CODE_NOTICE } from '../../src/core/publishStep.js'
+import { markerFor } from '../../src/core/marker.js'
+import { OWNER } from '../fixtures/github.js'
 import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
@@ -50,6 +52,53 @@ describe('a pull request that adds a hidden character to code', () => {
     )
     assert.equal(step.outcome?.kind, 'posted')
     assert.ok(!('holdsApproval' in (step.outcome ?? {})) || step.outcome?.holdsApproval !== true)
+  })
+
+  it('the same holds when the pull request text is passed, the way a real review passes it', async () => {
+    const t = build({
+      ...APPROVE,
+      panelText: { body: 'A change.', commitMessages: ['fix: it'] },
+      outcome: { ...outcomeOf({ kept: [nit()] }), diff: HIDDEN_DIFF },
+    })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [], 'no approval')
+    assert.equal(t.w.commented().length, 1)
+    assert.ok((t.w.commented()[0]?.body ?? '').includes(`- ${PLACE}`))
+    assert.equal(step.notification?.kind, 'posted')
+  })
+
+  it('a Comment the last look keeps as a draft still tells the owner about the character', async () => {
+    const t = build({
+      ...APPROVE,
+      panelText: { body: 'A change.', commitMessages: ['fix: it'] },
+      outcome: { ...outcomeOf({ kept: [blocker()] }), diff: HIDDEN_DIFF },
+      publishLater: 'draft',
+    })
+    const step = await t.step()
+    assert.deepEqual([t.w.commented(), t.w.approved()], [[], []])
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.ok(
+      step.notification?.summary?.includes(HIDDEN_IN_CODE_NOTICE) ?? false,
+      String(step.notification?.summary),
+    )
+  })
+
+  it('a Comment that ends as the owner’s own pending draft still tells the owner about the character', async () => {
+    const t = build({
+      ...APPROVE,
+      panelText: { body: 'A change.', commitMessages: ['fix: it'] },
+      outcome: { ...outcomeOf({ kept: [blocker()] }), diff: HIDDEN_DIFF },
+      reviews: [
+        { id: 77, state: 'PENDING', user: { login: OWNER }, body: `old\n\n${markerFor(HEAD)}` },
+      ],
+    })
+    const step = await t.step()
+    assert.deepEqual(t.w.calls, [])
+    assert.equal(step.notification?.reviewId, '77')
+    assert.ok(
+      step.notification?.summary?.includes(HIDDEN_IN_CODE_NOTICE) ?? false,
+      String(step.notification?.summary),
+    )
   })
 
   it('the same review without the character is approved: the gate is the only difference', async () => {
