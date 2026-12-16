@@ -120,6 +120,12 @@ export type ChangedFile = {
   /** The path before a rename, otherwise null. */
   oldPath: string | null
   changedLines: string[] | null
+  /**
+   * The git mode of every side of the change the diff shows (see `DiffFile.modes`); a side whose mode is not known is
+   * null. Absent when the file came from a path alone. A document is judged as a document only when every mode is the
+   * one of a regular file (100644): an unknown one keeps the stricter rule.
+   */
+  modes?: (string | null)[]
 }
 
 /** What an approval needs besides the review itself: the pull request's state and the two acknowledgements. */

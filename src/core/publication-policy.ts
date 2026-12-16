@@ -169,6 +169,8 @@ function wellFormedInput(input: PolicyInput): boolean {
         isObject(f) &&
         text(f.path) &&
         stringOrNull(f.oldPath) &&
+        (f.modes === undefined ||
+          (Array.isArray(f.modes) && f.modes.every((m) => typeof m === 'string' || m === null))) &&
         (f.changedLines === null ||
           (Array.isArray(f.changedLines) && f.changedLines.every((l) => typeof l === 'string'))),
     )

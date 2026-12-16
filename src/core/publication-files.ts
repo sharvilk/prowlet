@@ -277,8 +277,18 @@ function addsPolicyDocument(path: string, changedLines: readonly string[] | null
   )
 }
 
+const REGULAR_MODE = '100644'
+const EXECUTABLE_MODE = '100755'
+
 /** A Markdown, reStructuredText or AsciiDoc file by its name: a document, whatever folder it is in. */
 const isDocumentName = (name: string): boolean => /\.(md|markdown|rst|adoc|asciidoc)$/.test(name)
+
+/**
+ * A folder whose files a tool renders, copies or loads whatever their extension (a chart's `templates/` and `crds/`,
+ * Ansible's `templates/`, `files/` and `roles/`, a Terraform `.terraform/` cache): a document in one is not inert, so it
+ * keeps the folder's infrastructure rule.
+ */
+const LOADED_FOLDER = /(^|\/)(templates?|crds|files|roles|group_vars|host_vars|\.terraform)\//
 
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
 function* matchingKinds(
@@ -388,8 +398,12 @@ function* matchingKinds(
     yield 'auto-run'
   }
   if (isAccessPolicyPath(p, name)) yield 'access-policy'
-  // A document in an infrastructure folder is a document: only the folder rules are lifted for it.
-  const folderMakesInfrastructure = !(documentsAreDocuments && isDocumentName(name))
+  // A document in an infrastructure folder where documents are inert is a document: only the folder rules are lifted for it.
+  const folderMakesInfrastructure = !(
+    documentsAreDocuments &&
+    isDocumentName(name) &&
+    !LOADED_FOLDER.test(p)
+  )
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
@@ -444,12 +458,17 @@ export function chartRootsOf(files: ChangedFile[]): string[] {
  * either side is sensitive. A lockfile counts unless the change is only hashes (see `isHashesOnly`).
  */
 export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): SensitiveKind | null {
-  // A rename between a document and anything else is judged by the folder rules as if the document were not one.
+  // A rename between a document and anything else is judged by the folder rules as if the document were not one; so is a
+  // file that only has a document's name: one whose mode on any side is unknown or is not a regular file's (a script, a
+  // link, a submodule).
   const mixed =
     file.oldPath !== null &&
     isDocumentName(baseName(norm(file.path))) !== isDocumentName(baseName(norm(file.oldPath)))
-  const now = kindOfPath(file.path, chartRoots, !mixed)
-  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, !mixed)
+  const regular =
+    file.modes !== undefined && file.modes.length > 0 && file.modes.every((m) => m === REGULAR_MODE)
+  const asDocument = !mixed && regular
+  const now = kindOfPath(file.path, chartRoots, asDocument)
+  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, asDocument)
   if (now === 'lockfile' || before === 'lockfile') {
     if (
       file.oldPath === null &&
@@ -461,6 +480,14 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
     return 'lockfile'
   }
   const found = now ?? before
+  // A document-named file that is executable runs as a script wherever it is kept.
+  if (
+    found === null &&
+    file.modes?.includes(EXECUTABLE_MODE) === true &&
+    [file.path, file.oldPath].some((p) => p !== null && isDocumentName(baseName(norm(p))))
+  ) {
+    return 'auto-run'
+  }
   // An infrastructure file (a CloudFormation `template.yaml`) that adds a policy is named for the policy.
   if (
     (found === null || found === 'infrastructure') &&

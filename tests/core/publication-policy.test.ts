@@ -22,6 +22,7 @@ import {
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
 import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
+import { changedFilesOf } from '../../src/core/changedFiles.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
 
@@ -3217,14 +3218,20 @@ describe('a who-reason draft needs the review to be sound', () => {
 })
 
 describe('a document in an infrastructure folder', () => {
-  const kind = (path: string, over: Partial<ChangedFile> = {}) => sensitiveKind(file(path, over))
+  const regular = (path: string, over: Partial<ChangedFile> = {}) =>
+    file(path, {
+      modes:
+        over.oldPath === undefined || over.oldPath === null ? ['100644'] : ['100644', '100644'],
+      ...over,
+    })
+  const kind = (path: string, over: Partial<ChangedFile> = {}) => sensitiveKind(regular(path, over))
 
   it('is judged as the document it is, in every folder that makes a file infrastructure', () => {
     for (const p of [
       'infra/README.md',
       'terraform/modules/vpc/README.markdown',
       'k8s/docs/runbook.rst',
-      'charts/app/NOTES.adoc',
+      'charts/app/README.adoc',
       'helm/guide.asciidoc',
       'deploy/ansible/README.MD',
       'src/infrastructure/overview.md',
@@ -3250,12 +3257,12 @@ describe('a document in an infrastructure folder', () => {
   })
 
   it('lifts only the folder rules: a document under a Helm chart is a document, a manifest beside it is not', () => {
-    const chart = [file('deploy/app/Chart.yaml'), file('deploy/app/README.md')]
+    const chart = [regular('deploy/app/Chart.yaml'), regular('deploy/app/README.md')]
     assert.equal(firstSensitiveKind([chart[1]!]), null)
     assert.equal(firstSensitiveKind(chart), 'infrastructure')
     assert.equal(sensitiveKind(chart[1]!, ['deploy/app/']), null)
     assert.equal(
-      sensitiveKind(file('deploy/app/templates/x.yaml'), ['deploy/app/']),
+      sensitiveKind(regular('deploy/app/templates/x.yaml'), ['deploy/app/']),
       'infrastructure',
     )
   })
@@ -3273,6 +3280,95 @@ describe('a document in an infrastructure folder', () => {
     assert.equal(kind('infra/db/migrations/notes.md'), 'migration')
   })
 
+  it('keeps the rule for a document in a folder whose files a tool renders or loads', () => {
+    for (const p of [
+      'charts/app/templates/deploy.md',
+      'charts/app/templates/_helpers.md',
+      'helm/templates/x.md',
+      'charts/app/crds/x.md',
+      'charts/app/charts/sub/templates/x.rst',
+      'deploy/ansible/roles/web/templates/motd.md',
+      'ansible/files/notes.adoc',
+      'terraform/templates/policy.md',
+      'infra/.terraform/modules/x/README.md',
+    ]) {
+      assert.equal(kind(p), 'infrastructure', p)
+    }
+    assert.equal(
+      sensitiveKind(regular('deploy/app/templates/x.md'), ['deploy/app/']),
+      'infrastructure',
+    )
+    assert.equal(kind('charts/app/README.md'), null)
+    assert.equal(kind('infra/docs/templating.md'), null)
+  })
+
+  it('is a document only when every side of the change is a regular file', () => {
+    const withModes = (path: string, modes?: (string | null)[], over: Partial<ChangedFile> = {}) =>
+      sensitiveKind(file(path, modes === undefined ? over : { modes, ...over }))
+    assert.equal(withModes('infra/deploy.md', ['100644']), null)
+    assert.equal(withModes('infra/deploy.md', ['100644', '100644']), null)
+    assert.equal(withModes('infra/deploy.md', ['100755']), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', ['100644', '100755']), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', ['120000']), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', ['160000']), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', ['100644', null]), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', [null]), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', []), 'infrastructure')
+    assert.equal(withModes('infra/deploy.md', undefined), 'infrastructure')
+    assert.equal(
+      withModes('infra/deploy.md', ['100644', '100755'], { oldPath: 'infra/old.md' }),
+      'infrastructure',
+    )
+  })
+
+  it('reads the modes from a real diff: a plain document passes, an executable, a link and a bare rename do not', () => {
+    const section = (head: string[]) =>
+      [...head, '--- a/infra/R.md', '+++ b/infra/R.md', '@@ -1 +1 @@', '-a', '+b', ''].join('\n')
+    const kinds = (diff: string) => changedFilesOf(diff).map((f) => sensitiveKind(f))
+    assert.deepEqual(
+      kinds(section(['diff --git a/infra/R.md b/infra/R.md', 'index 1..2 100644'])),
+      [null],
+    )
+    assert.deepEqual(
+      kinds(
+        section(['diff --git a/infra/R.md b/infra/R.md', 'new file mode 100755', 'index 0..2']),
+      ),
+      ['infrastructure'],
+    )
+    assert.deepEqual(
+      kinds(
+        section(['diff --git a/infra/R.md b/infra/R.md', 'old mode 100644', 'new mode 100755']),
+      ),
+      ['infrastructure'],
+    )
+    assert.deepEqual(
+      kinds(
+        section(['diff --git a/infra/R.md b/infra/R.md', 'new file mode 120000', 'index 0..2']),
+      ),
+      ['infrastructure'],
+    )
+    assert.deepEqual(
+      kinds(
+        [
+          'diff --git a/infra/R.md b/infra/Q.md',
+          'similarity index 100%',
+          'rename from infra/R.md',
+          'rename to infra/Q.md',
+          '',
+        ].join('\n'),
+      ),
+      ['infrastructure'],
+    )
+  })
+
+  it('an executable document is a script wherever it is kept', () => {
+    assert.equal(sensitiveKind(file('docs/run.md', { modes: ['100755'] })), 'auto-run')
+    assert.equal(sensitiveKind(file('docs/run.md', { modes: ['100644', '100755'] })), 'auto-run')
+    assert.equal(sensitiveKind(file('docs/run.md', { modes: ['100644'] })), null)
+    assert.equal(sensitiveKind(file('docs/run.md', { modes: ['120000'] })), null)
+    assert.equal(sensitiveKind(file('scripts/run.sh', { modes: ['100755'] })), null)
+  })
+
   it('a rename between a document and anything else counts as the something else', () => {
     const rename = (oldPath: string, path: string) => kind(path, { oldPath })
     assert.equal(rename('infra/main.tf', 'docs/main.md'), 'infrastructure')
@@ -3286,7 +3382,7 @@ describe('a document in an infrastructure folder', () => {
   })
 
   it('does not stop an approval, and a sibling infrastructure file still does', () => {
-    const doc = file('infra/README.md')
+    const doc = regular('infra/README.md')
     assert.deepEqual(approving({ ...base(), files: [file('src/app.ts'), doc] }), {
       kind: 'approve',
       reason: 'clean_pass_opted_in',
