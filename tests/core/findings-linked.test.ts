@@ -7,19 +7,24 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { main } from '../../src/core/cli.js'
 import { windowActions } from '../../src/core/command-window.js'
 import { earlierFindingsOf, splitDismissedEarlier } from '../../src/core/earlierFindings.js'
+import type { HoldingFinding } from '../../src/core/findingDismissals.js'
 import {
   findingsViewOf,
   holdingFindingsOf,
   holdsWithoutDismissal,
   labelsOf,
+  linkedStillHolding,
   liveDismissals,
   refOf,
+  sameProblemSentence,
 } from '../../src/core/findingDismissals.js'
 import type { Ports } from '../../src/core/ports.js'
+import { pullDetail } from '../../src/core/pullDetail.js'
 import type {
   KeptFinding,
   NewJob,
   NewReviewRecord,
+  StoredDismissal,
   WatchStore,
 } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -168,7 +173,7 @@ const marks = (out: string): string[] =>
     .split('\n')
     .flatMap((l) => (/same problem as (F\d+)/.exec(l) ? [l.trim().split(/\s+/)[0] as string] : []))
 const SENTENCE =
-  /; (F\d+ \([a-z]+(, security)?\)(,| and)? ?.*(is|are) the same problem and still holds?\b.*)/
+  /; (\d+ more findings? (is|are) the same problem and still holds? the approval: F\d+ .*)/
 
 describe('prowlet findings marks the findings that are one problem', () => {
   it('a review with no links reads as before', async () => {
@@ -253,7 +258,7 @@ describe('prowlet findings marks the findings that are one problem', () => {
     assert.equal(done.code, 0)
     assert.match(
       done.out,
-      /; F1 \(major\) is the same problem and still holds the approval; dismiss it too if it is not a problem; nothing changes on GitHub/,
+      /; 1 more finding is the same problem and still holds the approval: F1 \(major\); dismiss it too if it is not a problem; nothing changes on GitHub/,
     )
     const out = await findings()
     assert.match(out, /1 of 2 findings hold the approval/)
@@ -282,7 +287,7 @@ describe('a dismissal names the others of the same problem that still hold', () 
     assert.equal(done.code, 0)
     assert.match(
       done.out,
-      /; F2 \(major, security\) and F3 \(minor\) are the same problem and still hold the approval; dismiss them too if they are not a problem; nothing changes on GitHub/,
+      /; 2 more findings are the same problem and still hold the approval: F2 \(major, security\) and F3 \(minor\); dismiss them too if they are not a problem; nothing changes on GitHub/,
     )
     assert.equal(store.listDismissals('acme/api', 412).length, 1)
   })
@@ -293,7 +298,7 @@ describe('a dismissal names the others of the same problem that still hold', () 
     const done = await dismiss('F1')
     assert.match(
       done.out,
-      /; F2 \(major, security\) is the same problem and still holds the approval; dismiss it too if it is not a problem; nothing changes on GitHub/,
+      /; 1 more finding is the same problem and still holds the approval: F2 \(major, security\); dismiss it too if it is not a problem; nothing changes on GitHub/,
     )
     const last = await dismiss('F2')
     assert.doesNotMatch(last.out, /same problem/)
@@ -482,5 +487,328 @@ describe('the reviewer’s probes, again', () => {
       place('f3', 'src/p3.ts', { sameAs: 'n' }),
     ])
     assert.deepEqual(marks(await findings()), ['F2'])
+  })
+})
+
+const unlisted = (id: string, over: Partial<HoldingFinding> = {}): HoldingFinding => ({
+  id,
+  key: `k-${id}`,
+  severity: 'major',
+  category: 'correctness',
+  path: 'src/a.ts',
+  title: 'T',
+  kind: 'blocking',
+  security: false,
+  ref: 'r',
+  dismissed: null,
+  raised: null,
+  setAsideByNote: null,
+  storedIds: [],
+  siblings: [],
+  sameProblemWith: [],
+  sameProblemAs: null,
+  ...over,
+})
+
+describe('which findings still hold, as the sentence counts them', () => {
+  it('leaves out a dismissed member, a member a note set aside, and one the same dismissal already reaches', () => {
+    const first = unlisted('F1', { sameProblemWith: ['F2', 'F3', 'F4', 'F5'], siblings: ['F5'] })
+    const list = [
+      first,
+      unlisted('F2'),
+      unlisted('F3', { dismissed: { reason: 'r', at: 1 } }),
+      unlisted('F4', { setAsideByNote: 'm-0a1b2c3d' }),
+      unlisted('F5'),
+    ]
+    assert.deepEqual(
+      linkedStillHolding(list, first).map((f) => f.id),
+      ['F2'],
+    )
+  })
+
+  it('--include-same-title does not name the sibling it already covers', async () => {
+    seed([
+      place('f1', 'src/p1.ts', { text: 'Same title\nFirst body of it.' }),
+      place('f2', 'src/p1.ts', { text: 'Same title\nAnother body of it.', sameAs: 'f3' }),
+      place('f3', 'src/p3.ts', { sameAs: 'f1' }),
+    ])
+    const done = await dismiss('F1', '--include-same-title')
+    assert.equal(done.code, 0)
+    assert.match(
+      done.out,
+      /1 more finding is the same problem and still holds the approval: F3 \(major\);/,
+    )
+    assert.doesNotMatch(done.out, /F2 \(/)
+  })
+
+  it('the findings folded into a question are one problem, and the question itself is not one of them', async () => {
+    seed([
+      place('f1', 'src/p1.ts', { kept: false, verdict: 'unsure' }),
+      place('f2', 'src/p2.ts', { sameAs: 'f1' }),
+      place('f3', 'src/p3.ts', { sameAs: 'f1' }),
+    ])
+    const out = await findings()
+    assert.deepEqual(marks(out), ['F2'])
+    assert.match(out, /F3 .*p1\.ts/)
+  })
+
+  it('a record that kept fold_duplicates off has no groups, whatever the setting is now', async () => {
+    seed([place('f1', 'src/p1.ts'), place('f2', 'src/p2.ts', { sameAs: 'f1' })], {
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [], foldDuplicates: false },
+    })
+    assert.deepEqual(marks(await findings()), [])
+    assert.doesNotMatch((await dismiss('F1')).out, /same problem/)
+  })
+
+  it('an older record takes the setting now, as the window does', async () => {
+    const off =
+      '[github]\naccount = "octo-owner"\n[watch]\nallow = "all"\n[publishing]\nfold_duplicates = false\n'
+    seed([place('f1', 'src/p1.ts'), place('f2', 'src/p2.ts', { sameAs: 'f1' })])
+    const out: string[] = []
+    const code = await main(
+      ['findings', 'acme/api#412'],
+      { out: (t) => out.push(t), err: () => undefined },
+      ports(off),
+      { version: '0' },
+    )
+    assert.equal(code, 0)
+    assert.deepEqual(marks(out.join('')), [])
+  })
+})
+
+describe('one function for the page and the marks', () => {
+  const live = (fingerprint: string, at: number): StoredDismissal => ({
+    fingerprint,
+    title: 't',
+    reason: 'r',
+    severity: 'major',
+    security: false,
+    headSha: HEAD,
+    dismissedAt: at,
+    revokedAt: null,
+  })
+
+  it('a finding dismissed before the review was kept is not one of its problems, as in the window', async () => {
+    const list = [place('f1', 'src/p1.ts'), place('f2', 'src/p2.ts', { sameAs: 'f1' })]
+    const rec = record({ findings: list })
+    const key = earlierFindingsOf(rec, {})[0]?.key as string
+    // made before the review was kept, and the record carries no mark
+    const dismissals = [live(key, rec.createdAt - 1000)]
+    const view = holdingFindingsOf(rec, {}, dismissals)
+    assert.deepEqual(
+      view.map((f) => [f.id, f.sameProblemAs, f.sameProblemWith]),
+      [
+        ['F1', null, []],
+        ['F2', null, []],
+      ],
+    )
+  })
+
+  it('stored findings joined into one finding that fold into two entries make one problem of the entries', () => {
+    const a = place('f1', 'src/p1.ts')
+    const b = place('f2', 'src/p2.ts')
+    const c = place('f3', 'src/p1.ts', { sameAs: 'f2' })
+    const view = holdingFindingsOf(record({ findings: [a, b, c] }), {}, [])
+    assert.deepEqual(
+      view.map((f) => [f.id, f.storedIds.join('+'), f.sameProblemWith.join(',')]),
+      [
+        ['F1', 'f1+f3', 'F2'],
+        ['F2', 'f2', 'F1'],
+      ],
+    )
+  })
+
+  // What the window's page shows, read from its own entries: the holding findings that stand in one entry.
+  const pageGroups = (
+    rec: NewReviewRecord,
+    dismissals: readonly StoredDismissal[],
+    settings: Parameters<typeof holdingFindingsOf>[1],
+    fold: boolean | undefined,
+  ): { page: string[]; marks: string[] } => {
+    const holding = holdingFindingsOf(rec, settings, dismissals, fold)
+    const detail = pullDetail({
+      record: rec,
+      usage: [],
+      holding: holding.map((f) => ({ id: f.id, key: f.key, storedIds: f.storedIds })),
+      ...(fold === undefined ? {} : { foldDuplicates: fold }),
+      dismissals,
+    })
+    const entries = new Map<string, Set<string>>()
+    for (const d of detail?.findings ?? []) {
+      if (d.holdId === null) continue
+      const entry =
+        d.posted === 'folded' && d.foldedInto !== null
+          ? d.foldedInto
+          : d.posted === 'listed' || d.posted === 'question'
+            ? d.id
+            : null
+      if (entry === null) continue
+      entries.set(entry, (entries.get(entry) ?? new Set()).add(d.holdId))
+    }
+    // holding findings that share an entry are one problem
+    const merged: Set<string>[] = []
+    for (const group of entries.values()) {
+      const touching = merged.filter((m) => [...group].some((id) => m.has(id)))
+      const joined = new Set(group)
+      for (const m of touching) {
+        for (const id of m) joined.add(id)
+        merged.splice(merged.indexOf(m), 1)
+      }
+      merged.push(joined)
+    }
+    const canon = (sets: Iterable<Iterable<string>>): string[] =>
+      [...sets]
+        .map((g) => [...g].sort().join('+'))
+        .filter((g) => g.includes('+'))
+        .sort()
+    return {
+      page: canon(merged),
+      marks: canon(holding.map((f) => [f.id, ...f.sameProblemWith])).filter(
+        (g, i, all) => all.indexOf(g) === i,
+      ),
+    }
+  }
+
+  it('on generated records the marks are the page’s entries', () => {
+    let seedValue = 20261216
+    const next = (n: number): number => {
+      seedValue = (Math.imul(seedValue, 1664525) + 1013904223) >>> 0
+      return seedValue % n
+    }
+    const severities = ['blocker', 'major', 'minor', 'nit'] as const
+    let records = 0
+    let grouped = 0
+    let withMerged = 0
+    let withDismissals = 0
+    for (let n = 0; n < 1500; n++) {
+      const count = 1 + next(14)
+      const list: KeptFinding[] = []
+      for (let i = 0; i < count; i++) {
+        const file = `src/f${next(4)}.ts`
+        const kind = next(10)
+        const finding = place(`f${i + 1}`, file, {
+          severity: severities[next(4)] as KeptFinding['severity'],
+          text: `Slip ${next(3)} in ${file}\nBody ${next(2)}.`,
+          lens: next(5) === 0 ? 'security' : 'correctness',
+          ...(kind === 0 ? { kept: false, verdict: 'refuted' as const } : {}),
+          ...(kind === 1 ? { kept: false, verdict: 'unsure' as const } : {}),
+          ...(kind === 2 ? { lowered: true } : {}),
+          ...(kind === 3 ? { dismissed: true as const } : {}),
+          ...(kind === 4 ? { noteAside: 'm-0a1b2c3d' as never } : {}),
+          ...(next(3) === 0 ? { sameAs: `f${1 + next(count)}` } : {}),
+        })
+        list.push(finding)
+      }
+      const fold = [undefined, true, false][next(3)]
+      const rec = record({
+        findings: list,
+        postedKind: next(2) === 0 ? 'comment' : 'draft',
+        coverage: {
+          readInFull: [],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+          ...(next(2) === 0 ? { foldDuplicates: next(2) === 0 } : {}),
+        },
+      })
+      const keys = earlierFindingsOf(rec, {
+        refutedHoldsApproval: 'all',
+        loweredHoldsApproval: true,
+      }).map((f) => f.key)
+      const dismissals = keys.flatMap((key) =>
+        next(4) === 0 ? [live(key, rec.createdAt + (next(2) === 0 ? -1000 : 1000))] : [],
+      )
+      const settings =
+        next(2) === 0 ? {} : { refutedHoldsApproval: 'all', loweredHoldsApproval: true }
+      const got = pageGroups(rec, dismissals, settings, fold)
+      assert.deepEqual(got.marks, got.page, JSON.stringify({ list, fold, dismissals, settings }))
+      records++
+      if (got.page.length > 0) grouped++
+      if (holdingFindingsOf(rec, settings, dismissals, fold).some((f) => f.storedIds.length > 1))
+        withMerged++
+      if (dismissals.length > 0) withDismissals++
+    }
+    assert.equal(records, 1500)
+    assert.ok(grouped > 150, `records with a group: ${grouped}`)
+    assert.ok(withMerged > 100, `records with a joined finding: ${withMerged}`)
+    assert.ok(withDismissals > 300, `records with dismissals: ${withDismissals}`)
+    console.log(
+      `parity: ${records} records, ${grouped} with a group, ${withMerged} with a joined finding, ${withDismissals} with dismissals`,
+    )
+  })
+})
+
+describe('the sentence keeps its claim at every size', () => {
+  const longTitle = (file: string): string =>
+    `${'A long title about the same slip '.repeat(5).slice(0, 150)} ${file}`
+  const group = (size: number): KeptFinding[] =>
+    Array.from({ length: size }, (_, i) =>
+      place(`f${i + 1}`, `src/p${i + 1}.ts`, {
+        text: `${longTitle(`p${i + 1}`)}\nThe slip is repeated.`,
+        lens: 'security',
+        category: 'security',
+        ...(i === 0 ? {} : { sameAs: 'f1' }),
+      }),
+    )
+  const claim = (more: number): RegExp =>
+    new RegExp(
+      `${more} more finding${more === 1 ? ' is' : 's are'} the same problem and still hold${more === 1 ? 's' : ''} the approval: F2 \\(`,
+    )
+
+  for (const [size, more] of [
+    [2, 1],
+    [6, 5],
+    [12, 11],
+  ] as const) {
+    it(`a group of ${size}: the command, the window and --remember say ${more} more first`, async () => {
+      seed(group(size))
+      const done = await dismiss('F1')
+      assert.match(done.out, claim(more))
+      assert.match(done.out, /nothing changes on GitHub/)
+      const names = (done.out.match(/F\d+ \(blocker|F\d+ \(major/g) ?? []).length
+      assert.equal(names, Math.min(more, 4))
+      if (more > 4) assert.match(done.out, new RegExp(`and ${more - 4} more; dismiss them too`))
+      assert.equal(sameProblemSentence([]), '')
+    })
+
+    it(`a group of ${size}: the window's answer, cut at 400 characters, still has the claim`, async () => {
+      seed(group(size))
+      const actions = windowActions({
+        args: [],
+        io: { out: () => undefined, err: () => undefined },
+        ports: ports(),
+      })
+      const first = earlierFindingsOf(store.getLatestReviewRecord('acme/api', 412), {})[0]!
+      for (const remember of [false, true]) {
+        const done = await actions.dismissFinding(
+          'acme/api',
+          412,
+          'F1',
+          'by design',
+          { head: HEAD, ref: refOf(first.key, 'major', true) },
+          false,
+          remember,
+        )
+        assert.ok(done.message.length <= 400)
+        assert.match(done.message, claim(more), `remember ${remember}: ${done.message}`)
+        for (const dismissal of store.listDismissals('acme/api', 412))
+          store.revokeDismissal('acme/api', 412, dismissal.fingerprint, T0)
+      }
+    })
+  }
+
+  it('security findings are named first, and at most four', () => {
+    const others = [
+      unlisted('F2'),
+      unlisted('F3'),
+      unlisted('F4', { severity: 'minor' }),
+      unlisted('F5'),
+      unlisted('F6', { security: true, severity: 'blocker' }),
+      unlisted('F7'),
+    ]
+    assert.equal(
+      sameProblemSentence(others),
+      '6 more findings are the same problem and still hold the approval: F6 (blocker, security), F2 (major), F3 (major), F4 (minor) and 2 more; dismiss them too if they are not a problem.',
+    )
   })
 })

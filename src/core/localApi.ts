@@ -1103,6 +1103,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),
         store.listDismissals(key, number),
+        config.publishing.foldDuplicates,
       ),
     })
     const record = store.getLatestReviewRecord(key, number)

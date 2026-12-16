@@ -730,8 +730,10 @@ acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91
 ```
 
 Dismissing one of them says which others are the same problem and still hold the approval, and names a security one as
-such: "F2 (major, security) is the same problem and still holds the approval; dismiss it too if it is not a problem." The
-window and the terminal screen show the same sentence. Nothing is dismissed for you.
+such. It starts with how many there are, so a line cut short still says it: "1 more finding is the same problem and
+still holds the approval: F2 (major, security); dismiss it too if it is not a problem." When there are more than four,
+the first four are named (security ones first) and the rest are counted ("... and 7 more"). The window and the terminal
+screen show the same sentence, also when the dismissal keeps a note. Nothing is dismissed for you.
 
 What a dismissal does, for that pull request only:
 

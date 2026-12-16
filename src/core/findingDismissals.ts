@@ -17,7 +17,7 @@ import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isSecurityFinding } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
-import { postedView } from './postedFindings.js'
+import { postedViewOfRecord } from './postedFindings.js'
 import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
 import { cleanLine } from './notifyEvent.js'
@@ -80,6 +80,10 @@ export type HoldingFinding = {
   sameProblemAs: string | null
 }
 
+/** A review record as far as the owner's findings view reads it: what the page reads to show the same entries. */
+export type ViewedRecord = Pick<StoredReviewRecord, 'findings' | 'createdAt' | 'postedKind'> &
+  Partial<Pick<StoredReviewRecord, 'coverage'>>
+
 /** The dismissals that stand: the ones not undone, by fingerprint. */
 export function liveDismissals(all: readonly StoredDismissal[]): Map<string, StoredDismissal> {
   const live = new Map<string, StoredDismissal>()
@@ -93,13 +97,14 @@ export function liveDismissals(all: readonly StoredDismissal[]): Map<string, Sto
  * A dismissed one stays in the list (with its dismissal), so the owner can see it and undo it, and keeps its id.
  */
 export function holdingFindingsOf(
-  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  record: ViewedRecord,
   settings: HoldSettings,
   dismissals: readonly StoredDismissal[],
+  foldDuplicates?: boolean,
 ): HoldingFinding[] {
   const live = liveDismissals(dismissals)
   const earlier = earlierFindingsOf(record, settings)
-  const groups = problemGroupsOf(record, earlier)
+  const groups = problemGroupsOf(record, earlier, dismissals, foldDuplicates)
   return earlier.map((finding, index) => {
     const group = groups[index] ?? [index]
     const others = group.filter((at) => at !== index).map((at) => `F${at + 1}`)
@@ -149,29 +154,48 @@ export function holdingFindingsOf(
 
 /**
  * For each holding finding, the positions of the holding findings that make up its problem (itself included, in list
- * order), as the posted Comment shows it: one entry with the others folded into it. Findings that stand alone, or that
- * the Comment does not fold (a refuted one, one that was already set aside), are a group of one. Display only.
+ * order), as the owner's page shows it: the same view of the record (`postedViewOfRecord`, with the same dismissals and
+ * the same fall-back for the fold setting), one entry with the others folded into it. A holding finding joins every
+ * entry its stored findings are in, and findings that share any entry are one problem. Findings that stand alone, or
+ * that the Comment does not fold (a refuted one, one that was already set aside), are a group of one. Display only.
  */
 function problemGroupsOf(
-  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  record: ViewedRecord,
   earlier: readonly { storedIds?: readonly string[] }[],
+  dismissals: readonly StoredDismissal[],
+  foldDuplicates: boolean | undefined,
 ): number[][] {
-  const posted = postedView(
-    record.findings,
-    'comment',
-    record.coverage?.foldDuplicates ?? true,
-  ).byId
-  const rootOf = (storedIds: readonly string[]): string | null => {
+  const posted = postedViewOfRecord(record, dismissals, foldDuplicates).posted.byId
+  // Only a finding that stood is shown under a holding finding's number on the page, so only those count here.
+  const stood = new Set(record.findings.filter((f) => f.kept).map((f) => f.id))
+  const entriesOf = (storedIds: readonly string[]): Set<string> => {
+    const entries = new Set<string>()
     for (const id of storedIds) {
-      const entry = posted.get(id)
-      if (entry?.role === 'folded' && entry.foldedInto !== null) return entry.foldedInto
-      if (entry?.role === 'listed' || entry?.role === 'question') return id
+      const entry = stood.has(id) ? posted.get(id) : undefined
+      if (entry?.role === 'folded' && entry.foldedInto !== null) entries.add(entry.foldedInto)
+      else if (entry?.role === 'listed') entries.add(id)
     }
-    return null
+    return entries
   }
-  const roots = earlier.map((finding) => rootOf(finding.storedIds ?? []))
-  return roots.map((root, index) =>
-    root === null ? [index] : roots.flatMap((other, at) => (other === root ? [at] : [])),
+  const parent = earlier.map((_, index) => index)
+  const find = (index: number): number => {
+    let at = index
+    while (parent[at] !== at) at = parent[at] as number
+    return at
+  }
+  const owner = new Map<string, number>()
+  earlier.forEach((finding, index) => {
+    for (const entry of entriesOf(finding.storedIds ?? [])) {
+      const seen = owner.get(entry)
+      if (seen === undefined) owner.set(entry, index)
+      else {
+        const [low, high] = [find(seen), find(index)].sort((x, y) => x - y) as [number, number]
+        parent[high] = low
+      }
+    }
+  })
+  return earlier.map((_, index) =>
+    earlier.flatMap((__, at) => (find(at) === find(index) ? [at] : [])),
   )
 }
 
@@ -186,19 +210,30 @@ export function linkedStillHolding(
     .filter((other) => other.dismissed === null && other.setAsideByNote === null)
 }
 
-/** The sentence a dismissal adds for the same-problem findings that still hold; '' when there are none. A security one is named as such. */
+/** The most findings the same-problem sentence names; the rest are counted. */
+const NAMED_MAX = 4
+
+/**
+ * The sentence a dismissal adds for the same-problem findings that still hold; '' when there are none. It starts with
+ * the claim and its count, so a line cut short still says it; then at most four findings, a security one first and
+ * named as such, then how many more.
+ */
 export function sameProblemSentence(others: readonly HoldingFinding[]): string {
   if (others.length === 0) return ''
-  const names = others.map(
-    (other) => `${other.id} (${other.severity}${other.security ? ', security' : ''})`,
-  )
+  const ordered = [...others.filter((o) => o.security), ...others.filter((o) => !o.security)]
+  const names = ordered
+    .slice(0, NAMED_MAX)
+    .map((other) => `${other.id} (${other.severity}${other.security ? ', security' : ''})`)
+  const rest = others.length - names.length
   const named =
-    names.length === 1
-      ? (names[0] as string)
-      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] as string}`
+    rest > 0
+      ? `${names.join(', ')} and ${rest} more`
+      : names.length === 1
+        ? (names[0] as string)
+        : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] as string}`
   return others.length === 1
-    ? `${named} is the same problem and still holds the approval; dismiss it too if it is not a problem.`
-    : `${named} are the same problem and still hold the approval; dismiss them too if they are not a problem.`
+    ? `1 more finding is the same problem and still holds the approval: ${named}; dismiss it too if it is not a problem.`
+    : `${others.length} more findings are the same problem and still hold the approval: ${named}; dismiss them too if they are not a problem.`
 }
 
 /**
@@ -208,7 +243,7 @@ export function sameProblemSentence(others: readonly HoldingFinding[]): string {
  * counted: it rests on its note, which the held approval is checked against separately.
  */
 export function holdsWithoutDismissal(
-  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  record: ViewedRecord,
   settings: HoldSettings,
   dismissals: readonly StoredDismissal[],
 ): boolean {
@@ -267,23 +302,23 @@ const SHOWN_MAX = 200
 
 /** The findings view of a pull request, with every text cleaned for a screen or a page; null when there is no review record. */
 export function findingsViewOf(
-  record:
-    | (Pick<StoredReviewRecord, 'findings' | 'headSha'> &
-        Partial<Pick<StoredReviewRecord, 'coverage'>>)
-    | null,
+  record: (ViewedRecord & Pick<StoredReviewRecord, 'headSha'>) | null,
   settings: HoldSettings,
   dismissals: readonly StoredDismissal[],
+  foldDuplicates?: boolean,
 ): FindingsView | null {
   if (record === null) return null
-  const holding = holdingFindingsOf(record, settings, dismissals).map((finding) => ({
-    ...finding,
-    path: cleanLine(finding.path, SHOWN_MAX),
-    title: cleanLine(finding.title, SHOWN_MAX),
-    dismissed:
-      finding.dismissed === null
-        ? null
-        : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
-  }))
+  const holding = holdingFindingsOf(record, settings, dismissals, foldDuplicates).map(
+    (finding) => ({
+      ...finding,
+      path: cleanLine(finding.path, SHOWN_MAX),
+      title: cleanLine(finding.title, SHOWN_MAX),
+      dismissed:
+        finding.dismissed === null
+          ? null
+          : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
+    }),
+  )
   const shown = new Set(holding.map((finding) => finding.key))
   const gone = [...liveDismissals(dismissals).values()]
     .filter((entry) => !shown.has(entry.fingerprint))

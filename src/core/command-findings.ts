@@ -79,6 +79,7 @@ function read(
     store.getLatestReviewRecord(ref.repo, ref.number),
     holdSettingsOf(config, ref.repo),
     store.listDismissals(ref.repo, ref.number),
+    config.publishing.foldDuplicates,
   )
   if (view === null) {
     return {
@@ -107,12 +108,10 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     const { view } = found
     const zone = config.schedule.timeZone
     const at = (ms: number): string => formatLocal(ms, zone)
-    const open = view.holding.filter(
-      (finding) => finding.dismissed === null && finding.setAsideByNote === null,
-    ).length
     const holds = view.holding.filter(
       (finding) => finding.dismissed === null && finding.setAsideByNote === null,
     )
+    const open = holds.length
     const problems = new Set(holds.map((finding) => finding.sameProblemAs ?? finding.id)).size
     const lines = [
       view.holding.length === 0

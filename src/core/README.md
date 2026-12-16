@@ -3967,16 +3967,23 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
 
 **Same problem, shown only.** `holdingFindingsOf` also gives each holding finding `sameProblemWith` (the other holding
 findings of its group) and `sameProblemAs` (the first member's id, null for the first and for a finding that stands
-alone). The groups come from `postedView`, the function the window's page uses to say what the posted Comment folded, run
-over the record's findings as stored (the repository's `fold_duplicates` setting off means no groups). A finding the
-Comment does not fold (refuted, set aside by a note, or already dismissed when the record was made) is a group of one. The
+alone). The groups come from `postedViewOfRecord`, the one function the window's page (`pullDetail`) also calls: the
+record's findings with the dismissals made before the review was kept applied, written up with the setting the record
+kept (an older record takes the repository's `fold_duplicates` as it is now, as the page does; the callers pass it).
+A holding finding is in every entry its stood stored findings are in (it may stand for several, joined), and holding
+findings that share an entry are one problem. A finding the Comment does not fold (refuted, set aside by a note, or
+dismissed before the record was made) is a group of one. A parity test compares the page's entries with the marks over
+generated records. The
 first member is the lowest `F` number, and the order and numbers are exactly what `earlierFindingsOf` gives, so
 `prowlet findings`, `dismiss-finding`, the window, the terminal screen and `prowlet ask` agree; nothing reorders members
 next to each other. `prowlet findings` adds "same problem as F1" after each later member and, when the open findings are
-fewer problems than findings, ": N problems" to its first line. `dismiss-finding` appends, before the not-on-GitHub clause
-(so the window's 400-character answer and the terminal's last line keep it), `sameProblemSentence` of the members that
+fewer problems than findings, ": N problems" to its first line. `dismiss-finding` appends, before the not-on-GitHub clause,
+`sameProblemSentence` of the members that
 `linkedStillHolding` finds: same problem, not dismissed, not set aside by a note, and not already reached by the same
-dismissal. A dismissal still stores one row for the finding named; undo, notes and what holds an approval do not read the
+dismissal. The sentence starts with the claim and the count ("5 more findings are the same problem and still hold the
+approval: ...") and names at most four, security ones first, then "and N more", so the window's 400-character answer and
+the terminal's last line keep the claim even after a long title; when the dismissal also keeps a note, the window's
+answer ends on the note's line and carries the sentence after it. A dismissal still stores one row for the finding named; undo, notes and what holds an approval do not read the
 groups.
 
 **Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record (dismissals are not applied there) and renames `E1`, `E2`,

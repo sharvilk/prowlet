@@ -27,8 +27,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `prowlet findings` marks findings that the posted Comment shows as one problem ("same problem as F1"), and its first
   line says how many problems the findings are. Dismissing one says which others are the same problem and still hold the
-  approval, naming a security one as such, in the terminal, the window and the terminal screen. Numbers, ratings,
-  dismissals, notes and what holds an approval are unchanged.
+  approval, in the terminal, the window and the terminal screen, saying how many first and naming at most four (a
+  security one first, as such). The marks agree with the window's page, also for a review made before a dismissal and
+  for findings joined into one. Numbers, ratings, dismissals, notes and what holds an approval are unchanged.
 
 ## [0.1.0-beta.13] - 2026-12-16
 
