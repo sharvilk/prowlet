@@ -484,6 +484,25 @@ describe('through the panel', () => {
     assert.equal(v.findings.before, undefined)
   })
 
+  it('counts a lens rating or an examiner rating of major on its own, whatever the final severity is', async () => {
+    const { panel } = await run([raw('F1')], there('src/a.ts:30'), ['src/a.ts'], true)
+    const f = panel.blocking[0]
+    assert.ok(f !== undefined)
+    if (f === undefined) return
+    const counts = () => {
+      const v = panelVerdict(panel)
+      assert.ok(v.ok)
+      return v.ok ? [v.verdict.blockingMinors, v.verdict.blockingSecurity] : []
+    }
+    f.examiner = null
+    assert.deepEqual(counts(), [1, 0], 'a minor in every rating is ordinary')
+    f.lensSeverity = 'major'
+    assert.deepEqual(counts(), [0, 1], 'the lens first rated it major')
+    f.lensSeverity = 'minor'
+    f.examiner = { stance: 'agree', severity: 'major', reason: '', sameAs: null }
+    assert.deepEqual(counts(), [0, 1], 'the examiner rated it major')
+  })
+
   it('applies to a security finding only, and a non-security finding is not marked', async () => {
     const { panel } = await run(
       [raw('F1', { category: 'correctness' })],
