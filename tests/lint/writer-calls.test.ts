@@ -21,6 +21,7 @@
 // Lexical limits, stated so nobody mistakes this for a proof: it matches the plain word on a line of code. It does
 // not see a name built from pieces (`writer['create' + 'ApprovalReview']`), `Reflect.get(writer, name)`, a name read
 // from `Object.keys` or `Object.values`, or a call reached through a function that was handed in under another name.
+// The scan covers `src` only: not `tests`, `scripts` or `bin`, and a symlinked folder inside `src` is not followed.
 // A re-export that names the original (`export { postHeldApproval as ok }`), a destructuring rename and an alias of the
 // writer (`const w = writer; w.dismissReview`) do show the name and are caught. The real guards for those are the
 // narrow types (`ApprovalWriter`, `PassWriter`) the code is given and the review of a change that adds a writer call.

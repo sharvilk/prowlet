@@ -2,6 +2,13 @@
 // the approval call fixes the first and `createChangesReview` fixes the second, once. Everything that decides
 // to approve or to request changes does so without naming the event. A later change that names either anywhere
 // else, comments included, or that writes REQUEST_CHANGES a second time in the writer, fails here.
+//
+// Limits, stated so nobody mistakes this for a proof: it matches the plain upper-case word. A word built from pieces
+// (`'REQUEST_' + 'CHANGES'`, a template, an escape, `atob`) is deliberate disguise and out of scope. The lower-case
+// `request_changes` is not matched on purpose: it is the name of a repository setting and appears in the code that
+// reads it. Only `src` is scanned (not `tests`, `scripts` or `bin`), and a symlinked folder inside `src` is not
+// followed. What stops a send from another file is the capability gate (no other file may make an HTTP request) and
+// the writer's own per-call tests, which check that each event leaves only through the call that fixes it.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
