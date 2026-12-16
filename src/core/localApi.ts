@@ -998,7 +998,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const detail = pullDetail({
       record,
       usage: record === null ? [] : store.listJobUsage(record.jobId),
-      holding: (view.findings?.holding ?? []).map((f) => ({ id: f.id, key: f.key })),
+      holding: (view.findings?.holding ?? []).map((f) => ({
+        id: f.id,
+        key: f.key,
+        storedIds: f.storedIds,
+      })),
       foldDuplicates: config.publishing.foldDuplicates,
       dismissals: store.listDismissals(key, number),
     })

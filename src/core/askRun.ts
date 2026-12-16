@@ -36,6 +36,7 @@ import type { ChatTurn, TurnOutcome, TurnStage } from './chatTurns.js'
 import type { EngineFailure, Result } from './engineTypes.js'
 import type { TextSignals } from './findings.js'
 import { stripHidden } from './markup.js'
+import { cleanLine } from './notifyEvent.js'
 import type { Clock, Ran } from './ports.js'
 import { redactSecrets } from './redact.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
@@ -379,6 +380,9 @@ async function converseInner(
   return { kind: 'fail', reason: 'bad_answer' }
 }
 
+/** The longest finding title a source keeps. */
+const TITLE_MAX = 200
+
 function factsOf(context: AskContext, changed: readonly string[] | null): SourceFacts {
   const { record } = context
   const posted =
@@ -389,7 +393,19 @@ function factsOf(context: AskContext, changed: readonly string[] | null): Source
     number: context.number,
     headSha: context.headSha,
     changedPaths: changed === null ? null : new Set(changed),
-    findingIds: new Set(record.findings.map((f) => f.id)),
+    findings: new Map(
+      record.findings.flatMap((f) => {
+        const named = context.labels.get(f.id)
+        if (named === undefined) return []
+        const [title = ''] = f.text.split('\n')
+        return [
+          [
+            named.label,
+            { title: cleanLine(title, TITLE_MAX), file: f.file, numbered: named.numbered },
+          ],
+        ]
+      }),
+    ),
     entries: new Map((context.conversation ?? []).map((e) => [e.id, e.url])),
     reviewUrl: posted
       ? `https://github.com/${context.repo}/pull/${context.number}#pullrequestreview-${record.reviewId}`

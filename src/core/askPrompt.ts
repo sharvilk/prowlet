@@ -111,7 +111,11 @@ function facts(context: AskContext): string[] {
 
 function findingsBlock(context: AskContext): string {
   const { record } = context
-  const lines = [`Reasons for the gate: ${record.reasons.join('; ') || 'none'}`, '']
+  const lines = [
+    `Reasons for the gate: ${record.reasons.join('; ') || 'none'}`,
+    'Findings are named by the number the owner sees in `prowlet findings` (F1, F2, ...). A finding named U1, U2, ... is not listed there (a nit, a refuted finding that holds nothing, or one folded into another); cite it by that name.',
+    '',
+  ]
   for (const f of record.findings) {
     const where = f.line === null ? f.file : `${f.file}:${f.line}`
     // Only the note's id is given, never its text: a finding set aside by the owner's note holds nothing.
@@ -121,7 +125,11 @@ function findingsBlock(context: AskContext): string {
         : f.kept
           ? 'stood'
           : 'refuted by the verifier'
-    lines.push(`${f.id} [${f.severity}, ${f.category}] ${where} (${fate})`, f.text, '')
+    lines.push(
+      `${context.labels.get(f.id)?.label ?? f.id} [${f.severity}, ${f.category}] ${where} (${fate})`,
+      f.text,
+      '',
+    )
   }
   return block(
     `PRowlet's review record: the findings (PRowlet's words from ${THIRD_PARTY})`,
@@ -258,7 +266,7 @@ Reply with exactly one JSON object and nothing else:
 {"answer": "<plain text; no Markdown, links, images or HTML>", "sources": [<at most 20 of the following>], "cannot_tell": <true or false>}
 A source is one of:
 {"kind": "file", "path": "<a changed file, exactly as listed>", "line": <a line number that exists in it>}
-{"kind": "finding", "id": "<an id from the review record's findings>"}
+{"kind": "finding", "id": "<a finding's name from the review record, such as F2 or U1>"}
 {"kind": "comment", "id": "<an id of a comment or review above, such as c-1 or r-1>"}
 {"kind": "review"}  (PRowlet's own review record)
 {"kind": "check"}  (the check runs)

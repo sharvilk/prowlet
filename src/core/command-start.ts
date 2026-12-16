@@ -36,6 +36,7 @@ import type { CommandContext } from './commands.js'
 import { sameLogin } from './account.js'
 import { resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
+import { holdSettingsOf } from './findingDismissals.js'
 import { answerTurn } from './askRun.js'
 import { createAskWorker } from './askWorker.js'
 import { passCounts, passEvents, watchFailureDetail } from './history.js'
@@ -285,6 +286,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           http: observed,
           reserve,
           limits: config.limits,
+          holdSettings: holdSettingsOf(config, turn.repo),
           clock,
           model: config.schedule.askModel ?? config.schedule.reviewModel ?? null,
           budgetUsd: config.schedule.askBudgetUsd,

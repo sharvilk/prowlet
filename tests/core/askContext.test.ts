@@ -269,7 +269,14 @@ const build = async (
   storeOver: Partial<AskStore> = {},
 ): Promise<AskContext> => {
   const result = await buildAskContext(
-    { store: store(rec, storeOver), ...open(fake), repos: repos(), limits: NO_LIMITS, ...over },
+    {
+      store: store(rec, storeOver),
+      ...open(fake),
+      repos: repos(),
+      limits: NO_LIMITS,
+      holdSettings: {},
+      ...over,
+    },
     REPO,
     NUMBER,
   )
@@ -384,7 +391,13 @@ describe('the context from a stored record and a fake GitHub', () => {
 
   it('refuses a pull request with no review record', async () => {
     const result = await buildAskContext(
-      { store: store(null), ...open(github()), repos: repos(), limits: NO_LIMITS },
+      {
+        store: store(null),
+        ...open(github()),
+        repos: repos(),
+        limits: NO_LIMITS,
+        holdSettings: {},
+      },
       REPO,
       NUMBER,
     )
@@ -634,7 +647,7 @@ describe('a repository read that fails alone', () => {
 describe('a stop request', () => {
   const stopped = async (over: Parameters<typeof repos>[0], fake = github()) =>
     buildAskContext(
-      { store: store(), ...open(fake), repos: repos(over), limits: NO_LIMITS },
+      { store: store(), ...open(fake), repos: repos(over), limits: NO_LIMITS, holdSettings: {} },
       REPO,
       NUMBER,
     )
@@ -657,7 +670,7 @@ describe('a stop request', () => {
     }
     const fake = github()
     const result = await buildAskContext(
-      { store: store(), ...open(fake), repos: r, limits: NO_LIMITS },
+      { store: store(), ...open(fake), repos: r, limits: NO_LIMITS, holdSettings: {} },
       REPO,
       NUMBER,
       controller.signal,
@@ -894,7 +907,7 @@ describe('a stop request during the GitHub reads', () => {
       return json(200, pullJson({ repo: REPO, number: NUMBER, head: HEAD, base: BASE }) as object)
     })
     const result = await buildAskContext(
-      { store: store(), ...open(fake), repos: repos(), limits: NO_LIMITS },
+      { store: store(), ...open(fake), repos: repos(), limits: NO_LIMITS, holdSettings: {} },
       REPO,
       NUMBER,
       controller.signal,
@@ -920,9 +933,9 @@ describe('a finding the owner’s note set aside', () => {
     const findings = blocks.find((b) => b.label.includes('review record: the findings'))?.text ?? ''
     assert.match(
       findings,
-      /f1 \[major, correctness\] src\/retry\.ts:42 \(set aside by the owner's note m-3f9a1c20, so it holds nothing\)/,
+      /F1 \[major, correctness\] src\/retry\.ts:42 \(set aside by the owner's note m-3f9a1c20, so it holds nothing\)/,
     )
-    assert.match(findings, /f2 \[major, correctness\] src\/retry\.ts:42 \(stood\)/)
+    assert.match(findings, /F2 \[major, correctness\] src\/retry\.ts:42 \(stood\)/)
   })
 
   it('names no note id it cannot trust: a stored value of another shape is left out', async () => {

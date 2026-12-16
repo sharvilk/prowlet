@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- `prowlet ask` and `prowlet findings` now number a finding the same way. An answer's `F2` is the `F2` that
+  `prowlet findings` lists and `prowlet dismiss-finding` takes; before, the chat used the order the findings were made in
+  and the list used severity order, so the same number named two findings. A finding the list does not show is named
+  `U1`, `U2`, ... (which no command takes). The sources under an answer, and in `--json`, now show each finding's title and
+  file, since the numbers can change after a newer review or a dismissal; an answer saved by an earlier version is marked
+  as using the old numbering. Finding titles in the terminal no longer show GitHub's escaping (`-&gt;`, `required\_reviewers`).
+
 ### Added
 
 - For a pull request into the default branch, a review's trace pass, correctness lens and intent lens are given the

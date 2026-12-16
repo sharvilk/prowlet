@@ -196,7 +196,7 @@ describe('prowlet ask: answered (exit 0)', () => {
         '',
         'sources:',
         `  1. src/retry.ts:42  https://github.com/${REPO}/blob/abc/src/retry.ts#L42`,
-        '  2. finding f1',
+        "  2. finding f1 (an older answer: this is the review record's own number, which may not be the number prowlet findings shows, and the title was not kept)",
         '',
         '$0.10 API-equivalent · claude-opus-5-5 · 12.3 s',
         '',
@@ -283,7 +283,7 @@ describe('prowlet ask: answered (exit 0)', () => {
           line: 42,
           url: `https://github.com/${REPO}/blob/abc/src/retry.ts#L42`,
         },
-        { kind: 'finding', id: 'f1', url: null },
+        { kind: 'finding', id: 'f1', url: null, numbering: 'review_record' },
       ],
       cost_usd: null,
       model: 'claude-opus-5-5',
@@ -599,6 +599,86 @@ describe('prowlet ask: Ctrl-C (exit 130)', () => {
   })
 })
 
+const NEW_SOURCES = JSON.stringify([
+  {
+    kind: 'finding',
+    id: 'F1',
+    url: null,
+    title: 'The retry never stops on a 4xx -&gt; it loops on required\\_reviewers',
+    file: 'src/retry.ts',
+    numbered: true,
+  },
+  { kind: 'finding', id: 'U1', url: null, title: 'Rename this', file: 'src/n.ts', numbered: false },
+])
+
+describe('finding numbers in an answer', () => {
+  it('shows each cited finding with its title and file, the title as plain text, and one line about renumbering', async () => {
+    const r = rig()
+    serve(r, outcome({ sources: NEW_SOURCES }))
+    const { out } = await r.run('ask', REF, 'q?')
+    assert.equal(
+      out,
+      [
+        'The loop stops after three tries.',
+        '',
+        'sources:',
+        '  1. finding F1: "The retry never stops on a 4xx -> it loops on required_reviewers" in src/retry.ts',
+        '  2. finding U1: "Rename this" in src/n.ts (not listed by prowlet findings)',
+        '  Finding numbers are those prowlet findings showed when this was answered; a newer review or a dismissal can change them, so go by the title and file.',
+        '',
+        '$0.10 API-equivalent · claude-opus-5-5 · 12.3 s',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('keeps the same in --history and says in --json which numbering a source is in', async () => {
+    const r = rig()
+    for (const sources of [NEW_SOURCES, outcome().sources]) {
+      store.enqueueTurn({
+        repo: REPO,
+        number: NUMBER,
+        headSha: record().headSha,
+        question: 'q?',
+        askedFrom: 'command',
+        askedAt: T0,
+      })
+      const claimed = store.claimNextTurn()
+      assert.ok(claimed)
+      store.finishTurn(claimed.id, outcome({ sources }), T0 + 5000)
+    }
+    const history = (await r.run('ask', REF, '--history')).out
+    assert.match(
+      history,
+      /1\. finding F1: "The retry never stops on a 4xx -> it loops on required_reviewers" in src\/retry\.ts/,
+    )
+    assert.match(
+      history,
+      /2\. finding U1: "Rename this" in src\/n\.ts \(not listed by prowlet findings\)/,
+    )
+    assert.match(history, /finding f1 \(an older answer: /)
+    const rows = JSON.parse((await r.run('ask', REF, '--history', '--json')).out) as {
+      sources: Record<string, unknown>[]
+    }[]
+    const findings = rows.map((row) => row.sources.filter((s) => s['kind'] === 'finding'))
+    assert.deepEqual(
+      findings[0]?.map((s) => [s['id'], s['numbered'], s['numbering']]),
+      [
+        ['F1', true, undefined],
+        ['U1', false, undefined],
+      ],
+    )
+    assert.equal(
+      findings[0]?.[0]?.['title'],
+      'The retry never stops on a 4xx -&gt; it loops on required\\_reviewers',
+    )
+    assert.deepEqual(
+      findings[1]?.map((s) => [s['id'], s['numbered'], s['numbering']]),
+      [['f1', undefined, 'review_record']],
+    )
+  })
+})
+
 describe('prowlet ask --history', () => {
   it("lists the pull request's questions oldest first, one from another door included, and reads nothing from the service", async () => {
     const r = rig({ lock: { held: false } })
@@ -781,7 +861,7 @@ describe('prowlet ask: the notes of an answer', () => {
         '',
         'sources:',
         `  1. src/retry.ts:42  https://github.com/${REPO}/blob/abc/src/retry.ts#L42`,
-        '  2. finding f1',
+        "  2. finding f1 (an older answer: this is the review record's own number, which may not be the number prowlet findings shows, and the title was not kept)",
         '',
         ...sentences,
         '',
