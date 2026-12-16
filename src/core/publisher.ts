@@ -614,7 +614,7 @@ const foldedNit = (input: ReadInput, finding: CleanedFinding): boolean =>
   input.foldNits && !isAboveNit(finding.severity)
 
 /** A title that ends a sentence already needs no full stop before the sentence that follows it. */
-const ENDS_SENTENCE = /[.!?:]$/
+const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
 
 /**
  * A nit in the closed section: one line, its place and its title. A folded nit also names where the same problem shows,
@@ -622,7 +622,7 @@ const ENDS_SENTENCE = /[.!?:]$/
  * under `full` (when the size allows) its whole body does.
  */
 function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
-  const title = inert(finding.title).replace(/\s+/g, ' ').trim()
+  const title = finding.title.replace(/\s+/g, ' ').trim()
   const head = `- ${place(finding)} ${title}`
   if (input.nitDetail === 'full') {
     return full ? `${head}\n\n${indent(bodyOf(finding, 'finding', detailOf(input)))}` : head
@@ -763,6 +763,10 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
     }
     return lines
   }
+  const { blocking, questions, nits } = input.findings
+  if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
+    return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
+  }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
 
@@ -857,14 +861,19 @@ function nitFold(
   input: ReadInput,
   nits: readonly CleanedFinding[],
   full: ReadonlySet<CleanedFinding>,
+  limit: number,
 ): string[] {
   if (!input.foldNits || nits.length === 0) return []
-  const items = nits.map((nit) => nitLine(input, nit, full.has(nit)))
+  const items = nits.slice(0, limit).map((nit) => nitLine(input, nit, full.has(nit)))
+  const hidden = nits.length - items.length
+  const list = items.join(input.nitDetail === 'title' ? '\n' : '\n\n')
   return [
     '<details>',
     `<summary>${plural(nits.length, 'nit', 'nits')}</summary>`,
     '',
-    items.join(input.nitDetail === 'title' ? '\n' : '\n\n'),
+    ...(hidden === 0
+      ? [list]
+      : [...(list === '' ? [] : [list, '']), `and ${plural(hidden, 'more nit', 'more nits')}`]),
     '',
     '</details>',
   ]
@@ -879,10 +888,11 @@ function render(
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
   fit: number = Infinity,
+  nitLimit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
   // The closed nits section, last before the footer and the marker.
-  const fold = nitFold(input, sections.nits, full)
+  const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.since !== undefined) {
     const section = sinceLines(
@@ -934,16 +944,40 @@ function bodyFor(
   marker: string,
   posted: boolean,
 ): string | null {
-  // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size.
-  const ordered = groups(sections).flatMap(({ items, kind }) =>
-    items.filter((item) => !compactNit(input, item)).map((item) => ({ item, kind })),
-  )
-  const all = ordered.map(({ item }) => item)
+  const candidates = (nitLimit: number) => {
+    const shown = new Set(sections.nits.slice(0, nitLimit))
+    // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size; a nit the
+    // fold leaves out is not listed at all.
+    return groups(sections).flatMap(({ items, kind }) =>
+      items
+        .filter((item) => !compactNit(input, item) && (!foldedNit(input, item) || shown.has(item)))
+        .map((item) => ({ item, kind })),
+    )
+  }
+  let ordered = candidates(Infinity)
+  let all = ordered.map(({ item }) => item)
   const everything = render(input, sections, marker, posted, new Set(all), 0)
   if (everything.length <= MAX_BODY_CHARS) return everything
+  // Nits are shortened first: when the titles alone overflow, the fold lists as many nits as fit and counts the rest.
+  let nitLimit = Infinity
+  const bare = (limit: number): number =>
+    render(input, sections, marker, posted, new Set(), candidates(limit).length, Infinity, limit)
+      .length
+  if (input.foldNits && bare(Infinity) > MAX_BODY_CHARS) {
+    let low = 0
+    let high = sections.nits.length
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (bare(middle) <= MAX_BODY_CHARS) low = middle
+      else high = middle - 1
+    }
+    nitLimit = low
+    ordered = candidates(nitLimit)
+    all = ordered.map(({ item }) => item)
+  }
   // The notice for every finding is the longest it can be, so a budget made with it always holds.
   const titles = (fit: number): number =>
-    render(input, sections, marker, posted, new Set(), all.length, fit).length
+    render(input, sections, marker, posted, new Set(), all.length, fit, nitLimit).length
   // Many long file names can overflow the body by themselves: list as many as the room allows, and
   // count the rest, before giving the review up.
   let fit = Infinity
@@ -969,7 +1003,16 @@ function bodyFor(
       room -= extra
     }
   }
-  const body = render(input, sections, marker, posted, chosen, all.length - chosen.size, fit)
+  const body = render(
+    input,
+    sections,
+    marker,
+    posted,
+    chosen,
+    all.length - chosen.size,
+    fit,
+    nitLimit,
+  )
   return body.length <= MAX_BODY_CHARS ? body : null
 }
 

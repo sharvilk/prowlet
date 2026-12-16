@@ -1894,7 +1894,10 @@ opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (se
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
 counts it. A body over about 60,000 characters keeps as many full items as fit (questions first, then findings,
 then nits) and lists the rest by title under a fixed line, `N findings are shown by title only because the
-review is too long.`; nothing is cut without saying so. When even every title and the footer do not fit, the
+review is too long.`; nothing is cut without saying so. Nits are shortened before anything above them: when the nit
+lines alone overflow, the closed section lists as many nits as fit, in the order given, and ends with `and K more nits`
+(its summary and the first line still count every nit, and the owner's notice and the stored record keep them all). When
+even every title and the footer do not fit, the
 outcome is `review_too_long` and nothing is written.
 
 What it never writes: no request for changes, no `dismissReview`, no `deletePendingReview`. It writes an approval only for
@@ -1932,7 +1935,8 @@ in one closed `<details>` section, after every other section (the closing line a
 and before the footer and the marker, one line each: the place and the title. The summary counts them ("1 nit", "4
 nits"); with none there is no section. The first line of the body says "N nits; listed in the closed section at the end."
 for a Comment with no blocking finding and an approval, and keeps "comments on the changed lines: K, and the rest are
-listed below." where there is a finding above a nit (K counts only those findings: a nit is never inline). A finding above a
+listed below." where there is a finding above a nit (K counts only those findings: a nit is never inline). A Comment of nits only
+says the same ("PRowlet found 2 nits; listed in the closed section at the end.") instead of counting inline comments. A finding above a
 nit never goes in the section; what is a nit is decided where it was before (the finding's severity). A title is cleaned
 text (`asCleanedFinding` refuses one that would change under cleaning, so a title cannot carry a tag, a comment opening, a
 mention, a link or a line break), and the line is built from it with `inert` and its whitespace made one space, so a
@@ -2220,7 +2224,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`) and `note_set_aside`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
-| approve, posted | `createApprovalReview` once, after the approval record (with the review's minors and nits as inline comments when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
+| approve, posted | `createApprovalReview` once, after the approval record (with the review's minors as inline comments and its nits in the closed section when the reason is `approved_with_comments`) | `approved` ("Approved", or "Approved with N minor findings (balanced mode)." for an approval with comments) with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` or `others_changes_requested` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.` | `needs_you`, no review id |

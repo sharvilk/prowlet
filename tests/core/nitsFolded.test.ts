@@ -227,6 +227,15 @@ describe('nits in one closed section', () => {
     assert.deepEqual(call.comments, [])
   })
 
+  it('a Comment with only nits points at the closed section, not at comments on the changed lines', async () => {
+    const { call } = await comment(findings({ nits: [nit('n'), nit('m')] }))
+    assert.ok(
+      call.body.startsWith('PRowlet found 2 nits; listed in the closed section at the end.\n'),
+      call.body,
+    )
+    assert.ok(!call.body.includes('comments on the changed lines'))
+  })
+
   it('golden: a clean approval with a nit', async () => {
     const { call } = await approval(findings({ nits: [nit('n')] }))
     assert.equal(
@@ -372,6 +381,20 @@ describe('nit_detail inside the section', () => {
     const { call } = await comment(f, {}, { kind: 'comment', reason: 'no_blocking' })
     assert.ok(call.body.includes(`- \`src/a.ts:4\` Is this used? ${ALSO}`), call.body)
   })
+})
+
+describe('a title that ends in an ellipsis or a closing bracket', () => {
+  const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+  for (const title of ['Rename it\u2026', 'Rename it (the old one)']) {
+    it(`takes no extra full stop before the folded places: ${title}`, async () => {
+      const f = findings({
+        nits: [nit('n', { title })],
+        folded: { n: [nit('o', { line: 40 })] },
+      })
+      const { call } = await comment(f, {}, { kind: 'comment', reason: 'no_blocking' })
+      assert.ok(call.body.includes(`- \`src/a.ts:4\` ${title} ${ALSO}`), call.body)
+    })
+  }
 })
 
 describe('fold_nits = false', () => {
@@ -560,6 +583,38 @@ describe('the size limit', () => {
       MARKER,
     )
     assert.ok(call.body.indexOf('</details>') < call.body.indexOf('Posted by PRowlet'))
+  })
+
+  it('very many nits with long paths and titles still post: the fold lists as many as fit and counts the rest', async () => {
+    const longNit = (i: number) =>
+      nit(`v${i}`, {
+        path: `src/n${i}x/${'d'.repeat(280)}.ts`,
+        title: `${'title '.repeat(60)}${i}`,
+      })
+    const blocking = Array.from({ length: 5 }, (_, i) =>
+      clean(finding(`b${i}`, { severity: 'major', line: null, anchor: 'general' })),
+    )
+    const { call } = await comment(
+      findings({ blocking, nits: Array.from({ length: 150 }, (_, i) => longNit(i)) }),
+    )
+    assert.ok(call.body.length <= 60_000, String(call.body.length))
+    assert.ok(call.body.includes('PRowlet found 5 major findings and 150 nits;'))
+    const fold = call.body.slice(call.body.indexOf('<details>'), call.body.indexOf('</details>'))
+    assert.ok(fold.includes('<summary>150 nits</summary>'), 'the count of nits stays true')
+    const listed = fold.split('\n').filter((l) => l.startsWith('- `')).length
+    assert.ok(listed > 0 && listed < 150, String(listed))
+    assert.ok(fold.includes(`and ${150 - listed} more nits`), fold.slice(-200))
+    // the first nits, in the order given, are the ones listed
+    assert.ok(fold.includes('src/n0x/') && !fold.includes('src/n149x/'))
+    // the blockers are not cut to make room for nits
+    assert.ok(!call.body.includes('shown by title only'))
+    assert.equal(
+      call.body
+        .split('\n')
+        .filter((l) => l.trim() !== '')
+        .at(-1),
+      MARKER,
+    )
   })
 
   it('a review that fits in full keeps every nit body and no notice', async () => {
