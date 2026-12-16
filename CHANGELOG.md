@@ -40,6 +40,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sentence of the nit's body): `"short"` and `"full"` still work, inside the section. The new `[publishing] fold_nits =
   false` posts nits as before. Your private draft, and a draft you post from the window, still show nits inline and in
   full.
+- `prowlet findings` marks findings that the posted Comment shows as one problem ("same problem as F1"), and its first
+  line says how many problems the findings are. Dismissing one says which others are the same problem and still hold the
+  approval, in the terminal, the window and the terminal screen, saying how many first and naming at most four (a
+  security one first, as such). The marks agree with the window's page, also for a review made before a dismissal and
+  for findings joined into one. Numbers, ratings, dismissals, notes and what holds an approval are unchanged.
 
 ### Fixed
 
