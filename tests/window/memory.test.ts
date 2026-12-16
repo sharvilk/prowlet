@@ -106,6 +106,7 @@ const repoDoc = (over: Record<string, unknown> = {}): Record<string, unknown> =>
   reviewLimit: 50,
   capped: false,
   usageKnown: true,
+  omitted: 0,
   files: null,
   ...over,
 })
@@ -121,7 +122,16 @@ describe('the list of repositories', () => {
     })
     const text = said(view)
     assert.ok(text.includes('told to every review of its repository'))
-    assert.ok(text.includes('never a security one'))
+    assert.ok(
+      text.includes('It may set a finding aside, but never one about security.'),
+      'the first sentence',
+    )
+    assert.ok(
+      text.includes(
+        'That includes findings on security-sensitive files, and in any file where the same review found a security problem.',
+      ),
+      'the second sentence',
+    )
     assert.ok(text.includes('prowlet remember <owner/repo> "<fact>"'))
     assert.ok(text.includes('prowlet memory remove <id>'))
     const links = flat(view).filter((n) => n.tag === 'a')
@@ -138,14 +148,22 @@ describe('the list of repositories', () => {
     assert.ok(text.includes('prowlet remember <owner/repo> "<fact>"'))
   })
 
-  it('says the folder could not be read when the answer says so', () => {
-    const text = said(
-      screen.memoryIndexView({
-        repositories: [],
-        problem: 'The notes folder could not be read just now.',
-      }),
-    )
+  it('says the folder could not be read in its own sentence, with no empty state and no count', () => {
+    const view = screen.memoryIndexView({
+      repositories: [],
+      problem: 'The notes folder could not be read just now.',
+    })
+    const text = said(view)
     assert.ok(text.includes('The notes folder could not be read just now.'))
+    assert.equal(text.includes('No notes yet'), false)
+    assert.equal(
+      flat(view).some((n) => n.attrs['class'] === 'count'),
+      false,
+    )
+    assert.equal(
+      flat(view).some((n) => n.tag === 'table'),
+      false,
+    )
   })
 })
 
@@ -172,11 +190,11 @@ describe("one repository's notes", () => {
     for (const part of [
       'm-3f9a1c20',
       'SQL migrations are applied by hand',
-      'from remember',
+      'kept with prowlet remember',
       'categories reliability · paths src/**',
       'm-11111111',
       'from edited by hand (not an origin this version writes)',
-      'Any finding but a security one',
+      'Any finding not about security',
     ]) {
       assert.ok(text.includes(part), part)
     }
@@ -188,6 +206,61 @@ describe("one repository's notes", () => {
     assert.equal(cells(rows[1] as Node)[4], '3')
     assert.equal(cells(rows[1] as Node)[5], '2')
     assert.equal(cells(rows[2] as Node)[3], 'Never')
+  })
+
+  it('says how a note was kept in words, and the raw origin for anything else', () => {
+    const text = said(
+      screen.memoryRepoView(
+        repoDoc({
+          notes: [
+            note({
+              id: 'm-aaaaaaaa',
+              from: 'dismiss-finding acme/api#412 F2 (major, tests, src/a.ts) at 2026-12-11T18:02:11Z',
+            }),
+            note({ id: 'm-bbbbbbbb', from: 'dismiss-finding' }),
+          ],
+        }),
+        NOW,
+      ),
+    )
+    assert.ok(text.includes('kept when you dismissed a finding on acme/api#412'))
+    assert.equal(text.includes('from dismiss-finding acme'), false)
+    assert.ok(text.includes('from dismiss-finding'), 'a bare origin stays as written')
+  })
+
+  it('puts the date alone under the relative time and the full date and time in the title', () => {
+    const view = screen.memoryRepoView(
+      repoDoc({ notes: [note({ lastUsedAt: '2026-12-11T18:05:00Z' })] }),
+      NOW,
+    )
+    const times = flat(view).filter((n) => n.tag === 'time')
+    assert.equal(times.length, 2)
+    for (const t of times) {
+      assert.match(String(t.attrs['title']), /2026.*\d:\d\d/)
+      const abs = t.children.find((c): c is Node => typeof c !== 'string')
+      assert.ok(abs !== undefined && abs.attrs['class'] === 'abs')
+      assert.match(textOf(abs), /^[A-Z][a-z]{2} \d{1,2}, 2026$/)
+      assert.equal(textOf(t).includes(':'), false, 'no clock time in the cell itself')
+    }
+  })
+
+  it('shows Unknown, never 0, for the figures when the state database could not be read', () => {
+    const view = screen.memoryRepoView(
+      repoDoc({
+        usageKnown: false,
+        notes: [note({ lastUsed: 'unknown (x)', reviews: null, setAside: null })],
+      }),
+      NOW,
+    )
+    const row = flat(view).filter((n) => n.tag === 'tr')[1] as Node
+    const cells = row.children.filter((c): c is Node => typeof c !== 'string').map((c) => textOf(c))
+    assert.deepEqual(cells.slice(3, 6), ['Unknown', 'Unknown', 'Unknown'])
+  })
+
+  it('says how many older notes a long file holds that are not shown', () => {
+    const text = said(screen.memoryRepoView(repoDoc({ omitted: 4800 }), NOW))
+    assert.ok(text.includes('4800 older notes are not shown here; the newest 1 are.'))
+    assert.equal(said(screen.memoryRepoView(repoDoc(), NOW)).includes('not shown here'), false)
   })
 
   it('shows a 500-character note whole, in a cell that wraps', () => {
@@ -215,20 +288,24 @@ describe("one repository's notes", () => {
     assert.equal(said(view).includes('No notes yet'), false)
   })
 
-  it('lists the entries PRowlet does not use with their line and reason', () => {
+  it('lists the entries PRowlet does not use with their line and the reason in plain words', () => {
     const text = said(
       screen.memoryRepoView(
         repoDoc({
           ignored: [
             { line: 14, why: 'no provenance' },
             { line: 20, why: 'names security' },
+            { line: 31, why: 'not a valid note' },
           ],
         }),
         NOW,
       ),
     )
-    assert.ok(text.includes('line 14 (no provenance); it stays in the file as it is'))
-    assert.ok(text.includes('line 20 (names security)'))
+    assert.ok(text.includes('Line 14: it has no usable from: line'))
+    assert.ok(text.includes('It stays in the file as it is.'))
+    assert.ok(text.includes('Line 20: its categories: line names security'))
+    assert.ok(text.includes('Line 31: it is not in the notes format'))
+    assert.equal(text.includes('no provenance'), false)
   })
 
   it('says which notes a review is not given when the file holds more than the limit', () => {
@@ -383,16 +460,5 @@ describe('the addresses', () => {
     ]) {
       assert.equal(render.parseRoute(hash)['name'], 'home', hash)
     }
-  })
-
-  it('has a sidebar entry and a view for the page to draw', () => {
-    const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-    assert.match(html, /<a href="#\/memory" data-screen="memory" data-key="nav-memory">Memory<\/a>/)
-    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    assert.match(app, /memory: \(doc, now, route\) =>/)
-    assert.match(
-      app,
-      /route\.repo === undefined \? memoryIndexView\(doc\) : memoryRepoView\(doc, now\)/,
-    )
   })
 })

@@ -16,7 +16,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   repository, read only: each note with where it came from, when it was written, when and how often a review was given it,
   how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the
   repository's own files the last review used. It shows the same figures as `prowlet memory`. Adding and removing a note
-  stay in the terminal. The note that set a finding aside on a pull request's page now links to it.
+  stay in the terminal. The note that set a finding aside on a pull request's page now links to it. The screen lists the
+  newest notes first, says how a note was kept in plain words, shows "Unknown" rather than 0 when PRowlet cannot read its
+  record of reviews, and says plainly that a note never sets aside a finding about security, one on a security-sensitive
+  file, or any finding in a file where the same review found a security problem.
 - For a pull request into the default branch, a review's trace pass, correctness lens and intent lens are given the
   repository's own `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README` (and `.github/CONTRIBUTING.md`) as context, read
   from the default branch's tip and never from the pull request; a pull request into any other branch reads none. They

@@ -177,6 +177,13 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
   return new Date(iso).toLocaleString('en-US', options)
 }
 
+/** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
+export function absoluteDate(iso, { zone = shownZone } = {}) {
+  if (typeof iso !== 'string' || !ISO.test(iso)) return ''
+  const options = { dateStyle: 'medium', ...(zone === undefined ? {} : { timeZone: zone }) }
+  return new Date(iso).toLocaleString('en-US', options)
+}
+
 /** A time as an element: its words (and, when asked, the date and time too), with the exact time for programs. */
 export function timeNode(iso, now, withDate) {
   const words = agoWords(iso, now)

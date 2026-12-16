@@ -1447,7 +1447,8 @@ flow('memory', async ({ page, server }, step) => {
       )
       for (const words of [
         'told to every review of its repository',
-        'never a security one',
+        'but never one about security',
+        'security-sensitive files',
         'prowlet remember <owner/repo> "<fact>"',
         'prowlet memory remove <id>',
         'acme/api',
@@ -1472,7 +1473,8 @@ flow('memory', async ({ page, server }, step) => {
     assert.equal(await page.count('#screen tbody tr'), 12)
     await has(page, 'SQL migrations are applied by hand')
     await has(page, 'categories reliability, tests · paths src/uploader.ts, src/jobs/**')
-    await has(page, 'Any finding but a security one')
+    await has(page, 'Any finding not about security')
+    await has(page, 'kept with prowlet remember')
     assert.ok(await visible(page, 'The <b>billing</b> module owns its tables', '#screen'))
     assert.equal(await page.count('#screen td b, #screen td script'), 0)
     const row = await page.eval<string>(
@@ -1486,6 +1488,34 @@ flow('memory', async ({ page, server }, step) => {
     await page.viewport(1024, 800)
     await sleep(200)
     await page.shot('memory-twelve-1024')
+    // Rows whose note takes at most two lines (a note of one line is the shortest case) are at most three lines tall.
+    const over = await page.eval<{ short: number; worst: number }>(
+      `(() => {
+        let short = 0
+        let worst = -1000
+        for (const row of document.querySelectorAll('#screen tbody tr')) {
+          const cell = getComputedStyle(row.querySelector('td'))
+          const line = parseFloat(cell.lineHeight)
+          const fact = row.querySelector('.note-fact > span')
+          if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
+          short++
+          worst = Math.max(worst, row.offsetHeight - 3 * line - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
+        }
+        return { short, worst }
+      })()`,
+    )
+    assert.ok(over.short > 0, 'a row with a short note to measure')
+    assert.equal(
+      await page.eval<number>(
+        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+      ),
+      0,
+      'the notes table scrolls sideways at 1024',
+    )
+    assert.ok(
+      over.worst <= 2,
+      `a row with a short note is at most three lines tall at 1024 (over by ${over.worst}px)`,
+    )
     await page.viewport(1440, 900)
   })
   await step('the files the last review read, once one is recorded', async () => {
@@ -1546,7 +1576,7 @@ flow('memory', async ({ page, server }, step) => {
     await go(page, '#/memory/acme/web', title('acme/web'))
     assert.equal(await page.count('#screen tbody tr'), 1)
     await has(page, 'The settlement export runs overnight')
-    await has(page, 'line 8 (no provenance); it stays in the file as it is')
+    await has(page, 'Line 8: it has no usable from: line')
     assert.equal(
       await page.eval<number>(
         `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,

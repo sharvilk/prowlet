@@ -4081,7 +4081,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     raw.close()
   })
 
-  it("reads the newest record of any pull request of a repository for the files its review read, by the repository's index", async () => {
+  it("reads the newest record of any pull request of a repository for the files its review read: it seeks by the repository's index and accepts a sort of that repository's records", async () => {
     const store = await openWatchStore(':memory:')
     const memory = {
       tip: 'a'.repeat(40),

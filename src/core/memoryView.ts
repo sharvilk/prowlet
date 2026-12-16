@@ -46,8 +46,10 @@ export type NoteRow = {
   lastUsed: string
   /** The time it was last given to a review, when there is one. */
   lastUsedAt: string | null
-  reviews: number
-  setAside: number
+  /** How many reviews were given it; null when the state database could not be read. */
+  reviews: number | null
+  /** How many findings it set aside; null when the state database could not be read. */
+  setAside: number | null
   categories: string[] | null
   paths: string[] | null
   /** Neither categories nor paths: it may set aside a finding of any category but security, anywhere. */
@@ -64,9 +66,11 @@ export function lastUsedWords(used: Used, id: string): string {
     : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
 }
 
-/** How many findings a note has set aside, as the line that follows a note says it; empty when none. */
-export function setAsideWords(count: number): string {
-  return count === 0 ? '' : ` · set aside ${count} ${count === 1 ? 'finding' : 'findings'}`
+/** How many findings a note has set aside, as the line that follows a note says it; empty when none or unknown. */
+export function setAsideWords(count: number | null): string {
+  return count === null || count === 0
+    ? ''
+    : ` · set aside ${count} ${count === 1 ? 'finding' : 'findings'}`
 }
 
 function rowOf(note: OwnerNote, used: Used, reaches: boolean): NoteRow {
@@ -79,8 +83,8 @@ function rowOf(note: OwnerNote, used: Used, reaches: boolean): NoteRow {
     written: note.added,
     lastUsed: lastUsedWords(used, note.id),
     lastUsedAt: row === undefined ? null : isoSeconds(row.lastUsedAt),
-    reviews: row?.timesShown ?? 0,
-    setAside: row?.timesSetAside ?? 0,
+    reviews: used === null ? null : (row?.timesShown ?? 0),
+    setAside: used === null ? null : (row?.timesSetAside ?? 0),
     categories: note.categories === undefined ? null : [...note.categories],
     paths: note.paths === undefined ? null : [...note.paths],
     broad: note.categories === undefined && note.paths === undefined,
@@ -110,6 +114,9 @@ export function noteRows(
   }
 }
 
+/** The most notes one answer carries; a hand-edited file may hold thousands, and the answer must stay small. */
+export const MEMORY_ROWS_MAX = 200
+
 /** One repository's notes as `GET /api/memory/<owner>/<repo>` answers them. `files` is what the last review read of the repository's own files. */
 export function memoryDocument(
   repository: string,
@@ -118,10 +125,18 @@ export function memoryDocument(
   files: RepoFilesDocument | null,
 ): MemoryDocument {
   const { rows, ignored, capped } = noteRows(file, used)
+  // Newest first (the file's order breaks a tie, a later line first), so the notes a review is not given end up last.
+  const newest = rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) =>
+      a.row.written === b.row.written ? b.index - a.index : a.row.written < b.row.written ? 1 : -1,
+    )
+    .map(({ row }) => row)
   return {
     repository,
-    notes: rows,
-    ignored: ignored.map((entry) => ({ ...entry })),
+    notes: newest.slice(0, MEMORY_ROWS_MAX),
+    omitted: Math.max(0, newest.length - MEMORY_ROWS_MAX),
+    ignored: [...ignored],
     unreadable: null,
     reviewLimit: REPO_NOTES_MAX,
     capped,
@@ -135,6 +150,7 @@ export function unreadableMemoryDocument(repository: string): MemoryDocument {
   return {
     repository,
     notes: [],
+    omitted: 0,
     ignored: [],
     unreadable: NOTES_UNREADABLE,
     reviewLimit: REPO_NOTES_MAX,
@@ -147,6 +163,8 @@ export function unreadableMemoryDocument(repository: string): MemoryDocument {
 export type MemoryDocument = {
   repository: string
   notes: NoteRow[]
+  /** How many more notes the file holds than `notes` carries (the oldest ones). */
+  omitted: number
   ignored: { line: number; why: IgnoredEntry['why'] }[]
   /** A sentence when the notes file cannot be read as notes; then `notes` is empty. */
   unreadable: string | null

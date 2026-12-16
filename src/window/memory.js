@@ -1,17 +1,17 @@
 // The Memory screen: the notes the owner keeps about each repository, read only. Pure functions: data from the local
 // API in, nodes out. Adding and removing a note is done in the terminal; nothing here writes. A note's text is the
 // owner's own but is only ever drawn as text.
-import { absoluteTime, compact, h, panel, timeNode } from './render.js'
-
-const title = (text) =>
-  h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, text)
+import { absoluteDate, absoluteTime, agoWords, compact, h, panel } from './render.js'
+import { title } from './screens.js'
 
 export const MEMORY_HREF = '#/memory'
 /** The address of one repository's notes. */
 export const memoryHref = (repo) => `#/memory/${repo}`
 
 const WHAT_A_NOTE_DOES =
-  'A note is told to every review of its repository. It may set a finding aside, never a security one.'
+  'A note is told to every review of its repository. It may set a finding aside, but never one about security.'
+const WHAT_A_NOTE_CANNOT =
+  'That includes findings on security-sensitive files, and in any file where the same review found a security problem.'
 const HOW_TO = [
   'Add one in a terminal: ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
@@ -28,16 +28,24 @@ const REFRESH_WORDS = 'Your notes are read again about every ten seconds.'
 
 const intro = () => [
   h('p', { class: 'big' }, WHAT_A_NOTE_DOES),
+  h('p', { class: 'quiet' }, WHAT_A_NOTE_CANNOT),
   h('p', { class: 'quiet' }, ...HOW_TO),
 ]
 
 /** The list of repositories that have notes. */
 export function memoryIndexView(doc) {
   const repos = doc.repositories
+  if (doc.problem !== null) {
+    return [
+      title('Memory'),
+      ...intro(),
+      h('p', { class: 'quiet', role: 'alert' }, doc.problem),
+      h('p', { class: 'quiet' }, REFRESH_WORDS),
+    ]
+  }
   return compact([
     title('Memory'),
     ...intro(),
-    doc.problem === null ? null : h('p', { class: 'quiet', role: 'alert' }, doc.problem),
     panel(
       'mem-repos-h',
       'Repositories with notes',
@@ -91,7 +99,7 @@ export function memoryIndexView(doc) {
   ])
 }
 
-const APPLIES_TO_ANY = 'Any finding but a security one'
+const APPLIES_TO_ANY = 'Any finding not about security'
 
 function appliesTo(note) {
   if (note.broad) return APPLIES_TO_ANY
@@ -103,10 +111,32 @@ function appliesTo(note) {
     .join(' · ')
 }
 
+/** How a note was kept, in words: the two origins this version writes, else the line as written. */
+function originWords(note) {
+  if (note.from === 'remember') return 'kept with prowlet remember'
+  const dismissed = /^dismiss-finding ([\w.-]+\/[\w.-]+#\d+) /.exec(note.from)
+  if (dismissed !== null) return `kept when you dismissed a finding on ${dismissed[1]}`
+  return `from ${note.from}${note.knownOrigin ? '' : ' (not an origin this version writes)'}`
+}
+
+/** A time as its words and, under them on one line, the date alone; the date and time in full are the title. */
+function whenNode(iso, now) {
+  const words = agoWords(iso, now)
+  if (words === '') return iso
+  return h(
+    'time',
+    { datetime: iso, title: absoluteTime(iso), class: 'when-cell' },
+    words,
+    h('span', { class: 'abs' }, absoluteDate(iso)),
+  )
+}
+
 function lastUsedNode(note, now) {
-  if (note.lastUsedAt !== null) return timeNode(note.lastUsedAt, now, true)
+  if (note.lastUsedAt !== null) return whenNode(note.lastUsedAt, now)
   return note.lastUsed === 'never' ? 'Never' : 'Unknown'
 }
+
+const figure = (count) => (count === null ? 'Unknown' : String(count))
 
 function noteRow(note, limit, now) {
   return h(
@@ -117,12 +147,7 @@ function noteRow(note, limit, now) {
       'td',
       { class: 'note-fact' },
       h('span', {}, note.fact),
-      h(
-        'span',
-        { class: 'note-meta' },
-        `from ${note.from}`,
-        note.knownOrigin ? '' : ' (not an origin this version writes)',
-      ),
+      h('span', { class: 'note-meta' }, originWords(note)),
       note.reachesReview
         ? null
         : h(
@@ -131,11 +156,11 @@ function noteRow(note, limit, now) {
             `Not given to reviews: only the newest ${limit} notes are.`,
           ),
     ),
-    h('td', {}, timeNode(note.written, now, true) ?? note.written),
+    h('td', {}, whenNode(note.written, now)),
     h('td', {}, lastUsedNode(note, now)),
-    h('td', {}, String(note.reviews)),
-    h('td', {}, String(note.setAside)),
-    h('td', {}, appliesTo(note)),
+    h('td', {}, figure(note.reviews)),
+    h('td', {}, figure(note.setAside)),
+    h('td', { class: 'note-scope' }, appliesTo(note)),
   )
 }
 
@@ -158,13 +183,13 @@ function notesPanel(doc, now) {
   return panel(
     'mem-notes-h',
     'Notes',
-    doc.notes.length,
+    doc.notes.length + doc.omitted,
     h(
       'div',
       { class: 'tw' },
       h(
         'table',
-        {},
+        { class: 'note-table' },
         h(
           'thead',
           {},
@@ -186,6 +211,11 @@ function notesPanel(doc, now) {
       : note(
           'PRowlet could not read its record of reviews just now, so the use figures are unknown.',
         ),
+    doc.omitted > 0
+      ? note(
+          `${doc.omitted} older ${doc.omitted === 1 ? 'note is' : 'notes are'} not shown here; the newest ${doc.notes.length} are.`,
+        )
+      : null,
     doc.capped
       ? note(
           `This repository holds more than ${doc.reviewLimit} notes; a review is given only the newest ${doc.reviewLimit}.`,
@@ -194,17 +224,24 @@ function notesPanel(doc, now) {
   )
 }
 
+const IGNORED_WHY = {
+  'no provenance': 'it has no usable from: line, so it does not say where it came from',
+  'not a valid note':
+    'it is not in the notes format (its id, fact, date or a categories: or paths: line is wrong)',
+  'names security': 'its categories: line names security, which a note may never set aside',
+}
+
 function ignoredPanel(doc) {
   if (doc.ignored.length === 0) return null
   return panel(
     'mem-ignored-h',
     'Entries PRowlet does not use',
     doc.ignored.length,
-    h(
-      'ul',
-      { class: 'panel-text' },
-      doc.ignored.map((entry) =>
-        h('li', {}, `line ${entry.line} (${entry.why}); it stays in the file as it is`),
+    doc.ignored.map((entry) =>
+      h(
+        'p',
+        { class: 'panel-text' },
+        `Line ${entry.line}: ${IGNORED_WHY[entry.why] ?? entry.why}. It stays in the file as it is.`,
       ),
     ),
   )

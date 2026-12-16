@@ -4567,7 +4567,9 @@ command and the screen all use it. The window gets only `ApiNotes` (`list` and `
 What each answer says when something is wrong: a notes file that cannot be read as notes is that repository's sentence
 (`NOTES_UNREADABLE`: no path, no error text) and the list shows it with no count; a folder that cannot be listed is
 `NOTES_FOLDER_UNREADABLE` in the list's `problem`; use figures that cannot be read leave `usageKnown` false and each
-note's last use "unknown (the state database could not be read)". Tests: `tests/core/memoryApi.test.ts` (including the
+note's last use "unknown (the state database could not be read)" and its review and set-aside counts null (the window says
+"Unknown"; the command leaves the set-aside count out). The endpoint lists notes newest first and carries at most
+`MEMORY_ROWS_MAX` (200) of them, with `omitted` counting the rest; the command prints every note in file order. Tests: `tests/core/memoryApi.test.ts` (including the
 same figures as `prowlet memory`, the guards and that the slice holds only reads), `tests/window/memory.test.ts`, the flow
 `memory`.
 

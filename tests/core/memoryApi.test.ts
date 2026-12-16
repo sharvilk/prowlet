@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
+import { openWindow } from '../../src/core/command-window.js'
 import { resolveConfig } from '../../src/core/config.js'
 import {
   createLocalApi,
@@ -24,6 +25,7 @@ import type { NewReviewRecord, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { FAKE_PAGES, NO_ACTIONS, fixedClock } from '../fakes.js'
+import type { fakeWindow } from '../fakes.js'
 import { PROFILE, commandPorts, notesRig } from '../memoryRig.js'
 
 const T0 = Date.parse('2026-12-11T18:02:11Z')
@@ -168,13 +170,13 @@ describe('GET /api/memory/<owner>/<repo>', () => {
     assert.deepEqual(
       doc.notes.map((n) => [n.id, n.fact, n.broad, n.categories, n.paths, n.reviews, n.setAside]),
       [
-        ['m-3f9a1c20', 'has scope', false, ['reliability', 'tests'], ['src/models/**'], 1, 1],
         ['m-11111111', 'plain', true, null, null, 1, 0],
+        ['m-3f9a1c20', 'has scope', false, ['reliability', 'tests'], ['src/models/**'], 1, 1],
       ],
     )
-    assert.equal(doc.notes[0]?.written, '2026-12-11T18:02:11Z')
-    assert.equal(doc.notes[0]?.lastUsedAt, '2026-12-11T18:02:11Z')
-    assert.equal(doc.notes[0]?.from, 'remember')
+    assert.equal(doc.notes[1]?.written, '2026-12-11T18:02:11Z')
+    assert.equal(doc.notes[1]?.lastUsedAt, '2026-12-11T18:02:11Z')
+    assert.equal(doc.notes[1]?.from, 'remember')
     assert.deepEqual(doc.ignored, [{ line: 14, why: 'no provenance' }])
     assert.equal(doc.files, null)
   })
@@ -205,13 +207,13 @@ describe('GET /api/memory/<owner>/<repo>', () => {
       assert.ok(text.includes(`last used ${n.lastUsed}`), n.id)
       assert.equal(
         text.includes(`· set aside ${n.setAside} ${n.setAside === 1 ? 'finding' : 'findings'}`),
-        n.setAside > 0,
+        (n.setAside ?? 0) > 0,
         n.id,
       )
     }
     assert.deepEqual(
       doc.notes.map((n) => n.setAside),
-      [2, 1, 0],
+      [0, 1, 2],
     )
     assert.match(text, /last used 2026-12-11T18:03:11Z \(2 reviews\) · set aside 2 findings\n/)
     assert.match(text, /last used never\n/)
@@ -234,6 +236,7 @@ describe('GET /api/memory/<owner>/<repo>', () => {
       const doc = await json<MemoryDocument>('/api/memory/acme/api')
       assert.equal(doc.usageKnown, false)
       assert.match(doc.notes[0]?.lastUsed ?? '', /^unknown/)
+      assert.deepEqual([doc.notes[0]?.reviews, doc.notes[0]?.setAside], [null, null])
     } finally {
       store = real
     }
@@ -253,8 +256,105 @@ describe('GET /api/memory/<owner>/<repo>', () => {
     assert.equal(doc.capped, true)
     assert.deepEqual(
       doc.notes.filter((n) => !n.reachesReview).map((n) => n.id),
-      ['m-00000000', 'm-00000001'],
+      ['m-00000001', 'm-00000000'],
     )
+    assert.deepEqual(
+      doc.notes.slice(-2).map((n) => n.reachesReview),
+      [false, false],
+      'the notes a review is not given are last',
+    )
+  })
+
+  it('lists the newest note first, a later line first among notes written at the same time', async () => {
+    const { json } = rigOf({
+      [path('acme/api')]: fileOf(
+        'acme/api',
+        note('m-00000001', 'old', '', '2026-12-01T10:00:00Z'),
+        note('m-00000002', 'new', '', '2026-12-05T10:00:00Z'),
+        note('m-00000003', 'new too', '', '2026-12-05T10:00:00Z'),
+      ),
+    })
+    const doc = await json<MemoryDocument>('/api/memory/acme/api')
+    assert.deepEqual(
+      doc.notes.map((n) => n.id),
+      ['m-00000003', 'm-00000002', 'm-00000001'],
+    )
+  })
+
+  const longFile = (count: number): string =>
+    fileOf(
+      'acme/api',
+      ...Array.from({ length: count }, (_, i) =>
+        note(
+          `m-${i.toString(16).padStart(8, '0')}`,
+          `${String(i).padStart(4, '0')} ${'x'.repeat(495)}`,
+          '',
+          `2026-${String(1 + Math.floor(i / 400)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}T10:00:00Z`,
+        ),
+      ),
+    )
+
+  it('carries the newest 200 of the longest notes file that can be read, and counts the rest, never a 500', async () => {
+    const text = longFile(1600)
+    assert.ok(text.length < 1_000_000, 'still inside the notes file size limit')
+    const { get } = rigOf({ [path('acme/api')]: text })
+    const answer = await get('/api/memory/acme/api')
+    assert.equal(answer.status, 200, answer.body.slice(0, 80))
+    const doc = JSON.parse(answer.body) as MemoryDocument
+    assert.equal(doc.notes.length, 200)
+    assert.equal(doc.omitted, 1400)
+    assert.equal(doc.capped, true)
+    assert.ok(answer.body.length < MAX_RESPONSE_CHARS / 2)
+  })
+
+  it('answers a hand-edited file of 5,000 notes of 500 characters with the unreadable sentence, not a 500', async () => {
+    const { get } = rigOf({ [path('acme/api')]: longFile(5000) })
+    const answer = await get('/api/memory/acme/api')
+    assert.equal(answer.status, 200)
+    assert.equal((JSON.parse(answer.body) as MemoryDocument).unreadable, NOTES_UNREADABLE)
+  })
+
+  it('opens the window with the read-only notes, so a note in the profile is served by the running API', async () => {
+    const rig = notesRig({
+      [path('acme/api')]: fileOf('acme/api', note('m-3f9a1c20', 'wired through the command')),
+    })
+    const { ports } = commandPorts(CONFIG, rig)
+    const fake = ports.window as ReturnType<typeof fakeWindow>
+    const running = await openWindow({
+      context: { args: [], io: { out: () => undefined, err: () => undefined }, ports },
+      read: () => ({ config: settings, store }),
+      record: () => undefined,
+      say: () => undefined,
+    })
+    try {
+      assert.equal(fake.listened.length, 1)
+      const handle = fake.listened[0]?.handle
+      assert.ok(handle !== undefined)
+      const token = await fake.token()
+      const now = fixedClock(T0).now()
+      const sid = `v1.${now}.${fake.sessionMac(token, `${SESSION_LABEL}${now}`)}`
+      const answer = await handle({
+        method: 'GET',
+        target: '/api/memory/acme/api',
+        peer: '127.0.0.1',
+        port: 4321,
+        host: '127.0.0.1:4321',
+        origin: undefined,
+        cookie: `${SESSION_COOKIE}=${sid}`,
+        secFetchSite: undefined,
+        fetchMetadata: false,
+        authorization: undefined,
+        body: () => Promise.resolve(null),
+      })
+      assert.equal(answer.status, 200, answer.body)
+      const doc = JSON.parse(answer.body) as MemoryDocument
+      assert.deepEqual(
+        doc.notes.map((n) => n.fact),
+        ['wired through the command'],
+      )
+    } finally {
+      await running.close()
+    }
   })
 
   it('answers an unreadable file with its own sentence, no path and no error text', async () => {
