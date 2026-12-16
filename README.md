@@ -880,10 +880,19 @@ The loop is bounded by MAX_TRIES in src/retry.ts, which the change sets to 3 ...
 
 sources:
   1. src/retry.ts:42  https://github.com/acme/api/blob/<commit>/src/retry.ts#L<line>
-  2. finding F2
+  2. finding F2: "The retry charges twice" in src/b.ts
+  A finding number is the one prowlet findings showed when this was answered; a newer review or a dismissal can change it, so check the title and file before you dismiss one.
 
 $0.10 API-equivalent · claude-opus-5-5 · 12.3 s
 ```
+
+A finding has one number everywhere: the `F2` in an answer is the `F2` that `prowlet findings` lists and that
+`prowlet dismiss-finding` takes. A finding that `prowlet findings` does not list (a nit, a finding that holds nothing) is
+named `U1`, `U2`, ... in the answer and marked "not listed by prowlet findings"; no command accepts those, and they never
+borrow another finding's number. Each cited finding is shown with its title and file, because a newer review or a dismissal
+can renumber the list afterwards. An answer saved by an earlier version has only the review record's own id, which is not
+the number `prowlet findings` shows, and no title: it is shown as "an older answer" with that warning (and `--json` marks
+such a source `"numbering": "review_record"`). A finding source in `--json` carries `title`, `file` and `numbered`.
 
 On a terminal the command shows only the stage and the seconds while it waits, then prints the answer once, whole. Output that is
 not a terminal, and `--json`, show only the final result; `--json` prints the record of the question:

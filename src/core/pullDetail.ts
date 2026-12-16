@@ -60,7 +60,7 @@ export type DetailFinding = {
   foundBy: string[]
   verdict: string
   tiebreak: { severity: string; reason: string } | null
-  /** The id (`F1`...) it has among the findings that hold the approval, when it is one; the first of findings that merge into one. */
+  /** The id (`F1`...) it has among the findings that hold the approval, when it is one; the number `prowlet findings` shows for it. */
   holdId: string | null
   /** What the write-up did with it: listed, listed as a question, folded into another finding, or refuted. */
   posted: PostedRole
@@ -114,7 +114,7 @@ export type DetailInput = {
   /** Pass rows that may belong to the record's job; others are ignored. */
   usage: readonly StoredPassUsage[]
   /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
-  holding?: readonly { id: string; key: string }[]
+  holding?: readonly { id: string; key: string; storedIds?: readonly string[] }[]
   /** The `fold_duplicates` setting as it is now (on unless it says otherwise); used only for a record that did not keep the one it was written with. */
   foldDuplicates?: boolean
   /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
@@ -149,10 +149,11 @@ const UNPOSTED: PostedFinding = { role: 'listed', severity: '', foldedInto: null
 
 function findingsOf(
   all: readonly KeptFinding[],
-  holding: readonly { id: string; key: string }[],
+  holding: readonly { id: string; key: string; storedIds?: readonly string[] }[],
   posted: PostedView,
 ): DetailFinding[] {
   const claimed = new Set<string>()
+  const named = holding.some((h) => (h.storedIds?.length ?? 0) > 0)
   const byId = new Map(all.map((f) => [f.id, f]))
   return bySeverity(all)
     .slice(0, DETAIL_FINDINGS)
@@ -170,12 +171,14 @@ function findingsOf(
       const { first: title, rest: explanation } = splitFirstLine(prose, DETAIL_TITLE_CHARS)
       const body =
         diagram === null ? explanation : `${explanation}${explanation === '' ? '' : '\n'}${diagram}`
-      // Matched by fingerprint (file, category, title). Findings that share one (the same title in one file) pair with
-      // the holding findings in order, so two siblings can swap cards; they carry the same fingerprint and the same
-      // dismissal reach, so a dismissal of either covers both. Only a finding that stood can hold the approval, so a
-      // refuted one never takes the id of its kept sibling.
+      // The holding finding that lists this stored id; two stored findings joined into one entry both carry its number,
+      // since dismissing it covers both. Only a view that names no stored id at all is matched by fingerprint (file,
+      // category, title), where findings that share one pair with the holding findings in order. Only a finding that
+      // stood can hold the approval, so a refuted one never takes the id of its kept sibling.
       const hold = f.kept
-        ? holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
+        ? named
+          ? holding.find((h) => h.storedIds?.includes(f.id) === true)
+          : holding.find((h) => h.key === keyOfKept(f) && !claimed.has(h.id))
         : undefined
       if (hold !== undefined) claimed.add(hold.id)
       const wrote = posted.byId.get(f.id) ?? UNPOSTED

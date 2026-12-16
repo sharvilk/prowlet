@@ -99,6 +99,14 @@ export function unescapeMarkdown(text: string): string {
     .replace(/&(lt|gt|amp|quot);/g, (_all, name: string) => ENTITIES[name] ?? '')
 }
 
+/** The longest finding title a terminal shows. */
+export const SHOWN_TITLE_MAX = 300
+
+/** A finding's stored title as text for a terminal or a page that shows text: GitHub's escaping undone once, then cleaned. Never for anything written to GitHub. */
+export function plainTitle(title: string): string {
+  return cleanText(unescapeMarkdown(title), SHOWN_TITLE_MAX)
+}
+
 /** A finding's text split at its first line: that line cleaned and cut to `max`, then the rest of the text trimmed. The Markdown escaping in it is undone for display. */
 export function splitFirstLine(text: string, max: number): { first: string; rest: string } {
   const plain = unescapeMarkdown(text)

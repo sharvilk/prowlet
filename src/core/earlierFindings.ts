@@ -64,6 +64,8 @@ export type EarlierFinding = {
   deletedBefore: boolean
   /** The id of the owner's note that set this finding aside in that review, when one did. */
   asideNote?: string
+  /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
+  storedIds?: readonly string[]
 }
 
 /** The lenses a stored finding can name. */
@@ -220,7 +222,7 @@ export function earlierFindingsOf(
     if (kept.sameAs !== undefined) seen.sameAs.add(kept.sameAs)
   }
   return candidates
-    .map((candidate) => candidate.earlier)
+    .map((candidate) => ({ ...candidate.earlier, storedIds: [...candidate.ids] }))
     .sort(
       (a, b) =>
         SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||

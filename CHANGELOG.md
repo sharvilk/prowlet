@@ -12,26 +12,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- The window can keep and remove the notes you keep about a repository, and can keep one when it dismisses a finding,
-  each by running the terminal's own command with the same checks. On a repository's Memory page, a field with its
-  500-character limit and a button keep a note (`prowlet remember`), and each note has a button that asks first, showing
-  the note, and then removes it (`prowlet memory remove`). On a pull request's page a finding that holds the approval has
-  **Remember this** beside Dismiss: it dismisses the finding and keeps your reason as a note for the repository (`prowlet
-  dismiss-finding --remember`), says in plain words what that does, starts with an empty reason, and says before the click
-  that a note never sets a security finding aside. A refusal is shown whole and what you typed stays; a reason or note over its
-  limit says so before you press the button, which stays off, and is never cut; when the dismissal worked and the note could
-  not be kept, the page says "The finding is dismissed. Its note was not kept" as a warning and keeps your reason in it.
-  The Memory list also offers a repository with no notes yet, so a first note can be kept from the window. Typing a note
-  is not disturbed when the screen redraws (the caret, the selection and the scroll stay where they were), the button
-  is off while the field is empty, a slow answer does not take focus away from a note you have started typing, a removed
-  note is said to hold again from the next review, and Remember this says when no new review could be queued.
-- The window has a Memory screen (`#/memory`, and `#/memory/<owner>/<repo>`) that shows the notes you keep about each
-  repository: each note with where it came from, when it was written, when and how often a review was given it,
-  how many findings it set aside and what it may set aside, the entries PRowlet does not use, and which of the
-  repository's own files the last review used. It shows the same figures as `prowlet memory`. The note that set a finding aside on a pull request's page now links to it. The screen lists the
-  newest notes first, says how a note was kept in plain words, shows "Unknown" rather than 0 when PRowlet cannot read its
-  record of reviews, and says plainly that a note never sets aside a finding about security, one on a security-sensitive
-  file, or any finding in a file where the same review found a security problem.
+- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
+  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
+  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
+  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
+  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
+  shows your reason again. A note never sets a security finding aside.
+- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
+  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
+  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
+  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
+
+## [0.1.0-beta.13] - 2026-12-16
+
+### Added
+
 - For a pull request into the default branch, a review's trace pass, correctness lens and intent lens are given the
   repository's own `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING` and `README` (and `.github/CONTRIBUTING.md`) as context, read
   from the default branch's tip and never from the pull request; a pull request into any other branch reads none. They
@@ -44,7 +39,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet ask acme/api#412 "why does the retry loop stop after three tries?"` asks a question about a pull request PRowlet
   has reviewed and prints the answer. The background service answers it with your own `claude`, read-only, from the changed
   files at the reviewed commit, PRowlet's record of the review, the diff, the comments and the checks; nothing is written to
-  GitHub, and every file, finding and comment the answer names is checked before you see it. On a terminal it shows the
+  GitHub, and every file, finding and comment the answer names is checked before you see it. An answer's `F2` is the `F2`
+  that `prowlet findings` lists and `prowlet dismiss-finding` takes; a finding that list does not show is named `U1`,
+  `U2`, ... (which no command takes), and the sources show each finding's title and file. On a terminal it shows the
   stage and the seconds while it waits; under the answer it says when something was cut, left out or could not be checked,
   and a question that met Claude's usage limit says when the limit lifts. `--json` prints the record of the question (ten
   fields, `notes` among them; standard output carries only records, whatever the exit code), and `--history` lists a pull
@@ -212,6 +209,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   backlog when its author pushes a new commit. It is judged like any other pull request's new commit.
 - A needs-you item left at an earlier commit now stays on the pull request page while the new commit only waits in the
   backlog; before, the page said "Nothing is waiting on you here" while the item was still on Home.
+- Finding titles in the terminal no longer show GitHub's escaping (`-&gt;`, `required\_reviewers`).
 
 ## [0.1.0-beta.12] - 2026-12-11
 

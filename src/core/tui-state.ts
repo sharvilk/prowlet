@@ -12,6 +12,7 @@ import { REASON_MAX } from './findingDismissals.js'
 import type { Key } from './tui-keys.js'
 import { groupsOf } from './tui-data.js'
 import type { DashboardData, Group } from './tui-data.js'
+import { plainTitle } from './views.js'
 import type { ActivityRow, InboxItem, InboxView, PullView } from './views.js'
 
 /** What one refresh reads from the store. */
@@ -174,14 +175,14 @@ export function findingEntries(state: UiState): FindingEntry[] {
   return [
     ...findings.holding.map((f) => ({
       id: f.id,
-      title: f.title,
+      title: plainTitle(f.title),
       ref: f.ref,
       dismissed: f.dismissed !== null,
       siblings: f.siblings,
     })),
     ...findings.gone.map((f) => ({
       id: f.id,
-      title: f.title,
+      title: plainTitle(f.title),
       ref: f.ref,
       dismissed: true,
       siblings: [],
