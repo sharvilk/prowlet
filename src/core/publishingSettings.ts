@@ -1,14 +1,15 @@
 // The `[publishing]` table: what a posted review lists, as opposed to what decides it.
 //
 //   [publishing]   fold_duplicates   true or false   findings the examiner called the same problem are one entry   true
-//                  nit_detail        "short"           a posted nit: place, title, first sentence of its body    default
-//                                    "title"           a posted nit: place and title only
+//                  fold_nits         true or false     every nit of a posted review goes in one closed section at the end   true
+//                  nit_detail        "title"           a posted nit: place and title only                         default
+//                                    "short"           a posted nit: place, title, first sentence of its body
 //                                    "full"            a posted nit: its whole body
 //                  diagrams          true or false     a posted finding carries its diagram, when it has one     true
 //
 // None of them changes the verdict, and so no hold and not the gate: it is computed from every finding either way
-// (foldDuplicates.ts). `nit_detail` and `diagrams` change only the posted Comment; a private draft and the kept record
-// always have the whole text.
+// (foldDuplicates.ts). `fold_nits`, `nit_detail` and `diagrams` change only the posted review; a private draft and the
+// kept record always have the whole text, and a draft shows its nits inline as before.
 
 import { rejectUnknownKeys } from './limits.js'
 import type { Say } from './limits.js'
@@ -22,7 +23,9 @@ export const NIT_DETAILS: readonly NitDetail[] = ['short', 'title', 'full']
 export type PublishingSettings = {
   /** Post findings of one group that the cross-examiner called the same problem as one entry. */
   foldDuplicates: boolean
-  /** A posted nit shows its place, title and first sentence (`short`), its place and title (`title`), or its whole body (`full`). */
+  /** Every nit of a posted review is one line in a closed section at the end of the body, and none is an inline comment. */
+  foldNits: boolean
+  /** A posted nit shows its place and title (`title`), its place, title and first sentence (`short`), or its whole body (`full`). */
   nitDetail: NitDetail
   /** A posted finding carries its diagram, when it has one. */
   diagrams: boolean
@@ -30,12 +33,14 @@ export type PublishingSettings = {
 
 export const DEFAULT_PUBLISHING: PublishingSettings = {
   foldDuplicates: true,
-  nitDetail: 'short',
+  foldNits: true,
+  nitDetail: 'title',
   diagrams: true,
 }
 
 export const PUBLISHING_KEYS = {
   foldDuplicates: 'fold_duplicates',
+  foldNits: 'fold_nits',
   nitDetail: 'nit_detail',
   diagrams: 'diagrams',
 } as const
@@ -44,7 +49,7 @@ export const PUBLISHING_KEYS = {
 export function resolvePublishing(table: TomlTable | undefined, say: Say): PublishingSettings {
   if (table === undefined) return DEFAULT_PUBLISHING
   rejectUnknownKeys(table, Object.values(PUBLISHING_KEYS), 'publishing', say)
-  const flag = (key: 'foldDuplicates' | 'diagrams'): boolean => {
+  const flag = (key: 'foldDuplicates' | 'foldNits' | 'diagrams'): boolean => {
     const value = table[PUBLISHING_KEYS[key]]
     if (value === undefined) return DEFAULT_PUBLISHING[key]
     if (typeof value === 'boolean') return value
@@ -60,7 +65,12 @@ export function resolvePublishing(table: TomlTable | undefined, say: Say): Publi
       say(`publishing.${PUBLISHING_KEYS.nitDetail}`, 'must be "short", "title" or "full"')
     }
   }
-  return { foldDuplicates: flag('foldDuplicates'), nitDetail, diagrams: flag('diagrams') }
+  return {
+    foldDuplicates: flag('foldDuplicates'),
+    foldNits: flag('foldNits'),
+    nitDetail,
+    diagrams: flag('diagrams'),
+  }
 }
 
 /** The settings that differ from their default, as `key = value` text for `status` and `doctor`. */
@@ -68,6 +78,9 @@ export function describePublishing(settings: PublishingSettings): string[] {
   const lines: string[] = []
   if (settings.foldDuplicates !== DEFAULT_PUBLISHING.foldDuplicates) {
     lines.push(`publishing.${PUBLISHING_KEYS.foldDuplicates} = ${settings.foldDuplicates}`)
+  }
+  if (settings.foldNits !== DEFAULT_PUBLISHING.foldNits) {
+    lines.push(`publishing.${PUBLISHING_KEYS.foldNits} = ${settings.foldNits}`)
   }
   if (settings.nitDetail !== DEFAULT_PUBLISHING.nitDetail) {
     lines.push(`publishing.${PUBLISHING_KEYS.nitDetail} = "${settings.nitDetail}"`)

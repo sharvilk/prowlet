@@ -105,7 +105,12 @@ describe('an approval', () => {
     assert.ok(body.includes('1 nit;'))
     assert.ok(body.includes(`Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`))
     assert.ok(body.trimEnd().endsWith(MARKER), 'the marker is last')
-    assert.equal(w.approved()[0]?.comments.length, 1, 'the nit is an inline comment')
+    assert.equal(
+      w.approved()[0]?.comments.length,
+      0,
+      'the nit is in the closed section, not inline',
+    )
+    assert.ok(body.includes('<summary>1 nit</summary>'), body)
   })
 
   it('is not tried for a pull request that moved, closed, is a draft or is the owner’s own: the look is never asked', async () => {
@@ -132,8 +137,8 @@ describe('an approval', () => {
       assert.deepEqual(noBody(r), {
         kind: 'posted',
         reviewId: 4242,
-        inline: 1,
-        inBody: 0,
+        inline: 0,
+        inBody: 1,
         sentence: SENTENCES.posted,
         notApproved: why,
         notApprovedSentence: notApprovedSentence(why, []),

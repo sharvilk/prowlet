@@ -287,6 +287,8 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       setAsideByNote: null,
       storedIds: [],
       siblings: [],
+      sameProblemWith: [],
+      sameProblemAs: null,
     },
     {
       id: 'F2',
@@ -303,6 +305,8 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       setAsideByNote: null,
       storedIds: [],
       siblings: [],
+      sameProblemWith: [],
+      sameProblemAs: null,
     },
   ],
   gone: [
