@@ -3215,3 +3215,86 @@ describe('a who-reason draft needs the review to be sound', () => {
     for (const [reason, facts] of who) assert.equal(flagFor(reason, facts, base()), false, reason)
   })
 })
+
+describe('a document in an infrastructure folder', () => {
+  const kind = (path: string, over: Partial<ChangedFile> = {}) => sensitiveKind(file(path, over))
+
+  it('is judged as the document it is, in every folder that makes a file infrastructure', () => {
+    for (const p of [
+      'infra/README.md',
+      'terraform/modules/vpc/README.markdown',
+      'k8s/docs/runbook.rst',
+      'charts/app/NOTES.adoc',
+      'helm/guide.asciidoc',
+      'deploy/ansible/README.MD',
+      'src/infrastructure/overview.md',
+      'cloudformation/README.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
+  it('keeps every other file of those folders infrastructure', () => {
+    for (const p of [
+      'infra/README.txt',
+      'infra/main.tf',
+      'terraform/modules/vpc/README.md.tf',
+      'k8s/deploy.yaml',
+      'charts/app/values.yaml',
+      'helm/notes.mdx',
+      'infra/notes.html',
+      'Dockerfile',
+    ]) {
+      assert.equal(kind(p), 'infrastructure', p)
+    }
+  })
+
+  it('lifts only the folder rules: a document under a Helm chart is a document, a manifest beside it is not', () => {
+    const chart = [file('deploy/app/Chart.yaml'), file('deploy/app/README.md')]
+    assert.equal(firstSensitiveKind([chart[1]!]), null)
+    assert.equal(firstSensitiveKind(chart), 'infrastructure')
+    assert.equal(sensitiveKind(chart[1]!, ['deploy/app/']), null)
+    assert.equal(
+      sensitiveKind(file('deploy/app/templates/x.yaml'), ['deploy/app/']),
+      'infrastructure',
+    )
+  })
+
+  it('does not lift any other kind: an agent file, ownership, a workflow, a secret, a migration', () => {
+    assert.equal(kind('infra/AGENTS.md'), 'review-instructions')
+    assert.equal(kind('infra/CLAUDE.md'), 'review-instructions')
+    assert.equal(kind('infra/.claude/notes.md'), 'review-instructions')
+    assert.equal(kind('infra/.github/CODEOWNERS'), 'repository-settings')
+    assert.equal(kind('.github/workflows/README.md'), 'ci-workflow')
+    assert.equal(kind('.github/actions/setup/README.md'), 'ci-workflow')
+    assert.equal(kind('infra/secrets/README.md'), 'secrets')
+    assert.equal(kind('secrets/README.md'), 'secrets')
+    assert.equal(kind('db/migrations/README.md'), 'migration')
+    assert.equal(kind('infra/db/migrations/notes.md'), 'migration')
+  })
+
+  it('a rename between a document and anything else counts as the something else', () => {
+    const rename = (oldPath: string, path: string) => kind(path, { oldPath })
+    assert.equal(rename('infra/main.tf', 'docs/main.md'), 'infrastructure')
+    assert.equal(rename('docs/notes.md', 'infra/notes.tf'), 'infrastructure')
+    assert.equal(rename('infra/README.md', 'src/readme.txt'), 'infrastructure')
+    assert.equal(rename('src/readme.txt', 'infra/README.md'), 'infrastructure')
+    assert.equal(rename('infra/README.md', 'infra/docs/README.md'), null)
+    assert.equal(rename('infra/README.md', 'docs/README.md'), null)
+    assert.equal(rename('docs/guide.md', 'k8s/guide.rst'), null)
+    assert.equal(rename('src/a.ts', 'src/b.ts'), null)
+  })
+
+  it('does not stop an approval, and a sibling infrastructure file still does', () => {
+    const doc = file('infra/README.md')
+    assert.deepEqual(approving({ ...base(), files: [file('src/app.ts'), doc] }), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
+    assert.deepEqual(approving({ ...base(), files: [doc, file('infra/main.tf')] }), {
+      kind: 'comment',
+      reason: 'no_blocking',
+      notApproved: 'sensitive_files',
+    })
+  })
+})

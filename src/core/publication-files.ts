@@ -277,8 +277,15 @@ function addsPolicyDocument(path: string, changedLines: readonly string[] | null
   )
 }
 
+/** A Markdown, reStructuredText or AsciiDoc file by its name: a document, whatever folder it is in. */
+const isDocumentName = (name: string): boolean => /\.(md|markdown|rst|adoc|asciidoc)$/.test(name)
+
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
-function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveKind> {
+function* matchingKinds(
+  raw: string,
+  chartRoots: string[],
+  documentsAreDocuments = true,
+): Generator<SensitiveKind> {
   const p = norm(raw)
   const name = baseName(p)
   if (
@@ -381,16 +388,19 @@ function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveK
     yield 'auto-run'
   }
   if (isAccessPolicyPath(p, name)) yield 'access-policy'
+  // A document in an infrastructure folder is a document: only the folder rules are lifted for it.
+  const folderMakesInfrastructure = !(documentsAreDocuments && isDocumentName(name))
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
     /^dockerfile\./.test(name) ||
     /\.dockerfile$/.test(name) ||
-    /(^|\/)(terraform|infrastructure|k8s|kubernetes|ansible|cloudformation|pulumi|\.terraform)\//.test(
-      p,
-    ) ||
-    /^(infra|helm|charts)\//.test(p) ||
-    chartRoots.some((root) => p.startsWith(root))
+    (folderMakesInfrastructure &&
+      (/(^|\/)(terraform|infrastructure|k8s|kubernetes|ansible|cloudformation|pulumi|\.terraform)\//.test(
+        p,
+      ) ||
+        /^(infra|helm|charts)\//.test(p) ||
+        chartRoots.some((root) => p.startsWith(root))))
   ) {
     yield 'infrastructure'
   }
@@ -401,8 +411,12 @@ function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveK
  * The sensitive kind a path carries: the first rule that matches, or null. The scrutiny lens and the media
  * exemption read it through `classifyPath`.
  */
-export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKind | null {
-  const first = matchingKinds(raw, chartRoots).next()
+export function kindOfPath(
+  raw: string,
+  chartRoots: string[] = [],
+  documentsAreDocuments = true,
+): SensitiveKind | null {
+  const first = matchingKinds(raw, chartRoots, documentsAreDocuments).next()
   return first.done === true ? null : first.value
 }
 
@@ -430,8 +444,12 @@ export function chartRootsOf(files: ChangedFile[]): string[] {
  * either side is sensitive. A lockfile counts unless the change is only hashes (see `isHashesOnly`).
  */
 export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): SensitiveKind | null {
-  const now = kindOfPath(file.path, chartRoots)
-  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots)
+  // A rename between a document and anything else is judged by the folder rules as if the document were not one.
+  const mixed =
+    file.oldPath !== null &&
+    isDocumentName(baseName(norm(file.path))) !== isDocumentName(baseName(norm(file.oldPath)))
+  const now = kindOfPath(file.path, chartRoots, !mixed)
+  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, !mixed)
   if (now === 'lockfile' || before === 'lockfile') {
     if (
       file.oldPath === null &&
