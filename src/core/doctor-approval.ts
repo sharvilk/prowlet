@@ -11,6 +11,7 @@
 import { resolveConfigFile } from './doctor-config.js'
 import { getDefaultBranch, softRead } from './github-api.js'
 import { repoKey } from './github-parse.js'
+import { noteAsideHolds } from './publication-policy.js'
 import { readStaleApprovalRule } from './prStateReader.js'
 import type { StaleApprovalRule } from './prState.js'
 import { result } from './doctor-types.js'
@@ -83,6 +84,15 @@ function loweredHoldsResult(repo: string): CheckResult {
   )
 }
 
+/** The repository's `note_aside_holds_approval`, shown only when off (the default holds). */
+function noteAsideResult(repo: string): CheckResult {
+  return result(
+    `approval.note_aside.${repo}`,
+    'ok',
+    `${repo}: note_aside_holds_approval is off; a review whose findings one of your notes set aside may approve, and says so.`,
+  )
+}
+
 /** The repository's `refuted_holds_approval`, shown only when `all` (the default is `lens`). */
 function refutedHoldsResult(repo: string): CheckResult {
   return result(
@@ -151,6 +161,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
     out.push(staleApprovalResult(pattern, rule, acknowledged))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
     if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
+    if (!noteAsideHolds(settings.noteAsideHoldsApproval)) out.push(noteAsideResult(pattern))
     if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
     if (settings.approvalMode === 'strict' || settings.approvalMode === 'lenient') {
       out.push(approvalModeResult(pattern, settings.approvalMode))

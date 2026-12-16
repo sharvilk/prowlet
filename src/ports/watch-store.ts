@@ -647,8 +647,19 @@ const isArray = (value: unknown): boolean => Array.isArray(value)
 const isObject = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** Whether a stored column holds a JSON array: a damaged or foreign value is not one. */
+function holdsArray(text: unknown): boolean {
+  if (typeof text !== 'string') return false
+  try {
+    return Array.isArray(JSON.parse(text))
+  } catch {
+    return false
+  }
+}
+
 function toReviewRecord(row: Row): StoredReviewRecord {
   return {
+    ...(holdsArray(row['findings']) ? {} : { findingsUnreadable: true as const }),
     jobId: row['job_id'] as number,
     repo: row['repo'] as string,
     number: row['number'] as number,

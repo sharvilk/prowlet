@@ -321,11 +321,12 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
   }
   /** Keeps the reason as the repository's note, after the dismissal; the line says what came of it. */
   const noteFor = async (
+    store: WatchStore,
     finding: HoldingFinding,
     now: number,
   ): Promise<{ line: string; ok: boolean }> => {
     const from = provenanceOf(ref, finding, now)
-    const kept = await keepNote(context, ref.repo, reason, from)
+    const kept = await keepNote(context, ref.repo, reason, from, store)
     if (!kept.ok) {
       return {
         line: `the finding was dismissed, but the note was not kept: ${kept.sentence}`,
@@ -358,7 +359,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       if (finding.dismissed !== null) {
         context.io.out(`${shown} is already dismissed; nothing changed\n`)
         if (!remember) return EXIT_OK
-        const note = await noteFor(finding, now)
+        const note = await noteFor(store, finding, now)
         context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
         return note.ok ? EXIT_OK : EXIT_FAILED
       }
@@ -398,7 +399,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
       )
       if (!remember) return EXIT_OK
-      const note = await noteFor(finding, now)
+      const note = await noteFor(store, finding, now)
       context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
       return note.ok ? EXIT_OK : EXIT_FAILED
     },

@@ -62,6 +62,7 @@ describe('the allow-list', () => {
       publish: 'draft',
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
+      noteAsideHoldsApproval: true,
       refutedHoldsApproval: 'lens',
       approvalMode: 'balanced',
       sensitiveFiles: 'post',
@@ -76,6 +77,7 @@ describe('the allow-list', () => {
       publish: 'draft',
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
+      noteAsideHoldsApproval: true,
       refutedHoldsApproval: 'lens',
       approvalMode: 'balanced',
       sensitiveFiles: 'post',
@@ -286,6 +288,32 @@ describe('the allow-list', () => {
         String(bad),
       )
     }
+  })
+
+  it('reads note_aside_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { note_aside_holds_approval: false },
+        'acme/web': { note_aside_holds_approval: true },
+        'acme/*': { note_aside_holds_approval: true },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.noteAsideHoldsApproval, false)
+    assert.equal(resolveRepo(config, 'acme/web').settings.noteAsideHoldsApproval, true)
+    assert.equal(resolveRepo(config, 'acme/other').settings.noteAsideHoldsApproval, true)
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.noteAsideHoldsApproval, true)
+    assert.equal(DEFAULT_REPO_SETTINGS.noteAsideHoldsApproval, true)
+    for (const bad of ['yes', 'true', 1, 0, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { note_aside_holds_approval: bad } } }),
+        /repos\.acme\/api\.note_aside_holds_approval' must be true or false/,
+        String(bad),
+      )
+    }
+    assert.match(
+      error({ repos: { 'acme/*': { note_aside_holds_approval: false } } }),
+      /'repos\.acme\/\*\.note_aside_holds_approval' is not allowed on an owner\/\* entry/,
+    )
   })
 
   it('reads approval_mode per repository, "balanced" by default, and allows only "strict" on an owner wildcard', () => {

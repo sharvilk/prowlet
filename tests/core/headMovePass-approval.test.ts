@@ -9,12 +9,14 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { APPROVED_HEADLINE } from '../../src/core/approvalGates.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { createReserve } from '../../src/core/reserve.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
 import { readPrState } from '../../src/core/prStateReader.js'
+import { noteAsideLine } from '../../src/core/publisher.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type {
@@ -55,6 +57,7 @@ const SETTINGS: PostSettings = {
   holdForOthers: true,
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
+  noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
@@ -71,6 +74,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
   const mutable = {
     state: clearState(OLD) as PrState | 'throws',
     settings: SETTINGS as PostSettings | null,
+    noteIds: new Set<string>() as ReadonlySet<string> | null,
     writerBuilds: 0,
     stateReads: 0,
     sleeps: [] as number[],
@@ -110,6 +114,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
           : Promise.resolve(mutable.state)
       },
       readSettings: () => Promise.resolve(mutable.settings),
+      readNoteIds: () => Promise.resolve(mutable.noteIds),
       sleep: (ms: number) => {
         mutable.sleeps.push(ms)
         return Promise.resolve()
@@ -119,6 +124,32 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
   }
   return { gh, w, pulls, reviews, deps, memory, mutable, reads }
 }
+
+/** The record of a review that found nothing: what a hold with no finding of its own rests on. */
+const plainRecord = (jobId: number, n: number): NewReviewRecord => ({
+  jobId,
+  repo: REPO,
+  number: n,
+  headSha: OLD,
+  baseSha: sha(0xb1),
+  gate: 'PASS',
+  reasons: [],
+  findingsText: '',
+  findings: [],
+  draftText: null,
+  coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  lenses: [],
+  postedKind: 'comment',
+  reviewId: 3131,
+  model: null,
+  costUsd: null,
+  costPartial: false,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  createdAt: T0 - 40_000,
+})
 
 /** PRowlet spoke on the pull request at `head`; a held Comment carries its hold. */
 function speak(
@@ -131,6 +162,8 @@ function speak(
     unread?: boolean
     unconfirmed?: boolean
     at?: number
+    /** A held Comment leaves the record of its review unless this is false. */
+    record?: boolean
   } = {},
 ): number {
   const job: NewJob = {
@@ -170,6 +203,9 @@ function speak(
     ...(over.hold === true && over.unread === true ? { heldUnread: true as const } : {}),
     ...(over.unconfirmed === true ? { unconfirmedApproval: true as const } : {}),
   })
+  if (over.hold === true && over.record !== false) {
+    store.saveReviewRecord({ ...plainRecord(claimed.id, n), headSha: head })
+  }
   return claimed.id
 }
 
@@ -180,8 +216,8 @@ const approvedReview = (id = 4242, head = OLD, state = 'APPROVED', login = OWNER
   body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(head)}`,
 })
 
-/** A held Comment on pull request `n` at the head OLD. */
-const hold = (n = 2): number => speak(n, 'posted', OLD, { hold: true })
+/** A held Comment on pull request `n` at the head OLD, with the record of the review that made it unless the test saves its own. */
+const hold = (n = 2, record = true): number => speak(n, 'posted', OLD, { hold: true, record })
 
 const notices = () => store.listRecent(50).filter((x) => x.kind === 'needs_you')
 
@@ -508,7 +544,7 @@ describe('a dry pass', () => {
 describe('re-deciding a review held back by the state alone', () => {
   let next = 20
   /** A held Comment on a fresh pull request (a number nobody used), at the head OLD. */
-  const hold = (n = 2) => speak(n, 'posted', OLD, { hold: true })
+  const hold = (n = 2, record = true) => speak(n, 'posted', OLD, { hold: true, record })
 
   it('waits while checks are pending, approves on the same head once they pass, and never reviews again', async () => {
     const r = rig()
@@ -616,7 +652,7 @@ describe('re-deciding a review held back by the state alone', () => {
 
     it('control: with the dismissal standing, the held approval goes out once the checks pass', async () => {
       const r = rig()
-      const job = hold()
+      const job = hold(2, false)
       store.saveReviewRecord(recordFor(job))
       dismiss()
       r.mutable.state = clearState(OLD, { checks: 'pending' })
@@ -628,7 +664,7 @@ describe('re-deciding a review held back by the state alone', () => {
 
     it('an undone dismissal ends the hold: no approval once the checks pass, and the hold is settled', async () => {
       const r = rig()
-      const job = hold()
+      const job = hold(2, false)
       store.saveReviewRecord(recordFor(job))
       dismiss()
       r.mutable.state = clearState(OLD, { checks: 'pending' })
@@ -648,7 +684,7 @@ describe('re-deciding a review held back by the state alone', () => {
 
     it('a dismissal that no longer reaches its finding (dismissed as a minor, a major now) ends the hold too', async () => {
       const r = rig()
-      const job = hold()
+      const job = hold(2, false)
       store.saveReviewRecord(recordFor(job))
       store.dismissFinding({
         repo: REPO,
@@ -665,6 +701,220 @@ describe('re-deciding a review held back by the state alone', () => {
       const done = await headMovePass(r.deps)
       assert.equal(done.approved, 0)
       assert.deepEqual(r.w.approved(), [])
+    })
+  })
+
+  describe('a hold whose review set a finding aside by a note', () => {
+    const NOTE = 'm-3f9a1c20'
+    const OFF: PostSettings = { ...SETTINGS, noteAsideHoldsApproval: false }
+    /** The record of a review that set one finding aside by a note: the finding, kept, with the note's id. */
+    const recordFor = (jobId: number): NewReviewRecord => ({
+      jobId,
+      repo: REPO,
+      number: 2,
+      headSha: OLD,
+      baseSha: sha(0xb1),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [
+        {
+          id: 'f1',
+          severity: 'major',
+          category: 'correctness',
+          file: 'src/a.ts',
+          line: 11,
+          endLine: null,
+          text: 'The loop skips the last row\nThe final page is never shown.',
+          kept: true,
+          noteAside: NOTE,
+          lens: 'correctness',
+          verdict: 'confirmed',
+        },
+      ],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'comment',
+      reviewId: 3131,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 40_000,
+    })
+    const held = (settings: PostSettings, notes: ReadonlySet<string> | null) => {
+      const r = rig()
+      r.mutable.settings = settings
+      r.mutable.noteIds = notes
+      store.saveReviewRecord(recordFor(hold(2, false)))
+      r.mutable.state = clearState(OLD)
+      return r
+    }
+    const lines = (): string[] => store.listEvents(20).map((e) => e.detail)
+
+    it('approves once the checks pass while the note stands and the repository lets a set-aside approve; the approval says so, with the count and nothing of the note', async () => {
+      const r = held(OFF, new Set([NOTE]))
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 1)
+      const body = r.w.approved()[0]?.body ?? ''
+      assert.ok(body.includes(noteAsideLine(1)))
+      assert.ok(!body.includes(NOTE))
+      assert.ok(!body.includes('The loop skips the last row'))
+    })
+
+    it('control: a hold whose review set nothing aside says nothing of it', async () => {
+      const r = rig()
+      r.mutable.settings = OFF
+      hold()
+      await headMovePass(r.deps)
+      assert.ok(!(r.w.approved()[0]?.body ?? '').includes('set aside'))
+    })
+
+    it('ends when the note is removed: no approval, the hold is settled and the line says why', async () => {
+      const r = held(OFF, new Set())
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('a note that set a finding aside is gone')))
+    })
+
+    it('ends when another note of the repository stands but the one that set the finding aside is gone', async () => {
+      const r = held(OFF, new Set(['m-00000001']))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+    })
+
+    it('ends when the repository holds an approval for a set-aside finding (the setting at its default), and the owner is told the pull request is left to him', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('this repository holds an approval for that')))
+      assert.deepEqual(
+        notices().map((n) => n.summary),
+        [NEEDS_YOU_SUMMARIES.note_set_aside],
+      )
+    })
+
+    it('with the checks pending the hold waits and the owner is not told; when they pass the hold ends, nothing approves and he is told once', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      r.mutable.state = clearState(OLD, { checks: 'pending' })
+      await headMovePass(r.deps)
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+      assert.equal(notices().length, 0)
+      r.mutable.state = clearState(OLD)
+      await headMovePass(r.deps)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.deepEqual(
+        notices().map((n) => n.summary),
+        [NEEDS_YOU_SUMMARIES.note_set_aside],
+      )
+    })
+
+    it('another reviewer’s request for changes that is later dismissed: the same, the owner is told once when it clears', async () => {
+      const r = held(SETTINGS, new Set([NOTE]))
+      r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+      await headMovePass(r.deps)
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+      assert.equal(notices().length, 0)
+      r.mutable.state = clearState(OLD, { changeRequestedBy: [] })
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.equal(notices().length, 1)
+    })
+
+    it('a review record whose findings cannot be read settles the hold: nothing approves, even with the setting off', async () => {
+      const r = held(OFF, new Set([NOTE]))
+      const real = store
+      const damaged = new Proxy(real, {
+        get(target, prop) {
+          if (prop === 'getLatestReviewRecord') {
+            return (repo: string, number: number) => {
+              const record = target.getLatestReviewRecord(repo, number)
+              return record === null ? null : { ...record, findings: [], findingsUnreadable: true }
+            }
+          }
+          const value: unknown = Reflect.get(target, prop)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const done = await headMovePass({ ...r.deps, store: damaged })
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('can no longer be read')))
+    })
+
+    it('waits, neither approving nor ending, while the notes cannot be read', async () => {
+      const r = held(OFF, null)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
+    })
+
+    it('is settled, never approved without the note check, when the newest record is another review of the pull request', async () => {
+      const r = rig()
+      r.mutable.settings = OFF
+      r.mutable.noteIds = new Set([NOTE])
+      hold(2, false)
+      const other = speak(2, 'posted', sha(0xc7))
+      store.saveReviewRecord({
+        ...recordFor(other),
+        headSha: sha(0xc7),
+        createdAt: T0 - 30_000,
+      })
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(lines().some((d) => d.includes('the review it rested on can no longer be found')))
+    })
+
+    it('is settled, never approved, when the pull request has no record at all', async () => {
+      const r = rig()
+      r.mutable.settings = OFF
+      hold(2, false)
+      r.mutable.state = clearState(OLD)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+    })
+
+    it('a finding whose note id is malformed is not set aside by a note: it holds again and nothing approves', async () => {
+      const r = rig()
+      r.mutable.settings = OFF
+      r.mutable.noteIds = new Set(['not-an-id'])
+      const job = hold(2, false)
+      const base = recordFor(job)
+      store.saveReviewRecord({
+        ...base,
+        findings: base.findings.map((f) => ({ ...f, noteAside: 'not-an-id' })),
+      })
+      r.mutable.state = clearState(OLD)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+    })
+
+    it('a dry pass settles nothing and approves nothing, whatever it finds', async () => {
+      const r = rig({ dry: true })
+      r.mutable.settings = OFF
+      r.mutable.noteIds = new Set()
+      store.saveReviewRecord(recordFor(hold(2, false)))
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
     })
   })
 

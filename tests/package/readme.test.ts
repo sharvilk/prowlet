@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import { COMMANDS } from '../../src/core/commands.js'
 import { help } from '../../src/core/help.js'
 import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
+import { DEFAULT_REPO_SETTINGS } from '../../src/core/watch-scope.js'
 import { renderGfm } from '../gfm.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
@@ -63,6 +64,13 @@ describe('the public README against the command line', () => {
     ]) {
       assert.ok(new RegExp(`\\bprowlet ${name}\\b`).test(code), `the README names prowlet ${name}`)
     }
+  })
+
+  it('names the per-repository note setting with its default in the settings table', () => {
+    const row = README.split('\n').find((line) => line.startsWith('| `[repos."owner/name"]`'))
+    assert.ok(row !== undefined, 'control: the settings table has the per-repository row')
+    assert.match(row, /`note_aside_holds_approval` \(`true`\)/)
+    assert.equal(DEFAULT_REPO_SETTINGS.noteAsideHoldsApproval, true, 'the table says the default')
   })
 
   it('states the beta facts', () => {

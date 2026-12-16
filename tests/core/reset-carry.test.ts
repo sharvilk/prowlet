@@ -47,6 +47,7 @@ const SETTINGS: PostSettings = {
   holdForOthers: true,
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
+  noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
@@ -122,6 +123,7 @@ async function movedHeads(store: WatchStore, pulls: number[]) {
       writer: () => w.writer,
       readState: () => Promise.resolve(clearState(OLD)),
       readSettings: () => Promise.resolve(SETTINGS),
+      readNoteIds: () => Promise.resolve(new Set<string>()),
       sleep: () => Promise.resolve(),
     },
   }

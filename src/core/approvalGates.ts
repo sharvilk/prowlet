@@ -206,17 +206,29 @@ export function localApprovalBlock(
   return null
 }
 
+/** The gates about the change itself that a decision knows without reading the pull request's state: the label, the intent lens, unread files, sensitive files and unsearched deletions. */
+export function changeApprovalBlock(
+  f: Pick<
+    ApprovalGateFacts,
+    'labelBlocks' | 'intentRan' | 'unreadHolds' | 'sensitiveKind' | 'deletionsUnsearched'
+  >,
+): NotApprovedWhy | null {
+  if (f.labelBlocks) return 'label'
+  if (!f.intentRan) return 'lens'
+  if (f.unreadHolds) return 'unread'
+  if (f.sensitiveKind !== null) return 'sensitive_files'
+  if (f.deletionsUnsearched) return 'deletions_unsearched'
+  return null
+}
+
 /** The first gate that does not hold, or null when every one does. */
 export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   const local = localApprovalBlock(f)
   if (local !== null) return local
   if (f.skipped) return 'skipped'
   if (!f.requested) return 'not_requested'
-  if (f.labelBlocks) return 'label'
-  if (!f.intentRan) return 'lens'
-  if (f.unreadHolds) return 'unread'
-  if (f.sensitiveKind !== null) return 'sensitive_files'
-  if (f.deletionsUnsearched) return 'deletions_unsearched'
+  const change = changeApprovalBlock(f)
+  if (change !== null) return change
   if (f.closed) return 'closed'
   if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
   if (f.currentHead !== f.reviewedHead) return 'head_moved'

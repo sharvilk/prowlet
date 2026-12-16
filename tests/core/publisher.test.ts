@@ -8,7 +8,14 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
-import { MAX_SINCE_LISTED, SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
+import {
+  MAX_SINCE_LISTED,
+  SENTENCES,
+  asCleanedFinding,
+  noteAsideLine,
+  publish,
+  sinceLines,
+} from '../../src/core/publisher.js'
 import type {
   DraftInput,
   LivePull,
@@ -346,6 +353,28 @@ describe('publish: what each decision does', () => {
       'bad_input',
       'a count of more with no list',
     )
+  })
+
+  it('says in one fixed sentence, with a count, that a note set findings aside, and nothing else about it', async () => {
+    const base = { fixed: [], open: [], moreFixed: 0, moreOpen: 0 }
+    assert.equal(noteAsideLine(1), "1 finding was set aside by the owner's note.")
+    assert.equal(noteAsideLine(3), "3 findings were set aside by the owner's note.")
+    assert.deepEqual(sinceLines({ ...base, noteAside: 2 }), [noteAsideLine(2)])
+    assert.deepEqual(sinceLines(base), [])
+    const posted = build({ since: { ...base, noteAside: 2 } as never })
+    assert.notEqual((await publish(posted.input)).kind, 'bad_input')
+    const body = (posted.rec.creates[0] as CreatePendingReview).body
+    assert.ok(body.includes(noteAsideLine(2)))
+    const none = build({ since: base as never })
+    await publish(none.input)
+    assert.ok(!(none.rec.creates[0] as CreatePendingReview).body.includes('set aside'))
+  })
+
+  it('refuses a note count that is not a positive whole number', async () => {
+    for (const noteAside of [0, -1, 1.5, '2', null]) {
+      const since = { fixed: [], open: [], moreFixed: 0, moreOpen: 0, noteAside } as never
+      assert.equal((await publish(build({ since }).input)).kind, 'bad_input', String(noteAside))
+    }
   })
 
   it('writes nothing for silent', async () => {

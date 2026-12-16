@@ -142,6 +142,8 @@ export type Since = {
   dismissed?: readonly DismissedNote[]
   /** How many more dismissed findings there were than are listed. */
   moreDismissed?: number
+  /** How many findings of this review one of the owner's notes set aside; absent when none. Only the count is ever posted, never the note or its id. */
+  noteAside?: number
 }
 
 /**
@@ -723,9 +725,17 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
 
+/** How many findings the owner's notes set aside: the one count the posted review, the verdict and a held approval's body all use. */
+export const noteAsideCount = (aside: readonly unknown[] | undefined): number => aside?.length ?? 0
+
+/** The fixed sentence that says a note set findings aside: a count, never the note's text or id. */
+export const noteAsideLine = (count: number): string =>
+  `${count} ${count === 1 ? 'finding was' : 'findings were'} set aside by the owner's note.`
+
 /**
- * The "since the last review" section: the counts, then each earlier finding by title with its status; and, when the
- * owner dismissed findings of this pull request, the ones this review re-reported, under `dismissedHeading`.
+ * The "since the last review" section: the counts, then each earlier finding by title with its status; the
+ * owner dismissed findings of this pull request, the ones this review re-reported, under `dismissedHeading`; and how
+ * many findings one of the owner's notes set aside.
  */
 export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'): string[] {
   const counts = sinceCounts(since)
@@ -770,6 +780,11 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
       ...reached.map((entry) => `${listing(entry)} (dismissed ${entry.date})`),
       ...(left > 0 ? [`- and ${left} more`] : []),
     )
+  }
+  const asideCount = since.noteAside ?? 0
+  if (asideCount > 0) {
+    if (lines.length > 0) lines.push('')
+    lines.push(noteAsideLine(asideCount))
   }
   return lines
 }
@@ -997,12 +1012,15 @@ function readSince(value: unknown): Since | undefined | null {
   }
   const dismissed = readDismissed(value.dismissed, value.moreDismissed, stable)
   if (dismissed === null) return null
+  const aside = value.noteAside
+  if (aside !== undefined && (!more(aside) || aside === 0)) return null
   return {
     fixed,
     open,
     moreFixed: value.moreFixed,
     moreOpen: value.moreOpen,
     ...dismissed,
+    ...(aside === undefined ? {} : { noteAside: aside }),
   }
 }
 

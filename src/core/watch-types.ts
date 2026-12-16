@@ -320,6 +320,8 @@ export type EventKind =
   | 'posted_draft'
   | 'finding_dismissed'
   | 'finding_undismissed'
+  | 'note_added'
+  | 'note_removed'
 
 /** One thing PRowlet did: ids and a fixed sentence, never text from a pull request or from the model. */
 export type HistoryEvent = {

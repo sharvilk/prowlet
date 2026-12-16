@@ -342,6 +342,7 @@ function repoSplit(repo) {
 /** The characters kept uncut in a reference: the end of the repository's name and "#number". */
 function keepOf(repo, num) {
   if (repo === null || repo === undefined) return null
+  if (num === null || num === undefined) return Math.min(99, repoSplit(repo).keep)
   return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
 }
 
@@ -350,14 +351,18 @@ function keepOf(repo, num) {
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
  */
 export function pullName(repo, num, key) {
-  const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
-  const href = pullHref(repo, num)
+  // a row about a repository alone (a note kept or removed) has no number: the repository's name is all of it
+  const noNumber = num === null || num === undefined
+  const label = repo === null || repo === undefined ? 'PRowlet' : noNumber ? repo : `${repo}#${num}`
+  const href = noNumber ? null : pullHref(repo, num)
   // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
   // as wide as its own text and never shrinks
   const parts =
     repo === null || repo === undefined
       ? label
-      : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
+      : noNumber
+        ? repoName(repo)
+        : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
     ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
     : h(

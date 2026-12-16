@@ -1,8 +1,9 @@
 // `prowlet remember <owner/repo> "<fact>"`, `prowlet memory <owner/repo>` and `prowlet memory remove <id>`: the notes
-// the owner keeps about a repository, as plain files in the state folder's `profile/`. They only read and write
-// those files: nothing is asked of GitHub and nothing is written to the state database. Every review is told the
-// notes of its own repository before it starts (the finders only); the state database is opened read-only to show
-// when each note was last used.
+// the owner keeps about a repository, as plain files in the state folder's `profile/`. Nothing is asked of GitHub.
+// Adding or removing a note also leaves one row in `prowlet log` (the note's id and the repository, never its text),
+// written best effort: a state database that cannot be opened never undoes a note. Every review is told the notes of
+// its own repository before it starts (the finders only); the state database is opened read-only to show when each
+// note was last used.
 //
 //   remember acme/api "SQL migrations are applied by hand"   a repository on the allow-list; one line of text
 //   memory acme/api                                          every note with its id, when it was written, where it
@@ -24,6 +25,8 @@ import {
 } from './memory.js'
 import { notesStore } from './memoryStore.js'
 import type { OwnerNote } from './memory.js'
+import type { WatchStore } from './watch-ports.js'
+import type { EventKind } from './watch-types.js'
 import { resolveRepo } from './watch-scope.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, loadConfig, usage } from './command-common.js'
 
@@ -52,6 +55,49 @@ const storeOf = (context: CommandContext): ReturnType<typeof notesStore> =>
     clock: context.ports.clock,
     rng: context.ports.rng,
   })
+
+/**
+ * Leaves the history row for a note: the id and the repository only, never the note's text. With the caller's open
+ * `store` the row goes there. Without one it goes into the state database only when that already exists (a note kept
+ * before the first start leaves no database behind), and a database that cannot be opened or written is passed over:
+ * the note is already kept or removed, and the row is only a record of it.
+ */
+export async function logNote(
+  context: CommandContext,
+  kind: Extract<EventKind, 'note_added' | 'note_removed'>,
+  repo: string,
+  id: string,
+  store?: Pick<WatchStore, 'addEvent'>,
+): Promise<void> {
+  const event = {
+    kind,
+    repo,
+    number: null,
+    headSha: null,
+    detail: `you ${kind === 'note_added' ? 'kept' : 'removed'} note ${id}`,
+  }
+  const now = context.ports.clock.now()
+  if (store !== undefined) {
+    try {
+      store.addEvent(event, now)
+    } catch {
+      // the note is kept; the row is only its record
+    }
+    return
+  }
+  try {
+    // opening the store would create the database, so look first
+    if (!(await context.ports.setup.files.exists(context.ports.app.paths.state))) return
+    const opened = await context.ports.app.openStore()
+    try {
+      opened.addEvent(event, now)
+    } finally {
+      opened.close()
+    }
+  } catch {
+    // no state database yet, or it is locked: the note is kept; the row is only its record
+  }
+}
 
 type Used = Map<string, { lastUsedAt: number; timesShown: number; timesSetAside: number }> | null
 
@@ -95,17 +141,20 @@ export async function keepNote(
   repo: string,
   fact: string,
   from: string,
+  store?: Pick<WatchStore, 'addEvent'>,
 ): Promise<{ ok: true; note: OwnerNote; already: boolean } | { ok: false; sentence: string }> {
   try {
-    const store = storeOf(context)
+    const notes = storeOf(context)
     const checked = checkFact(fact)
     if (!checked.ok) return checked
-    const opened = await store.list(repo)
+    const opened = await notes.list(repo)
     if (!opened.ok) return opened
     const same = opened.file.notes.find((note) => note.fact === checked.fact)
     if (same !== undefined) return { ok: true, note: same, already: true }
-    const added = await store.add(repo, fact, from)
-    return added.ok ? { ok: true, note: added.note, already: false } : added
+    const added = await notes.add(repo, fact, from)
+    if (!added.ok) return added
+    await logNote(context, 'note_added', repo, added.note.id, store)
+    return { ok: true, note: added.note, already: false }
   } catch (error) {
     return { ok: false, sentence: `the notes could not be read or written (${errorCodeOf(error)})` }
   }
@@ -129,6 +178,7 @@ export async function rememberCommand(context: CommandContext): Promise<number> 
   return guarded(context, async () => {
     const added = await storeOf(context).add(repo, fact, REMEMBER_SOURCE)
     if (!added.ok) return refuse(context, added.sentence)
+    await logNote(context, 'note_added', repo, added.note.id)
     context.io.out(
       `noted ${added.note.id} for ${repo}; the next review of a pull request in it is told about it\n`,
     )
@@ -146,6 +196,7 @@ export async function memoryCommand(context: CommandContext): Promise<number> {
     return guarded(context, async () => {
       const removed = await storeOf(context).remove(second)
       if (!removed.ok) return refuse(context, removed.sentence)
+      await logNote(context, 'note_removed', removed.repo, removed.note.id)
       context.io.out(
         `removed ${removed.note.id} from ${removed.repo}; profile/log.md keeps a line with its text\n`,
       )

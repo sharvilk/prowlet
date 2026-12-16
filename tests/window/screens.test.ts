@@ -282,6 +282,36 @@ const inboxFor = (over: Row = {}) => ({
   ...over,
 })
 
+describe('Activity: a note row', () => {
+  it('names the repository alone, never a number, and is not a link', () => {
+    const doc = {
+      zone: 'UTC',
+      activity: [
+        event(1, 'note_added', 'acme/api', {
+          at: ago(MIN),
+          detail: 'you kept note m-3f9a1c20',
+          number: null,
+        }),
+      ],
+      truncated: false,
+    }
+    const nodes = screens.activityView(doc, NOW)
+    const text = said(nodes)
+    assert.ok(text.includes('you kept note m-3f9a1c20'))
+    assert.ok(text.includes('acme/api'))
+    assert.ok(!text.includes('#null'), text)
+    assert.ok(!text.includes('#undefined'), text)
+    const names = byClass(nodes, 'repo')
+    assert.equal(names.length >= 1, true)
+    assert.ok(names.every((n) => n.tag !== 'a' && n.attrs['href'] === undefined))
+  })
+
+  it('sorts into the Notices chip', () => {
+    assert.equal(screens.chipOf('note_added'), 'notices')
+    assert.equal(screens.chipOf('note_removed'), 'notices')
+  })
+})
+
 describe('Activity: checks and dropped reviews', () => {
   const check = (id: number, detail: string, over: Row = {}): Row =>
     event(id, 'pass', null, { detail, ...over })

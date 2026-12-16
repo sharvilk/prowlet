@@ -39,6 +39,7 @@ function ports(): Ports {
   const base = fakePorts({ clock: rig.clock, rng: lcg() })
   return {
     ...base,
+    setup: { ...base.setup, files: rig.files },
     app: {
       ...base.app,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
@@ -501,5 +502,96 @@ describe('dismiss-finding --remember', () => {
     )
     assert.equal(remembered.exit, 0)
     assert.match(notesText() ?? '', /fact: SQL migrations/)
+  })
+})
+
+describe('the history rows for notes', () => {
+  /** The state database exists: the file is there for the rows to go into. */
+  const seedDatabase = (): void =>
+    void rig.files.files.set(ports().app.paths.state, { text: '', mode: 0o600 })
+  const noteRows = () =>
+    store
+      .listEvents(20)
+      .filter((e) => e.kind === 'note_added' || e.kind === 'note_removed')
+      .map((e) => ({ kind: e.kind, repo: e.repo, number: e.number, detail: e.detail }))
+  const idOf = (): string => /^## (m-[0-9a-f]{8})$/m.exec(notesText() ?? '')?.[1] ?? ''
+
+  it('dismiss-finding --remember leaves one row with the note id and the repository, not the text, and not again for the same text', async () => {
+    seed()
+    await dismiss('--remember')
+    const id = idOf()
+    assert.deepEqual(noteRows(), [
+      { kind: 'note_added', repo: 'acme/api', number: null, detail: `you kept note ${id}` },
+    ])
+    await dismiss('--remember')
+    assert.equal(noteRows().length, 1, 'the same text is not kept twice')
+    assert.ok(!JSON.stringify(store.listEvents(20)).includes(REASON))
+  })
+
+  it('remember and memory remove each leave a row, and prowlet log shows them without the text', async () => {
+    seedDatabase()
+    assert.equal((await run('remember', 'acme/api', REASON)).code, 0)
+    const id = idOf()
+    assert.equal((await run('memory', 'remove', id)).code, 0)
+    assert.deepEqual(
+      noteRows().map((row) => [row.kind, row.detail]),
+      [
+        ['note_added', `you kept note ${id}`],
+        ['note_removed', `you removed note ${id}`],
+      ],
+    )
+    const log = (await run('log')).out
+    assert.match(log, new RegExp(`acme/api  you kept note ${id}\\n`))
+    assert.match(log, new RegExp(`acme/api  you removed note ${id}\\n`))
+    assert.ok(!log.includes(REASON))
+    assert.ok(!log.includes('#0'))
+  })
+
+  it('with no state database yet, a note is kept and nothing creates the database', async () => {
+    const base = ports()
+    let opened = 0
+    const guarded: Ports = {
+      ...base,
+      app: {
+        ...base.app,
+        openStore: () => {
+          opened++
+          return Promise.resolve({ ...store, close: () => undefined })
+        },
+      },
+    }
+    const code = await main(
+      ['remember', 'acme/api', REASON],
+      { out: () => undefined, err: () => undefined },
+      guarded,
+      { version: '0' },
+    )
+    assert.equal(code, 0)
+    assert.ok(notesText() !== undefined)
+    assert.equal(opened, 0, 'the store was never opened')
+    assert.deepEqual(noteRows(), [])
+  })
+
+  it('a note that is not removed leaves no row', async () => {
+    assert.equal((await run('memory', 'remove', 'm-00000000')).code, 1)
+    assert.deepEqual(noteRows(), [])
+  })
+
+  it('a state database that cannot be opened never undoes the note', async () => {
+    seedDatabase()
+    const base = ports()
+    const failing: Ports = {
+      ...base,
+      app: { ...base.app, openStore: () => Promise.reject(new Error('locked')) },
+    }
+    const out: string[] = []
+    const code = await main(
+      ['remember', 'acme/api', REASON],
+      { out: (t) => out.push(t), err: () => undefined },
+      failing,
+      { version: '0' },
+    )
+    assert.equal(code, 0)
+    assert.ok(notesText() !== undefined)
   })
 })

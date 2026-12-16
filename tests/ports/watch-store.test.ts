@@ -3973,6 +3973,26 @@ describe('review records, questions and retention rows (migration 14)', () => {
     store.close()
   })
 
+  it('says so when the stored findings cannot be read, and not when there are none', async () => {
+    const path = join(dir, 'findings.db')
+    const store = await openWatchStore(path)
+    store.saveReviewRecord(record({ jobId: 1, findings: [] }))
+    store.saveReviewRecord(record({ jobId: 2, number: 8 }))
+    store.saveReviewRecord(record({ jobId: 3, number: 9 }))
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(`UPDATE review_records SET findings = '{not json' WHERE job_id = 2`)
+    raw.exec(`UPDATE review_records SET findings = '{"a":1}' WHERE job_id = 3`)
+    raw.close()
+    assert.equal(store.getLatestReviewRecord('acme/api', 7)?.findingsUnreadable, undefined)
+    for (const n of [8, 9]) {
+      const damaged = store.getLatestReviewRecord('acme/api', n)
+      assert.equal(damaged?.findingsUnreadable, true)
+      assert.deepEqual(damaged?.findings, [])
+    }
+    store.close()
+  })
+
   it('keeps one retention row per pull request, and a second record does not reset it', async () => {
     const path = join(dir, 'retention.db')
     const store = await openWatchStore(path)

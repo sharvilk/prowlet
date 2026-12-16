@@ -133,6 +133,12 @@ export type Setup = {
   requireFullReadLater?: boolean
   /** The repository's `lowered_holds_approval` when the review was decided (absent counts as false). */
   loweredHoldsApproval?: boolean
+  /** The repository's `note_aside_holds_approval` when the review was decided (absent counts as true). */
+  noteAsideHoldsApproval?: boolean
+  /** The same setting as the last look reads it again; default what `noteAsideHoldsApproval` says. */
+  noteAsideHoldsApprovalLater?: boolean
+  /** The ids of the owner's notes as the last look reads them: default the notes the review set findings aside by; null or `throws` cannot be read. */
+  noteIds?: readonly string[] | null | 'throws'
   /** The repository's `approval_mode` when the review was decided (absent counts as "balanced"). */
   approvalMode?: ApprovalMode
   /** The repository's `sensitive_files` and `unusual_files` when the review was decided (absent counts as "post"). */
@@ -260,6 +266,9 @@ export function build(over: Setup = {}) {
       ...(over.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: over.loweredHoldsApproval }),
+      ...(over.noteAsideHoldsApproval === undefined
+        ? {}
+        : { noteAsideHoldsApproval: over.noteAsideHoldsApproval }),
       ...(over.approvalMode === undefined ? {} : { approvalMode: over.approvalMode }),
       ...(over.sensitiveFiles === undefined ? {} : { sensitiveFiles: over.sensitiveFiles }),
       ...(over.unusualFiles === undefined ? {} : { unusualFiles: over.unusualFiles }),
@@ -292,6 +301,12 @@ export function build(over: Setup = {}) {
             return over.dismissalsStand === true
           },
         }),
+    noteIdsNow: () => {
+      if (over.noteIds === 'throws') return Promise.reject(new Error('the notes cannot be read'))
+      if (over.noteIds === null) return Promise.resolve(null)
+      const given = (over.outcome ?? outcomeOf()).panel.noteAside ?? []
+      return Promise.resolve(new Set(over.noteIds ?? given.map((one) => one.noteId)))
+    },
     pausedNow: () => {
       if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
       return over.pausedLater ?? false
@@ -307,6 +322,8 @@ export function build(over: Setup = {}) {
               holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
               approveRequiresFullRead: over.requireFullReadLater ?? true,
               loweredHoldsApproval: false,
+              noteAsideHoldsApproval:
+                over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],

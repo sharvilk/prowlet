@@ -386,7 +386,7 @@ whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKin
 
 `getLatestReviewRecord(repo, number)` returns the newest record (by `created_at`, then job id) or null;
 `listReviewRecords(repo, number)` returns them all, newest first. A JSON column that does not parse as the expected shape
-is read as empty, so one damaged row never stops a read. A dry run keeps no record, and neither does a review that failed
+is read as empty, so one damaged row never stops a read; a record whose `findings` column is damaged also carries `findingsUnreadable: true`, so a caller that must tell "no findings" from "findings lost" (a held approval's note check) can. A dry run keeps no record, and neither does a review that failed
 or was stopped.
 
 `chat_turns` holds one row per question asked about a pull request: `id`, `repo`, `number`, `head_sha` (the head the
