@@ -70,7 +70,9 @@ const facts = (over: Partial<SourceFacts> = {}): SourceFacts => ({
   number: 7,
   headSha: 'a'.repeat(40),
   changedPaths: new Set(['src/retry.ts', 'src/my file#1.ts']),
-  findingIds: new Set(['f1']),
+  findings: new Map([
+    ['F1', { title: 'The retry loses a header', file: 'src/retry.ts', numbered: true }],
+  ]),
   entries: new Map([['c-1', 'https://github.com/acme/api/pull/7#issuecomment-11']]),
   reviewUrl: null,
   hasChecks: true,
@@ -83,7 +85,7 @@ describe('checking sources', () => {
   it('keeps a good source of each kind with a link built from its fields', async () => {
     const sources: AskSource[] = [
       { kind: 'file', path: 'src/retry.ts', line: 42 },
-      { kind: 'finding', id: 'f1' },
+      { kind: 'finding', id: 'F1' },
       { kind: 'comment', id: 'c-1' },
       { kind: 'review' },
       { kind: 'check' },
@@ -148,7 +150,7 @@ describe('checking sources', () => {
     const sources: AskSource[] = [
       { kind: 'file', path: 'src/retry.ts', line: 1 },
       { kind: 'check' },
-      { kind: 'finding', id: 'f1' },
+      { kind: 'finding', id: 'F1' },
     ]
     const { kept, dropped } = await checkSources(
       sources,

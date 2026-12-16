@@ -3228,9 +3228,21 @@ findings (anything else is rejected whole):
 
 ```json
 { "answer": "...", "sources": [ { "kind": "file", "path": "src/retry.ts", "line": 42 },
-                                { "kind": "finding", "id": "f1" }, { "kind": "comment", "id": "c-3" },
+                                { "kind": "finding", "id": "F1" }, { "kind": "comment", "id": "c-3" },
                                 { "kind": "review" }, { "kind": "check" } ], "cannot_tell": false }
 ```
+
+**Finding names.** The prompt names each finding of the record as `prowlet findings` numbers it: `buildAskContext` runs
+`holdingFindingsOf` on the record, the repository's hold settings (`AskContextDeps.holdSettings`) and the pull request's
+dismissals, and `labelsOf` gives every stored finding the findings view's number (`F1`, `F2`, ...) through the stored ids
+each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
+holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
+name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
+keeps its number. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
+arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
+as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as
+`"numbering": "review_record"`; it has no title, and its id is the record's own, not the findings view's.
 
 At most 20 sources (21 is a malformed answer). `answer` is plain text. The model never writes an address: PRowlet builds
 each link from the fields. Every source is checked before the answer is returned:
@@ -3238,7 +3250,7 @@ each link from the fields. Every source is checked before the answer is returned
 | Source | Held when | Link |
 | --- | --- | --- |
 | `file` | the path equals one of the changed paths as a string (never joined onto a folder, so `../x`, an absolute path, a different spelling and a file that was not changed all fail) the path is plain text (see below) and the line exists in that file in the checkout (a link, a folder, a binary file, a file over 8 MiB, a deleted file or a file that cannot be read has no countable line, and a read error is an unknown count, never a failed answer) | `https://github.com/<repo>/blob/<reviewed head>/<path, each segment URL-encoded>#L<line>` |
-| `finding` | the id is in the review record | none |
+| `finding` | the name is one the question gave a finding of the review record (see "Finding names") | none; the kept source also carries the finding's `title`, `file` and `numbered` |
 | `comment` | the id is one PRowlet gave a conversation entry (`c-N` or `r-N`) | the entry's own github.com address |
 | `review` | always (PRowlet's own record of its review) | the posted review's address when it was posted as a Comment or approval, else none |
 | `check` | the check runs were read | the pull request's checks page |
@@ -3958,7 +3970,10 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
 record is the newest and the repository's `refuted_holds_approval` and `lowered_holds_approval` do not change. A
 dismissed finding keeps its id and shows its reason and date. A live dismissal whose finding the newest record does not
 have (a later review did not report it) is listed as `D1`, `D2`, ... so it can still be undone; it cannot be dismissed
-again. An id of the wrong shape, or one the pull request does not have, is refused. An id belongs to its own pull request:
+again. Each entry also carries `storedIds`, the ids the review record stored for the finding or findings it stands for (they
+are in the order the findings were made, not this order); the chat's prompt, an answer's sources and the pull request page use
+them so one finding has one number everywhere (see "Finding names"). `prowlet findings` and `dismiss-finding` show a title
+as text, with GitHub's escaping undone once (`plainTitle`). An id of the wrong shape, or one the pull request does not have, is refused. An id belongs to its own pull request:
 the commands always read the newest record of the pull request named.
 
 **Binding an action to what the owner saw.** An id is a position in the newest record, which a review can replace

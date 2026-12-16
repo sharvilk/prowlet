@@ -13,6 +13,9 @@
 // a sentence says so. The clone failing is soft the same way. There are two refusals: a pull request with no
 // review record (`no_review_record`) and a stop request (`aborted`).
 
+import { holdingFindingsOf, labelsOf } from './findingDismissals.js'
+import type { FindingLabel } from './findingDismissals.js'
+import type { HoldSettings } from './earlierFindings.js'
 import { getPullWithText } from './github-api.js'
 import { readCheckRuns, readConversationComments, readLineComments } from './askReads.js'
 import type { CheckSummary } from './askReads.js'
@@ -53,6 +56,8 @@ export type AskContextDeps = {
   reserve: Pick<Reserve, 'guard'>
   repos: RepoReader
   limits: Pick<Limits, 'askDiffChars' | 'askConversationEntries' | 'askCommentChars'>
+  /** The repository's settings that decide which findings the findings view lists, so the context numbers them as it does. */
+  holdSettings: HoldSettings
 }
 
 /** The sentences PRowlet itself notes about a pull request, newest first; a notice's text is PRowlet's own, cleaned. */
@@ -108,6 +113,8 @@ export type AskContext = {
   record: StoredReviewRecord
   outcomes: StoredOutcome[]
   dismissals: StoredDismissal[]
+  /** What each finding of the record is called, by the id the record stored: the number `prowlet findings` shows, or `U1`... for one it does not list. */
+  labels: ReadonlyMap<string, FindingLabel>
   /** What PRowlet last read of the pull request's state, and when; null when it never has. */
   lastRead: { head: string; state: PullState | null; at: number } | null
   /** null when the pull request could not be read now. */
@@ -428,6 +435,7 @@ export async function buildAskContext(
       record,
       outcomes,
       dismissals,
+      labels: labelsOf(record.findings, holdingFindingsOf(record, deps.holdSettings, dismissals)),
       lastRead:
         since.seen === null
           ? null

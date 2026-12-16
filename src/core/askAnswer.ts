@@ -31,8 +31,23 @@ export type AskSource =
 
 export type RawAnswer = { answer: string; sources: AskSource[]; cannotTell: boolean }
 
-/** A source that held up, with the address PRowlet built for it; `url` is null when there is nothing to open. */
-export type CheckedSource = AskSource & { url: string | null }
+/** A finding of the review record as a source names it: which finding it is, so an answer read later still says what it cited. */
+export type CitedFinding = {
+  /** The finding's title and file as the record has them (the title still carries GitHub's escaping). */
+  title: string
+  file: string
+  /** The number is the one `prowlet findings` showed (`F2`); false for a finding it does not list (`U1`). */
+  numbered: boolean
+}
+
+/**
+ * A source that held up, with the address PRowlet built for it; `url` is null when there is nothing to open. A finding
+ * source also carries the finding's title and file and whether its id is a number `prowlet findings` shows: the number
+ * can change when a newer review arrives or a finding is dismissed, so the answer keeps what it cited beside it.
+ */
+export type CheckedSource =
+  | (Exclude<AskSource, { kind: 'finding' }> & { url: string | null })
+  | ({ kind: 'finding'; id: string; url: null } & CitedFinding)
 
 export type SourceFacts = {
   repo: string
@@ -40,8 +55,8 @@ export type SourceFacts = {
   headSha: string
   /** The changed paths the checkout holds; null when there is no checkout, so no file source can hold. */
   changedPaths: ReadonlySet<string> | null
-  /** The ids in the review record. */
-  findingIds: ReadonlySet<string>
+  /** The findings of the review record by the name the question gave them (`F2`, `U1`), each with what it is. */
+  findings: ReadonlyMap<string, CitedFinding>
   /** The ids PRowlet gave the conversation entries (`c-1`, `r-1`, ...) and the address of each. */
   entries: ReadonlyMap<string, string>
   /** The posted review's address, when the record's review was posted. */
@@ -258,8 +273,10 @@ async function checkOne(
       if (lines === null || source.line > lines) return null
       return { ...source, url: fileLink(facts.repo, facts.headSha, source.path, source.line) }
     }
-    case 'finding':
-      return facts.findingIds.has(source.id) ? { ...source, url: null } : null
+    case 'finding': {
+      const cited = facts.findings.get(source.id)
+      return cited === undefined ? null : { ...source, url: null, ...cited }
+    }
     case 'comment': {
       const url = facts.entries.get(source.id)
       return url === undefined ? null : { ...source, url }

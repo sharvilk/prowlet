@@ -45,6 +45,7 @@ import { keepNote } from './command-memory.js'
 import { shortSha } from './history.js'
 import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
 import { cleanLine } from './notifyEvent.js'
+import { plainTitle } from './views.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
@@ -113,7 +114,9 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
         : `${label(ref)}: ${open} of ${view.holding.length} findings hold the approval in its newest review (head ${shortSha(view.head)})`,
     ]
     for (const finding of view.holding) {
-      lines.push(`  ${finding.id}  ${finding.severity}  ${finding.path}  ${finding.title}`)
+      lines.push(
+        `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}`,
+      )
       if (finding.setAsideByNote !== null) {
         lines.push(
           `      set aside by note ${finding.setAsideByNote}; it holds again once the note is removed`,
@@ -128,7 +131,7 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     if (view.gone.length > 0) {
       lines.push('dismissed, and not in the newest review:')
       for (const entry of view.gone) {
-        lines.push(`  ${entry.id}  ${entry.title}`)
+        lines.push(`  ${entry.id}  ${plainTitle(entry.title)}`)
         lines.push(`      dismissed by you ${at(entry.at)}: ${entry.reason}`)
       }
     }
@@ -355,7 +358,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         return EXIT_USAGE
       }
       const now = context.ports.clock.now()
-      const shown = `${finding.id} (${finding.title}) of ${label(ref)}`
+      const shown = `${finding.id} (${plainTitle(finding.title)}) of ${label(ref)}`
       if (finding.dismissed !== null) {
         context.io.out(`${shown} is already dismissed; nothing changed\n`)
         if (!remember) return EXIT_OK
@@ -441,7 +444,7 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
     async ({ config, store, view, entry }) => {
       const key = entry.kind === 'holding' ? entry.finding.key : entry.entry.key
       const shownId = entry.kind === 'holding' ? entry.finding.id : entry.entry.id
-      const title = entry.kind === 'holding' ? entry.finding.title : entry.entry.title
+      const title = plainTitle(entry.kind === 'holding' ? entry.finding.title : entry.entry.title)
       const now = context.ports.clock.now()
       // A live row is undone whether or not it still reaches its finding: one that does not reach it is still in the way.
       if (!store.revokeDismissal(ref.repo, ref.number, key, now)) {

@@ -45,6 +45,7 @@ import type { CommandContext } from './commands.js'
 import { isRecord } from './jsonShape.js'
 import { lockHolderKind } from './service.js'
 import { formatUsd } from './usage.js'
+import { cleanText, plainTitle } from './views.js'
 import { compareVersions, isVersion } from './versionOrder.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
@@ -143,6 +144,17 @@ function readSources(text: string | null): StoredSource[] {
   }
 }
 
+/**
+ * A finding source says which numbering its id is in. One saved by this version names the finding (`title`, `file`)
+ * and says whether `prowlet findings` numbered it (`numbered`). One saved before that carries only the review record's
+ * own id, which is not the number `prowlet findings` shows; it is marked `numbering: "review_record"`.
+ */
+function withNumbering(source: StoredSource): StoredSource {
+  return source.kind === 'finding' && typeof source['numbered'] !== 'boolean'
+    ? { ...source, numbering: 'review_record' }
+    : source
+}
+
 /** One question as `--json` prints it. */
 export function turnRecord(turn: ChatTurn): Record<string, unknown> {
   const sources = readSources(turn.sources)
@@ -150,7 +162,7 @@ export function turnRecord(turn: ChatTurn): Record<string, unknown> {
     id: turn.id,
     state: turn.state,
     answer: turn.answer,
-    sources: sources.length === 0 ? null : sources,
+    sources: sources.length === 0 ? null : sources.map(withNumbering),
     cost_usd: turn.costUsd,
     model: turn.model,
     seconds: turn.durationMs === null ? null : Number((turn.durationMs / 1000).toFixed(1)),
@@ -163,13 +175,32 @@ export function turnRecord(turn: ChatTurn): Record<string, unknown> {
 /** Text from the row as a terminal may show it: a carriage return would let what follows it overwrite the line. */
 const plain = withoutCarriageReturns
 
+function describeFinding(source: StoredSource): string {
+  const id = plain(String(source['id']))
+  if (typeof source['numbered'] !== 'boolean') {
+    return `finding ${id} (an older answer: this is the review record's own number, which may not be the number prowlet findings shows, and the title was not kept)`
+  }
+  const title = typeof source['title'] === 'string' ? plainTitle(source['title']) : ''
+  const file = typeof source['file'] === 'string' ? cleanText(source['file'], SHOWN_FILE_MAX) : ''
+  const where = file === '' ? '' : ` in ${file}`
+  return `finding ${id}: ${title === '' ? 'untitled' : `"${title}"`}${where}${source['numbered'] === true ? '' : ' (not listed by prowlet findings)'}`
+}
+
+const SHOWN_FILE_MAX = 300
+
+const FINDING_NUMBERS_NOTE =
+  'A finding number is the one prowlet findings showed when this was answered; a newer review or a dismissal can change it, so check the title and file before you dismiss one.'
+
+/** A finding's number in the answer's own words: the note is due even when no source lists the finding. */
+const NAMES_A_NUMBER = /\bF\d{1,4}\b/
+
 function describeSource(source: StoredSource): string {
   const url = typeof source['url'] === 'string' ? `  ${source['url']}` : ''
   switch (source.kind) {
     case 'file':
       return `${String(source['path'])}:${String(source['line'])}${url}`
     case 'finding':
-      return `finding ${String(source['id'])}`
+      return describeFinding(source)
     case 'comment':
       return `comment ${String(source['id'])}${url}`
     case 'review':
@@ -217,12 +248,17 @@ const indent = (text: string, by: string): string[] =>
 
 function sourceLines(turn: ChatTurn, by: string): string[] {
   const sources = readSources(turn.sources)
-  if (sources.length === 0) return []
-  return [
-    '',
-    `${by}sources:`,
-    ...sources.map((s, i) => `${by}  ${i + 1}. ${plain(describeSource(s))}`),
-  ]
+  const findings = sources.filter((s) => s.kind === 'finding')
+  // An older answer says on each source that its number is the record's own, so this note is not for it.
+  const numbered =
+    findings.some((s) => typeof s['numbered'] === 'boolean') ||
+    (findings.length === 0 && NAMES_A_NUMBER.test(turn.answer ?? ''))
+  const listed =
+    sources.length === 0
+      ? []
+      : [`${by}sources:`, ...sources.map((s, i) => `${by}  ${i + 1}. ${plain(describeSource(s))}`)]
+  const note = numbered ? [`${by}${listed.length === 0 ? '' : '  '}${FINDING_NUMBERS_NOTE}`] : []
+  return listed.length + note.length === 0 ? [] : ['', ...listed, ...note]
 }
 
 /** The notes under an answer, one fixed sentence each. */

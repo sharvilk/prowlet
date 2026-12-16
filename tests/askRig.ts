@@ -354,6 +354,7 @@ export function rig(options: RigOptions = {}): Rig {
     reserve: createReserve({ clock, limit: () => null }),
     repos: repoReader,
     limits: { ...NO_LIMITS, ...options.limits },
+    holdSettings: {},
     processes,
     workspace,
     env: { HOME: '/Users/x', PATH: '/p', ...options.env },

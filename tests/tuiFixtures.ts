@@ -285,6 +285,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       dismissed: null,
       raised: null,
       setAsideByNote: null,
+      storedIds: [],
       siblings: [],
     },
     {
@@ -300,6 +301,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       dismissed: { reason: 'the retry is idempotent', at: NOW - 30 * 60_000 },
       raised: null,
       setAsideByNote: null,
+      storedIds: [],
       siblings: [],
     },
   ],
