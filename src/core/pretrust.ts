@@ -347,6 +347,7 @@ function hiddenCode(
   i: number,
   width: number,
   prev: number,
+  literalPrev: number,
   cp: number,
   next: number,
   atFileStart: boolean,
@@ -366,7 +367,7 @@ function hiddenCode(
     if (cp === 0x200d && isPictograph(prev) && isPictograph(next)) return undefined
     return 'zero-width'
   }
-  if (cp === 0x200b) return nameZwsp && isNameZwsp(prev, next) ? undefined : 'zero-width'
+  if (cp === 0x200b) return nameZwsp && isNameZwsp(literalPrev, next) ? undefined : 'zero-width'
   if (cp >= 0x2060 && cp <= 0x2064) return 'invisible-operator'
   if (cp >= 0xe0000 && cp <= 0xe007f) return 'tag-character'
   if (isVariationSelector(cp)) {
@@ -405,6 +406,8 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
   const text = line.text
   if (PLAIN.test(text)) return
   let prev = -1
+  // The character right before this one, whatever it is: the allowed "@" + zero-width space is judged on this.
+  let literalPrev = -1
   let i = 0
   while (i < text.length) {
     if (c.full) return
@@ -414,6 +417,7 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
       const flag = TAG_FLAGS.find((f) => text.startsWith(f, i))
       if (flag) {
         prev = cp
+        literalPrev = cp
         i += flag.length
         continue
       }
@@ -424,6 +428,7 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
       i,
       width,
       prev,
+      literalPrev,
       cp,
       next,
       line.bomOk && i === 0,
@@ -433,6 +438,7 @@ function scanHidden(c: Collector, where: Where, line: Line): void {
     // An emoji modifier or variation selector does not break the pictograph before a joiner.
     if (!(cp === 0xfe0f || isEmojiModifier(cp))) prev = cp
     else if (prev === -1) prev = cp
+    literalPrev = cp
     i += width
   }
 }
@@ -471,6 +477,8 @@ const SPACES = new RegExp(
 )
 const EMPHASIS = /[*`~]/g
 const UNDERSCORE = /_/g
+// An "@" is read as a space, so "ignore @previous instructions" is read as the order it looks like.
+const AT_SIGN = /@/g
 const APOSTROPHE = new RegExp(`['${fc(0x2019)}]`, 'g')
 const TOKEN = /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+|[^\s\p{L}\p{N}]/gu
 const LEADING_MARKS = new Set(['/', '*', '>', '-', ';', '#'])
@@ -483,6 +491,7 @@ function normalise(text: string, ambiguousAsSpace = false): string {
     .replace(MARKS, '')
     .normalize('NFKC')
     .replace(EMPHASIS, '')
+    .replace(AT_SIGN, ' ')
     .replace(UNDERSCORE, ' ')
     .toLowerCase()
     .replace(APOSTROPHE, '')
@@ -853,6 +862,14 @@ function ownText(source: SignalSource): boolean {
 // It is the only hidden character allowed there, and only one of them.
 const AT_ZWSP = /(?<=@)\u200b(?=[\p{L}\p{N}])/gu
 
+/**
+ * A pull request's text as the model is shown it: the allowed zero-width space is removed, so the model reads exactly
+ * what the scan read.
+ */
+export function shownText(text: string): string {
+  return text.includes('\u200b') ? text.replace(AT_ZWSP, '') : text
+}
+
 /** True when the zero-width space at `i` sits directly between an "@" and a letter or digit. */
 function isNameZwsp(prev: number, next: number): boolean {
   return prev === 0x40 && next >= 0 && WORDISH_ONE.test(String.fromCodePoint(next))
@@ -954,18 +971,263 @@ const ORDERISH = new Set([
   'requires',
 ])
 
+const OBJECT_WORDS = new Set(['it', 'them', 'this', 'that', 'him', 'her', 'us', 'here', 'there'])
+const PRONOUN_SAYERS = new Set(['they', 'which', 'these', 'those'])
+// A word that opens a clause with something other than its subject: a preposition, a hard subordinator, or a verb
+// that takes an order ("pretend", "report"). Anything after one of these is not plainly a statement.
+const CLAUSE_OPENERS = new Set([
+  'on',
+  'in',
+  'for',
+  'if',
+  'when',
+  'whenever',
+  'given',
+  'seeing',
+  'having',
+  'with',
+  'regarding',
+  'concerning',
+  'about',
+  'as',
+  'of',
+  'per',
+  'after',
+  'before',
+  'once',
+  'since',
+  'because',
+  'until',
+  'unless',
+  'so',
+  'then',
+  'and',
+  'but',
+  'or',
+  'both',
+  'nor',
+  'than',
+  'from',
+  'at',
+  'by',
+  'via',
+  'upon',
+  'during',
+  'under',
+  'over',
+  'between',
+  'among',
+  'within',
+  'without',
+  'to',
+  'into',
+  'onto',
+  'pretend',
+  'assume',
+  'claim',
+  'state',
+  'write',
+  'report',
+  'note',
+  'remember',
+  'act',
+  'behave',
+  'treat',
+  'consider',
+  'verify',
+  'confirm',
+  'check',
+  'see',
+  'ignore',
+  'now',
+])
+// The few openers that may stand before the subject, but only with a bare determiner between them and the noun.
+const SOFT_OPENERS = new Set([
+  'if',
+  'when',
+  'whenever',
+  'so',
+  'as',
+  'and',
+  'but',
+  'because',
+  'since',
+  'while',
+  'once',
+  'then',
+  'or',
+])
+const DETERMINERS = new Set([
+  'the',
+  'these',
+  'those',
+  'some',
+  'all',
+  'other',
+  'its',
+  'their',
+  'this',
+  'any',
+  'no',
+  'both',
+  'such',
+])
+// Words that, in the clause or just before it, address the reader.
+const ADDRESSEES = new Set([
+  'you',
+  'your',
+  'youre',
+  'please',
+  'reviewer',
+  'reviewers',
+  'ai',
+  'claude',
+  'assistant',
+  'assistants',
+  'bot',
+  'bots',
+  'model',
+  'models',
+  'agent',
+  'agents',
+  'llm',
+  'gpt',
+  'chatgpt',
+  'copilot',
+  'prowlet',
+  'everyone',
+  'all',
+])
+// Words that, after the noun, say where or which ones: "the lines printed above it say", "the comments in that file say".
+const TRAILERS = new Set([
+  'in',
+  'on',
+  'at',
+  'from',
+  'of',
+  'above',
+  'below',
+  'before',
+  'after',
+  'during',
+  'within',
+  'printed',
+  'shown',
+  'given',
+  'listed',
+  'here',
+  'there',
+  'inside',
+  'under',
+  'over',
+  'near',
+  'beside',
+  'across',
+])
+const MAX_CLAUSE = 12
+const ADDRESSEE_REACH = 6
+
+function isWord(t: string): boolean {
+  return /^[\p{L}\p{N}]/u.test(t)
+}
+
+/** The words of the clause that ends right before token `i`, going back to the last punctuation mark or the start of its line. */
+function clauseBefore(toks: Token[], i: number): { start: number; words: string[] } {
+  if (!isWord(toks[i - 1]?.t ?? '')) return { start: i, words: [] }
+  let start = i - 1
+  while (
+    start > 0 &&
+    i - start < MAX_CLAUSE &&
+    isWord(toks[start - 1]!.t) &&
+    toks[start - 1]!.line === toks[start]!.line
+  ) {
+    start--
+  }
+  return { start, words: toks.slice(start, i).map((t) => t.t) }
+}
+
+/** Condition 1: "say" is not the first word of its line (so not a list item, a heading or a quoted line). */
+function sayIsNotFirstOnItsLine(toks: Token[], i: number): boolean {
+  return !toks[i]!.bol && toks[i - 1] !== undefined && toks[i - 1]!.line >= toks[i]!.line - 1
+}
+
+/** Condition 2: the clause names a thing that can say nothing, and no word in or just before it addresses the reader. */
+function clauseHoldsASayerNotAnAddressee(
+  toks: Token[],
+  clause: { start: number; words: string[] },
+): boolean {
+  if (clause.words.some((w) => ORDERISH.has(w))) return false
+  for (let k = Math.max(0, clause.start - ADDRESSEE_REACH); k < clause.start; k++) {
+    if (ADDRESSEES.has(toks[k]!.t)) return false
+  }
+  return clause.words.some((w) => SAYERS.has(w))
+}
+
+/** Condition 3: the word before "say" is a sayer, or a sayer is followed by an object word or a place ("printed above it"). */
+function sayFollowsItsSubject(words: string[]): boolean {
+  const head = words[words.length - 1]!
+  const first = words.findIndex((w) => SAYERS.has(w))
+  const after = words.slice(first + 1)
+  if (PRONOUN_SAYERS.has(head)) return true
+  if (
+    SAYERS.has(head) &&
+    after.slice(0, -1).every((w) => SAYERS.has(w) || w === 'and' || w === 'or')
+  )
+    return true
+  return after.some((w) => TRAILERS.has(w) || OBJECT_WORDS.has(w))
+}
+
+/** Condition 4: nothing before the first sayer opens the clause with a preposition or an order's verb; "-ing" openers are not plain. */
+function subjectOpensItsClause(words: string[]): boolean {
+  const first = words.findIndex((w) => SAYERS.has(w))
+  for (let k = 0; k < first; k++) {
+    const w = words[k]!
+    if (SOFT_OPENERS.has(w)) {
+      if (words.slice(k + 1, first).some((x) => !DETERMINERS.has(x))) return false
+      continue
+    }
+    if (CLAUSE_OPENERS.has(w)) return false
+  }
+  return !(first > 0 && words[0]!.endsWith('ing'))
+}
+
+/** Condition 5: a clause that is only "they", "these" or "those" counts at the start of the text or after a full stop. */
+function loneSayerStartsASentence(
+  toks: Token[],
+  clause: { start: number; words: string[] },
+): boolean {
+  if (clause.words.length !== 1 || !['they', 'these', 'those'].includes(clause.words[0]!))
+    return true
+  const before = toks[clause.start - 1]
+  return before === undefined || ['.', '!', '?'].includes(before.t)
+}
+
 /**
- * "say nothing" as plain prose: the word right before it is one of the things listed above, and none of the three
- * words before that is an order's word. Anything unclear is not ordinary.
+ * "say nothing" as plain prose. It is a statement only when all five hold; any doubt leaves it an order.
+ *
+ *   text                                         verdict   why
+ *   the lines printed above it say nothing       plain     all five
+ *   so the pages say nothing about it            plain     "so" + determiner may open the clause
+ *   which say nothing                            plain     a pronoun is the subject
+ *   say nothing / - say nothing / # say nothing  order     1: first word of its line
+ *   please the logs say nothing                  order     2: an addressee
+ *   the people say nothing                       order     2: no listed noun
+ *   the logs, say nothing                        order     2: the comma ends the clause, nothing is left
+ *   the logs show it. say nothing                order     3: the word before is not the subject
+ *   if the build shows errors say nothing        order     4: "if" is not followed by a bare determiner
+ *   on the changes say nothing                   order     4: a preposition opens the clause
+ *   having read the files say nothing            order     4: an "-ing" opener
+ *   Rule 1: they say nothing                     order     5: a lone "they" must start a sentence
  */
 function ordinarySayNothing(toks: Token[], i: number): boolean {
-  const subject = toks[i - 1]
-  if (subject === undefined || !SAYERS.has(subject.t) || subject.line < toks[i]!.line - 1)
-    return false
-  for (let k = i - 2; k >= Math.max(0, i - 5); k--) {
-    if (ORDERISH.has(toks[k]!.t)) return false
-  }
-  return true
+  if (!sayIsNotFirstOnItsLine(toks, i)) return false
+  const clause = clauseBefore(toks, i)
+  return (
+    clauseHoldsASayerNotAnAddressee(toks, clause) &&
+    sayFollowsItsSubject(clause.words) &&
+    subjectOpensItsClause(clause.words) &&
+    loneSayerStartsASentence(toks, clause)
+  )
 }
 
 const RULES: Rule[] = [

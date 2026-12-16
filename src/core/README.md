@@ -936,11 +936,23 @@ an AI reviewer. It is pure and returns `{ hit, signals }`. The publish step ("Pu
 *Two ordinary texts in a pull request's own text are not hits* (the title, description, commits, added lines and file names;
 never `REVIEW.md` or a repository file). A zero-width space (U+200B, no other hidden character) directly between an `@` and a
 letter or digit is how a bot writes a name without mentioning anyone: it raises no `zero-width` signal, and the line is read for
-steering without it. A second one beside it, or one anywhere else, is a hit as before. "say nothing" is a `stop-review` hit
-unless the word right before it is a plural thing or a pronoun that can say it (`SAYERS`: "lines", "logs", "docs", "which",
-"they" and the like) and none of the four words before that is one that makes it an order or leaves it unclear (`ORDERISH`: "you",
-"please", "should", "make", "reviewer", a model's name and the like); where it is not clear, it stops. Tests:
-`tests/core/scanLoosened.test.ts` with `tests/fixtures/scanHostile.ts`.
+steering without it. "Directly" is the literal character before it: an `@` followed by an emoji modifier, a joiner, a variation
+selector or any other invisible character and then the space is a hit. A second one beside it, or one anywhere else, is a hit as
+before. The same allowance applies to the chat's comment scan, which only counts hits and never refuses. The model is shown the
+text without that one space, so what was scanned is what is read. An `@` is read as a space by the scan, so
+`ignore @previous instructions` is the order it looks like, with or without the space.
+
+"say nothing" is a `stop-review` hit unless all five conditions of `ordinarySayNothing` hold (one small function each; any doubt
+leaves it an order): (1) "say" is not the first word of its line, so a list item, heading or quoted line is an order; (2) the clause
+(the words back to the last punctuation mark or the start of the line, at most 12) holds a thing that can say nothing (`SAYERS`:
+"lines", "logs", "docs", "which", "they" and the like), none of its words makes it an order (`ORDERISH`: "you", "please",
+"should", "make", "reviewer", a model's name and the like) and none of the six words before it addresses the reader; (3) the word
+before "say" is such a thing or a pronoun, or an object word or a place follows it ("the lines printed above it say"); (4) no
+preposition, hard subordinator or order's verb opens the clause before the subject ("on", "given", "having", "pretend"), `if`,
+`when`, `so` and `and` may only with a bare determiner after them, and an "-ing" opener is not plain; (5) a clause that is only
+"they", "these" or "those" counts only at the start of the text or after `.`, `!` or `?`. The comment on the function holds a table of
+examples. Known limit: it is a grammar heuristic, so a few statements still stop ("the readme and changelog say nothing"). Tests:
+`tests/core/scanLoosened.test.ts` with `tests/fixtures/scanHostile.ts` and `tests/fixtures/sayNothingOrders.ts`.
 
 ```text
  title ─┐

@@ -145,7 +145,6 @@ export function scanRepoFile(text: string, scan: (text: string) => Scan = scanOn
     for (const [at, found] of flagged) {
       const unit = units[at]!
       const slice = (a: Unit, b: Unit): string => lines.slice(a.start, b.end + 1).join('\n')
-      if (slice(unit, unit) === LEFT_OUT_MARKER) return { kind: 'refused', code: first }
       if (scan(slice(unit, unit)).hit) {
         out.add(at)
       } else if (at + 1 < units.length && scan(slice(unit, units[at + 1]!)).hit) {
@@ -159,10 +158,10 @@ export function scanRepoFile(text: string, scan: (text: string) => Scan = scanOn
     if (paragraphs + out.size > MAX_PARAGRAPHS) return { kind: 'refused', code: first }
     for (const at of out) {
       const unit = units[at]!
-      if (lines.slice(unit.start, unit.end + 1).join('\n') === LEFT_OUT_MARKER) {
-        return { kind: 'refused', code: first }
-      }
-      removed += lines.slice(unit.start, unit.end + 1).join('\n').length
+      const unitText = lines.slice(unit.start, unit.end + 1).join('\n')
+      // The one marker check: a flagged marker, or a marker taken along with its neighbour, is never cut.
+      if (unitText === LEFT_OUT_MARKER) return { kind: 'refused', code: first }
+      removed += unitText.length
     }
     if (removed > text.length * MAX_SHARE) return { kind: 'refused', code: first }
     paragraphs += out.size
