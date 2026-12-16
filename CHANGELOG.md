@@ -23,6 +23,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
   same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
   repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
 
+### Changed
+
+- Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
+  `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
+  list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
+  finding above a nit is never in it. `[publishing] nit_detail` now defaults to `"title"` (it was `"short"`, the first
+  sentence of the nit's body): `"short"` and `"full"` still work, inside the section. The new `[publishing] fold_nits =
+  false` posts nits as before. Your private draft, and a draft you post from the window, still show nits inline and in
+  full.
+
 ## [0.1.0-beta.13] - 2026-12-16
 
 ### Added
