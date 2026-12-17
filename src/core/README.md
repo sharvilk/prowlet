@@ -2725,7 +2725,13 @@ ran its follow-up check, no longer lists it, and records it among the findings i
 founded citation (`answeredFixed` in the record's coverage). A finding that merely stops appearing, because a review never
 asked about it, counts for nothing: a review that was steered into answering "fixed" and was then handed to the owner is no
 evidence itself, and the next review takes its earlier findings from that record, so the finding is never asked about
-again and its absence must not lift the request. A finding that is still in the
+again and its absence must not lift the request. A request whose problems are fixed over several pushes is taken back with
+the last one: a review is asked only about the findings the review before it still listed, so a problem fixed in one push is
+not asked about in the next. The ledger row therefore keeps, beside the keys it rests on, the ones already answered fixed
+(`fixed_keys`). A key enters from a review that went out on its findings (a review handed to the owner or stopped adds
+nothing) and whose follow-up check answered it fixed with a founded citation; it leaves when a later review shows the same
+finding again. `requestStandingFromPanel` and `requestStandingFromRecord` read these keys beside the current answers (the
+record's own `answeredFixed` still needs a checked later review). A finding that is still in the
 record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
 request; so does a record whose follow-up did not run and a request whose row has no keys. Lowering a level in the settings
 does not take a request back by itself: the finding is still in force, so the owner dismisses it or the repository is told to

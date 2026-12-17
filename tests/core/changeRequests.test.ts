@@ -13,6 +13,7 @@ import {
   givesUp,
   isOwnRequestBody,
   proveOwnRequest,
+  fixedKeysAfter,
   requestStandingFromPanel,
   requestStandingFromRecord,
   standingList,
@@ -68,6 +69,7 @@ const row = (over: Partial<StoredChangeRequest> = {}): StoredChangeRequest => ({
   refusedAt: null,
   nextCheckAt: T0,
   findingKeys: [],
+  fixedKeys: [],
   ...over,
 })
 
@@ -289,6 +291,28 @@ describe('which findings a request rests on are settled, by the newest stored re
       ...(fixed.length === 0 ? {} : { coverage: answered(...fixed) }),
     })
 
+  it('a key an earlier review answered fixed counts as fixed when a checked later review no longer lists it', () => {
+    const remembered = { ...own(a, b), fixedKeys: [keyOf(a)] }
+    assert.deepEqual(requestStandingFromRecord(remembered, later([], true, b), []), {
+      open: 0,
+      fixed: 2,
+    })
+    assert.deepEqual(requestStandingFromRecord(remembered, later([b]), []), { open: 1, fixed: 1 })
+    // a review that lists it again, or one nobody checked, or one that is not later, takes nothing from the list
+    assert.deepEqual(requestStandingFromRecord(remembered, later([a, b]), []), {
+      open: 2,
+      fixed: 0,
+    })
+    assert.deepEqual(requestStandingFromRecord(remembered, later([], false, b), []), {
+      open: 2,
+      fixed: 0,
+    })
+    assert.deepEqual(
+      requestStandingFromRecord(remembered, record([], { jobId: 7, lenses: [followup(true)] }), []),
+      { open: 2, fixed: 0 },
+    )
+  })
+
   it('a finding gone from a later review whose follow-up ran was answered fixed; one still there is open', () => {
     assert.deepEqual(requestStandingFromRecord(own(a, b), later([b], true, a), []), {
       open: 1,
@@ -479,6 +503,35 @@ describe('which findings a request rests on are settled, by the review being pub
       requestStandingFromPanel(rows(), { earlier: { entries: [entry(key, 'fixed')] } }),
       null,
     )
+  })
+
+  it('a key an earlier review answered fixed stays fixed, until a review shows the finding again', () => {
+    const remembered = { findingKeys: [key, key2], fixedKeys: [key] }
+    const second = { earlier: { entries: [entry(key2, 'fixed')] } }
+    assert.deepEqual(requestStandingFromPanel(remembered, second), { open: 0, fixed: 2 })
+    assert.deepEqual(fixedKeysAfter(remembered, second), [key, key2])
+    // not remembered: the same review leaves the first one open
+    assert.deepEqual(requestStandingFromPanel(rows(key, key2), second), { open: 1, fixed: 1 })
+    const finding = { path: 'src/a.ts', category: 'security', title: 'a thing' } as never
+    for (const shown of [
+      { blocking: [finding] },
+      { dropped: [finding] },
+      { nits: [finding] },
+      { earlier: { entries: [entry(key, 'still'), entry(key2, 'fixed')] } },
+    ]) {
+      const panel = { earlier: { entries: [entry(key2, 'fixed')] }, ...shown }
+      assert.deepEqual(
+        fixedKeysAfter(remembered, panel),
+        [key2],
+        JSON.stringify(Object.keys(shown)),
+      )
+      assert.deepEqual(requestStandingFromPanel(remembered, panel), { open: 1, fixed: 1 })
+    }
+  })
+
+  it('only keys the request rests on are kept', () => {
+    const panel = { earlier: { entries: [entry(key, 'fixed'), entry('x|y|z', 'fixed')] } }
+    assert.deepEqual(fixedKeysAfter(rows(key), panel), [key])
   })
 })
 

@@ -602,6 +602,12 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE review_records_next RENAME TO review_records;
   CREATE INDEX review_records_by_pull ON review_records (repo, number, created_at, job_id);
   `,
+  // Version 28: which of the findings a request rests on were answered fixed by a review that went out on its findings.
+  // The next review is asked only about what the last one still listed, so a problem fixed in one push has to be
+  // remembered on the row until the others are fixed too. JSON text of finding keys; a row from before has none.
+  `
+  ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '[]';
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -629,6 +635,7 @@ function requestOf(r: Record<string, unknown>): StoredChangeRequest {
     refusedAt: nullable(r['refused_at']),
     nextCheckAt: r['next_check_at'] as number,
     findingKeys: keysOf(r['finding_keys']),
+    fixedKeys: keysOf(r['fixed_keys']),
   }
 }
 
@@ -650,7 +657,7 @@ const MAX_REQUEST_KEYS = 200
 const MAX_REQUEST_KEY_LENGTH = 500
 
 const REQUEST_COLUMNS = `job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at,
-  settled_at, settled_why, refused_at, next_check_at, finding_keys`
+  settled_at, settled_why, refused_at, next_check_at, finding_keys, fixed_keys`
 const LIVE_REQUEST = `state IN ('writing', 'standing')`
 
 /** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
@@ -2100,6 +2107,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(
         `UPDATE change_requests SET next_check_at = ? WHERE job_id = ? AND ${LIVE_REQUEST}`,
         nextCheckAt,
+        jobId,
+      )
+    },
+
+    noteFixedRequestKeys(jobId, keys) {
+      checkJobId(jobId)
+      run(
+        `UPDATE change_requests SET fixed_keys = ? WHERE job_id = ? AND ${LIVE_REQUEST}`,
+        JSON.stringify([...new Set(keys)].slice(0, MAX_REQUEST_KEYS)),
         jobId,
       )
     },

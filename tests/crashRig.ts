@@ -268,8 +268,12 @@ export type Boot = {
   start(config: string, stopOn?: number): Promise<{ code: number; out: string }>
 }
 
+/** An earlier finding the follow-up check is asked about. */
+export type EarlierAsked = { key: string; title: string; path: string; severity: string }
+
 export type BootOptions = {
-  reviewer?: () => PanelReviewResult
+  /** The review the fake reviewer hands back; it is told which earlier findings PRowlet asked it about. */
+  reviewer?: (given: { earlier: EarlierAsked[] }) => PanelReviewResult
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
 }
@@ -350,7 +354,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () => Promise.resolve(0),
-    reviewer: () => async (job) => {
+    reviewer: () => async (job, options) => {
       if (dead()) return w.hang()
       w.state.reviewerRuns++
       if (w.hit('review')) return w.hang()
@@ -358,7 +362,11 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
         w.state.enteredReview()
         await w.state.reviewGate
       }
-      return atHead(job.headSha, (over.reviewer ?? (() => panelReview({})))())
+      const earlier = (options as { earlier?: readonly EarlierAsked[] }).earlier ?? []
+      return atHead(
+        job.headSha,
+        (over.reviewer ?? (() => panelReview({})))({ earlier: [...earlier] }),
+      )
     },
   }
   let stopOn = 1

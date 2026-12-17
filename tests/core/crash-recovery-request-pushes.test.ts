@@ -1,0 +1,211 @@
+// A request for changes whose problems are fixed over several pushes, end to end over the crash rig: a real SQLite file, a
+// scripted GitHub that remembers its reviews, and a fake reviewer that answers the follow-up check the way the real one does
+// (asked about exactly the earlier findings PRowlet hands it, citing a fix for each one that is gone). The request is taken
+// back when the last problem it rests on is fixed, however many pushes that takes, and never on a review that cannot be
+// relied on.
+
+import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { fingerprintOf } from '../../src/core/earlierFindings.js'
+import type { WatchStore } from '../../src/core/watch-ports.js'
+import { nodeHistory } from '../../src/ports/history.js'
+import { openWatchStore } from '../../src/ports/watch-store.js'
+import { MIN, REQUESTS, T0, boot, enqueue, newFolder, world } from '../crashRig.js'
+import type { Boot, EarlierAsked, World } from '../crashRig.js'
+import { finding } from '../findingFixtures.js'
+import { panelReview } from '../panelFixtures.js'
+
+const APPROVES = `${REQUESTS}approve = true\naccept_stale_approval = true\n`
+
+let folder: string
+let worlds: World[]
+beforeEach(() => {
+  folder = newFolder()
+  worlds = []
+})
+afterEach(() => {
+  for (const store of worlds.flatMap((w) => w.opened) as WatchStore[]) {
+    try {
+      store.close()
+    } catch {
+      // already closed
+    }
+  }
+  rmSync(folder, { recursive: true, force: true })
+})
+
+const f1 = finding('f1', { severity: 'blocker', path: 'src/a.ts', line: 11 })
+const f2 = finding('f2', { severity: 'blocker', path: 'src/b.ts', line: 5 })
+const f9 = finding('f9', { severity: 'blocker', path: 'src/c.ts', line: 7 })
+type Found = ReturnType<typeof finding>
+const keyOf = (f: Found): string => fingerprintOf(f.path, f.category, f.title)
+
+/** A follow-up review as the real one answers it: still the findings in `still`, a cited fix for every other one it is asked about. */
+const follow =
+  (still: Found[], extra: { steered?: boolean } = {}) =>
+  (given: { earlier: EarlierAsked[] }) => {
+    const titles = new Set(still.map((f) => f.title))
+    return panelReview({
+      kept: still,
+      earlier: {
+        entries: given.earlier.map((e) =>
+          titles.has(e.title)
+            ? {
+                key: e.key,
+                title: e.title,
+                path: e.path,
+                severity: 'blocker' as const,
+                status: 'still' as const,
+                cited: '',
+              }
+            : {
+                key: e.key,
+                title: e.title,
+                path: e.path,
+                severity: 'blocker' as const,
+                status: 'fixed' as const,
+                cited: `${e.path}:1`,
+              },
+        ),
+      },
+      lenses: ['correctness', 'intent', 'followup' as never],
+      ...(extra.steered === true ? { forbiddenRefused: 1 } : {}),
+    })
+  }
+
+class Life {
+  readonly w: World
+  b!: Boot
+  private pushes = 0
+
+  constructor(private readonly config: string) {
+    this.w = world(folder)
+    worlds.push(this.w)
+  }
+
+  /** The first review: it lists `first`, and the request goes out. */
+  async begin(first: Found[]): Promise<void> {
+    const both = () => panelReview({ kept: first })
+    const seed = await boot(this.w, { reviewer: both })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    this.b = await boot(this.w, { reviewer: both })
+    await this.b.start(this.config, 2)
+  }
+
+  /** A push, and the follow-up review of it. */
+  async push(review: ReturnType<typeof follow>): Promise<void> {
+    this.pushes++
+    this.w.state.head = `c${this.pushes}`.padStart(40, '0')
+    this.w.clock.set(this.w.clock.now() + 60 * MIN)
+    this.b = await boot(this.w, { reviewer: review, advance: () => 6 * MIN })
+    await this.b.start(this.config, 12)
+  }
+
+  /** Quiet passes: a standing request that nothing takes back stays. */
+  async later(hours: number): Promise<void> {
+    this.b = await boot(this.w, { reviewer: follow([]), advance: () => 60 * MIN })
+    await this.b.start(this.config, hours)
+  }
+
+  get row(): ReturnType<WatchStore['liveChangeRequest']> {
+    return this.b.store.liveChangeRequest('acme/api', 1)
+  }
+
+  get states(): string[] {
+    return this.w.reviews.map((r) => r.state)
+  }
+}
+
+const rests = (...found: Found[]): string[] => found.map(keyOf).sort()
+
+describe('a request whose problems are fixed over several pushes', () => {
+  it('f1 fixed, then f2: the request stands in between and is taken back with the last one', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1, f2])
+    assert.deepEqual([...(life.row?.findingKeys ?? [])].sort(), rests(f1, f2))
+    await life.push(follow([f2]))
+    assert.equal(life.row?.state, 'standing')
+    assert.deepEqual(life.row?.fixedKeys, rests(f1))
+    assert.equal(life.w.writes.dismissReview, 0)
+    await life.push(follow([]))
+    assert.equal(life.row, null, 'the row is settled')
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createChangesReview, 1, 'never made twice')
+    assert.equal(life.w.writes.createApprovalReview, 1, 'the approval follows in the same review')
+    assert.equal(life.states[0], 'DISMISSED')
+  })
+
+  it('f1 fixed while f9 is added, then f9 fixed: the request is taken back, not kept for f1', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1])
+    await life.push(follow([f9]))
+    assert.equal(life.row?.state, 'standing', 'f9 still asks for changes')
+    assert.deepEqual(life.row?.fixedKeys, rests(f1))
+    assert.equal(life.w.writes.dismissReview, 0)
+    await life.push(follow([]))
+    assert.equal(life.row, null)
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createChangesReview, 1)
+    assert.equal(life.w.writes.createApprovalReview, 1)
+  })
+
+  it('f1 fixed, back again, then fixed: a problem that is shown again is open again', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1, f2])
+    await life.push(follow([f2]))
+    assert.deepEqual(life.row?.fixedKeys, rests(f1))
+    await life.push(follow([f1, f2]))
+    assert.deepEqual(life.row?.fixedKeys, [], 'f1 left the list when it was found again')
+    await life.push(follow([f1]))
+    assert.deepEqual(life.row?.fixedKeys, rests(f2))
+    assert.equal(life.w.writes.dismissReview, 0, 'f1 is still there')
+    await life.push(follow([]))
+    assert.equal(life.row, null)
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createApprovalReview, 1)
+  })
+
+  it('a steered review handed to the owner between two good ones adds nothing', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1, f2])
+    await life.push(follow([f2]))
+    assert.deepEqual(life.row?.fixedKeys, rests(f1))
+    // this review says f2 is fixed, but it carries something a safety scan stops: it is handed to the owner unread
+    await life.push(follow([], { steered: true }))
+    assert.deepEqual(life.row?.fixedKeys, rests(f1), 'nothing was added from it')
+    assert.equal(life.w.writes.dismissReview, 0)
+    // the review after it is not asked about f2 any more, and its silence is no answer
+    await life.push(follow([]))
+    assert.equal(life.row?.state, 'standing')
+    assert.equal(life.w.writes.dismissReview, 0)
+    assert.equal(life.w.writes.createApprovalReview, 0)
+  })
+
+  it('three problems over three pushes with a reset between: the request is taken back with the last', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1, f2, f9])
+    await life.push(follow([f2, f9]))
+    assert.deepEqual(life.row?.fixedKeys, rests(f1))
+    // `prowlet reset`: the history moves aside and the live row, with what it knows, is carried over
+    for (const store of life.w.opened as WatchStore[]) store.close()
+    const paths = { folder, state: join(folder, 'state.db'), log: join(folder, 'prowlet.log') }
+    const history = nodeHistory(paths)
+    const old = await history.readOld(() => [])
+    assert.equal(old.kind, 'read')
+    await history.moveAside('reset')
+    ;(await openWatchStore(paths.state)).close()
+    if (old.kind === 'read') await history.carryOver(old.carry)
+    await life.push(follow([f9]))
+    assert.equal(life.row?.state, 'standing')
+    assert.equal(life.w.writes.dismissReview, 0)
+    await life.push(follow([]))
+    assert.equal(life.row, null)
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createChangesReview, 1)
+    assert.equal(life.w.writes.createApprovalReview, 1)
+  })
+})

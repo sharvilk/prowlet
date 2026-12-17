@@ -219,6 +219,7 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  const fixedNoted: { row: StoredChangeRequest; keys: readonly string[] }[] = []
   const order: string[] = []
   const recorded: number[] = []
   const notMades: string[] = []
@@ -394,6 +395,9 @@ export function build(over: Setup = {}) {
                 (row === null || row === undefined || row.reviewId === null ? [] : [row.reviewId])
               )
             },
+            noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => {
+              fixedNoted.push({ row, keys })
+            },
             clear: (row: StoredChangeRequest, why: ClearWhy) => {
               cleared.push({ row, why })
               const answer: ClearResult = over.clearAnswer ?? { kind: 'cleared' }
@@ -467,6 +471,7 @@ export function build(over: Setup = {}) {
     sleeps,
     logs,
     cleared,
+    fixedNoted,
     order,
     recorded,
     notMades,

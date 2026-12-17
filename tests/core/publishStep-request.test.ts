@@ -49,6 +49,7 @@ const ROW: StoredChangeRequest = {
   refusedAt: null,
   nextCheckAt: 1,
   findingKeys: ['src/a.ts|correctness|something else'],
+  fixedKeys: [],
 }
 
 const KEY = fingerprintOf('src/a.ts', 'correctness', 'title b1')

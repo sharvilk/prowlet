@@ -1071,6 +1071,7 @@ export async function claimAndReview(
         tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
         live: () => store.liveChangeRequest(target.repo, job.number),
         ids: () => store.changeRequestIds(target.repo, job.number),
+        noteFixed: (row, keys) => store.noteFixedRequestKeys(row.jobId, keys),
         clear: (row, why) => {
           const viewer = store.getState().login
           return viewer === null

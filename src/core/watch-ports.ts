@@ -302,6 +302,8 @@ export type StoredChangeRequest = {
   nextCheckAt: number
   /** The keys (fingerprints) of the findings the request rests on. It is taken back as fixed only when every one of them is settled; none means it is never taken back as fixed. */
   findingKeys: string[]
+  /** Those of `findingKeys` that a review which went out on its findings answered fixed with a cited fix, and no later review has shown again. */
+  fixedKeys: string[]
 }
 
 /** What the head-move pass read a pull request to be. */
@@ -706,6 +708,8 @@ export type WatchStore = NotificationStore & {
   settleChangeRequest(jobId: number, why: ChangeRequestSettled, now: number): boolean
   /** Postpones a live row's next check. */
   deferChangeRequest(jobId: number, nextCheckAt: number): void
+  /** Replaces which of the findings the request rests on are fixed so far, as the newest review leaves it. */
+  noteFixedRequestKeys(jobId: number, keys: readonly string[]): void
   /** A dismissal of the request was refused: the row says so (first time kept), and it blocks a new request in the repository. */
   refuseChangeRequest(jobId: number, now: number): void
   /** Whether a live row of the repository has a refused dismissal. */

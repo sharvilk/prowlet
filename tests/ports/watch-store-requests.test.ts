@@ -407,7 +407,7 @@ const HOT_QUERIES = [
 
 describe('migration 26', () => {
   it('adds only the ledger, and the first twenty-five migrations are exactly the released ones', () => {
-    assert.equal(MIGRATIONS.length, 27)
+    assert.equal(MIGRATIONS.length, 28)
     // pinned from the released build's schema: an edit to an old migration changes this and fails here
     const digest = createHash('sha256')
       .update(JSON.stringify(MIGRATIONS.slice(0, 25)))
@@ -475,7 +475,7 @@ describe('migration 26', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      27,
+      28,
     )
     assert.deepEqual(
       dumpOf(after, ['change_requests']),
@@ -546,7 +546,7 @@ const RELEASED_SCHEMA_DIGEST = '7c0689e8cf973b6a73904b7547e1ee8e09825af833344caf
 
 describe('migration 27', () => {
   it('is only the rebuild of review_records, with the one wider CHECK', () => {
-    assert.equal(MIGRATIONS.length, 27)
+    assert.equal(MIGRATIONS.length, 28)
     const sql = MIGRATIONS[26] ?? ''
     assert.match(sql, /CREATE TABLE review_records_next/)
     assert.match(
@@ -613,5 +613,54 @@ describe('migration 27', () => {
     write('changes_requested', 50)
     assert.throws(() => write('rejected', 51), /CHECK/)
     after.close()
+  })
+})
+
+describe('migration 28', () => {
+  it('is only the column that keeps which findings of a request are fixed', () => {
+    assert.equal(MIGRATIONS.length, 28)
+    const sql = MIGRATIONS[27] ?? ''
+    assert.match(
+      sql,
+      /ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '\[\]';/,
+    )
+    assert.doesNotMatch(sql, /DROP |RENAME|DELETE |UPDATE /)
+    assert.doesNotMatch(
+      MIGRATIONS[25] ?? '',
+      /fixed_keys/,
+      'the ledger migration itself is not changed',
+    )
+  })
+
+  it('upgrades a version 27 file with a live row: the row is kept and has no fixed keys', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v27-row.db')
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) old.exec(migration)
+    old.exec('PRAGMA user_version = 27')
+    old.exec(
+      `INSERT INTO change_requests (job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at, next_check_at, finding_keys) VALUES (1, 'acme/api', 1, '${HEAD}', '5001', 'standing', 7001, 1, 1, 1, '["a|b|c"]')`,
+    )
+    old.close()
+    const store = await openWatchStore(path)
+    const row = store.liveChangeRequest(REPO, 1)
+    assert.deepEqual(row?.findingKeys, ['a|b|c'])
+    assert.deepEqual(row?.fixedKeys, [])
+    store.close()
+  })
+
+  it('keeps the fixed keys of a live row, replaces them as a whole, and leaves a settled row alone', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = job(store, 1, { kind: 'posted', reviewId: 11 })
+    assert.equal(log(store, a, 1), 'logged')
+    assert.equal(store.recordChangeRequest(a, 7001, T0), true)
+    store.noteFixedRequestKeys(a, ['k1', 'k2', 'k1'])
+    assert.deepEqual(store.liveChangeRequest(REPO, 1)?.fixedKeys, ['k1', 'k2'])
+    store.noteFixedRequestKeys(a, ['k2'])
+    assert.deepEqual(store.liveChangeRequest(REPO, 1)?.fixedKeys, ['k2'])
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
+    store.noteFixedRequestKeys(a, ['k9'])
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
   })
 })

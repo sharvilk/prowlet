@@ -167,7 +167,8 @@ function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState)
  * handed to the owner unread or on a notice that it needs them) is no evidence.
  */
 export function requestStandingFromRecord(
-  row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'>,
+  row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'> &
+    Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
   record: Pick<StoredReviewRecord, 'jobId' | 'findings' | 'gate'> &
     Partial<Pick<StoredReviewRecord, 'lenses' | 'findingsUnreadable' | 'coverage'>>,
   dismissals: readonly StoredDismissal[],
@@ -189,7 +190,11 @@ export function requestStandingFromRecord(
   return standingOf(row.findingKeys, (key) => {
     const dismissal = live.get(key)
     const found = present.get(key)
-    if (found === undefined) return checked && answeredFixed.has(key) ? 'fixed' : 'open'
+    if (found === undefined) {
+      return checked && (answeredFixed.has(key) || row.fixedKeys?.includes(key) === true)
+        ? 'fixed'
+        : 'open'
+    }
     const allAside = found.every((finding) => {
       if (finding.noteAside !== undefined && noteIds?.has(finding.noteAside) === true) return true
       const severity = SEVERITIES.find((word) => word === finding.severity)
@@ -212,15 +217,12 @@ export function requestStandingFromRecord(
  * for everything else (still there, not asked about, not mentioned). No keys is never settled.
  */
 export function requestStandingFromPanel(
-  row: Pick<StoredChangeRequest, 'findingKeys'>,
-  panel: Pick<PanelResult, 'earlier' | 'dismissed' | 'noteAside'>,
+  row: Pick<StoredChangeRequest, 'findingKeys'> & Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
+  panel: Pick<PanelResult, 'earlier' | 'dismissed' | 'noteAside'> &
+    Partial<Pick<PanelResult, 'blocking' | 'dropped' | 'nits'>>,
 ): RequestStanding | null {
   if (row.findingKeys.length === 0) return null
-  const fixed = new Set(
-    (panel.earlier?.entries ?? [])
-      .filter((entry) => entry.status === 'fixed')
-      .map((entry) => entry.key),
-  )
+  const fixed = new Set(fixedKeysAfter(row, panel))
   const aside = new Set(
     [...(panel.dismissed ?? []), ...(panel.noteAside ?? [])].map(({ finding }) =>
       fingerprintOf(finding.path, finding.category, finding.title),
@@ -228,6 +230,30 @@ export function requestStandingFromPanel(
   )
   return standingOf(row.findingKeys, (key) =>
     fixed.has(key) ? 'fixed' : aside.has(key) ? 'aside' : 'open',
+  )
+}
+
+/**
+ * Which of the findings a request rests on are fixed once this review is in: the ones it answered fixed with a cited fix,
+ * and the ones an earlier review did, unless this review shows the finding again. A review is asked only about what the
+ * one before still listed, so without the earlier answers a problem fixed in one push would read as open after the next.
+ */
+export function fixedKeysAfter(
+  row: Pick<StoredChangeRequest, 'findingKeys'> & Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
+  panel: Pick<PanelResult, 'earlier'> & Partial<Pick<PanelResult, 'blocking' | 'dropped' | 'nits'>>,
+): string[] {
+  const entries = panel.earlier?.entries ?? []
+  const answered = new Set(
+    entries.filter((entry) => entry.status === 'fixed').map((entry) => entry.key),
+  )
+  const shown = new Set([
+    ...entries.filter((entry) => entry.status !== 'fixed').map((entry) => entry.key),
+    ...[panel.blocking, panel.dropped, panel.nits]
+      .flatMap((list) => list ?? [])
+      .map((finding) => fingerprintOf(finding.path, finding.category, finding.title)),
+  ])
+  return row.findingKeys.filter(
+    (key) => answered.has(key) || (row.fixedKeys?.includes(key) === true && !shown.has(key)),
   )
 }
 

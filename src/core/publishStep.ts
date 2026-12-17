@@ -36,7 +36,7 @@
 import { changedFilesOf } from './changedFiles.js'
 import { stillRequests } from './changeRequest.js'
 import type { RequestLevels } from './changeRequest.js'
-import { findOwnRequestReview, requestStandingFromPanel } from './changeRequests.js'
+import { findOwnRequestReview, fixedKeysAfter, requestStandingFromPanel } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { dismissalReach, fingerprintOf } from './earlierFindings.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
@@ -185,6 +185,8 @@ export type RequestStepInput = {
   ids: () => readonly number[]
   /** Takes the request back (`clearRequest`): the reviews are read, the row proved, the dismissal sent and the row settled. */
   clear: (row: StoredChangeRequest, why: ClearWhy) => Promise<ClearResult>
+  /** Keeps which of the findings the request rests on are fixed so far, as a review that goes out on its findings leaves it. */
+  noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => void
   /** Writes the history line of a request just taken back, at once, so a crash before the review is posted does not lose it. */
   tookBack: (event: string) => void
 }
@@ -987,6 +989,8 @@ async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
     const settings = await input.readPostSettings()
     if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
     if (input.panel.gate === 'STOP') return false
+    // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row
+    requests.noteFixed(row, fixedKeysAfter(row, input.panel))
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
