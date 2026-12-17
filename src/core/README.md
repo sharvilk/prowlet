@@ -940,7 +940,8 @@ anything the model says about it is trusted, for two things: characters a person
 an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
 
 `locateSignals(diff, signals)` turns a scan's signals into the places the owner is told: the first five (`MAX_SCAN_STOPS`) and
-the total, the same signal found by both reads of the text counted once. A hit in an added line gets its file (the `+++`
+the total (when the card reads it again, "The scan found N more places" counts only places that are valid but not listed, a kept place that
+fails the reading is not one), the same signal found by both reads of the text counted once. A hit in an added line gets its file (the `+++`
 header the signal's file index names), the line in the new file (the hunk's number, absent when no hunk says) and the code
 point of the character the signal's rule flagged; a hit in the title, description or a commit message gets the line inside
 that text; nothing carries the text that matched. The publish step calls it only when the decision is "needs the owner" for a
@@ -5538,22 +5539,30 @@ What to do   todo                by what stopped it
 places, and the page then shows the notice's own sentence. `readScan` treats the record as untrusted: it keeps five signals, shows a hidden or
 bidirectional character in a path as its mark (`<U+202E>`, so the name stays true and cannot reorder the text), and keeps a code point only when
 the scan's own table (`hiddenCodeOf`) counts that character under the signal's code. `author` is "PRowlet posted nothing on this commit. Its
-findings (1 major, 11 minors, 1 nit) are only here." (with "; 2 dismissed since" inside the brackets when the owner dismissed some, and "Its
-earlier review, on commit abc1234, was posted." when an earlier outcome of the pull request was a posted review or approval), "The findings
-(...) are in your private draft; the author has not seen it." for a draft, and null after a posted Comment. The counts are `detail.counts`:
+findings (1 major, 11 minors, 1 nit) are only here." (with "; 2 dismissed since" inside the brackets when the owner dismissed some). Two things
+PRowlet did earlier can follow, each only when it is older than the record by time. A review posted on this same commit turns the sentence into
+"PRowlet posted a review on this commit earlier; this newer one posted nothing. The author has not seen this newer review." (PRowlet keeps one
+review record per commit, so what the posted review held cannot be told, and no "findings only here" count is made). A review or approval posted on another commit (the newest of the older ones) adds "Its earlier
+review, on commit abc1234, was posted." or, for an approval PRowlet has since taken back, "Its earlier approval, on commit abc1234, was
+withdrawn."; an outcome newer than the record is never called earlier. A draft reads "The findings
+(...) are in your private draft; the author has not seen it.", and null after a posted Comment. The counts are `detail.counts`:
 the findings that stand (folded ones once, a question as a question, a refuted or dismissed finding never), the same numbers as the header strip
-and the outcome line, which both read them; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) feeds
+and the outcome line, which both read them, and as every other count of a review's findings (home, lists, the terminal, the menu bar, notices
+and the webhook): `countsOf` in the publish step leaves a refuted finding out for every kind of review; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) feeds
 both the outcome line's "Not approved: N blockers" and `approval` ("The 1 major would have stopped an approval too."), so the two cannot
 disagree. Minors alone give no approval row: the limit for them depends on settings the record does not hold. `todo` asks for an escape (`\uFEFF`)
 only for a hidden character in a source line, to remove it for one in a title, description, commit message or file name, to reword it for a
 phrase, and is null otherwise. `again` is "The new review reads the same commit, so expect the same stop, unless PRowlet was updated since."
 while a job of the same commit, other than the one that made the record, is queued, in the backlog or running and the last stop was the scan (it
 never blocks Review again); `copy` is true when `detail.forAuthor` holds text. `detail.forAuthor` is the Markdown of the findings the author
-would be told (listed or a question, above a nit), set only when the record's posted kind is `nothing` or `draft`: each as
-`**Major: title** (`path:line`)` and its explanation, a question with the fixed question sentence, an entry that absorbed others with "Also at
+would be told (listed or a question, above a nit), set only when the record's posted kind is `nothing` or `draft`: one first line, "Findings
+from a review of commit abc1234, 12 in all:" (no product name, no mention), then each as `**Major: title** (`path:line`)` and its explanation, a question with the fixed question sentence, an entry that absorbed others with "Also at
 ...". It is cleaned again when made, whatever the store holds: the title and explanation go through the findings cleaner (no live mention, no
 link that hides its target, no bare link, no open code fence, no hidden character, no command line; a text it cannot make safe is replaced by a
-sentence saying so), a place goes through `shown`, a severity outside the fixed list reads as a nit, and no HTML comment opening survives; at most
+sentence saying so), a diagram is carried apart from the explanation (`DetailFinding.diagram`, with the explanation alone in `explanation`),
+passes the cleaner's diagram rule (`diagramFits`, plain ASCII, within the line and width caps, no HTML comment marker) and is written with the
+publisher's own `diagramBlock`, a fenced block no line of it can close; one the rule refuses is replaced by "(A diagram is left out here.)",
+a place goes through `shown`, a severity outside the fixed list reads as a nit, and no HTML comment opening survives; at most
 50,000 characters with the rest counted. The terminal's inbox row for the selected item adds the first `stopped` line after the reason
 (`FindingsView.stop`) when the row has room for both. Tests: `stopCard.test.ts`, `authorText.test.ts`, `pretrust-locate.test.ts`,
 `scanPlaces.test.ts`, `pullStory.test.ts`, `tui-render.test.ts`.

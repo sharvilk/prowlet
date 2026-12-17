@@ -56,7 +56,12 @@ export type DetailFinding = {
   line: number | null
   endLine: number | null
   title: string
+  /** The explanation and then the diagram when it has one, cut to the length the page shows. */
   body: string
+  /** The explanation alone, cut the same way; what `body` holds before the diagram. */
+  explanation: string
+  /** The diagram as it was kept; null when the finding has none. */
+  diagram: string | null
   /** Whether it stood after the verifier; a refuted finding is kept in the record and marked. */
   kept: boolean
   /** The lens that reported it, then the lenses of findings the cross-examiner linked to it as the same problem. */
@@ -215,6 +220,8 @@ function findingsOf(
         endLine: f.endLine,
         title,
         body: cut(body, DETAIL_BODY_CHARS),
+        explanation: cut(explanation, DETAIL_BODY_CHARS),
+        diagram,
         kept: f.kept,
         foundBy: lenses,
         verdict: f.verdict,
@@ -335,7 +342,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     scan: readScan(record.coverage.scan),
     forAuthor:
       record.postedKind === 'nothing' || record.postedKind === 'draft'
-        ? authorMarkdown(shown)
+        ? authorMarkdown(shown, record.headSha)
         : null,
   }
 }

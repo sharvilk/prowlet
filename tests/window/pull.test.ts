@@ -1488,7 +1488,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     const d = pullDetail({ record: rec as never, usage: [] })
     assert.ok(d)
     const strip = pull.summaryLine(d)
-    const inside = /\((.*)\)/.exec(authorSentence('draft', d.counts, 0, null) ?? '')?.[1]
+    const inside = /\((.*)\)/.exec(authorSentence('draft', d.counts, 0) ?? '')?.[1]
     assert.equal(inside, '1 major, 2 minors, 1 nit')
     assert.ok(strip.startsWith(inside?.replaceAll(', ', ' \u00b7 ') ?? 'x'), strip)
     assert.ok(!strip.includes('blocker'), strip)

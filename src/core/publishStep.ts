@@ -420,11 +420,10 @@ type Plan = {
 const total = (f: PublishFindings): number =>
   f.blocking.length + f.questions.length + f.dropped.length + f.nits.length
 
-/** Findings by severity, and the ones the verifier could not disprove as questions; a posted Comment never lists what the verifier dropped, so they are not counted for one. */
-function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
-  const shown = postedComment ? [] : f.dropped
+/** Findings by severity, and the ones the verifier could not disprove as questions; a finding the verifier dropped is left out of every kind of review, the same count the page shows. */
+function countsOf(f: PublishFindings): FindingCounts {
   return {
-    ...countFindings([...f.blocking, ...shown, ...f.nits]),
+    ...countFindings([...f.blocking, ...f.nits]),
     ...(f.questions.length > 0 ? { question: f.questions.length } : {}),
   }
 }
@@ -654,13 +653,13 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
     case 'approve':
       return {
         ...done,
-        notification: dryApprovedNotification(notified, countsOf(findings, true), now),
+        notification: dryApprovedNotification(notified, countsOf(findings), now),
         note: `would approve (${decision.reason})`,
       }
     case 'comment':
       return {
         ...done,
-        notification: dryPostedNotification(notified, countsOf(findings, true), now),
+        notification: dryPostedNotification(notified, countsOf(findings), now),
         note: `would post a Comment review (${decision.reason})`,
       }
     case 'draft':
@@ -669,7 +668,7 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
       if (decision.kind === 'draft') {
         return {
           ...done,
-          notification: dryDraftNotification(notified, countsOf(findings, false), now),
+          notification: dryDraftNotification(notified, countsOf(findings), now),
           note: `would leave a private draft (${decision.reason})`,
         }
       }
@@ -748,7 +747,7 @@ function recorded(
   why?: NotPostedWhy,
 ): PublishStepResult {
   const { decision } = p
-  const counts = countsOf(p.findings, false)
+  const counts = countsOf(p.findings)
   // A Comment that ends as a draft was not posted, and the owner is told why: the last look refused it
   // (`why`), or a draft of the same head was already pending.
   const summary =
@@ -1089,7 +1088,7 @@ function posted(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
-      counts: countsOf(p.findings, true),
+      counts: countsOf(p.findings),
       ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(
@@ -1123,7 +1122,7 @@ function approved(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'approved',
-      counts: countsOf(p.findings, true),
+      counts: countsOf(p.findings),
       ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, 'approved', reviewId),
@@ -1143,7 +1142,7 @@ function keptAsDraft(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
-      counts: countsOf(p.findings, false),
+      counts: countsOf(p.findings),
       summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
@@ -1342,7 +1341,7 @@ async function liveEffect(
       return {
         notification: reviewNotification(input, result.reviewId, {
           kind: 'needs_you',
-          counts: countsOf(p.findings, false),
+          counts: countsOf(p.findings),
           summary: result.maybePosted ? MAYBE_APPROVED_SUMMARY : APPROVAL_FAILED_SUMMARY,
         }),
         ...outcomeFor(

@@ -20,8 +20,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   for it to be removed or reworded, or review it yourself). A row with nothing true to say is left out. Reviews kept
   before this have no places, so their first row keeps the old sentence. The terminal shows the first line of it on the
   selected row when it fits.
-- A refuted finding is no longer counted among a review's findings on the page: the header counts, the outcome line and
-  the card agree.
+- A refuted finding is no longer counted among a review's findings anywhere: the page's header counts, the outcome line
+  and the card, and also home, the lists, the terminal, the menu bar, notices and the webhook agree.
+- The card's author row says when PRowlet already posted a review on the same commit ("PRowlet posted a review on this
+  commit earlier; this newer one posted nothing", and that the author has not seen this newer review), and calls a
+  review or approval "earlier" only when it is older; an approval PRowlet has since withdrawn says so. "The scan found N more
+  places" counts only places that are valid but not listed.
+- "Copy findings for the author" starts with a line naming the commit and how many findings follow, and a finding's
+  diagram arrives as a fenced block instead of running into the explanation (or "(A diagram is left out here.)").
 - "Copy findings for the author" copies the findings as plain Markdown (nits left out, questions as questions) when a
   review stopped and nothing was posted. The text is cleaned again when it is made, whatever the store holds (no live
   mention, no hidden link, no bare link, no open code fence, no hidden character). It writes nothing to GitHub.

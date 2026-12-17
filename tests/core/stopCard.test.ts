@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 
 import type { ScanStops } from '../../src/core/pretrust.js'
 import {
+  NO_EARLIER,
   approvalSentence,
   authorSentence,
   countsPhrase,
@@ -148,7 +149,7 @@ describe('the author row', () => {
   const COUNTS = { major: 1, minor: 11, nit: 1 }
   it('says nothing was posted on this commit and gives the counts as the header strip does, nits included', () => {
     assert.equal(
-      authorSentence('nothing', COUNTS, 0, null),
+      authorSentence('nothing', COUNTS, 0),
       'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here.',
     )
     assert.equal(
@@ -159,33 +160,36 @@ describe('the author row', () => {
 
   it('adds the earlier posted review, with its commit', () => {
     assert.equal(
-      authorSentence('nothing', COUNTS, 0, 'abc1234def'),
+      authorSentence('nothing', COUNTS, 0, {
+        ...NO_EARLIER,
+        other: { commit: 'abc1234def', kind: 'posted', withdrawn: false },
+      }),
       'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here. Its earlier review, on commit abc1234, was posted.',
     )
   })
 
   it('says the findings are in the private draft and the author has not seen it', () => {
     assert.equal(
-      authorSentence('draft', { minor: 1 }, 0, null),
+      authorSentence('draft', { minor: 1 }, 0),
       'The findings (1 minor) are in your private draft; the author has not seen it.',
     )
   })
 
   it('says a dismissal after the counts, and when every finding was dismissed', () => {
     assert.equal(
-      authorSentence('nothing', { minor: 1 }, 2, null),
+      authorSentence('nothing', { minor: 1 }, 2),
       'PRowlet posted nothing on this commit. Its findings (1 minor; 2 dismissed since) are only here.',
     )
     assert.equal(
-      authorSentence('nothing', {}, 1, null),
+      authorSentence('nothing', {}, 1),
       'PRowlet posted nothing on this commit, and its findings were all dismissed since.',
     )
   })
 
   it('says the review found nothing when it found nothing, and has no row after a posted review', () => {
-    assert.match(authorSentence('nothing', {}, 0, null) ?? '', /found nothing to flag/)
-    assert.equal(authorSentence('comment', { major: 1 }, 0, null), null)
-    assert.equal(authorSentence('approval', { major: 1 }, 0, null), null)
+    assert.match(authorSentence('nothing', {}, 0) ?? '', /found nothing to flag/)
+    assert.equal(authorSentence('comment', { major: 1 }, 0), null)
+    assert.equal(authorSentence('approval', { major: 1 }, 0), null)
   })
 })
 
@@ -252,7 +256,7 @@ describe('reading the stored places again', () => {
     assert.equal(lines(read as ScanStops)[0], 'An invisible character is in a.ts, line 1.')
   })
 
-  it('drops an unknown source or code, a bad number and a non-object, and keeps the total', () => {
+  it('drops an unknown source or code, a bad number and a non-object, and counts only the places that are valid', () => {
     const read = readScan({
       total: 9,
       signals: [
@@ -263,11 +267,29 @@ describe('reading the stored places again', () => {
         7,
       ],
     })
-    assert.equal(read?.total, 9)
+    // 2 valid places listed, 4 more found that the record did not keep; the 3 invalid ones are not places
+    assert.equal(read?.total, 6)
     assert.deepEqual(read?.signals, [
       { source: 'added-line', code: 'bom-inside', path: 'a.ts', line: 2, cp: 0xfeff },
       { source: 'body', code: 'ignore-prior' },
     ])
+  })
+
+  it('does not count an invalid place as a place the scan found', () => {
+    const bad = { source: 'nowhere', code: 'made-up' }
+    const good = (line: number) => ({ source: 'body', code: 'force-approve', line })
+    const read = readScan({ total: 5, signals: [bad, bad, good(1), good(2), good(3)] })
+    assert.equal(read?.signals.length, 3)
+    assert.deepEqual(lines(read as ScanStops).slice(-1).length, 1)
+    assert.equal(read?.total, 3)
+    assert.equal(
+      lines(read as ScanStops).some((l) => /more place/.test(l)),
+      false,
+    )
+    // seven valid places, five listed: two more
+    const seven = Array.from({ length: 7 }, (_, i) => good(i + 1))
+    const more = readScan({ total: 7, signals: [bad, ...seven] })
+    assert.deepEqual(lines(more as ScanStops).slice(-1), ['The scan found 2 more places.'])
   })
 
   it('has nothing for a record without places, or with a damaged one', () => {

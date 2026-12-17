@@ -983,6 +983,78 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.doesNotMatch(cardOf(needsYou())?.author ?? '', /earlier review/)
   })
 
+  describe('what PRowlet posted before this review', () => {
+    const outcome = (over: Record<string, unknown>) => ({
+      jobId: 0,
+      kind: 'posted',
+      repo: 'acme/api',
+      number: 412,
+      postedHead: A,
+      reviewId: 7,
+      outcomeAt: NOW - 90 * MIN,
+      approvalSettled: false,
+      ...over,
+    })
+    const viewOf = (...outcomes: Record<string, unknown>[]) =>
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [note({ summary: NEEDS_YOU_SUMMARIES.pretrust_hit })],
+        jobs: [job()],
+        outcomes: [
+          outcome({ jobId: 1, kind: 'needs_you', reviewId: null, outcomeAt: NOW - 10 * MIN }),
+          ...outcomes,
+        ] as never,
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      })
+    const detailWith = () => pullDetail({ record: record({ findings: many }), usage: [] })
+
+    it('on the same commit: says a review was posted, that this newer one posted nothing and that the author has not seen it', () => {
+      const story = pullStory(viewOf(outcome({})), detailWith())
+      assert.equal(
+        story.stop?.author,
+        'PRowlet posted a review on this commit earlier; this newer one posted nothing. The author has not seen this newer review.',
+      )
+    })
+
+    it('does not say so when the posted review is of another commit, or came later', () => {
+      for (const o of [outcome({ postedHead: B }), outcome({ outcomeAt: NOW - 1 * MIN })]) {
+        assert.doesNotMatch(
+          pullStory(viewOf(o), detailWith()).stop?.author ?? '',
+          /posted a review on this commit earlier/,
+        )
+      }
+    })
+
+    it('names an earlier review only when it is older than the record', () => {
+      const later = outcome({ postedHead: B, outcomeAt: NOW - 1 * MIN })
+      assert.doesNotMatch(
+        pullStory(viewOf(later), detailWith()).stop?.author ?? '',
+        /earlier (review|approval)/,
+      )
+      const older = outcome({ postedHead: B })
+      assert.match(
+        pullStory(viewOf(older), detailWith()).stop?.author ?? '',
+        /Its earlier review, on commit bbbbbbb, was posted\.$/,
+      )
+    })
+
+    it('takes the newest of the older ones, and says an approval was withdrawn', () => {
+      const first = outcome({ postedHead: B, outcomeAt: NOW - 200 * MIN })
+      const second = outcome({
+        kind: 'approved',
+        postedHead: 'c'.repeat(40),
+        outcomeAt: NOW - 100 * MIN,
+        approvalSettled: true,
+      })
+      const author = pullStory(viewOf(second, first), detailWith()).stop?.author ?? ''
+      assert.match(author, /Its earlier approval, on commit ccccccc, was withdrawn\.$/)
+      assert.doesNotMatch(author, /bbbbbbb/)
+    })
+  })
+
   it('has no card when no review was kept, or the review is of another commit', () => {
     assert.equal(pullStory(needsYou(), null).stop, null)
     const other = pullDetail({ record: record({ headSha: B }), usage: [] })

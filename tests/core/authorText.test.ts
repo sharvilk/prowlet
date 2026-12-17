@@ -61,6 +61,7 @@ describe('the findings copied for the author', () => {
     assert.equal(
       text,
       [
+        'Findings from a review of commit aaaaaaa, 2 in all:',
         '**Major: Title j** (`src/uploader.ts:57-60`)\n\nBody of j.',
         '**Minor: Title m** (`b.ts:3`)\n\nBody of m.',
       ].join('\n\n'),
@@ -80,8 +81,40 @@ describe('the findings copied for the author', () => {
 
   it('writes an unsure finding as a question', () => {
     const text = textOf([finding('q', { kept: false, verdict: 'unsure' })])
-    assert.ok(text?.startsWith('**Question (major): Title q** (`src/uploader.ts:57`)'), text ?? '')
+    assert.ok(
+      text?.includes('\n\n**Question (major): Title q** (`src/uploader.ts:57`)'),
+      text ?? '',
+    )
     assert.ok(text?.includes('Could you confirm whether it is a problem?'))
+  })
+
+  it('starts with one line that says what it is, the commit and how many findings: no product name, no mention', () => {
+    const text = textOf([finding('a'), finding('b'), finding('n', { severity: 'nit' })]) ?? ''
+    assert.equal(text.split('\n')[0], 'Findings from a review of commit aaaaaaa, 2 in all:')
+    assert.equal(text.split('\n')[1], '')
+    assert.ok(!/prowlet|@/i.test(text.split('\n')[0] ?? ''))
+  })
+
+  describe('a diagram', () => {
+    const DIAGRAM = 'request -> queue -> worker\n  |             |\n  +---- retry <-+'
+    const FENCE = '`'.repeat(3)
+    const withDiagram = (diagram: string): string =>
+      textOf([finding('g', { text: `Title g\nThe retry loops.\n${diagram}`, diagram })]) ?? ''
+
+    it('arrives apart from the explanation, as a fenced block with its lines as they were', () => {
+      const text = withDiagram(DIAGRAM)
+      assert.ok(text.includes(`The retry loops.\n\n${FENCE}text\n${DIAGRAM}\n${FENCE}`), text)
+      assert.ok(!text.includes('-&gt;'), text)
+    })
+
+    it('is replaced by a sentence when the diagram rule refuses it, and the explanation stays', () => {
+      for (const bad of ['a <!-- b', 'caf\u00e9 -> x', 'x'.repeat(101)]) {
+        const text = withDiagram(bad)
+        assert.ok(text.includes('The retry loops.\n\n(A diagram is left out here.)'), text)
+        assert.ok(!text.includes(bad), text)
+        assert.ok(!text.includes(FENCE), text)
+      }
+    })
   })
 
   it('names a file with no line by its path alone', () => {

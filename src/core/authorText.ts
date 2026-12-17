@@ -5,10 +5,15 @@
 // open code fence, no hidden character, no command line), a place in a code span with no backtick or tag in it, and no
 // HTML comment opening. A text the cleaner cannot make safe is left out and said so. Nothing here is sent anywhere.
 //
-//   DetailFinding[] ─ listed or a question, above a nit ─► **Major: title** (`path:line`) + explanation, one block each
+//   DetailFinding[] ─ listed or a question, above a nit ─► one line naming the commit, then one block each:
+//                                                          **Major: title** (`path:line`) + explanation + diagram
+//
+// The explanation and the diagram are cleaned apart: the explanation as prose, the diagram by the cleaner's diagram
+// rule and then written the way a posted review writes one, in a fenced block no line of it can close. A diagram the
+// rule refuses is replaced by a sentence saying one is left out.
 
-import { SEVERITIES, scrubText } from './findings.js'
-import { QUESTION_LEAD, inert, shown } from './publisher.js'
+import { SEVERITIES, diagramFits, scrubText } from './findings.js'
+import { QUESTION_LEAD, diagramBlock, inert, shown } from './publisher.js'
 import type { DetailFinding } from './pullDetail.js'
 
 /** The most characters the copied text holds; findings past it are counted in a last line. */
@@ -25,12 +30,21 @@ const cleaned = (text: string, kind: 'line' | 'prose'): string | null =>
   scrubText(text, kind)?.text ?? null
 
 const TITLE_WITHHELD = 'A finding'
+const DIAGRAM_WITHHELD = '(A diagram is left out here.)'
 const BODY_WITHHELD = 'The explanation is not copied here: it could not be made safe to paste.'
 
 function place(f: DetailFinding): string {
   if (f.line === null) return shown(f.file)
   const end = f.endLine !== null && f.endLine > f.line ? `-${f.endLine}` : ''
   return shown(`${f.file}:${f.line}${end}`)
+}
+
+/** The diagram as a fenced block; the sentence saying it is left out when the diagram rule refuses it. */
+function diagramOf(diagram: string): string {
+  const done = scrubText(diagram, 'diagram')
+  return done !== null && done.text === diagram && diagramFits(done.text)
+    ? diagramBlock(done.text)
+    : DIAGRAM_WITHHELD
 }
 
 function block(f: DetailFinding): string {
@@ -42,8 +56,13 @@ function block(f: DetailFinding): string {
     f.alsoAt.length === 0
       ? ''
       : `\n\nAlso at ${f.alsoAt.map((a) => shown(a.line === null ? a.file : `${a.file}:${a.line}`)).join(', ')}.`
-  const body = f.body.trim() === '' ? null : (cleaned(f.body, 'prose') ?? BODY_WITHHELD)
-  const paragraphs = [question ? QUESTION_LEAD : null, body === null ? null : inert(body)]
+  const body =
+    f.explanation.trim() === '' ? null : (cleaned(f.explanation, 'prose') ?? BODY_WITHHELD)
+  const paragraphs = [
+    question ? QUESTION_LEAD : null,
+    body === null ? null : inert(body),
+    f.diagram === null ? null : diagramOf(f.diagram),
+  ]
     .filter((p) => p !== null)
     .map((p) => `\n\n${p}`)
     .join('')
@@ -55,19 +74,26 @@ function block(f: DetailFinding): string {
 const forAuthor = (f: DetailFinding): boolean =>
   (f.posted === 'listed' || f.posted === 'question') && f.postedSeverity !== 'nit'
 
+/** The line the text starts with: what it is, and how many findings it holds. */
+function leadLine(headSha: string, count: number): string {
+  const commit = /^[0-9a-f]{7,64}$/i.test(headSha) ? ` of commit ${headSha.slice(0, 7)}` : ''
+  return `Findings from a review${commit}, ${count} in all:`
+}
+
 /** The Markdown for the author; null when no finding is one the author would be told. */
-export function authorMarkdown(findings: readonly DetailFinding[]): string | null {
+export function authorMarkdown(findings: readonly DetailFinding[], headSha: string): string | null {
   const own = findings.filter(forAuthor)
   if (own.length === 0) return null
-  const parts: string[] = []
-  let length = 0
+  const lead = leadLine(headSha, own.length)
+  const parts: string[] = [lead]
+  let length = lead.length + 2
   for (const f of own) {
     const text = block(f)
-    if (parts.length > 0 && length + text.length + 2 > AUTHOR_TEXT_CHARS) break
+    if (parts.length > 1 && length + text.length + 2 > AUTHOR_TEXT_CHARS) break
     parts.push(text)
     length += text.length + 2
   }
-  const left = own.length - parts.length
+  const left = own.length - (parts.length - 1)
   if (left > 0)
     parts.push(`${left} more ${left === 1 ? 'finding is' : 'findings are'} not copied here.`)
   return parts.join('\n\n')

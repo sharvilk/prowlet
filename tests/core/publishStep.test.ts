@@ -409,10 +409,10 @@ describe('publishing a review: each decision row', () => {
     })
   }
 
-  it('counts every finding in the draft, dropped ones too', async () => {
+  it('counts the findings that stand in the draft, a dropped one never', async () => {
     const t = build({ outcome: outcomeOf({ kept: [blocker(), nit()], dropped: [major()] }) })
     const step = await t.step()
-    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, major: 1 })
+    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1 })
   })
 
   it('a change to a workflow file: a private draft and a needs-you notice that points at it', async () => {

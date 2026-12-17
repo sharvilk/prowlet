@@ -63,7 +63,9 @@ export function readScan(kept: unknown): ScanStops | null {
     })
   }
   const listed = places.slice(0, MAX_SCAN_STOPS)
-  return listed.length === 0 ? null : { signals: listed, total: Math.max(total, places.length) }
+  // places the scan found but the record did not keep are counted as found; a kept place that is not valid is not
+  const unkept = Math.max(0, total - signals.length)
+  return listed.length === 0 ? null : { signals: listed, total: places.length + unkept }
 }
 
 /** A piece of a sentence: plain text, or a path or code that the page draws as code. */
@@ -218,15 +220,40 @@ export function countsPhrase(counts: Readonly<Record<string, number>>): string {
 
 const shortSha = (sha: string): string => sha.slice(0, 7)
 
+/** What PRowlet did earlier on the pull request, for the author's row. */
+export type EarlierWork = {
+  /** A review PRowlet posted on this same commit before this one. */
+  sameCommit: boolean
+  /** The newest review or approval PRowlet posted on another commit before this review. */
+  other: { commit: string; kind: 'posted' | 'approved'; withdrawn: boolean } | null
+}
+
+export const NO_EARLIER: EarlierWork = { sameCommit: false, other: null }
+
+/** "Its earlier review, on commit abc1234, was posted." or "Its earlier approval, on commit abc1234, was withdrawn." */
+function otherSentence(other: NonNullable<EarlierWork['other']>, draft: boolean): string {
+  const owner = draft ? 'PRowlet\u2019s' : 'Its'
+  const what = other.kind === 'approved' ? 'approval' : 'review'
+  const did = other.withdrawn ? 'withdrawn' : other.kind === 'approved' ? 'given' : 'posted'
+  return `${owner} earlier ${what}, on commit ${shortSha(other.commit)}, was ${did}.`
+}
+
+/**
+ * What a newer review that posted nothing says when a review was posted on its commit before it. PRowlet keeps one
+ * review record for a commit, so what the posted review held is not known: the author's view of this one is not either.
+ */
+const SAME_COMMIT =
+  'PRowlet posted a review on this commit earlier; this newer one posted nothing. The author has not seen this newer review.'
+
 /**
  * What the author has seen of this commit, and the findings that stand: `counts` are the page's own (what the header
- * strip shows). Null after a posted Comment or approval. `earlier` is the commit of an earlier review PRowlet did post.
+ * strip shows). Null after a posted Comment or approval. `earlier` is what PRowlet posted before this review.
  */
 export function authorSentence(
   postedKind: string,
   counts: Readonly<Record<string, number>>,
   dismissed: number,
-  earlier: string | null,
+  earlier: EarlierWork = NO_EARLIER,
 ): string | null {
   if (postedKind !== 'nothing' && postedKind !== 'draft') return null
   const all = Object.values(counts).reduce((a, b) => a + b, 0)
@@ -244,12 +271,14 @@ export function authorSentence(
       ? dismissed > 0
         ? 'PRowlet posted nothing on this commit, and its findings were all dismissed since.'
         : 'PRowlet posted nothing on this commit, and the review found nothing to flag.'
-      : `PRowlet posted nothing on this commit. Its findings (${inside}) are only here.`
-  const before =
-    earlier === null
-      ? null
-      : `${draft ? 'PRowlet\u2019s' : 'Its'} earlier review, on commit ${shortSha(earlier)}, was posted.`
-  return before === null ? first : `${first} ${before}`
+      : earlier.sameCommit
+        ? SAME_COMMIT
+        : `PRowlet posted nothing on this commit. Its findings (${inside}) are only here.`
+  const same =
+    earlier.sameCommit && draft ? 'PRowlet also posted a review on this commit earlier.' : null
+  return [first, same, earlier.other === null ? null : otherSentence(earlier.other, draft)]
+    .filter((x) => x !== null)
+    .join(' ')
 }
 
 /** "The 1 major would have stopped an approval too.": only the findings that stop an approval in every mode; null when none stands. */

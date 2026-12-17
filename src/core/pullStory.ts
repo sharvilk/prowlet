@@ -233,11 +233,13 @@ const REVIEW_ON_ITS_WAY: ReadonlySet<string> = new Set(['queued', 'backlog', 're
 
 /** What the card says of a review that stopped on a commit: where the scan hit, what became of the findings, what to do. */
 function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | null): StopCard {
-  const earlier = view.outcomes.find(
-    (o) =>
-      (o.kind === 'posted' || o.kind === 'approved') &&
-      o.headSha.toLowerCase() !== detail.headSha.toLowerCase(),
+  // only what PRowlet posted before this review, by time: a later outcome is not an "earlier" one
+  const recordAt = Date.parse(detail.reviewedAt)
+  const before = view.outcomes.filter(
+    (o) => (o.kind === 'posted' || o.kind === 'approved') && o.at < recordAt,
   )
+  const same = before.some((o) => o.headSha.toLowerCase() === detail.headSha.toLowerCase())
+  const other = before.find((o) => o.headSha.toLowerCase() !== detail.headSha.toLowerCase())
   const newest = view.jobs[0]
   const sameCommit =
     newest !== undefined &&
@@ -247,12 +249,17 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
   return {
     stopped: detail.scan === null ? [] : stopLines(detail.scan),
-    author: authorSentence(
-      detail.postedKind,
-      detail.counts,
-      detail.dismissed,
-      earlier?.headSha ?? null,
-    ),
+    author: authorSentence(detail.postedKind, detail.counts, detail.dismissed, {
+      sameCommit: same,
+      other:
+        other === undefined
+          ? null
+          : {
+              commit: other.headSha,
+              kind: other.kind === 'approved' ? 'approved' : 'posted',
+              withdrawn: other.withdrawn,
+            },
+    }),
     approval: approvalSentence(detail.blocking),
     todo: detail.scan === null ? null : todoOf(detail.scan),
     again:

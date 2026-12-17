@@ -526,7 +526,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
 type Detail = { folded: Folded | undefined; diagrams: boolean }
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
-function diagramBlock(diagram: string): string {
+export function diagramBlock(diagram: string): string {
   const fence = fenceFor(diagram)
   return `${fence}text\n${diagram}\n${fence}`
 }
