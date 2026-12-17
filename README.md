@@ -345,9 +345,10 @@ request: it goes out as the Comment it would have been, with the notice it alway
 **If you dismiss it on GitHub yourself.** PRowlet notices (on its next pass, or at the start of its next review), no longer
 lists the request as standing and no longer holds an approval for it. It does not request changes on that pull request
 again by itself: the review is a Comment that says "PRowlet's request for changes here was dismissed on GitHub, so this
-review is a Comment. Ask for a review again to let it request changes." A review you ask for after the dismissal
-(`prowlet review`, or Review again) may request changes, and lifts the block for the ones that follow. A dismissal you
-make after you asked is still a dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
+review is a Comment. Ask for a review again to let it request changes." Asking for a review after the
+dismissal (`prowlet review`, or Review again) lifts the block for that pull request until you dismiss a request again, whether
+its head is queued, being reviewed or already reviewed: the review you asked for may request changes, and so may the ones
+that follow. A dismissal you make after you asked is a new dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
 the block. A dismissal PRowlet sent itself is not counted as yours.
 
 **What is not proved.** PRowlet's requests have not been run against a real GitHub repository, so GitHub's refusals are not

@@ -27,12 +27,16 @@
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
+// Before any of that, the ask looks once at the pull request's live request for changes: one dismissed on GitHub before
+// the ask is marked, and the ask then lifts that block for the head in any of these states.
+//
 // A job that was asked for and whose head moves before it is claimed stays asked for: the job for
 // the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
 // claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
+import { settleIfGone } from './changeRequests.js'
 import type { WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
 import { findViewerReviews } from './publishFacts.js'
@@ -79,6 +83,30 @@ async function askPendingDraft(
   }
 }
 
+/**
+ * Looks at the pull request's live request for changes before the ask is recorded, so a dismissal made on GitHub before
+ * the ask is marked as the owner's and the ask then lifts it, whatever state the head is in. A read that fails leaves
+ * everything as it was.
+ */
+async function noteDismissalBeforeAsk(
+  context: CommandContext,
+  store: WatchStore,
+  repo: string,
+  number: number,
+): Promise<void> {
+  try {
+    const { login } = store.getState()
+    const row = store.liveChangeRequest(repo, number)
+    if (login === null || row === null) return
+    await settleIfGone(
+      { http: context.ports.app.github(), store, viewer: login, now: context.ports.clock.now() },
+      row,
+    )
+  } catch {
+    // the ask is recorded all the same
+  }
+}
+
 export async function reviewCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
   if (rest.length > 0) return usage(context, SYNOPSIS)
@@ -105,6 +133,7 @@ export async function askReview(
     return EXIT_USAGE
   }
   const now = context.ports.clock.now()
+  await noteDismissalBeforeAsk(context, store, ref.repo, ref.number)
   const asked = await askPendingDraft(context, store, ref.repo, ref.number)
   const result = store.requestReview(
     ref.repo,

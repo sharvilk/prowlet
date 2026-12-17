@@ -65,8 +65,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   pushes is taken back with the last one. If you dismiss PRowlet's request on GitHub yourself, PRowlet notices, no longer
   lists it as standing and no longer holds an approval for it; it does not request changes on that pull request again by
   itself ("PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again
-  to let it request changes."), and a review you ask for after the dismissal (`prowlet review`, or Review again) may
-  request changes; a dismissal you make after an ask is still a dismissal, and `prowlet reset` keeps the block. A change
+  to let it request changes."), and asking for a review after the dismissal (`prowlet review`, or Review again) lifts the
+  block for that pull request until you dismiss a request again, whether its head is queued, being reviewed or already
+  reviewed, so the review you asked for may request changes; a dismissal you make after an ask is a new dismissal, and
+  `prowlet reset` keeps the block. A change
   that hides characters in the code it adds is never requested on, as it is never approved. A request GitHub will not let
   PRowlet dismiss is tried again less and less often, down to once a day, and `prowlet request-changes status` shows it.
   The author reads that the request goes away once a PRowlet review of a new commit finds none of these problems and

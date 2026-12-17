@@ -2765,8 +2765,10 @@ Comment. Ask for a review again to let it request changes." The row is marked wh
 (`dismissed_by_owner`); a review the owner asked for may request changes whatever is marked (`job.asked > 0`), and when it
 starts (after `refresh` has settled a dismissal made before it was noticed) the publish step clears the mark
 (`forgetOwnerDismissal`), so the reviews that follow are not held. The owner's ask itself (`prowlet review`, or Review
-again) lifts a mark already set and marks nothing on a request that stands: a dismissal made after an ask is still the
-owner's, so the next review PRowlet makes by itself is a Comment. A dismissal that PRowlet sent
+again) first looks at the pull request's live row (`settleIfGone`, one read; a read that fails changes nothing), so a
+dismissal made on GitHub before the ask is marked, and then lifts the mark for a queued, a running or a finished head alike
+(`requestReview`). It lifts the block for that pull request until the next dismissal, and marks nothing on a request that
+stands: a dismissal made after an ask is a new dismissal, so the next review PRowlet makes by itself is a Comment. A dismissal that PRowlet sent
 itself is not the owner's: `clearRequest` marks the row (`own_dismissal`) right before it writes the dismissal, so a crash
 between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block. A `writing` row whose marked request a person dismissed before the record was written (an asked request landed, the process died, then it was dismissed) is settled as dismissed by a person, with the block set as for any dismissal on GitHub, never as lost. A `writing` row is given up as lost only on a whole list of reviews: a list that was cut, or a page that could not be read, leaves it as it is, for 72 hours (`REQUEST_UNREADABLE_GIVE_UP_MS`); after that it is given up as lost with the notice "PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. ..." so a pull request with more reviews than are read does not keep a row `writing` for ever.
 

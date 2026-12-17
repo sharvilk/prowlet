@@ -266,6 +266,8 @@ export type Boot = {
   sleeps: number[]
   /** `prowlet start`, stopped by SIGTERM on its `stopOn`-th sleep; never settles if the process is killed. */
   start(config: string, stopOn?: number): Promise<{ code: number; out: string }>
+  /** `prowlet review acme/api#1`: the owner's ask, through the command, on the same files. */
+  ask(config: string): Promise<{ code: number; out: string }>
 }
 
 /** An earlier finding the follow-up check is asked about. */
@@ -422,6 +424,17 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
         {
           version: '0',
         },
+      )
+      return { code, out: out.join('') }
+    },
+    async ask(text) {
+      config = text
+      const out: string[] = []
+      const code = await main(
+        ['review', 'acme/api#1'],
+        { out: (t) => out.push(t), err: (t) => out.push(t) },
+        ports,
+        { version: '0' },
       )
       return { code, out: out.join('') }
     },

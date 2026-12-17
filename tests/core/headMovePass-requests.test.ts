@@ -784,13 +784,14 @@ describe('a request that is gone from GitHub', () => {
     assert.equal(rowOf(1)?.state, 'standing')
   })
 
-  it('a row still being written is reconciled, not settled as gone', async () => {
+  it('a row still being written whose marked request was dismissed is settled as dismissed by a person, with the block, never as lost', async () => {
     const r = rig()
     r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
     request(1, { writing: true })
     await headMovePass(r.deps)
-    assert.equal(rowOf(1)?.state, 'writing')
-    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.equal(rowOf(1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.deepEqual(notices(), [], 'nothing says it could not be found')
   })
 })
 

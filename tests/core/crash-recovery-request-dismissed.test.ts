@@ -90,6 +90,58 @@ async function requestedThenDismissed(config: string): Promise<{ w: World; first
 const row = (b: Boot) => b.store.liveChangeRequest('acme/api', 1)
 const comments = (w: World) => w.reviews.filter((r) => r.state === 'COMMENTED')
 
+/** A review of a new head, queued and not started: the newest job of the pull request. */
+async function queuedHead(w: World, head: string): Promise<Boot> {
+  w.state.head = head
+  w.clock.set(w.clock.now() + MIN)
+  const b = await boot(w, { reviewer: bad })
+  b.store.saveCheck(
+    {
+      repo: 'acme/api',
+      number: 1,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: w.clock.now(),
+      fingerprint: null,
+      detail: null,
+    },
+    {
+      repo: 'acme/api',
+      number: 1,
+      headSha: head,
+      baseSha: 'b1'.padStart(40, '0'),
+      baseRef: 'main',
+      title: 'a title',
+      author: 'sam',
+      via: 'user',
+      state: 'queued',
+      source: 'notification',
+    },
+  )
+  return b
+}
+
+/** Runs the next review and does `during` while the reviewer is working on it. */
+async function running(w: World, during: () => Promise<void>): Promise<Boot> {
+  w.clock.set(w.clock.now() + 30 * MIN)
+  let open = (): void => undefined
+  w.state.reviewGate = new Promise<void>((resolve) => void (open = resolve))
+  const entered = new Promise<'entered'>(
+    (resolve) => void (w.state.enteredReview = () => resolve('entered')),
+  )
+  const b = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+  const done = b.start(REQUESTS, 8)
+  const first = await Promise.race([entered, done.then(() => 'ended' as const)])
+  assert.equal(first, 'entered', 'a review was running')
+  await during()
+  w.state.reviewGate = null
+  open()
+  await done
+  return b
+}
+
 describe('a request the owner dismissed by hand on GitHub', () => {
   it('no review follows: the pass settles the row, so nothing lists it as standing, and posts nothing', async () => {
     const { w } = await requestedThenDismissed(REQUESTS)
@@ -265,6 +317,61 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     await push.start(REQUESTS, 8)
     assert.equal(w.writes.createChangesReview, requests, 'no request by itself after the dismissal')
     assert.ok(comments(w).length >= 1)
+  })
+
+  it('the owner dismisses it and asks while a review of a new head is queued, before PRowlet noticed: that review may request', async () => {
+    const { w } = await requestedThenDismissed(REQUESTS)
+    const queued = await queuedHead(w, HEAD2)
+    const asked = await queued.ask(REQUESTS)
+    assert.equal(asked.code, 0, asked.out)
+    assert.ok(asked.out.includes('already queued'), asked.out)
+    const review = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await review.start(REQUESTS, 8)
+    assert.equal(w.writes.createChangesReview, 2, 'asked after the dismissal, so it requests')
+    assert.equal(row(review)?.state, 'standing')
+    assert.equal(row(review)?.headSha, HEAD2)
+    assert.ok(!w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
+  })
+
+  it('the owner dismisses it and asks while a review of a new head is running, after PRowlet noticed: that review may request', async () => {
+    const { w } = await requestedThenDismissed(REQUESTS)
+    w.clock.set(w.clock.now() + 24 * 60 * MIN)
+    const noticed = await boot(w, { reviewer: bad, advance: () => 30 * MIN })
+    await noticed.start(REQUESTS, 4)
+    assert.equal(noticed.store.hasOwnerDismissedRequest('acme/api', 1), true)
+    await queuedHead(w, HEAD2)
+    let answer = ''
+    const b = await running(w, async () => {
+      answer = (await noticed.ask(REQUESTS)).out
+    })
+    assert.ok(answer.includes('being reviewed now'), answer)
+    assert.equal(b.store.hasOwnerDismissedRequest('acme/api', 1), false, 'the ask lifted the block')
+    assert.equal(
+      w.writes.createChangesReview,
+      2,
+      'the review that was running, asked for, requests',
+    )
+    assert.equal(row(b)?.state, 'standing')
+  })
+
+  it('the owner dismisses it and asks while a review of a new head is running, before PRowlet noticed: the block is not set against the ask', async () => {
+    const { w } = await requestedThenDismissed(REQUESTS)
+    await queuedHead(w, HEAD2)
+    const b = await running(w, async () => {
+      const answer = (await (await boot(w, { reviewer: bad })).ask(REQUESTS)).out
+      assert.ok(answer.includes('being reviewed now'), answer)
+    })
+    assert.equal(
+      b.store.hasOwnerDismissedRequest('acme/api', 1),
+      false,
+      'noted, then lifted by the ask',
+    )
+    assert.equal(
+      w.writes.createChangesReview,
+      2,
+      'the review that was running, asked for, requests',
+    )
+    assert.ok(!w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
   })
 
   it('the owner approves by hand after it: the request is replaced, so the row is settled and nothing is dismissed', async () => {

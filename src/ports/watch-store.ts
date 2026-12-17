@@ -3082,9 +3082,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     requestReview(repo, number, now, draft) {
       return transaction(() => {
-        // The owner asking for a review lets PRowlet request changes again after they dismissed its request. A request
-        // that stands at the ask is not marked: a dismissal of it after the ask is still the owner's, and the next review
-        // PRowlet makes by itself is a Comment.
+        // The owner asking for a review lets PRowlet request changes again after they dismissed its request, whatever
+        // state the head is in (the ask looks at the live row first, so a dismissal made before it is already marked).
+        // A request that stands at the ask is not marked: a dismissal of it after the ask is still the owner's, and the
+        // next review PRowlet makes by itself is a Comment.
         const owner = {
           asked: (): void => {
             run(
@@ -3113,7 +3114,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           owner.asked()
           return 'moved-up'
         }
-        if (state === 'reviewing') return 'reviewing'
+        if (state === 'reviewing') {
+          owner.asked()
+          return 'reviewing'
+        }
         if (state === 'done' && row['dry'] !== 1) {
           const id = row['id'] as number
           // An approval stays the last word on its head: never queue another review over it. A Comment whose approval
