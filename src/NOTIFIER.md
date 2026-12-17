@@ -37,7 +37,7 @@ The module is two halves: the pure decisions in `src/core/` and the two channels
 `needs_you`, `posted` and `approved` rows with `publisherNotification` and shares the outcome's transaction; `approved`
 ("Approved") is raised when PRowlet posted an approval (the publish step, or the head-move pass once a held review's state allows it), which
 happens only on a repository that opted in to approving. A failed or unconfirmed approval, and an approval that could not be dismissed, are
-`needs_you` rows with fixed sentences. `posted` ("Review posted") is raised when a Comment review was posted on a repository that
+`needs_you` rows with fixed sentences. `posted` ("Review posted", or "Requested changes" when the summary begins `Requested changes: `: a request for changes is a posted review of its own words, with no new kind) is raised when a Comment review was posted on a repository that
 says `publish = "post"`; a short Comment's row carries the summary `Not approved because: <exact reason>.` (the public Comment words owner-side reasons neutrally, so this is where the owner reads the exact one; a Comment found already posted has no summary); it is not reminded, because nothing waits on the owner.
 
 A draft being ready, a Comment posted, a decision that needs the owner, and "no findings" on a clean pull request all end in a
@@ -283,6 +283,8 @@ https://ntfy.sh/<topic>?tpl=yes&m={{.text}}
 ```
 
 ### What the webhook sends out
+
+A request for changes is the same event as a posted review (`kind` is `posted`, no field or key is added); its `summary` begins `Requested changes: ` and the first line of `text` and `content` reads `PRowlet: Requested changes: owner/repo#N`, where a Comment reads `PRowlet: Review posted: owner/repo#N`.
 
 Each event sends the repository name, the pull request title, the summary and the pull request's address, to whatever
 service the address names. On an employer's repository that is employer data in a third-party service. The owner decides

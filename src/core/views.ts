@@ -374,7 +374,10 @@ export type HomeSource = {
   reviewed: readonly { at: number; waitMs: number | null }[]
   outcomes24h: NotificationCounts
   /** The newest finished reviews of each kind in the last day, from the same rows `outcomes24h` counts (`HOME_FINISHED_ROWS` of each). */
-  finished: Record<'posted' | 'approved' | 'no_findings' | 'failed', readonly StoredNotification[]>
+  finished: Record<
+    'posted' | 'requested' | 'approved' | 'no_findings' | 'failed',
+    readonly StoredNotification[]
+  >
   /** Finished reviews in the last day by repository. */
   finishedByRepo: readonly { repo: string; n: number }[]
   /** The repositories the settings name, listed even when nothing is waiting or finished there. */
@@ -393,6 +396,7 @@ export const NO_NOTIFICATIONS: NotificationCounts = {
   no_findings: 0,
   approved: 0,
   posted: 0,
+  requested: 0,
   failed: 0,
 }
 
@@ -538,6 +542,7 @@ function finishedOf(
     })
   return {
     commented: rows('posted'),
+    requested: rows('requested'),
     approved: rows('approved'),
     noFindings: rows('no_findings'),
     failed: rows('failed'),
@@ -669,6 +674,11 @@ export function readInbox(
         finished: {
           posted: store.listNotificationsOfKindSince(
             'posted',
+            now - HOME_WINDOW_MS,
+            HOME_FINISHED_ROWS,
+          ),
+          requested: store.listNotificationsOfKindSince(
+            'requested',
             now - HOME_WINDOW_MS,
             HOME_FINISHED_ROWS,
           ),

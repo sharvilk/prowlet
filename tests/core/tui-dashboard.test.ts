@@ -329,7 +329,7 @@ describe('the dashboard boxes added for reasons and outcomes', () => {
         .replace(/\s+/g, ' ')
       assert.ok(
         text.includes(
-          'counts reviews that ended approved, as a comment, with no findings or failed',
+          'counts reviews that ended approved, as a comment, as a request for changes, with no findings or failed',
         ),
         `${columns}`,
       )
@@ -424,9 +424,33 @@ describe('the dashboard figures', () => {
         stored({ id: 8, kind: 'approved', notifiedAt: NOW - 30 * HOUR }),
       ],
     })
-    assert.deepEqual(data.outcomes, { approved: 1, comment: 2, noFindings: 1, failed: 1 })
+    assert.deepEqual(data.outcomes, {
+      approved: 1,
+      comment: 2,
+      requested: 0,
+      noFindings: 1,
+      failed: 1,
+    })
     assert.equal(data.dailyCap, 30)
     assert.equal(data.outcomesPartial, false)
+  })
+
+  it('counts a request for changes apart from the Comments, never as one', () => {
+    const data = dashboardData({
+      ...input,
+      jobs: [],
+      notifications: [
+        stored({ id: 1, kind: 'posted', summary: 'Requested changes: 1 blocker.' }),
+        stored({ id: 2, kind: 'posted', summary: 'Requested changes: 2 major.' }),
+        stored({ id: 3, kind: 'posted', summary: 'Not approved because: a conflict.' }),
+        stored({ id: 4, kind: 'posted', summary: 'Not requested because: requests are off.' }),
+        stored({ id: 5, kind: 'posted', summary: null }),
+        stored({ id: 6, kind: 'approved', summary: 'Requested changes: not a request' }),
+      ],
+    })
+    assert.equal(data.outcomes.requested, 2)
+    assert.equal(data.outcomes.comment, 3)
+    assert.equal(data.outcomes.approved, 1)
   })
 
   it('says the outcomes are a floor when the rows read may not reach back to the start of today', () => {

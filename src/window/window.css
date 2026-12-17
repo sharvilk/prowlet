@@ -547,6 +547,9 @@ a.side-row[aria-current='page'] {
 .mk.blue {
   background: var(--blue);
 }
+.mk.purple {
+  background: var(--purple);
+}
 .mk.grey {
   background: var(--bot);
 }
@@ -841,6 +844,9 @@ a.ttl:hover {
 }
 .t-neu {
   color: var(--mut);
+}
+.t-req {
+  color: var(--purple);
 }
 .t-warn {
   color: var(--bad);
@@ -1567,6 +1573,9 @@ main > .home {
 }
 .fill.blue {
   background: var(--blue);
+}
+.fill.purple {
+  background: var(--purple);
 }
 .fill.green {
   background: var(--accent);

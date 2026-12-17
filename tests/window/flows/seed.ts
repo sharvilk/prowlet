@@ -3,7 +3,7 @@
 
 import { keyOfKept } from '../../../src/core/earlierFindings.js'
 import { droppedSentence, engineReason, failureSentence } from '../../../src/core/history.js'
-import { REASON_PREFIX } from '../../../src/core/notifications.js'
+import { REASON_PREFIX, REQUEST_PREFIX } from '../../../src/core/notifications.js'
 import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
@@ -658,4 +658,141 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     lastPassAt: now - 3 * MIN,
     lastReview: { at: now - 20 * MIN, dry: false },
   })
+}
+
+/** The pull requests `seedRequests` makes, on acme/api. */
+export const REQUEST_PULLS = { standing: 301, takenBack: 302 } as const
+
+/**
+ * Two pull requests PRowlet requested changes on: one request still stands (it rests on the blocker), one was taken back
+ * because the problems were fixed. Seeded after every other flow has run, so their counts, tabs and rows are in none
+ * of the other flows' expectations.
+ */
+export function seedRequests(store: WatchStore, now: number): void {
+  const make = (
+    n: number,
+    title: string,
+    ageMin: number,
+    asked: KeptFinding[],
+    how: 'standing' | 'taken back',
+  ): void => {
+    // a request rests only on findings the verifier checked and confirmed
+    const findings = asked.map((f): KeptFinding => ({ ...f, verdict: 'confirmed' }))
+    const spec = { repo: 'acme/api', n, title, author: 'sam-r', ageMin }
+    store.saveCheck(
+      {
+        repo: spec.repo,
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: now - (ageMin + 5) * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: spec.repo,
+        number: n,
+        headSha: headOf(n),
+        baseSha: sha(0x9001),
+        baseRef: 'main',
+        title,
+        author: spec.author,
+        via: 'user',
+        state: 'queued',
+        source: 'notification',
+      },
+    )
+    // other flows leave jobs waiting in the queue: take them in turn until this pull request's own comes up, then put
+    // the others back
+    const others: number[] = []
+    let claimed = store.claimNext(now - (ageMin + 4) * MIN)
+    while (claimed !== undefined && !(claimed.repo === spec.repo && claimed.number === n)) {
+      others.push(claimed.id)
+      claimed = store.claimNext(now - (ageMin + 4) * MIN)
+    }
+    if (claimed === undefined) throw new Error(`seed: no job for ${n}`)
+    for (const id of others) store.requeue(id, now)
+    const counts: Record<string, number> = {}
+    for (const f of findings) counts[f.severity] = (counts[f.severity] ?? 0) + 1
+    const words = Object.entries(counts)
+      .map(([severity, c]) => `${c} ${severity}`)
+      .join(', ')
+    store.finish(
+      claimed.id,
+      'done',
+      now - ageMin * MIN,
+      findings.length,
+      false,
+      {
+        kind: 'posted',
+        jobId: claimed.id,
+        repo: spec.repo,
+        number: n,
+        headSha: headOf(n),
+        title,
+        summary: `${REQUEST_PREFIX}${words}.`,
+        counts,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now - ageMin * MIN,
+      },
+      { kind: 'posted', reviewId: 7000 + n, postedHead: headOf(n), repositoryId: '5001' },
+    )
+    store.saveReviewRecord({
+      jobId: claimed.id,
+      repo: spec.repo,
+      number: n,
+      headSha: headOf(n),
+      baseSha: sha(0x9001),
+      gate: 'REVISE',
+      reasons: [],
+      findingsText: findings.map((f) => f.text).join('\n\n'),
+      findings,
+      draftText: `Findings for ${title}.`,
+      coverage: { readInFull: ['src/a.ts'], diffOnly: [], deleted: [], binary: [] },
+      lenses: [{ lens: 'trace', ran: true, findings: findings.length, why: null }],
+      postedKind: 'changes_requested',
+      reviewId: 7000 + n,
+      model: 'synthetic-model',
+      costUsd: 0.21,
+      costPartial: false,
+      inputTokens: 1830,
+      outputTokens: 640,
+      cacheReadTokens: 4100,
+      cacheWriteTokens: 270,
+      createdAt: now - ageMin * MIN,
+    })
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: spec.repo,
+      number: n,
+      headSha: headOf(n),
+      repositoryId: '5001',
+      now: now - ageMin * MIN + MIN,
+      findingKeys: findings.filter((f) => f.severity === 'blocker').map((f) => keyOfKept(f)),
+    })
+    store.recordChangeRequest(claimed.id, 7000 + n, now - ageMin * MIN + 2 * MIN)
+    if (how === 'taken back') store.settleChangeRequest(claimed.id, 'fixed', now - 3 * MIN)
+  }
+  make(
+    REQUEST_PULLS.standing,
+    'Guard the token refresh',
+    14,
+    [
+      finding('b9', 'blocker', 'The refresh token is logged in full', 'src/auth/refresh.ts', 27),
+      finding('m9', 'major', 'The refresh is retried without a limit', 'src/auth/refresh.ts', 51),
+    ],
+    'standing',
+  )
+  make(
+    REQUEST_PULLS.takenBack,
+    'Tighten the retry loop',
+    9,
+    [finding('b8', 'blocker', 'The loop never exits on a timeout', 'src/queue/loop.ts', 18)],
+    'taken back',
+  )
 }

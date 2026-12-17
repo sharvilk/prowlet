@@ -23,7 +23,7 @@ import {
   SESSION_LABEL,
 } from '../../src/core/localApi.js'
 import type { LocalApiRequest, LocalApiResponse } from '../../src/core/localApi.js'
-import { REASON_PREFIX } from '../../src/core/notifications.js'
+import { REASON_PREFIX, REQUEST_PREFIX } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import type { KeptFinding, NewReviewRecord, WatchStore } from '../../src/core/watch-ports.js'
@@ -144,7 +144,13 @@ type Finished = {
 type Inbox = {
   counts: { needsYou: number }
   home: {
-    outcomes24h: { commented: number; approved: number; noFindings: number; failed: number }
+    outcomes24h: {
+      commented: number
+      requested: number
+      approved: number
+      noFindings: number
+      failed: number
+    }
   }
 }
 
@@ -484,7 +490,13 @@ describe('the lists of the last 24 hours', () => {
         [1, 1, false],
       ],
     )
-    assert.deepEqual(changes.outcomes, { commented: 3, approved: 2, noFindings: 1, failed: 1 })
+    assert.deepEqual(changes.outcomes, {
+      commented: 3,
+      requested: 0,
+      approved: 2,
+      noFindings: 1,
+      failed: 1,
+    })
     assert.equal(changes.version, LISTS_VERSION)
     assert.equal(changes.name, 'changes')
     assert.deepEqual(changes.rows[0]?.counts, { major: 1, minor: 2 })
@@ -662,10 +674,17 @@ describe('notices about PRowlet itself', () => {
         doc.rows.every((r) => r.repo !== null && r.number !== null),
         name,
       )
-      assert.deepEqual(doc.outcomes, { commented: 1, approved: 1, noFindings: 1, failed: 1 })
+      assert.deepEqual(doc.outcomes, {
+        commented: 1,
+        requested: 0,
+        approved: 1,
+        noFindings: 1,
+        failed: 1,
+      })
     }
     assert.deepEqual(inbox.home.outcomes24h, {
       commented: 1,
+      requested: 0,
       approved: 1,
       noFindings: 1,
       failed: 1,
@@ -910,5 +929,99 @@ describe('the Backlog list', () => {
     const doc = await getJson<Backlog>('/api/lists/backlog')
     assert.deepEqual([doc.total, doc.rows.length, doc.truncated], [0, 0, false])
     assert.equal((await get('/api/lists/backlog/blockers')).status, 404)
+  })
+})
+
+describe('/api/lists/requested', () => {
+  type RequestedRow = Finished['rows'][number] & {
+    request?: { stands: boolean; label: string; detail: string; at: string } | null
+  }
+
+  const requestOn = (n: number, how: 'standing' | 'fixed'): void => {
+    withJob(n, 'sam')
+    const claimed = store.claimNext(T0 - 4 * MIN)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 3 * MIN, 0, false, undefined, undefined)
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: 'acme/api',
+      number: n,
+      headSha: HEAD,
+      repositoryId: '5001',
+      now: T0 - 2 * MIN,
+    })
+    store.recordChangeRequest(claimed.id, 900 + n, T0 - MIN)
+    if (how === 'fixed') store.settleChangeRequest(claimed.id, 'fixed', T0 - 30_000)
+  }
+
+  const seedMixed = (): { standing: number; taken: number } => {
+    const comment = note({ kind: 'posted', counts: { minor: 1 }, summary: null })
+    const held = note({
+      kind: 'posted',
+      counts: null,
+      summary: `${REASON_PREFIX}a check is failing.`,
+    })
+    const standing = note({
+      kind: 'posted',
+      counts: { blocker: 1 },
+      summary: `${REQUEST_PREFIX}1 blocker.`,
+    })
+    const taken = note({
+      kind: 'posted',
+      counts: { major: 2 },
+      summary: `${REQUEST_PREFIX}2 major.`,
+    })
+    note({ kind: 'approved', counts: null })
+    requestOn(standing, 'standing')
+    requestOn(taken, 'fixed')
+    assert.ok(comment > 0 && held > 0)
+    return { standing, taken }
+  }
+
+  it('lists the requests alone, counts them apart from the Comments, and says whether each stands', async () => {
+    seedMixed()
+    const requested = await getJson<Finished>('/api/lists/requested')
+    const changes = await getJson<Finished>('/api/lists/changes')
+    assert.equal(requested.name, 'requested')
+    assert.equal(requested.total, 2)
+    assert.equal(requested.rows.length, 2)
+    assert.ok(requested.rows.every((r) => r.why?.startsWith(REQUEST_PREFIX)))
+    // the Comment list holds no request, and its count has none in it
+    assert.equal(changes.total, 2)
+    assert.ok(changes.rows.every((r) => !r.why?.startsWith(REQUEST_PREFIX)))
+    assert.ok(changes.rows.every((r) => (r as RequestedRow).request === undefined))
+    const states = (requested.rows as RequestedRow[]).map((r) => [r.number, r.request?.label])
+    assert.deepEqual(
+      states.sort((a, b) => Number(a[0]) - Number(b[0])),
+      [
+        [3, 'Request stands'],
+        [4, 'Request taken back'],
+      ],
+    )
+    const taken = (requested.rows as RequestedRow[]).find((r) => r.number === 4)
+    assert.match(taken?.request?.detail ?? '', /no longer in the pull request/)
+    assert.equal(taken?.request?.stands, false)
+  })
+
+  it('has the same count on every tab, on Home and in the list: a request is never in the Commented one', async () => {
+    seedMixed()
+    const inbox = await getJson<Inbox>('/api/inbox')
+    const requested = await getJson<Finished>('/api/lists/requested')
+    const changes = await getJson<Finished>('/api/lists/changes')
+    assert.equal(inbox.home.outcomes24h.requested, 2)
+    assert.equal(inbox.home.outcomes24h.commented, 2)
+    assert.equal(requested.total, inbox.home.outcomes24h.requested)
+    assert.equal(changes.total, inbox.home.outcomes24h.commented)
+    assert.deepEqual(requested.outcomes, changes.outcomes)
+    assert.equal(requested.outcomes['requested'], 2)
+    assert.equal(requested.outcomes['approved'], 1)
+  })
+
+  it('never counts a request as an approval, and an approval whose words match is not a request', async () => {
+    note({ kind: 'approved', counts: null, summary: `${REQUEST_PREFIX}1 blocker.` })
+    const inbox = await getJson<Inbox>('/api/inbox')
+    assert.equal(inbox.home.outcomes24h.requested, 0)
+    assert.equal(inbox.home.outcomes24h.approved, 1)
+    assert.equal((await getJson<Finished>('/api/lists/requested')).total, 0)
   })
 })

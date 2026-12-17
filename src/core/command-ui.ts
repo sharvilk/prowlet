@@ -147,6 +147,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
           holdSettingsOf(config, item.repo),
           store.listDismissals(item.repo, item.number),
           config.publishing.foldDuplicates,
+          store.liveChangeRequest(item.repo, item.number)?.findingKeys ?? [],
         ),
       })
       pullsTruncated[key] = notifications.cut || pullEvents.cut

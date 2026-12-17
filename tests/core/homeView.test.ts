@@ -67,7 +67,7 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   arrivedAt: [],
   reviewed: [],
   outcomes24h: NO_NOTIFICATIONS,
-  finished: { commented: [], approved: [], noFindings: [], failed: [] },
+  finished: { commented: [], requested: [], approved: [], noFindings: [], failed: [] },
   finishedByRepo: [],
   watched: [],
   today: NO_NOTIFICATIONS,
@@ -494,6 +494,7 @@ describe('the counts', () => {
           no_findings: 7,
           approved: 6,
           posted: 5,
+          requested: 0,
           failed: 4,
         },
         today: {
@@ -502,6 +503,7 @@ describe('the counts', () => {
           no_findings: 1,
           approved: 12,
           posted: 11,
+          requested: 0,
           failed: 10,
         },
       }),
@@ -509,12 +511,14 @@ describe('the counts', () => {
     assert.equal(home.kpis.needsYou.total, 2)
     assert.deepEqual(home.outcomes24h, {
       commented: 5,
+      requested: 0,
       approved: 6,
       noFindings: 7,
       failed: 4,
     })
     assert.deepEqual(home.doneToday, {
       commented: 11,
+      requested: 0,
       approved: 12,
       draftsLeft: 3,
       noFindings: 1,

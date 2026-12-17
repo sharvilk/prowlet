@@ -14,6 +14,8 @@
 // review record (`no_review_record`) and a stop request (`aborted`).
 
 import { holdingFindingsOf, labelsOf } from './findingDismissals.js'
+import { requestNowOf } from './requestNow.js'
+import type { RequestNow } from './requestNow.js'
 import type { FindingLabel } from './findingDismissals.js'
 import type { HoldSettings } from './earlierFindings.js'
 import { getPullWithText } from './github-api.js'
@@ -45,6 +47,7 @@ export type AskStore = Pick<
   | 'listDismissals'
   | 'pullSince'
   | 'listOpenApprovalHolds'
+  | 'newestChangeRequest'
   | 'listPullNotifications'
   | 'listPullJobs'
 >
@@ -126,6 +129,8 @@ export type AskContext = {
   /** From the job that made the record; null when that job is no longer among the pull request's newest 50. */
   request: RequestRecord | null
   holds: StoredApprovalHold[]
+  /** Where PRowlet's own request for changes on the pull request stands, from the request ledger (newest row); null when PRowlet never wrote one there. */
+  changeRequest: RequestNow | null
   notices: AskNotice[]
   /** The clone's folder at the reviewed commits, for the checkout; null when it could not be made. */
   repoDir: string | null
@@ -205,6 +210,7 @@ export async function buildAskContext(
   const dismissals = deps.store.listDismissals(repo, prNumber)
   const since = deps.store.pullSince(repo, prNumber)
   const holds = deps.store.listOpenApprovalHolds(repo, prNumber)
+  const changeRequest = requestNowOf(deps.store.newestChangeRequest(repo, prNumber))
   const job = deps.store.listPullJobs(repo, prNumber, JOBS_ASKED).find((j) => j.id === record.jobId)
   const request: RequestRecord | null =
     job === undefined
@@ -449,6 +455,7 @@ export async function buildAskContext(
       liveChecks,
       request,
       holds,
+      changeRequest,
       notices,
       repoDir,
       diff,

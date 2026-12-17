@@ -14,7 +14,7 @@
 import type { InboxDocument } from './views.js'
 import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
-import { headline, cleanLine } from './notifyEvent.js'
+import { headline, cleanLine, isRequestSummary } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
 import type { FailureKind } from './watch-types.js'
@@ -218,7 +218,10 @@ function reasonOf(item: Item): { reason: string; marker: string } {
       : { reason: 'Draft ready', marker: '' }
   }
   if (sentence !== '') return { reason: shortReason(sentence), marker: '' }
-  return { reason: item.kind === 'failed' ? 'Review failed' : headline(item.kind), marker: '' }
+  return {
+    reason: item.kind === 'failed' ? 'Review failed' : headline(item.kind, item.why),
+    marker: '',
+  }
 }
 
 /**
@@ -301,7 +304,10 @@ function needsRow(item: Item, windowEnabled: boolean): MenuRow {
 }
 
 function recentRow(item: Item, windowEnabled: boolean): MenuRow {
-  const word = RECENT_WORDS[item.kind]
+  const word =
+    item.kind === 'posted' && isRequestSummary(item.why)
+      ? 'Requested changes'
+      : RECENT_WORDS[item.kind]
   const nameMax = ROW_HARD_MAX - word.length - 2 * ' · '.length - ageShort(item.ageMs).length
   const name = pullName(item, nameMax) ?? cleanLine(item.title, nameMax)
   const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)

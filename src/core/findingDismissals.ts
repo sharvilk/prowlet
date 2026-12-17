@@ -84,6 +84,8 @@ export type HoldingFinding = {
   sameProblemWith: string[]
   /** The id of the first finding of the group when this is not the first one, else null. */
   sameProblemAs: string | null
+  /** PRowlet's standing request for changes on the pull request rests on it (set by `findingsViewOf` from the request ledger; false here). */
+  restsRequest: boolean
 }
 
 /** A review record as far as the owner's findings view reads it: what the page reads to show the same entries. */
@@ -160,6 +162,7 @@ export function holdingFindingsOf(
         .map(({ id }) => id),
       sameProblemWith: others,
       sameProblemAs: group[0] === index ? null : `F${(group[0] as number) + 1}`,
+      restsRequest: false,
     }
   })
 }
@@ -305,6 +308,7 @@ export type GoneDismissal = {
 export type FindingsView = {
   /** The head the newest review record was made at. */
   head: string
+  /** Each holding finding, with whether PRowlet's standing request for changes on the pull request rests on it. */
   holding: HoldingFinding[]
   /** `D1`, `D2`, ...: live dismissals of findings the newest record does not have, oldest first; they can still be undone. */
   gone: GoneDismissal[]
@@ -320,11 +324,13 @@ export function findingsViewOf(
   settings: HoldSettings,
   dismissals: readonly StoredDismissal[],
   foldDuplicates?: boolean,
+  requestKeys: readonly string[] = [],
 ): FindingsView | null {
   if (record === null) return null
   const holding = holdingFindingsOf(record, settings, dismissals, foldDuplicates).map(
     (finding) => ({
       ...finding,
+      restsRequest: requestKeys.includes(finding.key),
       path: cleanLine(finding.path, SHOWN_MAX),
       title: cleanLine(finding.title, SHOWN_MAX),
       dismissed:
