@@ -195,6 +195,46 @@ describe('a request for changes over its whole life', () => {
     assert.equal(w.writes.createChangesReview, 1, 'no second request')
   })
 
+  it('dismissed by hand, then asked again on the same head: the row is settled, and a fresh request goes out', async () => {
+    const { w, first } = await requested(REQUESTS)
+    const jobId = first.store.liveChangeRequest('acme/api', 1)?.jobId
+    const firstReview = w.reviews[0]
+    assert.ok(firstReview)
+    const key = fingerprintOf('src/a.ts', 'correctness', 'title f1')
+    first.store.dismissFinding({
+      repo: 'acme/api',
+      number: 1,
+      fingerprint: key,
+      title: 'title f1',
+      reason: 'fine as it is',
+      severity: 'blocker',
+      security: false,
+      headSha: HEAD1,
+      now: w.clock.now(),
+    })
+    const second = await boot(w, { reviewer: asks })
+    await second.start(REQUESTS, 2)
+    assert.equal(w.writes.dismissReview, 1)
+    assert.equal(second.store.liveChangeRequest('acme/api', 1), null, 'the row is settled')
+    // the owner changes their mind and asks for the same head again
+    w.clock.set(w.clock.now() + 30 * MIN)
+    second.store.revokeDismissal('acme/api', 1, key, w.clock.now())
+    assert.equal(second.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    const third = await boot(w, { reviewer: asks })
+    await third.start(REQUESTS, 3)
+    assert.equal(w.state.reviewerRuns, 2, 'the head was reviewed again')
+    assert.equal(w.writes.createChangesReview, 2, 'a fresh request went out')
+    const row = third.store.liveChangeRequest('acme/api', 1)
+    assert.equal(row?.state, 'standing')
+    assert.equal(row?.headSha, HEAD1, 'on the same head')
+    assert.equal(row?.jobId, jobId, 'by the same job, on a row of its own')
+    assert.equal(row?.reviewId, w.reviews[1]?.id)
+    assert.deepEqual(third.store.changeRequestIds('acme/api', 1), [
+      firstReview.id,
+      w.reviews[1]?.id,
+    ])
+  })
+
   it('a push that fixes it: the follow-up review takes the request back and approves in the same breath', async () => {
     const { w, first } = await requested(REQUESTS_AND_APPROVES)
     const row = first.store.liveChangeRequest('acme/api', 1)

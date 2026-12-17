@@ -2637,14 +2637,6 @@ that could not be read resets it to off with the other switches.
 `done` with the notice above and a `needs_you` outcome, and keeps it out of the release; a job whose row cannot be read, or
 that cannot be finished, stays claimed and is tried again at the next start.
 
-### Limits
-
-The ledger keeps one row per job. A job the owner asks to have reviewed again, whose own earlier request was already
-settled (cleared or given up), therefore makes no second request: the store answers `already`, the publisher writes nothing
-and the owner is told "PRowlet recorded a request for changes on this pull request earlier but could not find the review, so
-it will not request again." A request that still stands is never made twice either way, and the next review of a new head
-(a job of its own) can request again.
-
 ### Alerts
 
 There is no separate alert: the needs-you notices above are the alerts (a desktop notice and the webhook, where set). A
