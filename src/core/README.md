@@ -319,7 +319,7 @@ over ordinary review failures, below).
                                                                                      │ job back, no attempt, today's count taken back, reviews held
                                                                                      └ anything else: 'ordinary'; the caller releases the claim
 
- a `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
+ a `budget` failure (a pass ended on `review_budget_usd`) never reaches onFailure either: the job ends `failed` at once, with no second attempt and no breaker count, and the owner is told which setting to raise. A `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
  and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
@@ -564,7 +564,7 @@ to `breakerFailure`:
  a review that works (recordSuccess): the whole state back to the start
 ```
 
-Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
+Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
 the key `breaker` ([../ports/README.md](../ports/README.md)), read tolerantly: a stored value that is not a whole breaker is
 the initial state. `decide` takes the hold as `breakerUntil`; `status` shows the `raised` flag as a `condition` row.
 A stored hold is read as ending at most 60 minutes (the longest hold) from now, and the shorter end is written back, like the usage pause's 8-days-from-now cap, so a clock set back by some time does not add that time to a hold. Three, and "from a second job", were chosen so that one bad pull request is ended by its own attempts before the breaker acts.
@@ -591,6 +591,20 @@ nothing about Claude is wrong, so three such pull requests in a row do not pause
 that job at once with `releaseClaim` (one attempt allowed), writes a `needs_you` row for the pull request in the same
 transaction (`tooBigNotification`, with the fixed sentence "the pull request's diff is too big for one review; review it
 yourself"), logs the failure and prints that sentence; the exit code is 1.
+
+A review whose pass ended on the spending cap (a `budget` failure) is final in the same way. The same pull request at the
+same `review_budget_usd` fails the same way (twelve passes and about twenty dollars were once spent that way on a very
+large pull request), and three such failures in a row used to trip the breaker and pause every review. The turn ends the
+job at once with `releaseClaim` (one attempt allowed) before the failure reaches `onFailure`, so the breaker's streak and
+hold stay as they were. The job's stored reason is `engine:budget:<dollars>` (`budgetReason` in `history.ts`; plain
+`engine:budget` when no budget was set), and every surface reads its sentence from `failureSentence`: "the review ran
+past its budget (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget
+in config.toml, or review it yourself". It reaches the history line, the `failed` notice (`budgetNotification`), the
+line `run` prints, `prowlet queue` and the window. A stored number that is not plain digits is never printed. A new push
+makes a new job; `prowlet review` queues the job again; and a changed `review_budget_usd` does too: before the first
+watcher pass, `run` and `start` call `requeueBudgetFailures`, which puts back to `queued` (attempts 0) the newest job of
+each pull request whose stored reason is a budget reason other than the present budget's, and leaves one that failed
+under the present budget failed.
 
 **Open sessions** (`interactive.ts`, with the port in [../ports/README.md](../ports/README.md#claudesessionsts)): from a
 process table, a `claude` that is not PRowlet's own (its process, a recorded process id or group, or a descendant of

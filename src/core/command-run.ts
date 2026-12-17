@@ -44,6 +44,7 @@ import {
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
+  requeueBudgetFailures,
   requeueDryReviews,
   underLock,
 } from './command-turn.js'
@@ -67,6 +68,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
   forgetIdentity(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
+  requeueBudgetFailures(state, dry)
   // Under the lock no service runs, so a saved hold was left by one that was killed: it must not hold this review back.
   endReserveHold(state, 'the request reserve ended: the service that saved it is no longer running')
 

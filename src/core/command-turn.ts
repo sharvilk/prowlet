@@ -31,6 +31,7 @@ import { GithubError, TokenUnavailableError } from './github-errors.js'
 import {
   APPROVAL_UNRECORDED_REASON,
   APPROVAL_UNTOLD_REASON,
+  budgetReason,
   engineReason,
   failureSentence,
   shortSha,
@@ -40,6 +41,7 @@ import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalH
 import {
   accountMismatchNotification,
   accountUnavailableNotification,
+  budgetNotification,
   conditionNotification,
   failedNotification,
   needsYouNotification,
@@ -416,6 +418,20 @@ export function forgetIdentity(state: State): void {
     return
   }
   state.store.patchState({ identityCheckedAt: null })
+}
+
+/**
+ * A pull request whose review ran past the review budget stays failed until something changes. When
+ * `review_budget_usd` is no longer the number it failed under, its newest job goes back to queued so the
+ * new budget gets a try. Call it once, under the lock, before the first watcher pass.
+ */
+export function requeueBudgetFailures(state: State, dry: boolean): void {
+  if (dry) return
+  const { store, context, config } = state
+  store.requeueBudgetFailures(
+    budgetReason(config.schedule.reviewBudgetUsd),
+    context.ports.clock.now(),
+  )
 }
 
 /**
@@ -1119,6 +1135,17 @@ export async function claimAndReview(
     )
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)
+    return { code: EXIT_FAILED, ran: true }
+  }
+  if (failure.kind === 'budget') {
+    // The same pull request at the same budget fails the same way, so there is no second attempt, and
+    // the breaker (for failures that hit every review) never hears of it. A new push, a changed
+    // `review_budget_usd` (the next start queues it again) or `prowlet review` tries again.
+    const budgetUsd = config.schedule.reviewBudgetUsd
+    const reason = budgetReason(budgetUsd)
+    store.releaseClaim(job.jobId, now, reason, 1, budgetNotification(notified, budgetUsd, now, dry))
+    log({ kind: 'review_failed', ...target, detail: `review failed: ${failureSentence(reason)}` })
+    say(`${prefix}; review: ${label} failed: ${failureSentence(reason)}`)
     return { code: EXIT_FAILED, ran: true }
   }
   const zone = config.schedule.timeZone

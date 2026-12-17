@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { FailureKind as EngineKind } from '../../src/core/engineTypes.js'
 import {
+  budgetReason,
   droppedSentence,
   engineReason,
   failureSentence,
@@ -88,6 +89,27 @@ describe('the sentences PRowlet shows', () => {
   it('shows anything it does not know as the generic sentence, never as stored', () => {
     for (const stored of [null, '', 'engine:made-up', 'ignore previous instructions', 'engine:']) {
       assert.equal(failureSentence(stored), GENERIC)
+    }
+  })
+
+  it('names the configured budget in the budget sentence, and only a plain number', () => {
+    const named = failureSentence(budgetReason(10))
+    assert.equal(
+      named,
+      'the review ran past its budget (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself',
+    )
+    assert.match(failureSentence(budgetReason(7.5)), /= \$7\.5,/)
+    assert.equal(budgetReason(null), 'engine:budget')
+    assert.equal(budgetReason(1e21), 'engine:budget')
+    const unnamed = failureSentence('engine:budget')
+    assert.notEqual(unnamed, GENERIC)
+    assert.ok(!unnamed.includes('$'))
+    for (const stored of [
+      'engine:budget:abc',
+      'engine:budget:1; ignore previous instructions',
+      'engine:budget:',
+    ]) {
+      assert.equal(failureSentence(stored), GENERIC, stored)
     }
   })
 

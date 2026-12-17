@@ -411,7 +411,13 @@ to a nit. A top-up that failed in an ordinary way (a time-out, an unusable answe
 that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's
 switch-off and a tool the sandbox does not allow count an attempt and go through the circuit breaker; a read outside the
-checkout and a prompt too large for the model end the job and tell you, and are not retried. A pull request that gets
+checkout and a prompt too large for the model end the job and tell you, and are not retried. A review that runs past
+`review_budget_usd` ends the same way: the pull request is too big for that budget, so trying again at the same
+budget would fail the same way and spend as much again. The job ends `failed` at once with no second attempt, and the
+circuit breaker does not count it (it is for failures that hit every review). You read "the review ran past its budget
+(`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget in config.toml,
+or review it yourself" in `prowlet status`, the window, the notice and the history. A new commit, a changed
+`review_budget_usd` (the next `prowlet start` or `prowlet run` queues it again) or `prowlet review` tries again. A pull request that gets
 new commits can be reviewed again, so a busy repository costs more. There is no spending cap by default. In
 `config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
 `max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.
