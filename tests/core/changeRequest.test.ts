@@ -225,6 +225,16 @@ describe('one finding, under the default levels and a few others (both direction
     }
   })
 
+  it('a level that is not one of the three never asks, whatever the severity', () => {
+    for (const level of ['minor', 'nit', 'Major', '', 'always']) {
+      const odd = { security: level, intent: level, other: level } as unknown as RequestLevels
+      for (const severity of SEVERITIES) {
+        assert.equal(requests(cand({ severity }), odd), false, `${level} ${severity}`)
+      }
+    }
+    assert.equal(requests(cand(), levels()), true, 'the control: a blocker at the default asks')
+  })
+
   it('every severity at every level: asks exactly from the level up, and never when the level is never', () => {
     for (const severity of SEVERITIES) {
       for (const level of REQUEST_LEVEL_VALUES) {

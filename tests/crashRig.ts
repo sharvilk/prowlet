@@ -57,6 +57,7 @@ export const BASE = `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\n[sc
 export const DRAFT = `${BASE}[repos."acme/api"]\npublish = "draft"\n`
 export const POST = `${BASE}[repos."acme/api"]\npublish = "post"\n`
 export const APPROVE = `${BASE}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
+export const REQUESTS = `${BASE}[repos."acme/api"]\npublish = "post"\nrequest_changes = true\n`
 
 export type CrashPoint =
   | 'after-claim'
@@ -66,12 +67,14 @@ export type CrashPoint =
   | 'after-comment'
   | 'before-approval-write'
   | 'after-approval'
+  | 'before-request-write'
+  | 'after-request'
   | 'after-dismiss'
   | 'send'
 
 export type Review = {
   id: number
-  state: 'PENDING' | 'COMMENTED' | 'APPROVED' | 'DISMISSED'
+  state: 'PENDING' | 'COMMENTED' | 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED'
   user: { login: string }
   body: string
   commit_id: string
@@ -87,6 +90,7 @@ export function world(folder: string) {
     createPendingReview: 0,
     createCommentReview: 0,
     createApprovalReview: 0,
+    createChangesReview: 0,
     dismissReview: 0,
   }
   const sent: NotifyEvent[] = []
@@ -122,7 +126,9 @@ export function world(folder: string) {
     return true
   }
   const ownerSpoke = (): boolean =>
-    reviews.some((r) => r.state === 'COMMENTED' || r.state === 'APPROVED')
+    reviews.some(
+      (r) => r.state === 'COMMENTED' || r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED',
+    )
 
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
@@ -215,7 +221,13 @@ export function world(folder: string) {
       if (hit('after-approval')) return hang()
       return { ok: true, reviewId: id }
     },
-    createChangesReview: () => Promise.reject(new Error('the crash rig never requests changes')),
+    async createChangesReview(input) {
+      if (hit('before-request-write')) return hang()
+      writes.createChangesReview++
+      const id = add(input, 'CHANGES_REQUESTED')
+      if (hit('after-request')) return hang()
+      return { ok: true, reviewId: id }
+    },
     async dismissReview(input) {
       writes.dismissReview++
       const review = reviews.find((r) => r.id === input.reviewId)
@@ -254,10 +266,16 @@ export type Boot = {
   sleeps: number[]
   /** `prowlet start`, stopped by SIGTERM on its `stopOn`-th sleep; never settles if the process is killed. */
   start(config: string, stopOn?: number): Promise<{ code: number; out: string }>
+  /** `prowlet review acme/api#1`: the owner's ask, through the command, on the same files. */
+  ask(config: string): Promise<{ code: number; out: string }>
 }
 
+/** An earlier finding the follow-up check is asked about. */
+export type EarlierAsked = { key: string; title: string; path: string; severity: string }
+
 export type BootOptions = {
-  reviewer?: () => PanelReviewResult
+  /** The review the fake reviewer hands back; it is told which earlier findings PRowlet asked it about. */
+  reviewer?: (given: { earlier: EarlierAsked[] }) => PanelReviewResult
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
 }
@@ -338,7 +356,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () => Promise.resolve(0),
-    reviewer: () => async (job) => {
+    reviewer: () => async (job, options) => {
       if (dead()) return w.hang()
       w.state.reviewerRuns++
       if (w.hit('review')) return w.hang()
@@ -346,7 +364,11 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
         w.state.enteredReview()
         await w.state.reviewGate
       }
-      return atHead(job.headSha, (over.reviewer ?? (() => panelReview({})))())
+      const earlier = (options as { earlier?: readonly EarlierAsked[] }).earlier ?? []
+      return atHead(
+        job.headSha,
+        (over.reviewer ?? (() => panelReview({})))({ earlier: [...earlier] }),
+      )
     },
   }
   let stopOn = 1
@@ -402,6 +424,17 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
         {
           version: '0',
         },
+      )
+      return { code, out: out.join('') }
+    },
+    async ask(text) {
+      config = text
+      const out: string[] = []
+      const code = await main(
+        ['review', 'acme/api#1'],
+        { out: (t) => out.push(t), err: (t) => out.push(t) },
+        ports,
+        { version: '0' },
       )
       return { code, out: out.join('') }
     },

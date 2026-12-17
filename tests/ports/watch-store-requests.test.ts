@@ -376,6 +376,18 @@ const schemaOf = (db: Raw, skip: string[]): unknown[] =>
     }[]
   ).filter((r) => !skip.includes(r.name) && !skip.includes(r.tbl_name))
 
+/** The name, type, not-null flag, default and key position of each column of `review_records`, in order. */
+const columnsOf = (db: Raw): unknown[] =>
+  (
+    db.prepare('PRAGMA table_info(review_records)').all() as {
+      name: string
+      type: string
+      notnull: number
+      dflt_value: unknown
+      pk: number
+    }[]
+  ).map((c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk])
+
 const planOf = (db: Raw, sql: string): string[] =>
   (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail)
 
@@ -395,7 +407,7 @@ const HOT_QUERIES = [
 
 describe('migration 26', () => {
   it('adds only the ledger, and the first twenty-five migrations are exactly the released ones', () => {
-    assert.equal(MIGRATIONS.length, 26)
+    assert.equal(MIGRATIONS.length, 28)
     // pinned from the released build's schema: an edit to an old migration changes this and fails here
     const digest = createHash('sha256')
       .update(JSON.stringify(MIGRATIONS.slice(0, 25)))
@@ -405,7 +417,7 @@ describe('migration 26', () => {
     assert.doesNotMatch(MIGRATIONS[25] ?? '', /ALTER TABLE|DROP |RENAME/)
   })
 
-  it('upgrades a version 25 file with rows in every table: every row kept, every old schema object and query plan unchanged', async () => {
+  it('upgrades a version 25 file with rows in every table: every row kept, every old schema object and query plan unchanged (but the one table migration 27 rebuilds)', async () => {
     const { DatabaseSync } = await loadSqlite()
     // fill a current store through its own methods, then copy every row into a file built from the first 25 migrations
     const filled = await openWatchStore(join(dir, 'filled.db'))
@@ -455,6 +467,7 @@ describe('migration 26', () => {
     }
     const schemaBefore = schemaOf(old, [])
     const plansBefore = HOT_QUERIES.map((q) => planOf(old, q))
+    const columnsBefore = columnsOf(old)
     old.close()
 
     const store = await openWatchStore(path)
@@ -462,7 +475,7 @@ describe('migration 26', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      26,
+      28,
     )
     assert.deepEqual(
       dumpOf(after, ['change_requests']),
@@ -473,10 +486,16 @@ describe('migration 26', () => {
       (after.prepare('SELECT COUNT(*) AS n FROM change_requests').get() as { n: number }).n,
       0,
     )
+    // `review_records` is the one table migration 27 rebuilds (its CHECK is wider): same columns, same index
+    const sameTable = (rows: unknown[]): unknown[] =>
+      rows.filter((r) => (r as { name: string }).name !== 'review_records')
     assert.deepEqual(
-      schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
-      schemaBefore,
+      sameTable(
+        schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
+      ),
+      sameTable(schemaBefore),
     )
+    assert.deepEqual(columnsOf(after), columnsBefore, 'the same columns, in the same order')
     assert.deepEqual(
       HOT_QUERIES.map((q) => planOf(after, q)),
       plansBefore,
@@ -524,3 +543,202 @@ function record(jobId: number): NewReviewRecord {
 
 /** sha256 of `JSON.stringify(MIGRATIONS.slice(0, 25))` of the released build (origin/main). */
 const RELEASED_SCHEMA_DIGEST = '7c0689e8cf973b6a73904b7547e1ee8e09825af833344caf0b84e293766aef12'
+
+describe('migration 27', () => {
+  it('is only the rebuild of review_records, with the one wider CHECK', () => {
+    assert.equal(MIGRATIONS.length, 28)
+    const sql = MIGRATIONS[26] ?? ''
+    assert.match(sql, /CREATE TABLE review_records_next/)
+    assert.match(
+      sql,
+      /posted_kind IN \('comment', 'approval', 'changes_requested', 'draft', 'nothing'\)/,
+    )
+    assert.match(sql, /DROP TABLE review_records;/)
+    assert.match(sql, /ALTER TABLE review_records_next RENAME TO review_records;/)
+    assert.match(
+      sql,
+      /CREATE INDEX review_records_by_pull ON review_records \(repo, number, created_at, job_id\);/,
+    )
+    assert.doesNotMatch(sql, /DELETE |UPDATE /)
+  })
+
+  it('keeps every review record, its index and the plan of the newest-record read, and then accepts the new kind', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v26.db')
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 26)) old.exec(migration)
+    old.exec('PRAGMA user_version = 26')
+    const insert = old.prepare(
+      `INSERT INTO review_records (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+       VALUES (?, 'acme/api', ?, ?, ?, 'REVISE', '[]', 't', '[]', NULL, '{}', '[]', ?, ?, 'm', 1.5, 1, 1, 2, 3, 4, ?)`,
+    )
+    const kinds = ['comment', 'approval', 'draft', 'nothing']
+    kinds.forEach((kind, i) => {
+      insert.run(i + 1, i + 1, HEAD, sha(0xb1), kind, 100 + i, T0 + i)
+    })
+    const before = (
+      old.prepare('SELECT * FROM review_records ORDER BY job_id').all() as unknown[]
+    ).map((row) => ({ ...(row as object) }))
+    const planBefore = planOf(old, HOT_QUERIES[4] as string)
+    old.close()
+
+    const store = await openWatchStore(path)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.deepEqual(
+      (after.prepare('SELECT * FROM review_records ORDER BY job_id').all() as unknown[]).map(
+        (row) => ({ ...(row as object) }),
+      ),
+      before,
+      'every record is as it was',
+    )
+    assert.deepEqual(planOf(after, HOT_QUERIES[4] as string), planBefore)
+    const indexes = after
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'review_records'",
+      )
+      .all() as { name: string }[]
+    assert.deepEqual(
+      indexes.map((i) => i.name),
+      ['review_records_by_pull'],
+    )
+    const write = (kind: string, id: number): void => {
+      after
+        .prepare(
+          `INSERT INTO review_records (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, coverage, lenses, posted_kind, created_at)
+           VALUES (?, 'acme/api', 9, ?, ?, 'REVISE', '[]', 't', '[]', '{}', '[]', ?, 1)`,
+        )
+        .run(id, HEAD, sha(0xb1), kind)
+    }
+    write('changes_requested', 50)
+    assert.throws(() => write('rejected', 51), /CHECK/)
+    after.close()
+  })
+})
+
+describe('migration 28', () => {
+  it('is only the column that keeps which findings of a request are fixed', () => {
+    assert.equal(MIGRATIONS.length, 28)
+    const sql = MIGRATIONS[27] ?? ''
+    assert.match(
+      sql,
+      /ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '\[\]';/,
+    )
+    assert.match(sql, /ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;/)
+    assert.match(sql, /ADD COLUMN dismissed_by_owner INTEGER NOT NULL DEFAULT 0;/)
+    assert.doesNotMatch(sql, /DROP |RENAME|DELETE |UPDATE /)
+    assert.doesNotMatch(
+      MIGRATIONS[25] ?? '',
+      /fixed_keys/,
+      'the ledger migration itself is not changed',
+    )
+  })
+
+  it('upgrades a version 27 file with a live row: the row is kept and has no fixed keys', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v27-row.db')
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) old.exec(migration)
+    old.exec('PRAGMA user_version = 27')
+    old.exec(
+      `INSERT INTO change_requests (job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at, next_check_at, finding_keys) VALUES (1, 'acme/api', 1, '${HEAD}', '5001', 'standing', 7001, 1, 1, 1, '["a|b|c"]')`,
+    )
+    old.close()
+    const store = await openWatchStore(path)
+    const row = store.liveChangeRequest(REPO, 1)
+    assert.deepEqual(row?.findingKeys, ['a|b|c'])
+    assert.deepEqual(row?.fixedKeys, [])
+    store.close()
+  })
+
+  it('keeps the fixed keys of a live row, replaces them as a whole, and leaves a settled row alone', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = job(store, 1, { kind: 'posted', reviewId: 11 })
+    assert.equal(log(store, a, 1), 'logged')
+    assert.equal(store.recordChangeRequest(a, 7001, T0), true)
+    store.noteFixedRequestKeys(a, ['k1', 'k2', 'k1'])
+    assert.deepEqual(store.liveChangeRequest(REPO, 1)?.fixedKeys, ['k1', 'k2'])
+    store.noteFixedRequestKeys(a, ['k2'])
+    assert.deepEqual(store.liveChangeRequest(REPO, 1)?.fixedKeys, ['k2'])
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
+    store.noteFixedRequestKeys(a, ['k9'])
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
+  })
+})
+
+describe('a request the owner dismissed by hand', () => {
+  async function standing(store: WatchStore, n = 1): Promise<number> {
+    const id = job(store, n, { kind: 'posted', reviewId: 10 + n })
+    assert.equal(log(store, id, n), 'logged')
+    assert.equal(store.recordChangeRequest(id, 7000 + n, T0), true)
+    return id
+  }
+
+  it('is known only when the row settles as already dismissed with no dismissal of PRowlet’s own', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), false, 'another pull request is not')
+    assert.equal(
+      store.hasOwnerDismissedRequest('Acme/API', 1),
+      true,
+      'the repository without regard to case',
+    )
+    store.close()
+  })
+
+  it('is not known for a row PRowlet marked as its own dismissal, nor for any other way a row settles', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    store.markOwnDismissal(a)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    for (const [n, why] of [
+      [2, 'fixed'],
+      [3, 'superseded'],
+      [4, 'closed'],
+    ] as const) {
+      const id = await standing(store, n)
+      assert.equal(store.settleChangeRequest(id, why, T0 + 1), true)
+      assert.equal(store.hasOwnerDismissedRequest(REPO, n), false, why)
+    }
+    store.close()
+  })
+
+  it('the mark touches only the live row', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
+    store.markOwnDismissal(a)
+    assert.equal(store.liveChangeRequest(REPO, 1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    store.close()
+  })
+
+  it('an ask for a review lifts it; a request that stands when the owner asks is still read as dismissed by them when they dismiss it later', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 1, T0 + 2)))
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false, 'asked: it may request again')
+    // a request standing at the ask is not marked: its dismissal after the ask is the owner's, and holds the next review
+    const b = await standing(store, 2)
+    assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 2, T0 + 3)))
+    assert.equal(store.settleChangeRequest(b, 'already_dismissed', T0 + 4), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), true)
+    store.close()
+  })
+
+  it('an ask that did nothing (the review is running, or there is no job) leaves it', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.requestReview(REPO, 9, T0 + 2), 'none')
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    store.close()
+  })
+})

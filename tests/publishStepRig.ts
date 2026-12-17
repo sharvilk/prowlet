@@ -2,17 +2,19 @@
 // and the setup that wires them into a `PublishStepInput`.
 
 import { DEFAULT_REQUEST_LEVELS } from '../src/core/changeRequest.js'
+import type { RequestLevels } from '../src/core/changeRequest.js'
 import type { Finding } from '../src/core/findings.js'
 import type { ClearResult, ClearWhy } from '../src/core/changeRequests.js'
 import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../src/core/publishStep.js'
-import type { StoredChangeRequest } from '../src/core/watch-ports.js'
+import type { StoredChangeRequest, StoredDismissal } from '../src/core/watch-ports.js'
 import type { ApprovalMode, PublishMode } from '../src/core/watch-scope.js'
 import type { ReviewJob } from '../src/core/watch-types.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
 import { fakeWriter } from './fakeWriter.js'
+import type { WriteResult } from '../src/core/review-writer-types.js'
 import { panelRun } from './panelFixtures.js'
 import type { PanelRun, PanelRunSpec } from './panelFixtures.js'
 import { OWNER, TEAM_CORE, pullJson, sha } from './fixtures/github.js'
@@ -76,9 +78,13 @@ export type Setup = {
   recheck?: PullOptions
   commits?: unknown
   reviews?: unknown
-  /** The reviews list from its second read on (a lookup after a failed post); default what `reviews` says. */
+  /** The reviews list from the first read after the write on (a lookup after a failed post); default what `reviews` says. The reads before it are the review's own look, and with requests on, the look for a request no record has. */
   reviewsLater?: unknown
-  /** The reviews list from its third read on (the second lookup, after a wait); default what `reviewsLater` says. */
+  /** With requests on: the reviews list at the read right before the request is written (the look for a request no record has); default what `reviews` says. */
+  reviewsAtOrphanLook?: unknown
+  /** A `Link` header on that read: one that names a next page that cannot be followed cuts the list for a reason other than its length. */
+  orphanLookLink?: string
+  /** The reviews list from the second read after the write on (the second lookup, after a wait); default what `reviewsLater` says. */
   reviewsFinally?: unknown
   /** The pull request's own commit count; default the number of messages given (1 when none). */
   commitCount?: number | null
@@ -168,10 +174,36 @@ export type Setup = {
   requestRow?: StoredChangeRequest | null | 'throws'
   /** The review ids of PRowlet's own requests; default the live row's review id. */
   requestIds?: readonly number[]
+  /** The look at whether the request is still on GitHub fails. */
+  refreshFails?: boolean
+  /** The owner dismissed PRowlet's request on GitHub by hand and has not asked for a review since. */
+  ownerDismissed?: boolean | 'throws'
   /** What taking the request back answers; default `cleared`. A `cleared` answer leaves no row behind. */
   clearAnswer?: ClearResult
   /** The repository's `request_changes` in the configuration read right before writing (default off). */
   requestChanges?: boolean
+  /** The repository's `request_changes` at the start of the turn; default what `requestChanges` says. */
+  requestsEnabled?: boolean
+  /** The levels the entry sets at the start of the turn, and as the last look reads them again (default the defaults). */
+  requestLevels?: RequestLevels
+  requestLevelsLater?: RequestLevels
+  /** The owner's `prowlet request-changes` switch at the start of the turn (default on), and right before writing. */
+  requestSwitch?: boolean
+  requestSwitchLater?: boolean | 'throws'
+  /** What the request's ledger row answers: the first time, or an earlier attempt's row; `throws` cannot be written. */
+  requestLogged?: 'logged' | 'already' | 'throws'
+  /** What settling the row of a request that was never made answers; defaults to true. */
+  notMade?: boolean | 'throws'
+  /** Whether a request in this repository could not be taken back; `throws` cannot be read. */
+  requestStuck?: boolean | 'throws'
+  /** Whether the owner was already told the pull request has more reviews than PRowlet reads. */
+  cutToldBefore?: boolean
+  /** The owner's dismissals as read right before the request is written; `throws` cannot be read. */
+  dismissalsNow?: readonly StoredDismissal[] | 'throws'
+  /** What the request call answers; default review 4242. */
+  requestAnswer?: WriteResult<{ reviewId: number }>
+  /** Builds the step without the request writer. */
+  noRequestWriter?: boolean
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
   /** Replaces the pull request's `requested_teams` outright. */
@@ -197,9 +229,21 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  const refreshed = { count: 0 }
+  const fixedNoted: { row: StoredChangeRequest; keys: readonly string[] }[] = []
+  const order: string[] = []
+  const recorded: number[] = []
+  const notMades: string[] = []
+  const requestLogs: { repositoryId: string; findingKeys: readonly string[]; headSha?: string }[] =
+    []
+  let stuckReads = 0
   const tookBackLines: string[] = []
   let gone = false
   const w = fakeWriter()
+  w.changeWith(() => {
+    order.push('request written')
+    return over.requestAnswer ?? { ok: true, reviewId: 4242 }
+  })
   const built = { writers: 0 }
   let reads = 0
   const first = over.pull ?? { head: HEAD }
@@ -243,13 +287,20 @@ export function build(over: Setup = {}) {
     return json(200, all.slice((page - 1) * 100, page * 100))
   })
   let reviewReads = 0
-  gh.on(REVIEWS, () => {
-    const nth = reviewReads++
+  gh.on(REVIEWS, (path) => {
+    // the pages of one list belong to one read
+    const nth =
+      /[?&]page=(\d+)/.exec(path)?.[1] === '1' ? reviewReads++ : Math.max(0, reviewReads - 1)
+    // A request reads the reviews once more before it is written (the look for a request no record has), so the
+    // lists that follow the write start one read later.
+    const before = over.requestChanges === true ? 2 : 1
     const listed =
-      (nth >= 2 ? over.reviewsFinally : undefined) ??
-      (nth >= 1 ? over.reviewsLater : undefined) ??
+      (before === 2 && nth === 1 ? over.reviewsAtOrphanLook : undefined) ??
+      (nth >= before + 1 ? over.reviewsFinally : undefined) ??
+      (nth >= before ? over.reviewsLater : undefined) ??
       over.reviews
-    return json(200, listed ?? [])
+    const link = before === 2 && nth === 1 ? over.orphanLookLink : undefined
+    return json(200, listed ?? [], link === undefined ? undefined : { link })
   })
   const input: PublishStepInput = {
     footerFiles: over.footerFiles ?? null,
@@ -310,10 +361,49 @@ export function build(over: Setup = {}) {
       approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
       ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
-    ...(over.requestRow === undefined
+    ...(over.requestRow === undefined &&
+    over.requestsEnabled === undefined &&
+    over.requestChanges === undefined
       ? {}
       : {
           requests: {
+            enabled: over.requestsEnabled ?? over.requestChanges ?? false,
+            levels: over.requestLevels ?? DEFAULT_REQUEST_LEVELS,
+            ownerSwitch: over.requestSwitch ?? true,
+            ownerSwitchNow: () => {
+              if (over.requestSwitchLater === 'throws') throw new Error('the state cannot be read')
+              return over.requestSwitchLater ?? over.requestSwitch ?? true
+            },
+            stuck: () => {
+              stuckReads++
+              if (over.requestStuck === 'throws') throw new Error('the ledger cannot be read')
+              return over.requestStuck === true
+            },
+            reviewsCutToldBefore: () => over.cutToldBefore === true,
+            dismissalsNow: () => {
+              if (over.dismissalsNow === 'throws') throw new Error('the dismissals cannot be read')
+              return over.dismissalsNow ?? []
+            },
+            log: (row: {
+              repositoryId: string
+              findingKeys: readonly string[]
+              headSha?: string
+            }) => {
+              if (over.requestLogged === 'throws') throw new Error('the state cannot be written')
+              order.push('request logged')
+              requestLogs.push(row)
+              return over.requestLogged ?? 'logged'
+            },
+            record: (reviewId: number) => {
+              order.push('request recorded')
+              recorded.push(reviewId)
+              return true
+            },
+            notMade: () => {
+              if (over.notMade === 'throws') throw new Error('the ledger cannot be written')
+              notMades.push('settled')
+              return over.notMade ?? true
+            },
             tookBack: (event: string) => {
               tookBackLines.push(event)
             },
@@ -328,6 +418,19 @@ export function build(over: Setup = {}) {
                 over.requestIds ??
                 (row === null || row === undefined || row.reviewId === null ? [] : [row.reviewId])
               )
+            },
+            refresh: () => {
+              refreshed.count++
+              return over.refreshFails === true
+                ? Promise.reject(new Error('the reviews cannot be read'))
+                : Promise.resolve()
+            },
+            dismissedByOwner: () => {
+              if (over.ownerDismissed === 'throws') throw new Error('the ledger cannot be read')
+              return over.ownerDismissed === true
+            },
+            noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => {
+              fixedNoted.push({ row, keys })
             },
             clear: (row: StoredChangeRequest, why: ClearWhy) => {
               cleared.push({ row, why })
@@ -370,7 +473,8 @@ export function build(over: Setup = {}) {
                 over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
               requestChanges: over.requestChanges ?? false,
-              requestLevels: DEFAULT_REQUEST_LEVELS,
+              requestLevels:
+                over.requestLevelsLater ?? over.requestLevels ?? DEFAULT_REQUEST_LEVELS,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },
@@ -387,6 +491,7 @@ export function build(over: Setup = {}) {
       built.writers++
       return w.writer
     },
+    ...(over.noRequestWriter === true ? {} : { requestWriter: () => w.writer }),
     sleep: (ms) => {
       sleeps.push(ms)
       return Promise.resolve()
@@ -400,6 +505,13 @@ export function build(over: Setup = {}) {
     sleeps,
     logs,
     cleared,
+    fixedNoted,
+    refreshed,
+    order,
+    recorded,
+    notMades,
+    requestLogs,
+    stuckReads: () => stuckReads,
     tookBackLines,
     step: () => publishStep(input),
   }

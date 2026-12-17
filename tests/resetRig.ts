@@ -53,6 +53,7 @@ export type Seed = {
   paused?: { at: number }
   pausedFor?: 'usage-limit'
   approvalsOff?: boolean
+  requestChangesOff?: boolean
   /** No queued review: the database starts empty, for a test that writes its own jobs. */
   plain?: boolean
   /** Keep a real write-ahead log: the files are as a crash leaves them, the newest rows only in `state.db-wal`. */
@@ -73,6 +74,7 @@ export async function seedFolder(seed: Seed = {}): Promise<void> {
     })
   }
   if (seed.approvalsOff === true) old.patchState({ approvalsOff: true })
+  if (seed.requestChangesOff === true) old.patchState({ requestChangesOff: true })
   seed.write?.(old)
   if (seed.wal === true) {
     // copy the three live files while the database is open, then put them back after it closed (and checkpointed)

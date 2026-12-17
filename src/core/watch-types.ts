@@ -245,6 +245,12 @@ export type WatchState = {
    * until then; a stored value that is not `false` counts as off.
    */
   approvalsOff: boolean
+  /**
+   * The owner turned requesting changes off (`prowlet request-changes off`): no new request is made, a review that
+   * would have requested changes is the Comment it would have been. It never takes a standing request back. False
+   * until then; a stored value that is not `false` counts as off.
+   */
+  requestChangesOff: boolean
   /** The owner paused reviewing (`prowlet pause`): the watcher still queues, nothing is reviewed until `resume`. */
   paused: boolean
   /** When it was paused (ms); null while not paused. */
@@ -313,6 +319,7 @@ export type EventKind =
   | 'paused'
   | 'resumed'
   | 'approvals'
+  | 'request_changes'
   | 'config_unreadable'
   | 'head_move'
   | 'request_reserve'
@@ -413,6 +420,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   lastUnrecognisedFailure: null,
   lastLimitTail: null,
   approvalsOff: false,
+  requestChangesOff: false,
   paused: false,
   pausedAt: null,
   pausedFor: null,

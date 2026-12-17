@@ -5,7 +5,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { markerFor } from '../../src/core/marker.js'
-import { findViewerReviews, readReviewList, requestedTeamsOf } from '../../src/core/publishFacts.js'
+import {
+  findViewerReviews,
+  listAllReviews,
+  lookAllReviews,
+  readReviewList,
+  requestedTeamsOf,
+} from '../../src/core/publishFacts.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, sha } from '../fixtures/github.js'
 
@@ -187,6 +193,7 @@ describe('readReviewList', () => {
     })
     const list = await readReviewList(gh, 'acme/api', 1)
     assert.equal(list?.complete, false)
+    assert.equal(list?.atPageCap, true)
     assert.equal(gh.calls.length, 5)
   })
 
@@ -206,6 +213,7 @@ describe('readReviewList', () => {
     })
     const list = await readReviewList(gh, 'acme/api', 1)
     assert.equal(list?.complete, false)
+    assert.equal(list?.atPageCap, true)
     assert.equal(gh.calls.length, 5)
   })
 
@@ -216,6 +224,21 @@ describe('readReviewList', () => {
     )
     const list = await readReviewList(gh, 'acme/api', 1)
     assert.equal(list?.complete, false)
+    assert.notEqual(list?.atPageCap, true, 'cut, but not at the page cap')
     assert.equal(list?.entries.length, 3)
+  })
+
+  it('lookAllReviews tells a list past the page cap (cut) from one cut for another reason (partial)', async () => {
+    const capped = new FakeGithub().on(REVIEWS, (path) => {
+      const n = Number(/page=(\d+)/.exec(path)?.[1])
+      return json(200, page(n * 100, 100))
+    })
+    assert.equal(await lookAllReviews(capped, 'acme/api', 1), 'cut')
+    const broken = new FakeGithub().on(
+      REVIEWS,
+      json(200, page(1, 3), { link: '<https://api.github.com/x>; rel="next"' }),
+    )
+    assert.equal(await lookAllReviews(broken, 'acme/api', 1), 'partial')
+    assert.equal(await listAllReviews(broken, 'acme/api', 1), null)
   })
 })

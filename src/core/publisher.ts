@@ -1,12 +1,20 @@
 // Turns the publication policy's decision into a review on GitHub, through the writer port and nothing
-// else: a private pending draft, one review submitted as a Comment in a single request, or (for an
-// `approve` decision) one approval in a single request. It never requests changes and never deletes a review.
+// else: a private pending draft, one review submitted as a Comment in a single request, (for an `approve` decision)
+// one approval in a single request, or (for a `request-changes` decision) one request for changes in a single request.
+// It never deletes a review and never takes one back: only withdraw.ts dismisses.
 //
 //   decision ─► the pull request read again ─► draft:    createPendingReview (the owner sends it)
 //                                          ├─► comment:  beforeSubmit says go ─► createCommentReview
 //                                          │             beforeSubmit says no ─► createPendingReview (a draft)
-//                                          └─► approve:  beforeApprove says go ─► logApproval ─► createApprovalReview
-//                                                        beforeApprove says no ─► the comment path above, with the reason
+//                                          ├─► approve:  beforeApprove says go ─► logApproval ─► createApprovalReview
+//                                          │             beforeApprove says no ─► the comment path above, with the reason
+//                                          └─► request:  beforeRequest says go ─► the body is built and fits ─► logRequest
+//                                                        (the ledger row, before anything is sent) ─► createChangesReview
+//                                                        beforeRequest says no ─► the comment path above, with the reason
+//
+// A request for changes whose answer was lost, or that GitHub refused, is never taken for "not made": the review is
+// looked for by its marker, and when it is not found the review is kept as a private draft and the owner is told it
+// may be live. The ledger row stays, so a second request is never made on top of one that may stand.
 //
 // An approval whose reason is `approved_with_comments` carries the minors and nits like a Comment does: the same inline
 // comments on the changed lines and the same lists in the body, under a neutral first line. In a posted review the nits
@@ -26,6 +34,7 @@ import {
   publicStateLines,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
+import { fingerprintOf } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
 import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
@@ -36,12 +45,13 @@ import type { HiddenInCode } from './pretrust.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
-import { TOOK_BACK_LINE } from './reviewLines.js'
+import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
 import type { StateNote } from './prState.js'
 import type {
   ApprovalWriter,
   CommentWriter,
   DraftWriter,
+  RequestWriter,
   ReviewComment,
   WriteFailureKind,
 } from './review-writer-types.js'
@@ -112,13 +122,34 @@ export type PublishFindings = {
   folded?: Readonly<Record<string, readonly CleanedFinding[]>>
   /**
    * The ids of the `blocking` entries that may ask for changes (see changeRequest.ts). Absent when the repository's
-   * levels were not given. Nothing here renders it.
+   * levels were not given. A request for changes lists them first, under "What needs a fix", and the Comment that says a
+   * request still stands lists them the same way; every other review ignores the field.
    */
   requesting?: readonly string[]
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
 export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'not_requested' | 'unreadable'
+
+/**
+ * Why a request for changes that was decided went out as the Comment it would have been. The first five are the
+ * Comment's own last look (and the Comment then goes the way that look says, a draft when it says no); the rest are
+ * the request's own.
+ */
+export type NotRequestedWhy =
+  | NotPostedWhy
+  | 'owner_switch_off'
+  | 'not_opted_in'
+  | 'dismissed'
+  | 'request_standing'
+  | 'request_refused_before'
+  | 'owner_dismissed_request'
+  | 'reviews_cut'
+  | 'reviews_partial'
+  | 'not_logged'
+  | 'hidden_in_code'
+  | 'refused'
+  | 'not_sent'
 
 /** The pull request as GitHub shows it now. `null` from the reader means it no longer exists. */
 export type LivePull = Pick<
@@ -283,7 +314,57 @@ export type ApproveInput = Shared & {
   lookUpPosted: (approved: boolean) => Promise<number | null>
 }
 
-export type PublishInput = DraftInput | CommentInput | ApproveInput
+/**
+ * A request for changes: the last look for it, the ledger row that is written before it is sent, and everything a
+ * Comment needs for when the look says no (the review then goes out as the Comment the policy would have chosen).
+ */
+export type ChangesInput = Shared & {
+  decision: Extract<Decision, { kind: 'request-changes' }>
+  /** The draft and Comment calls a request that is held back or fails falls back on. */
+  writer: CommentWriter
+  /** The one fixed-event call that requests changes, on its own object. */
+  requestWriter: RequestWriter
+  /**
+   * Asked right after the pull request was read again and passed, right before the request is written: the owner's
+   * switch, the pause, the repository's settings, the owner's dismissals and notes, the head and the pull request's
+   * state, all read now. Null lets it go; a reason (anything that cannot be read is one) sends the review out as a
+   * Comment.
+   */
+  beforeRequest: (live: LivePull) => Promise<NotRequestedWhy | null>
+  /**
+   * Writes the ledger row of this request, with the keys of the findings it rests on (`fingerprintOf(path, category,
+   * title)` of each), before anything is sent and only once the body is known to fit: `logged` the first time,
+   * `already` when this pull request has a live row (so a second request is never made); a throw means it could not be
+   * written, and nothing is requested.
+   */
+  logRequest: (findingKeys: readonly string[]) => Promise<'logged' | 'already'>
+  /** The Comment's own last look, asked only when the request was held back. */
+  beforeSubmit: (live: LivePull) => Promise<NotPostedWhy | null>
+  /** The id of a review the owner already submitted for this head (a request for changes when `requested`), or null. */
+  lookUpPosted: (requested: boolean) => Promise<number | null>
+  /**
+   * Asked once after a refusal that proves nothing was made: the id of PRowlet's own request when the reviews show it,
+   * `none` when they were read and it is not there, `unreadable` when they could not be read. Absent counts as `unreadable`.
+   */
+  lookUpOnce?: () => Promise<number | 'none' | 'unreadable'>
+  /** Settles the ledger row of a request that was never made; false (or a throw) when it could not be settled. Absent counts as false. */
+  notMade?: () => boolean
+  /** Waits that many milliseconds; used to give GitHub the time it asked for before the Comment that follows a rate-limited request. Absent means no wait. */
+  waitRetry?: (ms: number) => Promise<void>
+  /**
+   * Asked right before the request is written, with the keys of the findings it would rest on: reads the whole reviews
+   * list once. `adopted` when a request of PRowlet's own that no ledger row knew of stands on the pull request (it is now
+   * tracked as the live request, and no new one is made), `none` when the list was read and there is none, `cut` when the
+   * pull request has more reviews than are read (no request is ever made on it), `partial` when the list was cut for
+   * another reason (a next page that could not be followed), `unreadable` when a page could not be read or the record
+   * could not be written (no request is made now). Absent counts as `none`.
+   */
+  adoptOrphan?: (
+    findingKeys: readonly string[],
+  ) => Promise<'adopted' | 'none' | 'cut' | 'partial' | 'unreadable'>
+}
+
+export type PublishInput = DraftInput | CommentInput | ApproveInput | ChangesInput
 
 export type PublishOutcome =
   | {
@@ -308,6 +389,8 @@ export type PublishOutcome =
       notApproved?: NotApprovedWhy
       /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
       notApprovedSentence?: string
+      /** Set on a Comment that a decided request for changes became, and why: the request's own reasons only (the Comment's own last look says its own). */
+      notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>
     }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string; body: string }
   | {
@@ -320,6 +403,28 @@ export type PublishOutcome =
       body?: string
     }
   | { kind: 'approval_unconfirmed'; sentence: string }
+  | {
+      kind: 'requested'
+      reviewId: number
+      /** Null when the request was found by the lookup: its own layout is not known. */
+      inline: number | null
+      inBody: number | null
+      sentence: string
+      /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
+      body?: string
+    }
+  | { kind: 'request_unconfirmed'; sentence: string }
+  | {
+      kind: 'request_failed'
+      /** The review kept as a private draft in place of the request. */
+      reviewId: number
+      /** The body of that draft. */
+      body: string
+      failure: WriteFailureKind
+      /** The request may be on the pull request: true unless GitHub was never asked or refused it for certain. */
+      maybePosted: boolean
+      sentence: string
+    }
   | {
       kind: 'approval_failed'
       /** The review kept as a private draft in place of the approval. */
@@ -345,12 +450,16 @@ export type PublishOutcome =
       kind: 'write_failed'
       failure: WriteFailureKind
       retryAfterMs?: number
+      /** The text the write tried to send, so the review record keeps it; absent when none was built. */
+      body?: string
       /** Set when the review was being made as the draft a Comment was turned into, and why. */
       why?: NotPostedWhy
       /** A Comment was sent and its answer lost, and it was not found afterwards: it may be on the pull request. */
       maybePosted?: true
       /** With `maybePosted`: what may be on the pull request is an approval, not a Comment. */
       approving?: true
+      /** With `maybePosted`: what may be on the pull request is a request for changes. */
+      requesting?: true
       sentence: string
     }
   | { kind: 'bad_input'; sentence: string }
@@ -386,6 +495,11 @@ export const SENTENCES = {
   approval_failed: 'the approval could not be posted, so the review was left as a private draft',
   approval_unconfirmed:
     'nothing was written: an earlier attempt recorded an approval for this head and no review was found, so a second one is not made',
+  requested: 'a request for changes was posted for the owner',
+  request_failed:
+    'the request for changes could not be posted, so the review was left as a private draft',
+  request_unconfirmed:
+    'nothing was written: an earlier attempt recorded a request for changes on this pull request and no review was found, so a second one is not made',
   own_pull_request: "nothing was written: the pull request is the owner's own",
   re_review_needed:
     'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
@@ -406,7 +520,14 @@ const MAX_BODY_CHARS = 60_000
 const MAX_SHOWN_CHARS = 200
 
 type Fixed =
-  'drafted' | 'posted' | 'approved' | 'approval_failed' | 'kept_as_draft' | 'write_failed'
+  | 'drafted'
+  | 'posted'
+  | 'approved'
+  | 'approval_failed'
+  | 'requested'
+  | 'request_failed'
+  | 'kept_as_draft'
+  | 'write_failed'
 
 function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
   kind: K,
@@ -667,6 +788,10 @@ function indent(text: string): string {
 }
 
 type Sections = {
+  /** Every finding a request for changes rests on, listed first under `REQUEST_GROUP`; empty unless the review is, or says it still stands as, a request. An anchored one is also an inline comment and is listed here by its title alone. */
+  requesting: readonly CleanedFinding[]
+  /** Those of `requesting` that are not inline comments: their text is in the body. */
+  requestingInBody: readonly CleanedFinding[]
   blocking: readonly CleanedFinding[]
   questions: readonly CleanedFinding[]
   dropped: readonly CleanedFinding[]
@@ -740,9 +865,31 @@ function teamLine(team: { slug: string | null }): string {
   return `Reviewed because ${named} was asked for review.`
 }
 
+/** The group a request for changes, and the Comment that says one still stands, list the findings it rests on under. */
+export const REQUEST_GROUP = 'What needs a fix'
+
+/** What the first line of a Comment says while PRowlet's own request for changes still stands. */
+export const REQUEST_STANDS_LINE =
+  "PRowlet's request for changes still stands: the problems below are in this commit."
+
+/** The paragraph after the problems a request lists: what takes it back, in the author's terms. */
+const requestGoesAwayLine = (ownerLogin: string): string =>
+  `This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @${ownerLogin} can also dismiss it.`
+
+/** The headline of a request for changes. Only a count is put in it: never text from the pull request or the model. */
+export const requestHeadline = (ownerLogin: string, problems: number): string =>
+  `${REQUEST_HEADLINE_PREFIX}${ownerLogin}, found ${plural(problems, 'problem', 'problems')} it double-checked and requests changes.`
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
+  if (input.headline === 'requested' || input.headline === 'request_stands') {
+    const lead =
+      input.headline === 'requested'
+        ? requestHeadline(input.ownerLogin, sections.requesting.length)
+        : REQUEST_STANDS_LINE
+    return [lead, `PRowlet found ${countLine(input.findings)}; ${where}`]
+  }
   if (input.headline === 'approved_with_comments') {
     return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
   }
@@ -882,6 +1029,7 @@ function groups(
   withNits = true,
 ): { title: string; items: readonly CleanedFinding[]; kind: Kind }[] {
   return [
+    { title: REQUEST_GROUP, items: sections.requesting, kind: 'finding' },
     { title: 'Questions, listed here', items: sections.questions, kind: 'question' },
     { title: 'Findings, listed here', items: sections.blocking, kind: 'finding' },
     {
@@ -962,6 +1110,7 @@ function render(
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
+    if (title === REQUEST_GROUP) lines.push('', requestGoesAwayLine(input.ownerLogin))
   }
   const footer = footerLines(input, posted, fit)
   // The closing line explains a marker the reader can see; text that was replaced only in a place that is
@@ -993,9 +1142,14 @@ function bodyFor(
     const shown = new Set(sections.nits.slice(0, nitLimit))
     // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size; a nit the
     // fold leaves out is not listed at all.
-    return groups(sections).flatMap(({ items, kind }) =>
+    return groups(sections).flatMap(({ title, items, kind }) =>
       items
-        .filter((item) => !compactNit(input, item) && (!foldedNit(input, item) || shown.has(item)))
+        .filter(
+          (item) =>
+            !compactNit(input, item) &&
+            (!foldedNit(input, item) || shown.has(item)) &&
+            (title !== REQUEST_GROUP || sections.requestingInBody.includes(item)),
+        )
         .map((item) => ({ item, kind })),
     )
   }
@@ -1075,11 +1229,20 @@ function plan(
     else rest.push(finding)
   }
   const comments = inline.map((finding) => asComment(input, finding))
+  // The findings a request rests on are listed together, under their own heading, only in a review that asks for changes
+  // or says its request still stands; in any other review (the Comment a held request became, a draft) they are plain findings.
+  const asks = new Set(
+    input.headline === 'requested' || input.headline === 'request_stands'
+      ? (input.findings.requesting ?? [])
+      : [],
+  )
   return {
     comments,
     sections: {
       inlineMarker: comments.some((comment) => SHOWN_MARKER.test(comment.body)),
-      blocking: rest.filter((f) => isAboveNit(f.severity)),
+      requesting: input.findings.blocking.filter((f) => asks.has(f.id)),
+      requestingInBody: rest.filter((f) => asks.has(f.id)),
+      blocking: rest.filter((f) => isAboveNit(f.severity) && !asks.has(f.id)),
       questions: input.findings.questions,
       dropped: input.findings.dropped,
       nits: input.foldNits ? input.findings.nits : rest.filter((f) => !isAboveNit(f.severity)),
@@ -1106,20 +1269,38 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
     before: ApproveInput['beforeApprove']
     log: ApproveInput['logApproval']
   } | null
+  /** The request pieces, read once and bound; null unless the decision is a request for changes. */
+  changes: {
+    post: RequestWriter['createChangesReview']
+    before: ChangesInput['beforeRequest']
+    log: ChangesInput['logRequest']
+    lookUpOnce: NonNullable<ChangesInput['lookUpOnce']> | null
+    notMade: NonNullable<ChangesInput['notMade']> | null
+    waitRetry: NonNullable<ChangesInput['waitRetry']> | null
+    adoptOrphan: NonNullable<ChangesInput['adoptOrphan']> | null
+  } | null
   foldNits: boolean
   nitDetail: NitDetail
   diagrams: boolean
   redacted: boolean
   hidden: HiddenInCode | null
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
-  headline: 'approved' | 'approved_with_comments' | 'short' | 'findings'
+  headline:
+    'approved' | 'approved_with_comments' | 'short' | 'findings' | 'requested' | 'request_stands'
   /** Why a short Comment is not an approval. */
   notApproved: NotApprovedWhy
   /** The decision is an approval that lists minor findings. */
   listsMinors: boolean
 }
 
-const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comment', 'approve']
+const DECISION_KINDS: readonly string[] = [
+  'silent',
+  'needs-you',
+  'draft',
+  'comment',
+  'approve',
+  'request-changes',
+]
 
 const MAX_NOTE_CHARS = 400
 
@@ -1299,6 +1480,13 @@ function readInput(given: PublishInput): ReadInput | null {
       lookUpPosted,
       beforeApprove,
       logApproval,
+      beforeRequest,
+      logRequest,
+      lookUpOnce,
+      notMade,
+      waitRetry,
+      adoptOrphan,
+      requestWriter,
       ownerLogin,
       viewerLogin,
       readPull,
@@ -1307,7 +1495,8 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isRecord(decision) || !isRecord(job) || !isRecord(findings) || !isRecord(writer)) {
       return null
     }
-    const { kind, reason, summary, draftAllowed, noFindingsDue, notApproved } = decision
+    const { kind, reason, summary, draftAllowed, noFindingsDue, notApproved, requestStands } =
+      decision
     if (typeof kind !== 'string' || !DECISION_KINDS.includes(kind) || !isText(reason)) return null
     if (kind === 'needs-you' && (!isText(summary) || typeof draftAllowed !== 'boolean')) return null
     if (kind === 'silent' && typeof noFindingsDue !== 'boolean') return null
@@ -1321,11 +1510,14 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
     if (typeof readPull !== 'function' || typeof create !== 'function') return null
-    const post = kind === 'comment' || kind === 'approve' ? writer.createCommentReview : null
+    const post =
+      kind === 'comment' || kind === 'approve' || kind === 'request-changes'
+        ? writer.createCommentReview
+        : null
     const lookUp = callable<ApproveInput['lookUpPosted']>(lookUpPosted) ? lookUpPosted : null
     const submitLook = callable<CommentInput['beforeSubmit']>(beforeSubmit) ? beforeSubmit : null
     const piecesGiven = typeof post === 'function' && submitLook !== null && lookUp !== null
-    if (kind === 'comment' && !piecesGiven) return null
+    if ((kind === 'comment' || kind === 'request-changes') && !piecesGiven) return null
     // The approval call is read only for an approval decision, like the Comment call is for a Comment.
     const approve = kind === 'approve' ? writer.createApprovalReview : undefined
     const approveLook = callable<ApproveInput['beforeApprove']>(beforeApprove)
@@ -1340,6 +1532,25 @@ function readInput(given: PublishInput): ReadInput | null {
       logger !== null
     // An approval without everything it needs is refused, like any input of the wrong shape.
     if (kind === 'approve' && !approvable) return null
+    // So is a request for changes: its call, its last look and its ledger write are all needed, and its text must have findings to list.
+    const requestPort = kind === 'request-changes' ? requestWriter : undefined
+    const request =
+      kind === 'request-changes' && isRecord(requestPort)
+        ? requestPort.createChangesReview
+        : undefined
+    const requestLook = callable<ChangesInput['beforeRequest']>(beforeRequest)
+      ? beforeRequest
+      : null
+    const requestLog = callable<ChangesInput['logRequest']>(logRequest) ? logRequest : null
+    const requestable =
+      kind === 'request-changes' &&
+      piecesGiven &&
+      typeof request === 'function' &&
+      requestLook !== null &&
+      requestLog !== null
+    if (kind === 'request-changes' && !requestable) return null
+    if (requestStands !== undefined && requestStands !== true) return null
+    if (requestStands === true && kind !== 'comment') return null
     if (notApproved !== undefined && !NOT_APPROVED_WHY.includes(notApproved as NotApprovedWhy)) {
       return null
     }
@@ -1401,6 +1612,8 @@ function readInput(given: PublishInput): ReadInput | null {
     if (foldedIn === null) return null
     const requestingIn = readRequesting(findings.requesting, groups.blocking)
     if (requestingIn === null) return null
+    // A request lists what it rests on: one with nothing to list is refused. A Comment that says one stands needs the same.
+    if (kind === 'request-changes' && (requestingIn?.length ?? 0) === 0) return null
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
       !groups.questions.every((f) => isAboveNit(f.severity)) ||
@@ -1459,13 +1672,35 @@ function readInput(given: PublishInput): ReadInput | null {
             log: logger,
           }
         : null,
-      // An approval with comments that ends as a Comment is the Comment that lists the findings.
+      changes: requestable
+        ? {
+            post: (request as RequestWriter['createChangesReview']).bind(requestPort),
+            before: requestLook,
+            log: requestLog,
+            lookUpOnce: callable<NonNullable<ChangesInput['lookUpOnce']>>(lookUpOnce)
+              ? lookUpOnce
+              : null,
+            notMade: callable<NonNullable<ChangesInput['notMade']>>(notMade) ? notMade : null,
+            waitRetry: callable<NonNullable<ChangesInput['waitRetry']>>(waitRetry)
+              ? waitRetry
+              : null,
+            adoptOrphan: callable<NonNullable<ChangesInput['adoptOrphan']>>(adoptOrphan)
+              ? adoptOrphan
+              : null,
+          }
+        : null,
+      // An approval with comments that ends as a Comment is the Comment that lists the findings. A request for changes
+      // that is held back is that Comment too; a Comment that says a request still stands says so only with findings to list.
       headline:
-        reason === 'approved_with_comments'
-          ? 'findings'
-          : kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
-            ? 'short'
-            : 'findings',
+        kind === 'request-changes'
+          ? 'requested'
+          : requestStands === true && (requestingIn?.length ?? 0) > 0
+            ? 'request_stands'
+            : reason === 'approved_with_comments'
+              ? 'findings'
+              : kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
+                ? 'short'
+                : 'findings',
       listsMinors: reason === 'approved_with_comments',
       notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'unspecified',
     }
@@ -1518,9 +1753,14 @@ function readLive(answer: unknown): LivePull | null {
  * Writes one review pinned to the reviewed commit, or writes nothing and says why. A draft is one
  * pending review. A `comment` decision is first checked once more (`beforeSubmit`); if that says go, the
  * review is posted as a Comment in a single request, and if it says no (or the pull request moved) the same
- * review is left as a private draft. Never an approval, never a request for changes, never a delete.
+ * review is left as a private draft. An `approve` or `request-changes` decision is the same with its own last look and
+ * its own record written first. Never a delete, never a dismissal.
  */
-export async function publish(given: PublishInput): Promise<PublishOutcome> {
+export async function publish(
+  given: PublishInput,
+  /** Set by the write itself, never by a caller: the request was refused for certain, nothing was made, and the review goes out as the Comment it would have been. */
+  afterRefusal?: 'refused' | 'not_sent' | 'request_standing',
+): Promise<PublishOutcome> {
   const input = readInput(given)
   if (input === null) return outcome('bad_input')
   switch (input.decision.kind) {
@@ -1583,9 +1823,58 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
   const approving = input.approval !== null && approvalWhy === null
 
+  // A request for changes is written only when its own last look agrees, the body is known to fit, and its ledger row is
+  // written first; when one of those does not hold, the review goes out as the Comment the policy would have chosen.
+  let requestWhy: NotRequestedWhy | null = afterRefusal ?? null
+  if (input.changes !== null && afterRefusal === undefined) {
+    try {
+      requestWhy = await input.changes.before(live)
+    } catch {
+      requestWhy = 'unreadable'
+    }
+    if (requestWhy === null) {
+      const asks = new Set(input.findings.requesting ?? [])
+      const keys = input.findings.blocking
+        .filter((f) => asks.has(f.id))
+        .map((f) => fingerprintOf(f.path, f.category, f.title))
+      // The row is written after the body is known to fit, in both layouts the write may use, so a review that cannot be
+      // posted never leaves a row behind that blocks the next request.
+      const asking: ReadInput = {
+        ...input,
+        headline: 'requested',
+        findings: { ...input.findings, dropped: [] },
+      }
+      const fits = [false, true].every(
+        (allInBody) => bodyFor(asking, plan(asking, allInBody).sections, marker, true) !== null,
+      )
+      if (!fits) return outcome('review_too_long')
+      // A request of PRowlet's own that stands although no ledger row has it is the request: no second one is made.
+      if (input.changes.adoptOrphan !== null) {
+        let orphan: 'adopted' | 'none' | 'cut' | 'partial' | 'unreadable' = 'unreadable'
+        try {
+          orphan = await input.changes.adoptOrphan(keys)
+        } catch {
+          // a look that failed is a no
+        }
+        if (orphan === 'adopted') return publish(given, 'request_standing')
+        if (orphan === 'cut') requestWhy = 'reviews_cut'
+        if (orphan === 'partial') requestWhy = 'reviews_partial'
+        if (orphan === 'unreadable') requestWhy = 'unreadable'
+      }
+      if (requestWhy === null) {
+        try {
+          if ((await input.changes.log(keys)) === 'already') return outcome('request_unconfirmed')
+        } catch {
+          requestWhy = 'not_logged'
+        }
+      }
+    }
+  }
+  const requesting = input.changes !== null && requestWhy === null
+
   // A Comment is posted only when the last look agrees; otherwise the same review is a draft.
   let keptWhy: NotPostedWhy | null = null
-  if (input.comment !== null && !approving) {
+  if (input.comment !== null && !approving && !requesting) {
     try {
       keptWhy = await input.comment.beforeSubmit(live)
     } catch {
@@ -1595,17 +1884,22 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const post =
     input.approval !== null && approving
       ? { post: input.approval.post }
-      : input.comment !== null && keptWhy === null
-        ? { post: input.comment.post }
-        : null
+      : input.changes !== null && requesting
+        ? { post: input.changes.post }
+        : input.comment !== null && keptWhy === null
+          ? { post: input.comment.post }
+          : null
   // A posted Comment never lists what the verifier dropped; a draft does, even one made from a Comment.
+  // A request for changes that is held back is the Comment that lists its findings as findings.
   const shown: ReadInput = {
     ...input,
     headline: approving
       ? input.listsMinors
         ? 'approved_with_comments'
         : 'approved'
-      : input.headline,
+      : input.changes !== null && !requesting
+        ? 'findings'
+        : input.headline,
     notApproved: approvalWhy ?? input.notApproved,
     stateNotes: notesNow ?? input.stateNotes,
   }
@@ -1625,6 +1919,9 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
           notApproved: notApprovedNow,
           notApprovedSentence: notApprovedSentence(notApprovedNow, shown.stateNotes),
         }
+  // Why a decided request went out as a Comment: the request's own reasons; the Comment's own look speaks for itself.
+  const notRequestedNow =
+    requestWhy === null || !isOwnRequestReason(requestWhy) ? {} : { notRequested: requestWhy }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)
@@ -1634,6 +1931,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
   if (result.ok) {
     const inBody =
+      attempt.sections.requestingInBody.length +
       attempt.sections.blocking.length +
       attempt.sections.questions.length +
       attempt.sections.dropped.length +
@@ -1645,9 +1943,16 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       body: result.body,
     }
     if (post !== null) {
+      if (requesting) return { kind: 'requested', ...done, sentence: SENTENCES.requested }
       return approving
         ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...notApprovedOutcome }
+        : {
+            kind: 'posted',
+            ...done,
+            sentence: SENTENCES.posted,
+            ...notApprovedOutcome,
+            ...notRequestedNow,
+          }
     }
     if (keptWhy !== null) {
       return {
@@ -1659,6 +1964,62 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       }
     }
     return { kind: 'drafted', ...done, sentence: SENTENCES.drafted }
+  }
+  // The ledger row is written, so whatever GitHub answered, a request for changes may be on the pull request: only a
+  // call that never reached GitHub proves nothing was made. The review is looked for by its marker; if it is not found
+  // it is kept as a private draft and the owner is told it may be live.
+  if (requesting && input.comment !== null) {
+    // A clear refusal is looked for in the whole reviews list, twice with a wait between: when it shows no request,
+    // nothing was made, the row is settled as such, and the review goes out as the Comment it would have been (after
+    // the wait GitHub asked for, when the answer was a rate limit).
+    if (REFUSED.has(result.kind) && input.changes !== null && afterRefusal === undefined) {
+      const refused = await refusedRequest(input, result)
+      if (refused?.kind === 'found') return refused.outcome
+      if (refused !== null) {
+        // GitHub said how long to wait: the Comment that follows is not sent into the same limit
+        if (result.kind === 'rate_limited' && result.retryAfterMs !== undefined) {
+          try {
+            await input.changes.waitRetry?.(Math.min(result.retryAfterMs, MAX_RETRY_WAIT_MS))
+          } catch {
+            // no wait: the Comment goes out anyway
+          }
+        }
+        return publish(given, refused.why)
+      }
+    }
+    const look = input.comment.lookUpPosted
+    const found = await lookedUp(() => look(true))
+    if (found !== null) {
+      return {
+        kind: 'requested',
+        reviewId: found,
+        inline: null,
+        inBody: null,
+        ...(result.sent === undefined ? {} : { body: result.sent }),
+        sentence: SENTENCES.requested,
+      }
+    }
+    const maybe = !NEVER_SENT.has(result.kind)
+    const kept: ReadInput = whole({ ...input, headline: 'findings' })
+    const drafted = await write(kept, plan(kept, false), marker, null)
+    if (drafted.ok) {
+      return {
+        kind: 'request_failed',
+        reviewId: drafted.reviewId,
+        body: drafted.body,
+        failure: result.kind === 'too_long' ? 'internal' : result.kind,
+        maybePosted: maybe,
+        sentence: SENTENCES.request_failed,
+      }
+    }
+    return {
+      kind: 'write_failed',
+      failure: result.kind === 'too_long' ? 'internal' : result.kind,
+      ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
+      ...(result.sent === undefined ? {} : { body: result.sent }),
+      ...(maybe ? { maybePosted: true as const, requesting: true as const } : {}),
+      sentence: SENTENCES.write_failed,
+    }
   }
   if (result.kind === 'too_long') return outcome('review_too_long')
   if (result.kind === 'pending_review_exists') {
@@ -1678,7 +2039,13 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       }
       return approving
         ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...notApprovedOutcome }
+        : {
+            kind: 'posted',
+            ...posted,
+            sentence: SENTENCES.posted,
+            ...notApprovedOutcome,
+            ...notRequestedNow,
+          }
     }
     maybePosted = true
   }
@@ -1705,12 +2072,100 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     kind: 'write_failed',
     failure: result.kind,
     ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
+    ...(result.sent === undefined ? {} : { body: result.sent }),
     ...why,
     ...(maybePosted ? { maybePosted: true as const } : {}),
     ...(maybePosted && approving ? { approving: true as const } : {}),
     sentence: SENTENCES.write_failed,
   }
 }
+
+/** The longest wait, after a rate-limited request, before the Comment that replaces it is sent. */
+const MAX_RETRY_WAIT_MS = 60_000
+
+/** Failures that prove the request was not made, once the reviews show no request of PRowlet's: GitHub refused it (401, 403, 404, 422, 429, any other 4xx) or the writer refused to send it. */
+const REFUSED: ReadonlySet<string> = new Set([
+  'auth',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'rejected',
+  'pending_review_exists',
+  'line_not_in_diff',
+  'commit_not_in_pull_request',
+  'bad_request',
+])
+
+/** The refusals the writer itself makes, before GitHub is asked: nothing was sent. */
+const NOT_SENT: ReadonlySet<string> = new Set(['bad_request'])
+
+/**
+ * What follows a request that was refused for certain: the reviews are looked at (twice, a wait between, by the caller's
+ * own look) for the request's marker. Found: it was made after all. Not found and the row settled as never made: the
+ * review is a Comment from here on, and `why` says whether GitHub refused the request or the writer never sent it.
+ * Anything unclear (the look failed or was cut short, the row would not settle) returns null, and the caller treats the
+ * request as one that may be live.
+ */
+async function refusedRequest(
+  input: ReadInput,
+  result: Extract<Written, { ok: false }>,
+): Promise<
+  | { kind: 'found'; outcome: PublishOutcome }
+  | { kind: 'comment'; why: 'refused' | 'not_sent' }
+  | null
+> {
+  const { changes } = input
+  if (changes === null || changes.lookUpOnce === null || changes.notMade === null) return null
+  let once: number | 'none' | 'unreadable'
+  try {
+    once = await changes.lookUpOnce()
+  } catch {
+    once = 'unreadable'
+  }
+  if (typeof once === 'number') {
+    return {
+      kind: 'found',
+      outcome: {
+        kind: 'requested',
+        reviewId: once,
+        inline: null,
+        inBody: null,
+        ...(result.sent === undefined ? {} : { body: result.sent }),
+        sentence: SENTENCES.requested,
+      },
+    }
+  }
+  if (once === 'unreadable') return null
+  let settled = false
+  try {
+    settled = changes.notMade()
+  } catch {
+    // a row that cannot be settled stays as it is: the request is treated as one that may be live
+  }
+  if (!settled) return null
+  return { kind: 'comment', why: NOT_SENT.has(result.kind) ? 'not_sent' : 'refused' }
+}
+
+/** The reasons that are the request's own (the rest are the Comment's last look, which speaks for itself). */
+function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWhy, NotPostedWhy> {
+  return (
+    why === 'owner_switch_off' ||
+    why === 'not_opted_in' ||
+    why === 'dismissed' ||
+    why === 'request_standing' ||
+    why === 'request_refused_before' ||
+    why === 'owner_dismissed_request' ||
+    why === 'reviews_cut' ||
+    why === 'reviews_partial' ||
+    why === 'not_logged' ||
+    why === 'hidden_in_code' ||
+    why === 'refused' ||
+    why === 'not_sent'
+  )
+}
+
+/** Failures of a write that mean GitHub was never asked: nothing was made. Every other answer, and every one GitHub's refusals have not been proved, may leave a request on the pull request. */
+const NEVER_SENT: ReadonlySet<string> = new Set(['refused_after_stop', 'token_unavailable'])
 
 async function lookedUp(look: () => Promise<number | null>): Promise<number | null> {
   try {
@@ -1726,7 +2181,7 @@ type Written =
       ok: false
       kind: WriteFailureKind | 'too_long'
       retryAfterMs?: number
-      /** The body that was sent when the write failed; absent when none was built. Never reaches an outcome that says nothing was written. */
+      /** The body that was sent when the write failed; absent when none was built. A write that failed for good hands it on so the review record keeps the text. */
       sent?: string
     }
 

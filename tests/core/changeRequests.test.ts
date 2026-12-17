@@ -7,12 +7,18 @@ import { describe, it } from 'node:test'
 
 import {
   REQUEST_GIVE_UP_MS,
+  REQUEST_NOTICES,
   clearRequest,
   decideRequestStep,
+  findOrphanRequest,
+  findOwnDismissedRequest,
   findOwnRequestReview,
   givesUp,
+  lookOwnRequestReview,
   isOwnRequestBody,
   proveOwnRequest,
+  settleIfGone,
+  fixedKeysAfter,
   requestStandingFromPanel,
   requestStandingFromRecord,
   standingList,
@@ -68,6 +74,7 @@ const row = (over: Partial<StoredChangeRequest> = {}): StoredChangeRequest => ({
   refusedAt: null,
   nextCheckAt: T0,
   findingKeys: [],
+  fixedKeys: [],
   ...over,
 })
 
@@ -221,6 +228,86 @@ describe('finding the request a writing row left on GitHub', () => {
       'two are no proof of which one is the row’s',
     )
   })
+
+  it('does not take an earlier request of PRowlet’s on the same head for the row’s: the second one is found', () => {
+    const two = [review(100, 'CHANGES_REQUESTED'), review(101, 'CHANGES_REQUESTED')]
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [100]), 101)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [101]), 100)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [100, 101]), null)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [7]), null, 'no earlier one among them')
+    assert.equal(findOwnRequestReview([review(100, 'CHANGES_REQUESTED')], OWNER, HEAD, [100]), null)
+  })
+})
+
+describe('telling two marked requests on one head from none', () => {
+  it('says ambiguous for two and none for none, where the finder says null for both', () => {
+    const two = [review(100, 'CHANGES_REQUESTED'), review(101, 'CHANGES_REQUESTED')]
+    assert.equal(lookOwnRequestReview(two, OWNER, HEAD), 'ambiguous')
+    assert.equal(lookOwnRequestReview([], OWNER, HEAD), 'none')
+    assert.equal(lookOwnRequestReview(two, OWNER, HEAD, [100]), 101)
+  })
+})
+
+describe('finding the dismissed request a writing row left on GitHub', () => {
+  it('finds the viewer’s marked request for the head that a person dismissed, and only that', () => {
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, HEAD), 100)
+    assert.equal(findOwnDismissedRequest([review(100, 'CHANGES_REQUESTED')], OWNER, HEAD), null)
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, OTHER), null)
+    assert.equal(
+      findOwnDismissedRequest([review(100, 'DISMISSED', { authorLogin: 'quinn' })], OWNER, HEAD),
+      null,
+    )
+    assert.equal(
+      findOwnDismissedRequest(
+        [review(100, 'DISMISSED', { body: `by hand\n${markerFor(HEAD) ?? ''}` })],
+        OWNER,
+        HEAD,
+      ),
+      null,
+    )
+  })
+
+  it('skips an earlier request of PRowlet’s and reads two as none', () => {
+    const two = [review(100, 'DISMISSED'), review(101, 'DISMISSED')]
+    assert.equal(findOwnDismissedRequest(two, OWNER, HEAD), null)
+    assert.equal(findOwnDismissedRequest(two, OWNER, HEAD, [100]), 101)
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, HEAD, [100]), null)
+  })
+})
+
+describe('finding a request no ledger row knows of', () => {
+  const kind = (reviews: HeadMoveReview[], known: number[] = [], head?: string) =>
+    findOrphanRequest(reviews, OWNER, known, head).kind
+  it('is the viewer’s latest opinion, a marked request on any head, in no row', () => {
+    const found = findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [])
+    assert.deepEqual(found, { kind: 'found', reviewId: 100, headSha: HEAD })
+    assert.equal(
+      findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [], OTHER).kind,
+      'none',
+    )
+    assert.equal(
+      findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [], HEAD).kind,
+      'found',
+    )
+  })
+
+  it('is not one a row knows, one that is not a request, not the viewer’s, not marked, or no longer the latest opinion', () => {
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED')], [100]), 'none', 'a row has it')
+    assert.equal(kind([review(100, 'DISMISSED')]), 'none')
+    assert.equal(kind([review(100, 'COMMENTED')]), 'none')
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED', { authorLogin: 'quinn' })]), 'none')
+    assert.equal(
+      kind([review(100, 'CHANGES_REQUESTED', { body: `by hand\n${markerFor(HEAD) ?? ''}` })]),
+      'none',
+      'a hand-made review with the marker is not one',
+    )
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED', { body: 'no marker at all' })]), 'none')
+    assert.equal(
+      kind([review(100, 'CHANGES_REQUESTED'), review(101, 'APPROVED', { body: 'by hand' })]),
+      'none',
+      'replaced by the owner’s own review',
+    )
+  })
 })
 
 const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({
@@ -288,6 +375,28 @@ describe('which findings a request rests on are settled, by the newest stored re
       lenses: [followup(ran)],
       ...(fixed.length === 0 ? {} : { coverage: answered(...fixed) }),
     })
+
+  it('a key an earlier review answered fixed counts as fixed when a checked later review no longer lists it', () => {
+    const remembered = { ...own(a, b), fixedKeys: [keyOf(a)] }
+    assert.deepEqual(requestStandingFromRecord(remembered, later([], true, b), []), {
+      open: 0,
+      fixed: 2,
+    })
+    assert.deepEqual(requestStandingFromRecord(remembered, later([b]), []), { open: 1, fixed: 1 })
+    // a review that lists it again, or one nobody checked, or one that is not later, takes nothing from the list
+    assert.deepEqual(requestStandingFromRecord(remembered, later([a, b]), []), {
+      open: 2,
+      fixed: 0,
+    })
+    assert.deepEqual(requestStandingFromRecord(remembered, later([], false, b), []), {
+      open: 2,
+      fixed: 0,
+    })
+    assert.deepEqual(
+      requestStandingFromRecord(remembered, record([], { jobId: 7, lenses: [followup(true)] }), []),
+      { open: 2, fixed: 0 },
+    )
+  })
 
   it('a finding gone from a later review whose follow-up ran was answered fixed; one still there is open', () => {
     assert.deepEqual(requestStandingFromRecord(own(a, b), later([b], true, a), []), {
@@ -480,6 +589,35 @@ describe('which findings a request rests on are settled, by the review being pub
       null,
     )
   })
+
+  it('a key an earlier review answered fixed stays fixed, until a review shows the finding again', () => {
+    const remembered = { findingKeys: [key, key2], fixedKeys: [key] }
+    const second = { earlier: { entries: [entry(key2, 'fixed')] } }
+    assert.deepEqual(requestStandingFromPanel(remembered, second), { open: 0, fixed: 2 })
+    assert.deepEqual(fixedKeysAfter(remembered, second), [key, key2])
+    // not remembered: the same review leaves the first one open
+    assert.deepEqual(requestStandingFromPanel(rows(key, key2), second), { open: 1, fixed: 1 })
+    const finding = { path: 'src/a.ts', category: 'security', title: 'a thing' } as never
+    for (const shown of [
+      { blocking: [finding] },
+      { dropped: [finding] },
+      { nits: [finding] },
+      { earlier: { entries: [entry(key, 'still'), entry(key2, 'fixed')] } },
+    ]) {
+      const panel = { earlier: { entries: [entry(key2, 'fixed')] }, ...shown }
+      assert.deepEqual(
+        fixedKeysAfter(remembered, panel),
+        [key2],
+        JSON.stringify(Object.keys(shown)),
+      )
+      assert.deepEqual(requestStandingFromPanel(remembered, panel), { open: 1, fixed: 1 })
+    }
+  })
+
+  it('only keys the request rests on are kept', () => {
+    const panel = { earlier: { entries: [entry(key, 'fixed'), entry('x|y|z', 'fixed')] } }
+    assert.deepEqual(fixedKeysAfter(rows(key), panel), [key])
+  })
 })
 
 const facts = (
@@ -661,12 +799,14 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
   writerOver?.(w)
   const settled: Settled[] = []
   const refused: number[] = []
+  const marked: number[] = []
   let builds = 0
   return {
     gh,
     w,
     settled,
     refused,
+    marked,
     builds: () => builds,
     env: {
       http: gh,
@@ -680,6 +820,7 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
           return true
         },
         refuseChangeRequest: (jobId: number) => void refused.push(jobId),
+        markOwnDismissal: (jobId: number) => void marked.push(jobId),
       },
       now: T0,
       viewer: OWNER,
@@ -711,7 +852,26 @@ describe('taking a request back', () => {
         why,
       )
       assert.deepEqual(t.settled, [{ jobId: 7, why }])
+      assert.deepEqual(
+        t.marked,
+        [7],
+        'the row says the dismissal is PRowlet’s own before it is sent',
+      )
     }
+  })
+
+  it('writes nothing when the row cannot be marked first: a dismissal that is not marked would read as the owner’s', async () => {
+    const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
+    t.env.store.markOwnDismissal = () => {
+      throw new Error('the database cannot be written')
+    }
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+      kind: 'failed',
+      failure: 'internal',
+      refused: false,
+    })
+    assert.deepEqual(t.w.dismissed(), [])
+    assert.deepEqual(t.settled, [])
   })
 
   it('writes nothing, and builds no writer, for a review that is not provably its own', async () => {
@@ -886,5 +1046,67 @@ describe('listing what still stands', () => {
       standingSentence(rows.slice(0, 2), false),
       'standing requests for changes: acme/api#1, acme/api#2',
     )
+  })
+})
+
+describe('a request that is gone from GitHub', () => {
+  it('settles a row whose review was dismissed there, or replaced by a review of the owner’s own', async () => {
+    for (const [reviews, why] of [
+      [[apiReview(100, 'DISMISSED')], 'already_dismissed'],
+      [[apiReview(100, 'CHANGES_REQUESTED'), apiReview(101, 'APPROVED', 'by hand')], 'superseded'],
+    ] as const) {
+      const t = clearEnv(reviews)
+      assert.deepEqual(await settleIfGone(t.env as never, row()), { kind: 'settled', why })
+      assert.deepEqual(t.settled, [{ jobId: 7, why }])
+      assert.deepEqual(t.w.dismissed(), [], 'nothing is written on GitHub')
+      assert.equal(t.builds(), 0)
+    }
+  })
+
+  it('settles nothing for a request that is still there, one it cannot prove, or reviews it cannot read', async () => {
+    const cases: [string, unknown, string][] = [
+      ['standing', [apiReview(100, 'CHANGES_REQUESTED')], 'standing'],
+      ['another author', [apiReview(100, 'DISMISSED', requestBody(), 'mallory')], 'standing'],
+      [
+        'a mismatched marker',
+        [apiReview(100, 'CHANGES_REQUESTED', requestBody(OTHER))],
+        'standing',
+      ],
+      ['not a request body', [apiReview(100, 'CHANGES_REQUESTED', 'by hand')], 'standing'],
+      ['no such review', [apiReview(101, 'DISMISSED')], 'standing'],
+      ['an unreadable list', 'fail', 'unreadable'],
+    ]
+    for (const [name, reviews, kind] of cases) {
+      const t = clearEnv(reviews)
+      assert.deepEqual(await settleIfGone(t.env as never, row()), { kind }, name)
+      assert.deepEqual(t.settled, [], name)
+    }
+  })
+
+  it('reads nothing for a row that is not standing', async () => {
+    const t = clearEnv([apiReview(100, 'DISMISSED')])
+    assert.deepEqual(
+      await settleIfGone(t.env as never, row({ state: 'writing', reviewId: null })),
+      {
+        kind: 'standing',
+      },
+    )
+    assert.deepEqual(t.gh.paths(), [])
+  })
+
+  it('a row that will not settle is still standing', async () => {
+    const t = clearEnv([apiReview(100, 'DISMISSED')])
+    t.env.store.settleChangeRequest = () => false
+    assert.deepEqual(await settleIfGone(t.env as never, row()), { kind: 'standing' })
+  })
+})
+
+describe('the sentences the owner reads', () => {
+  it('say how often a refused dismissal is tried again as it is: less and less often, down to once a day', () => {
+    assert.match(
+      REQUEST_NOTICES.refused,
+      /it tries again less and less often, down to once a day\. GitHub refused the dismissal/,
+    )
+    assert.doesNotMatch(REQUEST_NOTICES.refused, /at most once a day/)
   })
 })

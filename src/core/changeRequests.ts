@@ -27,7 +27,7 @@ import type { PanelResult } from './panelResult.js'
 import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import { AGAIN_LINE } from './approvalGates.js'
-import { REQUEST_HEADLINE_PREFIX } from './reviewLines.js'
+import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 import type {
   ChangeRequestSettled,
@@ -42,12 +42,22 @@ import type { RequestWithdrawReason } from './withdraw.js'
 
 /** A `writing` row nobody found a review for is given up after this long. */
 export const REQUEST_GIVE_UP_MS = 24 * 60 * 60_000
+/** A `writing` row whose pull request's reviews cannot be read whole (more than the pages read, or a page that fails) is given up after this long. */
+export const REQUEST_UNREADABLE_GIVE_UP_MS = 72 * 60 * 60_000
 
-/** Whether a review body opens PRowlet's own request: its headline, after at most the line for a review asked for again. */
+/**
+ * Whether a review body opens PRowlet's own request: its headline, after at most each line PRowlet can put before a
+ * headline, once and in either order: that the owner asked for the review again, and that it took back an earlier
+ * request in the same breath. Anything else before it, a review the owner wrote by hand included, is not.
+ */
 export function isOwnRequestBody(body: string): boolean {
   const lines = body.replace(/^(?:[ \t]*\r?\n)+/, '').split(/\r?\n/)
+  const before = [AGAIN_LINE, TOOK_BACK_LINE]
   let at = 0
-  if (lines[at]?.trim() === AGAIN_LINE) {
+  for (let step = 0; step < 2; step++) {
+    const found = before.findIndex((line) => lines[at]?.trim() === line)
+    if (found < 0) break
+    before.splice(found, 1)
     at++
     while (lines[at]?.trim() === '') at++
   }
@@ -109,21 +119,104 @@ export function proveOwnRequest(
   return { kind: 'clearable', reviewId: id }
 }
 
-/** The viewer's request for changes of PRowlet's own on `head` that the ledger vouches for, from the reviews listed: its id, or null when none is there. */
+/**
+ * The viewer's request for changes of PRowlet's own on `head` that the ledger vouches for, from the reviews listed: its
+ * id, or null when none is there or more than one cannot be told apart. `earlier` are the review ids of PRowlet's earlier
+ * requests on the pull request (a request settled by the owner's own review stays listed as a request on the same head),
+ * which are never the one looked for.
+ */
 export function findOwnRequestReview(
   reviews: readonly HeadMoveReview[],
   viewer: string,
   head: string,
+  earlier: readonly number[] = [],
 ): number | null {
+  const look = lookOwnRequestReview(reviews, viewer, head, earlier)
+  return typeof look === 'number' ? look : null
+}
+
+/** `findOwnRequestReview`, telling "none" from "more than one": two marked requests on one head cannot be told apart, so neither is the one looked for. */
+export function lookOwnRequestReview(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  head: string,
+  earlier: readonly number[] = [],
+): number | 'none' | 'ambiguous' {
   const found = reviews.filter(
     (review) =>
+      !earlier.includes(review.id) &&
       review.state === 'CHANGES_REQUESTED' &&
       review.authorLogin !== null &&
       asciiLower(review.authorLogin) === asciiLower(viewer) &&
       readMarker(review.body ?? '', review.authorLogin, viewer) === head &&
       isOwnRequestBody(review.body ?? ''),
   )
+  if (found.length > 1) return 'ambiguous'
+  return found[0]?.id ?? 'none'
+}
+
+/**
+ * The viewer's request of PRowlet's own on `head` that a person has dismissed, though no ledger row has its id: what an
+ * asked request that landed just before a crash leaves behind once somebody dismisses it. Its id, or null when none is
+ * there. `earlier` are the review ids of PRowlet's earlier requests on the pull request, which are never the one looked for.
+ */
+export function findOwnDismissedRequest(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  head: string,
+  earlier: readonly number[] = [],
+): number | null {
+  const found = reviews.filter(
+    (review) =>
+      !earlier.includes(review.id) &&
+      review.state === 'DISMISSED' &&
+      review.authorLogin !== null &&
+      asciiLower(review.authorLogin) === asciiLower(viewer) &&
+      readMarker(review.body ?? '', review.authorLogin, viewer) === head &&
+      isOwnRequestBody(review.body ?? ''),
+  )
   return found.length === 1 ? (found[0]?.id ?? null) : null
+}
+
+/** What a look for a request of PRowlet's own that no ledger row knows of found. */
+export type OrphanLook =
+  | { kind: 'none' }
+  /** One request, with the head its marker names. */
+  | { kind: 'found'; reviewId: number; headSha: string }
+
+/**
+ * A request for changes of PRowlet's own that stands on the pull request although no ledger row has its id: the viewer's
+ * latest opinion, still `CHANGES_REQUESTED`, carrying PRowlet's marker and opening with the request's headline. It is what
+ * a request GitHub made after answering that it had not leaves behind. `known` are the review ids of every ledger row of
+ * the pull request; `head`, when given, is the head its marker must name. The reviews must be a whole list.
+ */
+export function findOrphanRequest(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  known: readonly number[],
+  head?: string,
+): OrphanLook {
+  const standing = standingChangeRequests(
+    reviews.map((review) => ({ login: review.authorLogin, state: review.state, id: review.id })),
+  ).filter((request) => request.login === asciiLower(viewer))
+  const found = reviews.filter((review) => {
+    if (known.includes(review.id) || review.state !== 'CHANGES_REQUESTED') return false
+    if (review.authorLogin === null || asciiLower(review.authorLogin) !== asciiLower(viewer)) {
+      return false
+    }
+    if (!standing.some((request) => request.reviewId === review.id)) return false
+    const marked = readMarker(review.body ?? '', review.authorLogin, viewer)
+    if (marked === null || (head !== undefined && marked !== head)) return false
+    return isOwnRequestBody(review.body ?? '')
+  })
+  // GitHub keeps one standing opinion per reviewer, so at most one review can be the viewer's latest
+  const [one] = found
+  if (one === undefined) return { kind: 'none' }
+  return {
+    kind: 'found',
+    reviewId: one.id,
+    headSha: readMarker(one.body ?? '', one.authorLogin, viewer) ?? '',
+  }
 }
 
 /** How the findings a request rests on stand: how many are still open, and how many were settled by a cited fix. */
@@ -159,7 +252,8 @@ function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState)
  * handed to the owner unread or on a notice that it needs them) is no evidence.
  */
 export function requestStandingFromRecord(
-  row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'>,
+  row: Pick<StoredChangeRequest, 'jobId' | 'findingKeys'> &
+    Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
   record: Pick<StoredReviewRecord, 'jobId' | 'findings' | 'gate'> &
     Partial<Pick<StoredReviewRecord, 'lenses' | 'findingsUnreadable' | 'coverage'>>,
   dismissals: readonly StoredDismissal[],
@@ -181,7 +275,11 @@ export function requestStandingFromRecord(
   return standingOf(row.findingKeys, (key) => {
     const dismissal = live.get(key)
     const found = present.get(key)
-    if (found === undefined) return checked && answeredFixed.has(key) ? 'fixed' : 'open'
+    if (found === undefined) {
+      return checked && (answeredFixed.has(key) || row.fixedKeys?.includes(key) === true)
+        ? 'fixed'
+        : 'open'
+    }
     const allAside = found.every((finding) => {
       if (finding.noteAside !== undefined && noteIds?.has(finding.noteAside) === true) return true
       const severity = SEVERITIES.find((word) => word === finding.severity)
@@ -204,15 +302,12 @@ export function requestStandingFromRecord(
  * for everything else (still there, not asked about, not mentioned). No keys is never settled.
  */
 export function requestStandingFromPanel(
-  row: Pick<StoredChangeRequest, 'findingKeys'>,
-  panel: Pick<PanelResult, 'earlier' | 'dismissed' | 'noteAside'>,
+  row: Pick<StoredChangeRequest, 'findingKeys'> & Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
+  panel: Pick<PanelResult, 'earlier' | 'dismissed' | 'noteAside'> &
+    Partial<Pick<PanelResult, 'blocking' | 'dropped' | 'nits'>>,
 ): RequestStanding | null {
   if (row.findingKeys.length === 0) return null
-  const fixed = new Set(
-    (panel.earlier?.entries ?? [])
-      .filter((entry) => entry.status === 'fixed')
-      .map((entry) => entry.key),
-  )
+  const fixed = new Set(fixedKeysAfter(row, panel))
   const aside = new Set(
     [...(panel.dismissed ?? []), ...(panel.noteAside ?? [])].map(({ finding }) =>
       fingerprintOf(finding.path, finding.category, finding.title),
@@ -220,6 +315,30 @@ export function requestStandingFromPanel(
   )
   return standingOf(row.findingKeys, (key) =>
     fixed.has(key) ? 'fixed' : aside.has(key) ? 'aside' : 'open',
+  )
+}
+
+/**
+ * Which of the findings a request rests on are fixed once this review is in: the ones it answered fixed with a cited fix,
+ * and the ones an earlier review did, unless this review shows the finding again. A review is asked only about what the
+ * one before still listed, so without the earlier answers a problem fixed in one push would read as open after the next.
+ */
+export function fixedKeysAfter(
+  row: Pick<StoredChangeRequest, 'findingKeys'> & Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
+  panel: Pick<PanelResult, 'earlier'> & Partial<Pick<PanelResult, 'blocking' | 'dropped' | 'nits'>>,
+): string[] {
+  const entries = panel.earlier?.entries ?? []
+  const answered = new Set(
+    entries.filter((entry) => entry.status === 'fixed').map((entry) => entry.key),
+  )
+  const shown = new Set([
+    ...entries.filter((entry) => entry.status !== 'fixed').map((entry) => entry.key),
+    ...[panel.blocking, panel.dropped, panel.nits]
+      .flatMap((list) => list ?? [])
+      .map((finding) => fingerprintOf(finding.path, finding.category, finding.title)),
+  ])
+  return row.findingKeys.filter(
+    (key) => answered.has(key) || (row.fixedKeys?.includes(key) === true && !shown.has(key)),
   )
 }
 
@@ -315,7 +434,7 @@ export type ClearEnv = {
   http: GithubHttp
   /** The writer, built only when a dismissal is about to be sent; it throws once a stop was asked for. */
   writer: () => WithdrawWriter
-  store: Pick<WatchStore, 'settleChangeRequest' | 'refuseChangeRequest'>
+  store: Pick<WatchStore, 'settleChangeRequest' | 'refuseChangeRequest' | 'markOwnDismissal'>
   now: number
   /** The signed-in account: the owner's, which PRowlet writes as. */
   viewer: string
@@ -376,6 +495,12 @@ export async function clearRequest(
   } catch {
     return { kind: 'paused' }
   }
+  // a dismissed review that follows is PRowlet's own doing, not the owner's, whatever happens to this call
+  try {
+    env.store.markOwnDismissal(row.jobId)
+  } catch {
+    return { kind: 'failed', failure: 'internal', refused: false }
+  }
   const done = await withdrawRequest(writer, {
     repo: row.repo,
     number: row.number,
@@ -402,14 +527,61 @@ export async function clearRequest(
   return { kind: 'cleared' }
 }
 
+/** What `settleIfGone` found. */
+export type GoneResult =
+  /** The request is no longer on the pull request: dismissed there, or replaced by a later review of the owner's own. The row is settled. */
+  | { kind: 'settled'; why: 'already_dismissed' | 'superseded' }
+  /** The row is still PRowlet's request, or cannot be proved either way: nothing changed. */
+  | { kind: 'standing' }
+  /** The reviews could not be read: nothing changed. */
+  | { kind: 'unreadable' }
+
+/**
+ * Settles a standing row whose request is gone from GitHub: dismissed there by hand, or replaced by a later review of the
+ * owner's own. One read, no write on GitHub. A reviews list that cannot be read, a review that does not prove (missing,
+ * changed, not the viewer's) and a row that is not standing settle nothing.
+ */
+export async function settleIfGone(
+  env: Pick<ClearEnv, 'http' | 'viewer' | 'now'> & {
+    store: Pick<WatchStore, 'settleChangeRequest'>
+  },
+  row: Pick<StoredChangeRequest, 'jobId' | 'repo' | 'number' | 'state' | 'reviewId' | 'headSha'>,
+): Promise<GoneResult> {
+  if (row.state !== 'standing') return { kind: 'standing' }
+  const reviews = await listReviews(env.http, row.repo, row.number)
+  if (reviews === null) return { kind: 'unreadable' }
+  const proof = proveOwnRequest(row, reviews, env.viewer)
+  if (proof.kind !== 'settle') return { kind: 'standing' }
+  if (!env.store.settleChangeRequest(row.jobId, proof.why, env.now)) return { kind: 'standing' }
+  return { kind: 'settled', why: proof.why }
+}
+
+/** The wait before the first new try at a dismissal GitHub refused; it then grows with the time since the first refusal. */
+export const REFUSED_RETRY_FIRST_MS = 10 * 60_000
+/** The longest wait between tries at a refused dismissal: once a day. */
+export const REFUSED_RETRY_LAST_MS = 24 * 60 * 60_000
+
+/**
+ * When a dismissal GitHub refused is tried again: the wait equals the time since it was first refused (so the tries are
+ * ten minutes, then about as far apart as the refusal is old), never shorter than ten minutes and never longer than a day.
+ */
+export function nextRefusedCheck(firstRefusedAt: number, now: number): number {
+  const waited = Math.max(0, now - firstRefusedAt)
+  return now + Math.min(REFUSED_RETRY_LAST_MS, Math.max(REFUSED_RETRY_FIRST_MS, waited))
+}
+
 /** The fixed sentences the owner is told; nothing from GitHub or the pull request is in them. */
 export const REQUEST_NOTICES = {
   failed:
     'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass.',
   refused:
-    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
+    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again less and less often, down to once a day. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
   unsure:
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
+  adopted:
+    "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",
+  unreadable:
+    'PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. If one landed, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',

@@ -10,6 +10,55 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- PRowlet can request changes, on a repository you opt in by name and only for a problem its verifier confirmed. Set
+  `request_changes = true` and `publish = "post"` in the repository's own entry (a wildcard entry is refused), and a
+  review that has a confirmed security finding at major or above, or a confirmed finding of any other kind at blocker
+  (`request_changes_security`, `request_changes_intent` and `request_changes_other` change the level of each kind, or
+  switch it off with `"never"`) is posted as a request for changes instead of a Comment. One request stands per pull
+  request; it is recorded before it is posted, and PRowlet takes back only its own, with a fixed message, when a later
+  review shows the problems gone, when you dismiss the findings, when you stop asking for the repository, and when the
+  pull request closes. A push to a pull request with a request standing is reviewed again even where `on_new_commits`
+  is off, and a review that takes the request back can approve in the same breath. `prowlet request-changes off|on|status`
+  is your own switch for new requests (it never takes a standing request back); pause lists what stands. Anything the last
+  look right before the request cannot read, or does not like, leaves the review as the Comment it would have been, and
+  GitHub's refusals have not been tried against a real repository, so an answer PRowlet did not expect (a timeout, a
+  server error, a lost answer) is never taken for "no request was made": the review is kept as your private draft and you
+  are told the request may be live; that holds for a timeout, a conflict, a lock (408, 409, 423, 425, 499) as for a server
+  error. A clear refusal (401, 403, 404, 422, 429 or another 4xx) is looked for in the whole list of reviews, twice, a
+  wait between (a list that was cut is no answer); when no request of PRowlet's is among them, you are told "PRowlet
+  could not request changes: GitHub refused it." (or, for a request PRowlet never sent, "PRowlet could not send the
+  request for changes.") and the review goes out as the Comment it would have been, after the wait GitHub asked for when
+  it was a rate limit. When that Comment cannot be posted either, nothing is lost: the text is kept in the review record
+  and you are told "PRowlet could not post this review: GitHub was limiting writes. Its findings are on this pull
+  request's page in the window (`prowlet open`); post them or review the pull request yourself." (a review that was to
+  be a private draft says "could not leave this review as a private draft" instead of "could not post this review") Right before it writes a request, PRowlet
+  reads the whole list of reviews once: a request of its own that no record has is taken as the live request and no second
+  one is made (a list that was cut or cannot be read means no request; one cut for a reason other than its length says "PRowlet could not read every review on this pull request"), and a request it gave up as never made in the
+  last day is looked for again on every pass and tracked if it is there ("PRowlet's request for changes did land on GitHub
+  after all; it is now tracked and will be taken back like any other.", a notice that raises no reminder). On a pull
+  request with more reviews than PRowlet reads it makes no request, and you are told once, in the notice with the first
+  Comment there (the Comment itself says nothing of it): "PRowlet does not request changes on a pull request with 500
+  reviews or more: it cannot read them all." A request whose problems are fixed over several
+  pushes is taken back with the last one. If you dismiss PRowlet's request on GitHub yourself, PRowlet notices, no longer
+  lists it as standing and no longer holds an approval for it; it does not request changes on that pull request again by
+  itself ("PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again
+  to let it request changes."), and asking for a review after the dismissal (`prowlet review`, or Review again) lifts the
+  block for that pull request until you dismiss a request again, whether its head is queued, being reviewed or already
+  reviewed, so the review you asked for may request changes; a dismissal you make after an ask is a new dismissal, and
+  `prowlet reset` keeps the block. A change
+  that hides characters in the code it adds is never requested on, as it is never approved. A request GitHub will not let
+  PRowlet dismiss is tried again less and less often, down to once a day, and `prowlet request-changes status` shows it.
+  The author reads that the request goes away once a PRowlet review of a new commit finds none of these problems and
+  nothing new at this level, and that you can also dismiss it. `status` and `off` say "standing requests: none", or that
+  the list could not be read, instead of staying silent.
+
+### Changed
+
+- The state database moves from version 26 to 28: a review record can say it was a request for changes, and a request
+  remembers the problems already fixed and whether it was dismissed on GitHub. An older PRowlet will not open it.
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added

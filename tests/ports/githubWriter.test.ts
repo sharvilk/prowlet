@@ -846,8 +846,15 @@ describe('failures common to every operation', () => {
       [500, 'server', {}],
       [502, 'server', {}],
       [503, 'server', {}],
-      [409, 'rejected', {}],
+      [408, 'server', {}],
+      [409, 'server', {}],
+      [423, 'server', {}],
+      [425, 'server', {}],
+      [499, 'server', {}],
       [400, 'rejected', {}],
+      [405, 'rejected', {}],
+      [410, 'rejected', {}],
+      [451, 'rejected', {}],
     ]
     for (const [status, kind, headers] of cases) {
       const { writer } = setup(

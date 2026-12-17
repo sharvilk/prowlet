@@ -5711,7 +5711,7 @@ describe('the record kept of a finished review', () => {
     assert.deepEqual(store.listPullRetention(), [])
   })
 
-  it('a write GitHub refuses leaves no draft text in the record', async () => {
+  it('a write GitHub refuses keeps the text it tried to send in the record, and nothing is marked as posted', async () => {
     const r = rig()
     enqueue(1)
     r.writerDouble.createWith(() => ({
@@ -5723,7 +5723,8 @@ describe('the record kept of a finished review', () => {
     await r.run('run', '--once')
     const [rec] = recordsOf()
     assert.ok(rec !== undefined)
-    assert.equal(rec.draftText, null)
+    assert.equal(rec.draftText, r.writerDouble.created()[0]?.body)
+    assert.ok((rec.draftText ?? '') !== '')
     assert.equal(rec.postedKind, 'nothing')
   })
 })
