@@ -1654,6 +1654,54 @@ describe('prowlet request-changes', () => {
     assert.equal(store.liveChangeRequest('acme/api', 3)?.state, 'standing', 'the row is untouched')
   })
 
+  it('off and status say whether requests stand: the list, none, or that the ledger could not be read', async () => {
+    const h = harness()
+    const none = await h.run('request-changes', 'status')
+    assert.match(none.out, /\n {2}standing requests: none\n/)
+    assert.match(
+      none.out,
+      /\n {2}note: a request that already stands is not taken back by this switch/,
+    )
+    assert.doesNotMatch(
+      none.out,
+      /standing requests: a request that already stands/,
+      'the rule is a note, not a label',
+    )
+    const offNone = await h.run('request-changes', 'off')
+    assert.match(offNone.out, /\n {2}standing requests: none\n$/)
+    await h.run('request-changes', 'on')
+    standing(3)
+    assert.match(
+      (await h.run('request-changes', 'status')).out,
+      /standing requests for changes: acme\/api#3\n/,
+    )
+    const real = store.listStandingChangeRequests.bind(store)
+    store.listStandingChangeRequests = () => {
+      throw new Error('the ledger cannot be read')
+    }
+    try {
+      const status = await h.run('request-changes', 'status')
+      assert.match(status.out, /\n {2}standing requests: could not be read\n/)
+      assert.doesNotMatch(status.out, /standing requests: none/)
+      const off = await h.run('request-changes', 'off')
+      assert.match(off.out, /\n {2}standing requests: could not be read\n$/)
+    } finally {
+      store.listStandingChangeRequests = real
+    }
+  })
+
+  it('status shows a request whose dismissal GitHub refused, how long ago, and when it is tried again', async () => {
+    const h = harness()
+    standing(3)
+    store.refuseChangeRequest(store.liveChangeRequest('acme/api', 3)?.jobId ?? 0, T0 - 3 * 60 * MIN)
+    store.deferChangeRequest(store.liveChangeRequest('acme/api', 3)?.jobId ?? 0, T0 + 5 * 60 * MIN)
+    const out = (await h.run('request-changes', 'status')).out
+    assert.match(
+      out,
+      /acme\/api#3: GitHub refused the dismissal 3 h ago; PRowlet tries again in 5 h, at most once a day\n/,
+    )
+  })
+
   it('a damaged stored value counts as off, so it never requests', async () => {
     harness()
     store.patchState({ requestChangesOff: 'false' as unknown as boolean })

@@ -69,6 +69,25 @@ const withChanges = (changes: Partial<ChangesInput>) =>
 const REQUEST: Decision = { kind: 'request-changes', reason: 'findings' }
 const COMMENT: Decision = { kind: 'comment', reason: 'findings' }
 
+describe('hidden characters in the added lines', () => {
+  const HIDDEN = { places: [{ path: 'src/app.ts', line: 1, cp: 0xfeff }], more: 0 }
+
+  it('never end in a request: the Comment, where the same review without them requests', () => {
+    assert.deepEqual(decide(), REQUEST)
+    assert.deepEqual(decide({ preTrust: { ...CLEAN_SCAN, hidden: HIDDEN } }), COMMENT)
+  })
+
+  it('leave a request that already stands as the Comment that says it stands', () => {
+    assert.deepEqual(
+      decide({
+        preTrust: { ...CLEAN_SCAN, hidden: HIDDEN },
+        changes: { ...base().changes!, standing: 'stands' },
+      }),
+      { kind: 'comment', reason: 'findings', requestStands: true },
+    )
+  })
+})
+
 describe('the decision table for a request for changes', () => {
   it('opted in, posting, the owner’s switch on, nothing standing, a finding that asks: it requests', () => {
     assert.deepEqual(decide(), REQUEST)

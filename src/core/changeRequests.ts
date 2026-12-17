@@ -410,12 +410,26 @@ export async function clearRequest(
   return { kind: 'cleared' }
 }
 
+/** The wait before the first new try at a dismissal GitHub refused; it then grows with the time since the first refusal. */
+export const REFUSED_RETRY_FIRST_MS = 10 * 60_000
+/** The longest wait between tries at a refused dismissal: once a day. */
+export const REFUSED_RETRY_LAST_MS = 24 * 60 * 60_000
+
+/**
+ * When a dismissal GitHub refused is tried again: the wait equals the time since it was first refused (so the tries are
+ * ten minutes, then about as far apart as the refusal is old), never shorter than ten minutes and never longer than a day.
+ */
+export function nextRefusedCheck(firstRefusedAt: number, now: number): number {
+  const waited = Math.max(0, now - firstRefusedAt)
+  return now + Math.min(REFUSED_RETRY_LAST_MS, Math.max(REFUSED_RETRY_FIRST_MS, waited))
+}
+
 /** The fixed sentences the owner is told; nothing from GitHub or the pull request is in them. */
 export const REQUEST_NOTICES = {
   failed:
     'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass.',
   refused:
-    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
+    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again later, at most once a day. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
   unsure:
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',

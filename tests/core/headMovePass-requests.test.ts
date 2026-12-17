@@ -821,7 +821,7 @@ describe('a dismissal that fails', () => {
     }
   }
 
-  it('a refusal marks the row stuck, tells the owner once, is tried again every pass, and the block lifts when it clears', async () => {
+  it('a refusal marks the row stuck, tells the owner once, is tried again with a growing wait, and the block lifts when it clears', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })
     r.reviews.set(1, [requestReview()])
@@ -835,7 +835,10 @@ describe('a dismissal that fails', () => {
     assert.equal(told.length, 1)
     assert.match(told[0]?.summary ?? '', /GitHub refused the dismissal/)
     await headMovePass(r.deps)
-    assert.equal(dismissals(r).length, 2, 'tried again')
+    assert.equal(dismissals(r).length, 1, 'not tried again at the very next pass')
+    r.clock.set(T0 + 11 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, 2, 'tried again after the first wait')
     assert.equal(
       notices().filter((n) => n.episode === `request_refused:${id}`).length,
       1,
@@ -846,10 +849,43 @@ describe('a dismissal that fails', () => {
       1,
       'one history line for the refusal, not one per pass',
     )
+    // the wait grows with the age of the refusal: it was 10 minutes, now 11, so the next try is about 11 minutes on
+    r.clock.set(T0 + 15 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, 2, 'the second wait is longer than the first')
+    r.clock.set(T0 + 30 * 60_000)
     const third = await headMovePass(r.deps)
     assert.equal(third.cleared, 1)
     assert.equal(store.hasStuckChangeRequest(REPO), false)
     assert.equal(rowOf(1), null)
+  })
+
+  it('after the first day a refused dismissal is tried once a day, no oftener', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    failWith(r, 'forbidden', 99)
+    let at = T0
+    const DAY = 24 * 60 * 60_000
+    for (let i = 0; i < 40; i++) {
+      r.clock.set(at)
+      await headMovePass(r.deps)
+      at += 5 * 60_000
+    }
+    const early = dismissals(r).length
+    assert.ok(early < 40 && early >= 4, `a growing wait: ${early} tries in 200 minutes`)
+    r.clock.set(T0 + 2 * DAY)
+    await headMovePass(r.deps)
+    const day2 = dismissals(r).length
+    for (const hours of [1, 6, 12, 20]) {
+      r.clock.set(T0 + 2 * DAY + hours * 60 * 60_000)
+      await headMovePass(r.deps)
+    }
+    assert.equal(dismissals(r).length, day2, 'nothing within a day of the last try')
+    r.clock.set(T0 + 3 * DAY + 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, day2 + 1, 'then one a day')
   })
 
   it('a server fault is not a refusal: no stuck mark, no notice, tried again', async () => {

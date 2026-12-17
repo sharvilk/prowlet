@@ -8,6 +8,8 @@ import { DEFAULT_REQUEST_LEVELS } from './changeRequest.js'
 import { standingSentence } from './changeRequests.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
+import { formatAge } from './history.js'
+import type { StoredChangeRequest } from './watch-ports.js'
 import type { State } from './command-common.js'
 import { requestChangesOn } from './requestSwitch.js'
 
@@ -20,13 +22,23 @@ function event(state: State, detail: string): void {
   )
 }
 
-/** The requests that stand as one sentence, or '' when none does or the ledger cannot be read. */
-function standing(state: State, paused: boolean): string {
+/** What the ledger says of the requests that stand: the list, `none`, or that it could not be read; each refused dismissal after it. */
+function standing(state: State, paused: boolean): string[] {
+  let rows: StoredChangeRequest[]
   try {
-    return standingSentence(state.store.listStandingChangeRequests(), paused)
+    rows = state.store.listStandingChangeRequests()
   } catch {
-    return ''
+    return ['standing requests: could not be read']
   }
+  if (rows.length === 0) return ['standing requests: none']
+  const now = state.context.ports.clock.now()
+  const refused = rows
+    .filter((row) => row.refusedAt !== null)
+    .map(
+      (row) =>
+        `${row.repo}#${row.number}: GitHub refused the dismissal ${formatAge(now - (row.refusedAt ?? now))} ago; PRowlet tries again ${row.nextCheckAt > now ? `in ${formatAge(row.nextCheckAt - now)}` : 'at the next pass'}, at most once a day`,
+    )
+  return [standingSentence(rows, paused), ...refused]
 }
 
 const KEPT =
@@ -38,10 +50,9 @@ function status(state: State): void {
   const off = !requestChangesOn(current)
   const lines = [
     `switch: ${off ? 'off: every would-be request for changes is a Comment; `prowlet request-changes on` turns it on' : "on: requesting is up to the repository's own setting and the other gates; `prowlet request-changes off` turns it off"}`,
-    `standing requests: ${KEPT}`,
+    `note: ${KEPT}`,
+    ...standing(state, current.paused),
   ]
-  const stands = standing(state, current.paused)
-  if (stands !== '') lines.push(stands)
   const opted = config.watch.repos.filter((r) => r.settings.requestChanges === true)
   if (opted.length === 0) lines.push('repositories: none has request_changes = true in config.toml')
   for (const { pattern, settings } of opted) {
@@ -79,7 +90,7 @@ export async function requestChangesCommand(context: CommandContext): Promise<nu
       const stands = standing(state, store.getState().paused)
       context.io.out(
         `requesting changes is off: no new request for changes from now on; a review that would have requested changes is a Comment\n` +
-          `  ${KEPT}\n${stands === '' ? '' : `  ${stands}\n`}`,
+          `  note: ${KEPT}\n${stands.map((line) => `  ${line}\n`).join('')}`,
       )
     } else {
       context.io.out(

@@ -177,6 +177,8 @@ export type RequestStepInput = {
   log: (row: { repositoryId: string; findingKeys: readonly string[] }) => 'logged' | 'already'
   /** The request's review was written or found: the row becomes `standing` with its id. False when it was not `writing`. */
   record: (reviewId: number) => boolean
+  /** The request was refused for certain and the reviews show none: the live row is settled as never made. False when there was no live row. */
+  notMade: () => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -311,7 +313,15 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   request_refused_before:
     'an earlier request for changes in this repository could not be taken back',
   not_logged: 'PRowlet could not record the request before posting it',
+  hidden_in_code: 'the change adds invisible characters to code (the review says where)',
+  refused: 'GitHub refused it',
 }
+/** Said when GitHub (or PRowlet's own writer) refused a request for changes and the reviews showed it was not made. */
+export const REQUEST_REFUSED_SENTENCE = 'PRowlet could not request changes: GitHub refused it.'
+/** The same, when the review went out as a private draft. */
+const REQUEST_REFUSED_DRAFT_SUMMARY = `${REQUEST_REFUSED_SENTENCE} The review stays a private draft for you to send.`
+/** The same, when the draft was refused too: the text is in the review record. */
+export const REQUEST_REFUSED_KEPT_SUMMARY = `${REQUEST_REFUSED_SENTENCE} It could not keep a draft either; the text of the review is kept in the review record (\`prowlet ask <owner/repo#N> "show me the review"\` reads it).`
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'
 const NOT_OURS_SUMMARY =
@@ -419,6 +429,7 @@ export const HIDDEN_IN_CODE_NOTICE =
 const needsHiddenNotice = (summary: string, p: Plan): boolean =>
   p.hidden !== null &&
   !summary.includes(NOT_APPROVED_SENTENCES.hidden_in_code) &&
+  !summary.includes(NOT_REQUESTED_SUMMARIES.hidden_in_code) &&
   !summary.includes(HIDDEN_IN_CODE_NOTICE)
 
 /** The summary with the hidden-character line after it, when it needs one. */
@@ -1165,7 +1176,7 @@ export async function approvalLook(
  * since the review began. Anything that cannot be read is a no, and a no sends the review out as the Comment it would
  * have been. The pull request's open state, draft state and head are the publisher's own checks, made just before this.
  */
-async function requestLook(
+export async function requestLook(
   input: PublishStepInput,
   p: Plan,
   look: Look,
@@ -1174,6 +1185,7 @@ async function requestLook(
   const comment = commentLook(look, live)
   if (comment !== null) return comment
   if (!look.readable) return 'unreadable'
+  if (p.hidden !== null) return 'hidden_in_code'
   const { requests } = input
   if (requests === undefined) return 'not_opted_in'
   try {
@@ -1286,13 +1298,15 @@ function posted(
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   const told = withRedactionClause(
-    notRequested !== undefined
-      ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
-      : decision.kind === 'comment' && decision.requestStands === true
-        ? standsSummary(input, p)
-        : notApprovedText === undefined
-          ? undefined
-          : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+    notRequested === 'refused'
+      ? REQUEST_REFUSED_SENTENCE
+      : notRequested !== undefined
+        ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+        : decision.kind === 'comment' && decision.requestStands === true
+          ? standsSummary(input, p)
+          : notApprovedText === undefined
+            ? undefined
+            : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1360,6 +1374,7 @@ function requested(
 /**
  * A request for changes PRowlet's ledger wrote before sending it, whose review is on the pull request but was never
  * recorded (a crash between the write and the record): the review the ledger row vouches for is recorded as standing.
+ * A row already standing with this review (a crash between the record and the outcome) gets the same words.
  * Null when there is no such row, or the review is not provably the request.
  */
 async function adoptedRequest(
@@ -1377,9 +1392,11 @@ async function adoptedRequest(
   } catch {
     return null
   }
+  // a `writing` row is a request the crash lost the record of; a `standing` row with this very review is one recorded
+  // just before the outcome was
   if (
     row === null ||
-    row.state !== 'writing' ||
+    !(row.state === 'writing' || (row.state === 'standing' && row.reviewId === reviewId)) ||
     row.headSha.toLowerCase() !== job.headSha.toLowerCase()
   ) {
     return null
@@ -1597,6 +1614,15 @@ async function liveEffect(
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
       commentLook(await look(live), live)
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
+    const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
+      try {
+        const reviews = await listReviews(http, repo, job.number)
+        if (reviews === null) return 'unreadable'
+        return findOwnRequestReview(reviews, viewer, job.headSha) ?? 'none'
+      } catch {
+        return 'unreadable'
+      }
+    }
     const lookUpRequested = async (): Promise<number | null> => {
       const find = async (): Promise<number | null> => {
         const reviews = await listReviews(http, repo, job.number)
@@ -1626,6 +1652,8 @@ async function liveEffect(
           Promise.resolve().then(() => requests.log({ repositoryId, findingKeys: keys })),
         beforeSubmit: beforeSubmitLook,
         lookUpPosted: (wantRequest) => (wantRequest ? lookUpRequested() : lookUpPosted(false)),
+        lookUpOnce: lookUpRequestOnce,
+        notMade: requests.notMade,
       })
     } else if (decision.kind === 'approve') {
       result = await publish({
@@ -1671,7 +1699,11 @@ async function liveEffect(
         notification: reviewNotification(input, result.reviewId, {
           kind: 'needs_you',
           counts: countsOf(p.findings, false),
-          summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
+          summary: result.maybePosted
+            ? MAYBE_REQUESTED_SUMMARY
+            : result.refused === true
+              ? REQUEST_REFUSED_DRAFT_SUMMARY
+              : REQUEST_FAILED_SUMMARY,
         }),
         ...outcomeFor(input, p, 'needs_you', result.reviewId),
         note: `the request for changes could not be posted (${result.failure}); left a private draft as review ${result.reviewId}`,
@@ -1758,6 +1790,16 @@ async function liveEffect(
             result.why,
           )
         }
+      }
+      if (result.refusedRequest !== undefined) {
+        // The request was refused for certain and so was the draft: the text goes to the record, and the owner is told where.
+        trace.body = result.refusedRequest.body
+        return notice(
+          input,
+          p,
+          REQUEST_REFUSED_KEPT_SUMMARY,
+          `the request for changes was refused and the draft could not be written (${result.failure})`,
+        )
       }
       if (result.maybePosted === true) {
         const approving = result.approving === true

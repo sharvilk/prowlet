@@ -1067,6 +1067,7 @@ export async function claimAndReview(
           })
         },
         record: (reviewId) => store.recordChangeRequest(job.jobId, reviewId, clock.now()),
+        notMade: () => store.settleChangeRequest(job.jobId, 'not_found', clock.now()),
         tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
         live: () => store.liveChangeRequest(target.repo, job.number),
         ids: () => store.changeRequestIds(target.repo, job.number),

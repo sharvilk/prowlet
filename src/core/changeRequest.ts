@@ -51,6 +51,8 @@ export function requests(finding: Candidate, levels: RequestLevels): boolean {
   if (finding.verdict !== 'confirmed') return false
   if (!CATEGORIES.some((category) => category === finding.category)) return false
   const level = levels[kindOf(finding)]
+  // the level is read from a setting: a value the parser would refuse never asks, whatever reached here
+  if (!REQUEST_LEVEL_VALUES.includes(level)) return false
   if (level === 'never') return false
   const needed = rank(level)
   const has = rank(finding.severity)

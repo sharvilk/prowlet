@@ -184,6 +184,8 @@ export type Setup = {
   requestSwitchLater?: boolean | 'throws'
   /** What the request's ledger row answers: the first time, or an earlier attempt's row; `throws` cannot be written. */
   requestLogged?: 'logged' | 'already' | 'throws'
+  /** What settling the row of a request that was never made answers; defaults to true. */
+  notMade?: boolean | 'throws'
   /** Whether a request in this repository could not be taken back; `throws` cannot be read. */
   requestStuck?: boolean | 'throws'
   /** The owner's dismissals as read right before the request is written; `throws` cannot be read. */
@@ -219,6 +221,7 @@ export function build(over: Setup = {}) {
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
   const order: string[] = []
   const recorded: number[] = []
+  const notMades: string[] = []
   const requestLogs: { repositoryId: string; findingKeys: readonly string[] }[] = []
   let stuckReads = 0
   const tookBackLines: string[] = []
@@ -371,6 +374,11 @@ export function build(over: Setup = {}) {
               recorded.push(reviewId)
               return true
             },
+            notMade: () => {
+              if (over.notMade === 'throws') throw new Error('the ledger cannot be written')
+              notMades.push('settled')
+              return over.notMade ?? true
+            },
             tookBack: (event: string) => {
               tookBackLines.push(event)
             },
@@ -461,6 +469,7 @@ export function build(over: Setup = {}) {
     cleared,
     order,
     recorded,
+    notMades,
     requestLogs,
     stuckReads: () => stuckReads,
     tookBackLines,

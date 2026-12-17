@@ -23,6 +23,7 @@ import {
   decideRequestStep,
   findOwnRequestReview,
   givesUp,
+  nextRefusedCheck,
   requestStandingFromRecord,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
@@ -220,6 +221,9 @@ async function clear(
             detail: CANNOT_TAKE_BACK_LINE,
           })
         }
+        // a refusal will not pass by itself: try again with a growing wait, at most once a day after the first day
+        const now = env.clock.now()
+        env.store.deferChangeRequest(row.jobId, nextRefusedCheck(row.refusedAt ?? now, now))
         return 'done'
       }
       env.log({ repo: row.repo, number: row.number, headSha: null, detail: CANNOT_TAKE_BACK_LINE })

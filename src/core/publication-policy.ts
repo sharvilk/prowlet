@@ -547,7 +547,12 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
       if (changes.standing === 'stands') {
         return { kind: 'comment', reason: 'findings', requestStands: true }
       }
-      if (changes.ownerSwitch && changes.standing === 'none') {
+      // Hidden characters in added code never end in a request, as they never end in an approval: the Comment below.
+      if (
+        changes.ownerSwitch &&
+        changes.standing === 'none' &&
+        input.preTrust.hidden === undefined
+      ) {
         return { kind: 'request-changes', reason: 'findings' }
       }
     }
