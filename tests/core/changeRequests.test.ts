@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 
 import {
   REQUEST_GIVE_UP_MS,
+  REQUEST_NOTICES,
   clearRequest,
   decideRequestStep,
   findOwnRequestReview,
@@ -1023,5 +1024,15 @@ describe('a request that is gone from GitHub', () => {
     const t = clearEnv([apiReview(100, 'DISMISSED')])
     t.env.store.settleChangeRequest = () => false
     assert.deepEqual(await settleIfGone(t.env as never, row()), { kind: 'standing' })
+  })
+})
+
+describe('the sentences the owner reads', () => {
+  it('say how often a refused dismissal is tried again as it is: less and less often, down to once a day', () => {
+    assert.match(
+      REQUEST_NOTICES.refused,
+      /it tries again less and less often, down to once a day\. GitHub refused the dismissal/,
+    )
+    assert.doesNotMatch(REQUEST_NOTICES.refused, /at most once a day/)
   })
 })

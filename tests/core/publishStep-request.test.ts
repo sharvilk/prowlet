@@ -361,6 +361,10 @@ describe('what the owner dismissed meanwhile', () => {
       step.notification?.summary,
       `Not requested because: ${NOT_REQUESTED_SUMMARIES.dismissed}.`,
     )
+    assert.equal(
+      step.notification?.summary,
+      'Not requested because: what you set aside, or the levels, changed while the review ran.',
+    )
   })
 
   it('a dismissal that was undone, or rated lower than the finding now, does not stop it', async () => {
