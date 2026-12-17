@@ -40,13 +40,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
   one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
   those kinds.
   The window and the terminal screen show such a question as one minor toward the mode's limit; under `strict` any minor stops the approval.
-- A Markdown, reStructuredText or AsciiDoc file in an infrastructure folder is now judged as the document it is, so a
-  pull request that changes only such files can be approved like any other, but only for a short list: a `README`,
-  `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY` file (`.md`, `.markdown`, `.rst`, `.adoc` or `.asciidoc`), or a
-  document under a `docs` or `doc` folder. Every other file of those folders is still infrastructure. In a Helm chart only
-  the `README` at the chart's own root is let through, and nothing in a folder a tool loads is: a chart's `templates/`,
-  `crds/` or `files/`, and Ansible's `inventory`, `inventories`, `library`, `module_utils`, `roles`, `group_vars`,
-  `host_vars` and `*_plugins` folders, `docs/` included. A document that is not a regular file (an executable, a link, a
+- A README-style file in an infrastructure folder is now judged as the document it is, so a pull request that changes only
+  such files can be approved like any other, but only for a short list: a `.md` or `.rst` file named `README`,
+  `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY`, or a `.md` or `.rst` file under a `docs` or `doc` folder. The
+  extension must be written exactly `.md` or `.rst` in the diff (lower case, on both sides of a rename): `.markdown`,
+  `.adoc`, `.asciidoc` and `README.MD` stay held, because Ansible skips only a lower-case `.md`, `.rst` or `.txt` in a
+  folder it reads. Every other file of those folders is still infrastructure. A Helm chart is found by a changed
+  `Chart.yaml` or by a `helm` or `charts` folder; there only the `README` at the chart's own root is let through. The
+  folders named `templates`, `crds`, `files`, `roles`, `group_vars`, `host_vars` and `.terraform`, and Ansible's
+  `inventory`, `inventories`, `library`, `module_utils` and `*_plugins` folders, keep their rule, `docs/` included. Known
+  limit: a chart the check cannot find (a chart at `helm/` itself, or one under another folder whose `Chart.yaml` is not
+  changed) can have a README or a `docs/` file approved; Helm reads such a file only when a template asks for it, and
+  then as data. A document that is not a regular file (an executable, a link, a
   submodule, or one whose file mode the diff does not show) and an executable document anywhere also stay held. The other
   sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
   named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the

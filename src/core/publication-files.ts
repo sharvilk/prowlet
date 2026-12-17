@@ -277,6 +277,9 @@ function addsPolicyDocument(path: string, changedLines: readonly string[] | null
   )
 }
 
+/** A path whose extension, exactly as written (no case folding), is `.md` or `.rst`: the only ones every tool that reads a folder skips. */
+const PROSE_EXTENSION = /\.(md|rst)$/
+
 const REGULAR_MODE = '100644'
 const EXECUTABLE_MODE = '100755'
 
@@ -489,7 +492,12 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
     isDocumentName(baseName(norm(file.path))) !== isDocumentName(baseName(norm(file.oldPath)))
   const regular =
     file.modes !== undefined && file.modes.length > 0 && file.modes.every((m) => m === REGULAR_MODE)
-  const asDocument = !mixed && regular
+  // Ansible skips only a lower-case `.md`, `.rst` or `.txt` in an inventory or module folder it reads, and it reads
+  // folders `ansible.cfg` names, so the extension is checked as written in the diff, before any case folding.
+  const writtenAsProse = [file.path, file.oldPath].every(
+    (p) => p === null || PROSE_EXTENSION.test(p),
+  )
+  const asDocument = !mixed && regular && writtenAsProse
   const now = kindOfPath(file.path, chartRoots, asDocument)
   const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, asDocument)
   if (now === 'lockfile' || before === 'lockfile') {

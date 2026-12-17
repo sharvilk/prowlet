@@ -3229,11 +3229,11 @@ describe('a document in an infrastructure folder', () => {
   it('is judged as the document it is, in every folder that makes a file infrastructure', () => {
     for (const p of [
       'infra/README.md',
-      'terraform/modules/vpc/README.markdown',
+      'terraform/modules/vpc/README.rst',
       'k8s/docs/runbook.rst',
-      'charts/app/README.adoc',
-      'helm/README.asciidoc',
-      'deploy/ansible/README.MD',
+      'charts/app/README.md',
+      'helm/README.md',
+      'deploy/ansible/README.md',
       'src/infrastructure/README.md',
       'cloudformation/README.md',
     ]) {
@@ -3291,6 +3291,16 @@ describe('a document in an infrastructure folder', () => {
       'ansible/files/notes.adoc',
       'terraform/templates/policy.md',
       'infra/.terraform/modules/x/README.md',
+      'k8s/app/templates/README.md',
+      'k8s/app/templates/docs/x.md',
+      'k8s/app/crds/README.md',
+      'k8s/app/crds/docs/x.md',
+      'k8s/app/files/README.md',
+      'k8s/app/files/docs/x.md',
+      'k8s/app/.terraform/README.md',
+      'k8s/app/.terraform/docs/x.md',
+      'terraform/template/README.md',
+      'terraform/template/docs/x.md',
     ]) {
       assert.equal(kind(p), 'infrastructure', p)
     }
@@ -3305,10 +3315,10 @@ describe('a document in an infrastructure folder', () => {
   it('is let through only from the allow-list: a README-like name, or a docs or doc folder', () => {
     for (const p of [
       'infra/README.md',
-      'infra/readme.RST',
-      'infra/CHANGELOG.markdown',
-      'terraform/CONTRIBUTING.adoc',
-      'k8s/CHANGES.asciidoc',
+      'infra/readme.rst',
+      'infra/CHANGELOG.md',
+      'terraform/CONTRIBUTING.rst',
+      'k8s/CHANGES.md',
       'pulumi/HISTORY.md',
       'infra/docs/anything.md',
       'terraform/modules/vpc/doc/notes.rst',
@@ -3325,9 +3335,40 @@ describe('a document in an infrastructure folder', () => {
       'infra/docs.md',
       'infra/READMES.md',
       'infra/runbook/index.md',
+      'infra/MYREADME.md',
+      'infra/notes-readme.md',
+      'infra/docker/x.md',
+      'infra/dockerdocs/x.md',
     ]) {
       assert.equal(kind(p), 'infrastructure', p)
     }
+  })
+
+  it('is let through only when its extension, as written, is exactly .md or .rst', () => {
+    for (const p of [
+      'ansible/environments/prod/README.adoc',
+      'ansible/environments/prod/README.MD',
+      'ansible/environments/prod/HISTORY.RST',
+      'ansible/environments/prod/docs/guide.markdown',
+      'infra/environments/prod/README.asciidoc',
+      'ansible/modules/docs/deploy.adoc',
+      'infra/README.markdown',
+      'infra/readme.Rst',
+      'infra/CHANGELOG.adoc',
+      'terraform/CONTRIBUTING.asciidoc',
+      'charts/app/README.adoc',
+      'infra/\uFF32\uFF25\uFF21\uFF24\uFF2D\uFF25.\uFF4D\uFF44',
+    ]) {
+      assert.equal(kind(p), 'infrastructure', p)
+    }
+    assert.equal(kind('infra/docs/README.adoc', { oldPath: 'docs/README.adoc' }), 'infrastructure')
+    assert.equal(
+      kind('ansible/environments/prod/README.adoc', { oldPath: 'docs/README.adoc' }),
+      'infrastructure',
+    )
+    assert.equal(kind('infra/README.md', { oldPath: 'infra/README.MD' }), 'infrastructure')
+    assert.equal(kind('infra/README.MD', { oldPath: 'infra/README.md' }), 'infrastructure')
+    assert.equal(kind('infra/docs/README.md', { oldPath: 'infra/README.md' }), null)
   })
 
   it('in a Helm chart only the README at the chart root is let through', () => {
