@@ -286,6 +286,7 @@ export const CORRECTED = 'confirmed_with_corrections'
 const VERDICTS: readonly string[] = ['confirmed', CORRECTED, 'refuted', 'unsure']
 
 /** What a confirmation that rests on something outside the checkout is read as, and how its reason starts. */
+export const OUTSIDE_REASON = 'Rests on something the checkout does not show.'
 export const OUTSIDE_REASON_PREFIX = 'Rests on something the checkout does not show: '
 
 /** The verdicts, and what was removed from the reasons the model gave. */
@@ -348,10 +349,14 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
     // A missing or odd `rests_on` reads as outside, and the finding becomes a question.
     const confirms = item.verdict === 'confirmed' || corrected
     if (confirms && item.rests_on !== 'code') {
+      // A correction upward is kept (when it has a reason): the question never asks less than main's confirmation did.
       byId.set(item.id, {
         verdict: 'unsure',
-        reason: OUTSIDE_REASON_PREFIX + reason.text,
+        reason: reason.text === '' ? OUTSIDE_REASON : OUTSIDE_REASON_PREFIX + reason.text,
         outside: true,
+        ...(corrected && reason.text.trim() !== '' && typeof item.severity === 'string'
+          ? { severity: item.severity as Severity }
+          : {}),
       })
       continue
     }

@@ -1136,6 +1136,14 @@ async function runPasses(
         // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
         finding.verdict = 'unsure'
         finding.verifierReason = verdict.reason
+        // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
+        if (
+          verdict.severity !== undefined &&
+          opened.has(comparablePath(finding.path)) &&
+          SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
+        ) {
+          finding.severity = verdict.severity
+        }
         continue
       }
       const unfounded =

@@ -113,6 +113,10 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     assert.match(prompt, /a live database or its schema, a cloud account, role, policy or bucket/)
     assert.match(
       prompt,
+      /a policy, role, grant, setting or schema written in the repository\) is "code"/,
+    )
+    assert.match(
+      prompt,
       /a planning document, a guide or a comment that says something exists is not proof/,
     )
     assert.match(

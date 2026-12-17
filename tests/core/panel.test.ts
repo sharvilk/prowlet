@@ -17,7 +17,9 @@ import type {
 } from '../../src/core/panel.js'
 import { decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { Decision } from '../../src/core/publication-types.js'
+import type { ApprovalMode } from '../../src/core/watch-scope.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import type { RequestLevels } from '../../src/core/changeRequest.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
@@ -3683,6 +3685,101 @@ describe('runPanel: the refuter’s verdicts', () => {
       assert.equal(panel.dropped[0]?.verdict, 'unsure')
     })
 
+    describe('through the approval and the request decision', () => {
+      const MODES: ApprovalMode[] = ['strict', 'balanced', 'lenient']
+      const minorOf = (text: string): string =>
+        text.replaceAll('\\"severity\\":\\"major\\"', '\\"severity\\":\\"minor\\"')
+      const run = async (
+        own: 'major' | 'minor',
+        fields: string,
+        reads: string[] = ['src/a.ts'],
+      ) => {
+        const lens = own === 'minor' ? minorOf(major) : major
+        const cross = own === 'minor' ? minorOf(agree) : agree
+        const { deps } = setup([lens, normal, cross, answer(fields, reads)])
+        return panelOf(await runPanel(deps, request))
+      }
+      const all: RequestLevels = { security: 'major', intent: 'major', other: 'major' }
+      const requestedOf = (panel: PanelResult): number => {
+        const verdict = panelVerdict(panel, { requestLevels: all })
+        assert.ok(verdict.ok)
+        return verdict.ok ? (verdict.verdict.requesting ?? 0) : -1
+      }
+
+      it('a major question never approves, in every mode, and never asks for changes', async () => {
+        const panel = await run('major', '"verdict":"confirmed","rests_on":"outside",')
+        for (const mode of MODES) {
+          assert.notEqual(decisionOf(panel, false, 'lens', mode).kind, 'approve', mode)
+        }
+        assert.equal(requestedOf(panel), 0)
+        const inCode = await run('major', '"verdict":"confirmed","rests_on":"code",')
+        assert.equal(requestedOf(inCode), 1, 'control: the confirmed major asks at these levels')
+      })
+
+      it('a minor question is counted as one minor, like a confirmed minor, in every mode', async () => {
+        const outside = await run('minor', '"verdict":"confirmed","rests_on":"outside",')
+        const inCode = await run('minor', '"verdict":"confirmed","rests_on":"code",')
+        for (const mode of MODES) {
+          assert.deepEqual(
+            decisionOf(outside, false, 'lens', mode),
+            decisionOf(inCode, false, 'lens', mode),
+            mode,
+          )
+        }
+      })
+
+      it('a correction up keeps the higher severity, so it is no minor and never approves', async () => {
+        const panel = await run(
+          'minor',
+          '"verdict":"confirmed_with_corrections","severity":"major","rests_on":"outside",',
+        )
+        assert.equal(panel.dropped[0]?.severity, 'major')
+        assert.equal(requestedOf(panel), 0)
+        for (const mode of MODES) {
+          assert.notEqual(decisionOf(panel, false, 'lens', mode).kind, 'approve', mode)
+        }
+      })
+
+      it('a correction up is not applied when the verifier never opened the file', async () => {
+        const panel = await run(
+          'minor',
+          '"verdict":"confirmed_with_corrections","severity":"major","rests_on":"outside",',
+          [],
+        )
+        assert.equal(panel.dropped[0]?.severity, 'minor')
+      })
+
+      it('a correction down is not applied: the question keeps the finding’s own severity', async () => {
+        const panel = await run(
+          'major',
+          '"verdict":"confirmed_with_corrections","severity":"nit","rests_on":"outside",',
+        )
+        assert.equal(panel.dropped[0]?.severity, 'major')
+        assert.equal(panel.dropped[0]?.lowered, false)
+        for (const mode of MODES) {
+          assert.notEqual(decisionOf(panel, false, 'lens', mode).kind, 'approve', mode)
+        }
+      })
+
+      it('an empty reason leaves no trailing colon', async () => {
+        const { deps } = setup([
+          major,
+          normal,
+          agree,
+          built(
+            '{"verdicts":[{"id":"F1","verdict":"confirmed","rests_on":"outside","reason":""}]}',
+            0.1,
+            ['src/a.ts'],
+          ),
+        ])
+        const panel = panelOf(await runPanel(deps, request))
+        assert.equal(
+          panel.dropped[0]?.verifierReason,
+          'Rests on something the checkout does not show.',
+        )
+      })
+    })
+
     it('control: rests_on "code" is confirmed and blocks, as before', async () => {
       const { deps } = majorFirst(answer('"verdict":"confirmed","rests_on":"code",'))
       const panel = panelOf(await runPanel(deps, request))
@@ -3820,6 +3917,7 @@ function decisionOf(
   panel: PanelResult,
   loweredHolds = false,
   refutedHolds: 'lens' | 'all' = 'lens',
+  approvalMode?: ApprovalMode,
 ): Decision {
   const verdict = panelVerdict(panel)
   assert.ok(verdict.ok)
@@ -3848,6 +3946,7 @@ function decisionOf(
         ...openApproval(head),
         loweredHoldsApproval: loweredHolds,
         refutedHoldsApproval: refutedHolds,
+        ...(approvalMode === undefined ? {} : { approvalMode }),
       },
     },
     true,
