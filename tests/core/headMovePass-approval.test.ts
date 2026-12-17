@@ -3,6 +3,7 @@
 // the pull request's state alone, or by another reviewer's request, once every gate holds over facts read fresh. A real in-memory state
 // database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
+import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -59,6 +60,8 @@ const SETTINGS: PostSettings = {
   loweredHoldsApproval: false,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
+  requestChanges: false,
+  requestLevels: DEFAULT_REQUEST_LEVELS,
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
 }

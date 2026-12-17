@@ -66,6 +66,7 @@ export const NOT_APPROVED_WHY = [
   'unread',
   'sensitive_files',
   'deletions_unsearched',
+  'hidden_in_code',
   'closed',
   'base_moved',
   'head_moved',
@@ -99,6 +100,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   deletions_unsearched: 'no check searched for remaining uses of the deleted files',
+  hidden_in_code:
+    'the change adds invisible characters to code, so PRowlet never approves it (the review says where)',
   closed: 'the pull request is closed',
   base_moved:
     'the pull request now targets another base branch than the one it was reviewed against',
@@ -153,6 +156,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   unread: 'author',
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
+  hidden_in_code: 'author',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -187,6 +191,8 @@ export type ApprovalGateFacts = {
   sensitiveKind: SensitiveKind | null
   /** The change only deletes files (no file a review reads) and no pass searched for what still uses them. */
   deletionsUnsearched: boolean
+  /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
+  hiddenInCode: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -224,7 +230,12 @@ export function localApprovalBlock(
 export function changeApprovalBlock(
   f: Pick<
     ApprovalGateFacts,
-    'labelBlocks' | 'intentRan' | 'unreadHolds' | 'sensitiveKind' | 'deletionsUnsearched'
+    | 'labelBlocks'
+    | 'intentRan'
+    | 'unreadHolds'
+    | 'sensitiveKind'
+    | 'deletionsUnsearched'
+    | 'hiddenInCode'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
@@ -232,6 +243,7 @@ export function changeApprovalBlock(
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
+  if (f.hiddenInCode) return 'hidden_in_code'
   return null
 }
 
@@ -303,6 +315,8 @@ export type ApprovalFactsInput = {
   sensitiveKind?: SensitiveKind | null
   /** Absent means false: only the decision knows, and the later looks follow a decision that already held this gate. */
   deletionsUnsearched?: boolean
+  /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
+  hiddenInCode?: boolean
   state: PrState | null
 }
 
@@ -321,6 +335,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     unreadHolds: i.unreadHolds === true,
     sensitiveKind: i.sensitiveKind ?? null,
     deletionsUnsearched: i.deletionsUnsearched === true,
+    hiddenInCode: i.hiddenInCode === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

@@ -156,6 +156,26 @@ max_gib = 5
     ])
   })
 
+  it('shows the line of every request-changes refusal, naming only the key in quotes', () => {
+    const refusals: [string, number, string][] = [
+      ['[repos."acme/api"]\npublish = "post"\nrequest_changes = "yes"\n', 3, 'request_changes'],
+      ['[repos."acme/*"]\npublish = "post"\nrequest_changes = true\n', 3, 'request_changes'],
+      ['[repos."acme/api"]\nrequest_changes = true\n', 2, 'request_changes'],
+      ['[repos."acme/api"]\npublish = "post"\nrequest_changes = true\n', 3, 'request_changes'],
+      ['[repos."acme/api"]\nrequest_changes_other = "minor"\n', 2, 'request_changes_other'],
+      ['[repos."acme/*"]\nrequest_changes_security = "major"\n', 2, 'request_changes_security'],
+    ]
+    for (const [text, line, key] of refusals) {
+      const [only, ...rest] = problems(text)
+      assert.deepEqual(rest, [], text)
+      const entry = text.includes('acme/*') ? 'acme/*' : 'acme/api'
+      assert.ok(
+        (only ?? '').startsWith(`line ${line}: 'repos.${entry}.${key}': 'repos.${entry}.${key}' `),
+        `${text} -> ${only}`,
+      )
+    }
+  })
+
   it('refuses an unknown key anywhere, so a misspelling is never a silent default', () => {
     assert.deepEqual(problems('quiet = 1\n'), ["line 1: 'quiet': unknown setting"])
     assert.deepEqual(problems('[schedule]\nquiet_hour = "22:00-07:00"\n'), [

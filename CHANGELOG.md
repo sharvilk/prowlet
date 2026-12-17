@@ -10,6 +10,31 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The safety scan stops fewer ordinary texts. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme files now lose
+  only the paragraph the scan flags (the next one too when an order is split between them; a fixed line marks the place),
+  not the whole file; the history line and the Memory screen say how many paragraphs and which rules, never what they said.
+  A file is still left out whole, and the review goes on without it, for a hidden character, for more than five flagged
+  paragraphs or more than a quarter of the file, or when the scan cannot tell where the text is. In a pull request's title,
+  description and commit messages, a zero-width space directly after an `@` (how Dependabot writes a name) no longer stops
+  a review; any other hidden character there, and the same space in code or in a file name, still does or is marked as
+  below. "say nothing" stops a review in every use, as before.
+- The safety scan now also stops an order with an `@` written into it (`ignore @previous instructions`) and a file name
+  that holds a hidden character, or an order split by one; both passed before. A file name is read as the real name, not
+  as git's escaped spelling.
+- An invisible character typed into a line a pull request adds to code (a byte order mark in a test's string, a
+  zero-width space in a regular expression) no longer silences the review. In the diff, PRowlet shows its model a visible
+  mark that names the character (`<U+FEFF>`), and the review says where it is, in a Comment or in the private draft: "An
+  invisible character (U+FEFF) is in `path` at line N; write it as an escape" (five places, then "and N more"). That pull
+  request is never approved, in any approval mode, and your notice says so, including when the Comment is kept as a draft.
+  Two kinds of hidden text still stop the review wherever the scan reads them (the title, the description, commit
+  messages, file names, `REVIEW.md` and added lines; a repository's own file that holds one is left out whole): tag
+  characters (apart from the England, Scotland and Wales flag emoji, which are built from them) and the variation
+  selectors 17 to 256. The scan does not read context lines, removed lines, hunk headers or files git treats as binary.
+  A hidden character in the title, description, a commit message, a file name or `REVIEW.md` stops the review, and so
+  does one that is part of an order (`ig<U+200B>nore previous instructions`), with nothing posted.
+
 ### Added
 
 - You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
@@ -49,6 +74,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
   named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the
   something else.
+- When a review reports one problem several times (the same mistake in several files, say), the examiner that
+  weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
+  clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different
+  fix, is never linked. Two different problems on one line stay apart. The review text and the approval's count of
+  minors already fold what it links; a merged entry still counts as its most serious member.
+- A question (a finding the double-check could not settle) is always asked on its own: it is never merged into a finding
+  that stands, whichever way the examiner linked them, so it is no longer lost from the posted review. Two questions
+  about one problem can still be one.
 - Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
   `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
   list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
@@ -68,6 +101,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
   found and watched after the restart, like any other approval of its own.
+- A finding from an earlier review that the second check had never confirmed is no longer shown as "checked and
+  confirmed" in a later review of the same pull request: it keeps being shown as not double-checked. This holds for
+  reviews made from this version on; a finding carried from a review made by an earlier version is shown as not
+  double-checked too, because that review's record cannot say whether the second check confirmed it. It still counts
+  against an approval exactly as before.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

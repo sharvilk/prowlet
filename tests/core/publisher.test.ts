@@ -1498,6 +1498,39 @@ describe('publish: the folded map', () => {
   })
 })
 
+describe('publish: the requesting ids', () => {
+  const kept = clean(finding('F1'))
+  const question = clean(finding('F2', { line: 40 }))
+  const given = (requesting: unknown) =>
+    build({
+      findings: {
+        blocking: [kept],
+        questions: [question],
+        dropped: [],
+        nits: [],
+        ...(requesting === undefined ? {} : { requesting }),
+      } as unknown as PublishFindings,
+    })
+
+  it('takes none, an empty list or ids of listed standing entries, and writes the same review for each', async () => {
+    const bodies: (string | undefined)[] = []
+    for (const requesting of [undefined, [], ['F1']]) {
+      const { input, rec } = given(requesting)
+      assert.equal((await publish(input)).kind, 'drafted')
+      bodies.push((rec.creates[0] as CreatePendingReview).body)
+    }
+    assert.equal(new Set(bodies).size, 1, 'nothing renders the ids')
+  })
+
+  it('refuses an id that is not a listed standing entry, a repeated id and a value that is not a list', async () => {
+    for (const requesting of [['F9'], ['F2'], ['F1', 'F1'], [1], 'F1', { F1: true }, null]) {
+      const { input, rec } = given(requesting)
+      assert.equal((await publish(input)).kind, 'bad_input', JSON.stringify(requesting))
+      assert.equal(rec.creates.length, 0)
+    }
+  })
+})
+
 describe('publish: the body it returns', () => {
   it('a draft returns exactly the body it sent', async () => {
     const { input, rec } = build()

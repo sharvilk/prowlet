@@ -75,6 +75,11 @@ export function isSecurityFinding(category: string, lens: string | undefined): b
   return category === 'security' || lens === 'security'
 }
 
+/** Whether a finding is an intent finding: the intent lens reported it, or it is tagged as an unmet claim of the pull request's text. */
+export function isIntentFinding(lens: string | undefined, claim: boolean | undefined): boolean {
+  return lens === 'intent' || claim === true
+}
+
 /** What was taken out of a finding's text. All zero means the model's text went through as it was. */
 export type TextSignals = {
   /** Secrets replaced by a marker. Above zero, the model had something it should never have had: treat the finding with suspicion. */

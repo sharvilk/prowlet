@@ -59,6 +59,8 @@ export type EarlierFinding = {
   lens: LensName
   /** It said the change does not do what the pull request claims. */
   claim: boolean
+  /** The verifier confirmed it when it was written: its stored verdict is `confirmed` in a record that says its verdicts are kept as they were. False for one never put to the verifier, one the verifier was unsure of or refuted, and any finding of a record made before that was said (it may have been relabelled `confirmed` without the verifier). */
+  verified: boolean
   kind: EarlierKind
   /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
   deletedBefore: boolean
@@ -145,6 +147,8 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   const joined: EarlierFinding = {
     ...base,
     claim: base.claim || other.claim,
+    // Findings joined into one entry count as confirmed only when each of them was.
+    verified: base.verified && other.verified,
     lens: LENS_WEIGHT(other.lens) > LENS_WEIGHT(base.lens) ? other.lens : base.lens,
   }
   // Findings joined into one entry stay set aside only when every one of them was set aside by the same note.
@@ -181,6 +185,8 @@ export function earlierFindingsOf(
 ): EarlierFinding[] {
   if (record === null) return []
   const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
+  // Only a record that says its verdicts are kept as they were can vouch for a stored `confirmed`.
+  const verdictsKept = record.coverage?.verdictsKept === true
   const candidates: Candidate[] = []
   for (const kept of record.findings) {
     // A severity or category this version does not know is kept at the heaviest weight, never dropped.
@@ -202,6 +208,7 @@ export function earlierFindingsOf(
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
+      verified: verdictsKept && kept.verdict === 'confirmed',
       kind,
       deletedBefore: deleted.has(comparablePath(kept.file)),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
@@ -368,7 +375,9 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
       ? 'unsure'
       : earlier.kind === 'refuted'
         ? 'refuted'
-        : 'confirmed'
+        : earlier.verified
+          ? 'confirmed'
+          : 'unverified'
   return {
     id: earlier.id,
     severity: earlier.severity,
@@ -425,9 +434,10 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
         bodyWords(finding.body) === bodyWords(earlier.body),
     )
     if (same === undefined) {
+      // A standing finding stays in `blocking` whether or not the verifier confirmed it: that is where it held before.
       const into = !isAboveNit(earlier.severity)
         ? out.nits
-        : earlier.verdict === 'confirmed'
+        : earlier.verdict === 'confirmed' || earlier.verdict === 'unverified'
           ? out.blocking
           : out.dropped
       into.push(earlier)

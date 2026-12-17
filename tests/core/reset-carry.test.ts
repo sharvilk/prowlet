@@ -2,6 +2,7 @@
 // stand, the repository pins), the databases it cannot read, the service when a stop or a rollback fails, and the
 // real file lock.
 
+import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import assert from 'node:assert/strict'
 import {
   chmod,
@@ -49,6 +50,8 @@ const SETTINGS: PostSettings = {
   loweredHoldsApproval: false,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
+  requestChanges: false,
+  requestLevels: DEFAULT_REQUEST_LEVELS,
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
 }

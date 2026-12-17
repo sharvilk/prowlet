@@ -29,8 +29,10 @@ import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding, Severity } from './findings.js'
 import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
-import { isRecord } from './jsonShape.js'
+import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
+import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
+import type { HiddenInCode } from './pretrust.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
@@ -107,6 +109,11 @@ export type PublishFindings = {
    * they point. Absent when nothing was absorbed.
    */
   folded?: Readonly<Record<string, readonly CleanedFinding[]>>
+  /**
+   * The ids of the `blocking` entries that may ask for changes (see changeRequest.ts). Absent when the repository's
+   * levels were not given. Nothing here renders it.
+   */
+  requesting?: readonly string[]
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -209,6 +216,8 @@ type Shared = {
   nitDetail?: NitDetail
   /** `[publishing] diagrams`: a posted Comment carries a finding's diagram (true, the default) or leaves it out. A draft always has it. */
   diagrams?: boolean
+  /** Where the change adds hidden characters to code: the body says each place in one fixed sentence, then how many more. Absent when it adds none. */
+  hidden?: HiddenInCode
   /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
   redacted?: boolean
   /** The owner's login, for the footer. */
@@ -762,7 +771,41 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
     return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
+  if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
+    return ['PRowlet found no findings.']
+  }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
+}
+
+/**
+ * One fixed sentence for each place a hidden character was found in the change's added lines (the scan keeps at most
+ * five), then how many more there are.
+ */
+export function hiddenLines(hidden: HiddenInCode | null | undefined): string[] {
+  if (hidden === null || hidden === undefined || hidden.places.length === 0) return []
+  return [
+    ...hidden.places.map(
+      (place) =>
+        `- An invisible character (${codePointLabel(place.cp)}) is in ${shown(place.path)} at line ${place.line}; write it as an escape.`,
+    ),
+    ...(hidden.more > 0 ? [`- and ${hidden.more} more`] : []),
+  ]
+}
+
+/** The hidden-character places tested field by field, with their own copy, or null. */
+function readHidden(value: unknown): HiddenInCode | null {
+  if (!isRecord(value) || !Array.isArray(value.places)) return null
+  const places: HiddenInCode['places'] = []
+  for (const entry of value.places as unknown[]) {
+    if (!isRecord(entry)) return null
+    const { path, line } = entry
+    const cp = wholeNumber(entry.cp)
+    if (!isText(path) || !isCount(line) || cp === null || cp > 0x10ffff) return null
+    places.push({ path, line, cp })
+  }
+  const more = wholeNumber(value.more)
+  if (more === null || places.length > MAX_HIDDEN_PLACES) return null
+  return { places, more }
 }
 
 /** How many findings the owner's notes set aside: the one count the posted review, the verdict and a held approval's body all use. */
@@ -889,6 +932,8 @@ function render(
   // The closed nits section, last before the footer and the marker.
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
+  const hiddenSection = hiddenLines(input.hidden)
+  if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
   if (input.since !== undefined) {
     const section = sinceLines(
       input.since,
@@ -1039,7 +1084,7 @@ function plan(
 }
 
 /** What `publish` keeps of its input after the one check: its own copy of every field it uses. */
-type ReadInput = Omit<Shared, 'readPull'> & {
+type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
   /** The writer's draft call, read once at the check and bound to its writer. */
@@ -1060,6 +1105,7 @@ type ReadInput = Omit<Shared, 'readPull'> & {
   nitDetail: NitDetail
   diagrams: boolean
   redacted: boolean
+  hidden: HiddenInCode | null
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
   headline: 'approved' | 'approved_with_comments' | 'short' | 'findings'
   /** Why a short Comment is not an approval. */
@@ -1207,6 +1253,19 @@ function readFolded(
   return copy
 }
 
+/** A copy of the `requesting` ids, or undefined when there are none given, or null when one is not the id of a listed standing entry. */
+function readRequesting(
+  value: unknown,
+  blocking: readonly CleanedFinding[],
+): readonly string[] | undefined | null {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return null
+  const listed = new Set<string>(blocking.map((entry) => entry.id))
+  const ids: unknown[] = [...value]
+  const named = ids.filter((id): id is string => typeof id === 'string' && listed.has(id))
+  return named.length === ids.length && new Set(named).size === named.length ? named : null
+}
+
 /**
  * The input tested field by field against its declared type, each field read once, or null. Nothing
  * else in `publish` runs before this, and nothing after it reads `given` again.
@@ -1293,8 +1352,10 @@ function readInput(given: PublishInput): ReadInput | null {
       return null
     if (foldNits !== undefined && typeof foldNits !== 'boolean') return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
-    const { redacted } = given as unknown as Record<string, unknown>
+    const { redacted, hidden } = given as unknown as Record<string, unknown>
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
+    const hiddenIn = hidden === undefined ? null : readHidden(hidden)
+    if (hidden !== undefined && hiddenIn === null) return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -1331,6 +1392,8 @@ function readInput(given: PublishInput): ReadInput | null {
       groups.nits,
     ])
     if (foldedIn === null) return null
+    const requestingIn = readRequesting(findings.requesting, groups.blocking)
+    if (requestingIn === null) return null
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
       !groups.questions.every((f) => isAboveNit(f.severity)) ||
@@ -1354,6 +1417,7 @@ function readInput(given: PublishInput): ReadInput | null {
         dropped: groups.dropped,
         nits: groups.nits,
         ...(foldedIn === undefined ? {} : { folded: foldedIn }),
+        ...(requestingIn === undefined ? {} : { requesting: requestingIn }),
       },
       lensesRan: lenses,
       notOpened: skipped,
@@ -1364,6 +1428,7 @@ function readInput(given: PublishInput): ReadInput | null {
       nitDetail: nitDetail ?? 'title',
       diagrams: diagrams ?? true,
       redacted: redacted === true,
+      hidden: hiddenIn,
       stateNotes: notes,
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),

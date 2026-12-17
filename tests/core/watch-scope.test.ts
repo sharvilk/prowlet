@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import {
   DEFAULT_REPO_SETTINGS,
+  REQUEST_CHANGES_AVAILABLE,
   DEFAULT_WATCH_CONFIG,
   parseWatchConfig,
   resolveRepo,
@@ -68,6 +69,8 @@ describe('the allow-list', () => {
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
+      requestChanges: false,
+      requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
       teams: false,
@@ -83,6 +86,8 @@ describe('the allow-list', () => {
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
+      requestChanges: false,
+      requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
     assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
@@ -419,5 +424,188 @@ describe('the allow-list', () => {
       error({ repos: { 'acme/*': { approve_requires_full_read: false } } }),
       /not allowed on an owner\/\* entry/,
     )
+  })
+})
+
+describe('request_changes and its levels', () => {
+  const on = (over: Record<string, unknown> = {}) => ({
+    repos: { 'acme/api': { publish: 'post', request_changes: true, ...over } },
+  })
+  const parsedOn = (raw: unknown): WatchConfig => {
+    const parsed = parseWatchConfig(raw, true)
+    assert.ok(parsed.ok, parsed.ok ? '' : parsed.error)
+    return parsed.config
+  }
+  const refusedOn = (raw: unknown): string => {
+    const parsed = parseWatchConfig(raw, true)
+    assert.ok(!parsed.ok, 'expected the configuration to be refused')
+    return parsed.error
+  }
+  const settings = (config: WatchConfig) => resolveRepo(config, 'acme/api').settings
+
+  it('is off, with the default levels, when nothing says otherwise', () => {
+    assert.equal(DEFAULT_REPO_SETTINGS.requestChanges, false)
+    assert.deepEqual(DEFAULT_REPO_SETTINGS.requestLevels, {
+      security: 'major',
+      intent: 'blocker',
+      other: 'blocker',
+    })
+    assert.equal(settings(ok({ repos: { 'acme/api': { publish: 'post' } } })).requestChanges, false)
+  })
+
+  it('this version cannot request changes yet: request_changes = true is refused with one sentence', () => {
+    assert.equal(REQUEST_CHANGES_AVAILABLE, false)
+    assert.equal(
+      error(on()),
+      "'repos.acme/api.request_changes' cannot be true yet: this version of PRowlet cannot request changes",
+    )
+    assert.equal(
+      settings(ok({ repos: { 'acme/api': { request_changes: false } } })).requestChanges,
+      false,
+    )
+  })
+
+  it('with the constant switched on, an exact entry that posts accepts true and its levels', () => {
+    const config = parsedOn(
+      on({
+        request_changes_security: 'blocker',
+        request_changes_intent: 'major',
+        request_changes_other: 'never',
+      }),
+    )
+    assert.equal(settings(config).requestChanges, true)
+    assert.deepEqual(settings(config).requestLevels, {
+      security: 'blocker',
+      intent: 'major',
+      other: 'never',
+    })
+    assert.deepEqual(settings(parsedOn(on())).requestLevels, DEFAULT_REPO_SETTINGS.requestLevels)
+    assert.deepEqual(
+      settings(parsedOn(on({ request_changes_intent: 'never' }))).requestLevels,
+      { security: 'major', intent: 'never', other: 'blocker' },
+      'a level that is not given keeps its default',
+    )
+  })
+
+  it('refuses a request_changes that is not true or false', () => {
+    for (const bad of ['true', 'yes', 1, 0, null, ['true']]) {
+      assert.equal(
+        refusedOn(on({ request_changes: bad })),
+        "'repos.acme/api.request_changes' must be true or false",
+        String(bad),
+      )
+    }
+  })
+
+  it('refuses request_changes = true without publish = "post" in the same entry, a missing publish counting as draft', () => {
+    const sentence =
+      '\'repos.acme/api.request_changes\' = true needs publish = "post" in the same entry'
+    assert.equal(refusedOn(on({ publish: 'draft' })), sentence)
+    assert.equal(refusedOn({ repos: { 'acme/api': { request_changes: true } } }), sentence)
+    // the wildcard does not lend its publish to an exact entry
+    assert.equal(
+      refusedOn({
+        repos: { 'acme/*': { publish: 'post' }, 'acme/api': { request_changes: true } },
+      }),
+      sentence,
+    )
+    // false never needs it
+    assert.equal(
+      settings(parsedOn({ repos: { 'acme/api': { request_changes: false } } })).requestChanges,
+      false,
+    )
+  })
+
+  it('refuses a level that is not major, blocker or never, for each kind', () => {
+    for (const key of [
+      'request_changes_security',
+      'request_changes_intent',
+      'request_changes_other',
+    ]) {
+      for (const bad of [
+        'minor',
+        'nit',
+        'MAJOR',
+        'Blocker',
+        '',
+        'always',
+        1,
+        0,
+        true,
+        false,
+        null,
+        ['major'],
+      ]) {
+        assert.equal(
+          refusedOn(on({ [key]: bad })),
+          `'repos.acme/api.${key}' must be "major", "blocker" or "never": a level below major is not allowed`,
+          `${key} ${String(bad)}`,
+        )
+      }
+      for (const good of ['major', 'blocker', 'never']) {
+        assert.ok(parseWatchConfig(on({ [key]: good }), true).ok, `${key} ${good}`)
+      }
+    }
+  })
+
+  it('accepts levels while request_changes is off or absent, and keeps them', () => {
+    const config = parsedOn({
+      repos: { 'acme/api': { request_changes_other: 'major', request_changes: false } },
+    })
+    assert.equal(settings(config).requestChanges, false)
+    assert.equal(settings(config).requestLevels.other, 'major')
+    assert.equal(
+      settings(ok({ repos: { 'acme/api': { request_changes_security: 'blocker' } } })).requestLevels
+        .security,
+      'blocker',
+    )
+  })
+
+  it('on an owner/* entry only request_changes = false is accepted: true and every level key are refused', () => {
+    assert.equal(
+      settings(parsedOn({ repos: { 'acme/*': { request_changes: false } } })).requestChanges,
+      false,
+    )
+    assert.equal(
+      refusedOn({ repos: { 'acme/*': { publish: 'post', request_changes: true } } }),
+      "'repos.acme/*.request_changes' is not allowed on an owner/* entry: requesting changes is a choice for one named repository",
+    )
+    for (const key of [
+      'request_changes_security',
+      'request_changes_intent',
+      'request_changes_other',
+    ]) {
+      for (const level of ['major', 'blocker', 'never']) {
+        assert.equal(
+          refusedOn({ repos: { 'acme/*': { [key]: level } } }),
+          `'repos.acme/*.${key}' is not allowed on an owner/* entry: requesting changes is a choice for one named repository`,
+          `${key} ${level}`,
+        )
+      }
+    }
+    // with the constant off, the wildcard sentence still comes first
+    assert.match(
+      error({ repos: { 'acme/*': { request_changes: true } } }),
+      /not allowed on an owner\/\* entry/,
+    )
+  })
+
+  it('an exact entry replaces a wildcard whole, levels included', () => {
+    const config = parsedOn({
+      repos: {
+        'acme/*': { request_changes: false },
+        'acme/api': { request_changes_other: 'never' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/docs').settings.requestLevels.other, 'blocker')
+    assert.equal(resolveRepo(config, 'acme/api').settings.requestLevels.other, 'never')
+  })
+
+  it('the four keys are known and any other request_ key is not', () => {
+    assert.match(
+      error({ repos: { 'acme/api': { request_changes_minor: 'major' } } }),
+      /unknown setting/,
+    )
+    assert.match(error({ repos: { 'acme/api': { request_change: true } } }), /unknown setting/)
   })
 })
