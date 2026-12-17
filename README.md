@@ -320,7 +320,10 @@ not approve, and a review that takes it back can approve in the same breath.
 
 What the author sees is one review that requests changes. Its first line says PRowlet, working for you, found N problems
 it double-checked and requests changes (a count and your login, nothing from the pull request or the model); the problems
-it rests on come first under **What needs a fix**; a closing line says what takes the request back.
+it rests on come first under **What needs a fix**; a closing line says what takes the request back: "This request goes
+away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @you can also
+dismiss it."
+
 
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
@@ -334,19 +337,42 @@ guess: a finding that merely stops appearing keeps it.
 **`prowlet request-changes off`** stops new requests at once, including one about to be posted. It never takes a request
 back that already stands, and says so; `prowlet pause` does the same, and both list what stands. If GitHub refuses to
 let PRowlet dismiss its own request (your account may not be allowed to dismiss reviews on that branch), you are told
-once, it tries again with a growing wait (ten minutes, then about as long as the refusal is old, and no oftener than once
-a day), `prowlet request-changes status` shows when, and it requests no more changes in that repository until the stuck
+once, it tries again less and less often, down to once a day (the first new try comes after ten minutes, the next after
+about as long as the refusal is old), `prowlet request-changes status` shows when, and it requests no more changes in that repository until the stuck
 request is gone; you can dismiss it on GitHub yourself. A review that hides characters in the code it adds is never a
 request: it goes out as the Comment it would have been, with the notice it always has.
 
+**If you dismiss it on GitHub yourself.** PRowlet notices (on its next pass, or at the start of its next review), no longer
+lists the request as standing and no longer holds an approval for it. It does not request changes on that pull request
+again by itself: the review is a Comment that says "PRowlet's request for changes here was dismissed on GitHub, so this
+review is a Comment. Ask for a review again to let it request changes." A review you ask for after the dismissal
+(`prowlet review`, or Review again) may request changes, and lifts the block for the ones that follow. A dismissal you
+make after you asked is still a dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
+the block. A dismissal PRowlet sent itself is not counted as yours.
+
 **What is not proved.** PRowlet's requests have not been run against a real GitHub repository, so GitHub's refusals are not
 known. PRowlet therefore takes an answer it did not expect for "a request may be live": a write whose answer was lost, a
-timeout, a server error or anything unrecognised is looked for by its marker, and when it is not found the review is kept as
-your private draft and you are told the request may be live. Only a clear refusal (401, 403, 404, 422, 429, another client
-error, or a refusal by PRowlet's own writer) is settled at once: PRowlet reads the reviews once, and when its request is not
-among them the request counts as not made. You are told "PRowlet could not request changes: GitHub refused it."; the review
-goes out as the Comment it would have been, or as your private draft when the answer was a rate limit. When even the draft
-is refused, the text is kept in the review record and the notice says where to read it.
+timeout, a server error, a conflict, a lock or anything unrecognised (408, 409, 423, 425, 499 and every 5xx included) is
+looked for by its marker, and when it is not found the review is kept as your private draft and you are told the request
+may be live. Only a clear refusal (401, 403, 404, 422, 429, another client error except those five, or a refusal by
+PRowlet's own writer) can be settled: PRowlet reads the whole list of reviews twice, a wait between, and when its request
+is not among them (a list that was cut, or a page that could not be read, is no answer, and neither are two requests that
+cannot be told apart) the request counts as not made. You are told "PRowlet could not request changes: GitHub refused it."
+(or "PRowlet could not send the request for changes." when PRowlet's own writer never sent it) and the review goes out as
+the Comment it would have been, after the wait GitHub asked for (at most a minute) when the answer was a rate limit. There
+is no private-draft fallback for a refused request any more: if that Comment cannot be written either, nothing is lost. The
+text it tried to send is kept in the review record, and the notice says "PRowlet could not post this review: GitHub was
+limiting writes. Read it with `prowlet ask <owner/repo#N> "show me the review"`, or review the pull request yourself." (the
+words after the colon in the first sentence are left out when GitHub gave another reason).
+
+**One request, even when GitHub's answers disagree.** Right before it writes a request, PRowlet reads the whole list of
+reviews once. A request of PRowlet's own (its marker and headline) that is your latest opinion and that no record has is
+taken as the live request, and no new one is made: the review is a Comment, and the request is taken back like any other
+when its problems are gone. When the list was cut or could not be read, no request is made. Every pass also looks once more,
+in the whole list, at each request it gave up as not made during the last day, and takes one that turns out to be there the
+same way; you are then told "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken
+back like any other." A request whose pull request has more reviews than PRowlet reads is looked for for three days, and
+then given up with a notice that tells you to check the pull request yourself.
 
 ### Earlier findings, new commits and asking again
 

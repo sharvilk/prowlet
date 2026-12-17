@@ -561,9 +561,9 @@ PRowlet's only when its id is in a live row, and nothing is ever dismissed on an
                         fingerprints, of the findings the request rests on; at most 200, empty when none were given),
                         fixed_keys (JSON list of those keys that a review which went out on its findings answered fixed, and
                         that no later review has shown again; added by migration 28, empty for a row from before),
-                        own_dismissal (PRowlet is about to dismiss the request, or the owner asked for a review while it
-                        stood: a dismissed review is then not the owner's doing), dismissed_by_owner (the row settled as
-                        already dismissed without that: no new request by itself until the owner asks for a review)
+                        own_dismissal (PRowlet is about to dismiss the request: a dismissed review is then not the
+                        owner's doing), dismissed_by_owner (the row settled as already dismissed without that: no new
+                        request by itself until a review the owner asked for starts)
   change_requests_live  UNIQUE (repo, number) WHERE state IN ('writing', 'standing'): one live request per pull request, as a
                         fact of the store; a second `logChangeRequest` answers `already` and the publisher writes nothing
   change_requests_due   (next_check_at, job_id) WHERE live: what the head-move pass lists
@@ -592,8 +592,14 @@ in one push has to be remembered until the others are fixed too. It never touche
 `markOwnDismissal(jobId)` sets `own_dismissal` on the live row; `clearRequest` calls it right before it sends a dismissal.
 `settleChangeRequest(.., 'already_dismissed', ..)` sets `dismissed_by_owner` only when `own_dismissal` is not set, and every other
 reason clears it. `hasOwnerDismissedRequest(repo, number)` is true while a row of the pull request has it, and `requestReview` (the
-owner asking for a review, from the command line or the window) clears it on every row of the pull request and sets `own_dismissal`
-on the live one, so a request dismissed after the ask is not held against the review that ask started.
+owner asking for a review, from the command line or the window) clears it on every row of the pull request and marks nothing
+on a request that stands, so a dismissal made after the ask is still the owner's. `forgetOwnerDismissal(repo, number)` clears it
+too: the publish step calls it when a review the owner asked for starts, after it has settled a dismissal made before it was noticed.
+
+`listLostChangeRequests(since, limit)` gives the rows given up as `lost` with no review id since a time (newest first), and
+`adoptLostChangeRequest(jobId, reviewId, now)` makes such a row `standing` again with the id of a request found on GitHub after
+all (false when the row is not one, or the pull request already has a live row). `prowlet reset` carries the rows marked
+`dismissed_by_owner` (the rows alone), so the block survives it.
 
 Migration 26 is additive: one table and two indexes, nothing rebuilt, so an upgrade does not move a row or change how any
 existing query reads. An older PRowlet refuses a version 26 file ("from a newer PRowlet"). Version 27 (a rebuild of `review_records`, above) and version 28 (`fixed_keys`, an `ALTER TABLE` of the ledger, so migration 26 itself stays as released) are the only migrations after it.

@@ -2563,7 +2563,7 @@ and the findings themselves.
 | the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, kind and severity (see "Which findings may request changes") | not a request |
 | a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
 | a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
-| a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, with no ask for a review since | `owner_dismissed_request` |
+| a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, until a review the owner asked for starts; a job the owner asked for (`job.asked > 0`) is never held by it | `owner_dismissed_request` |
 | what the owner dismissed | the dismissals as they are now, and the review's own dismissals and notes read again | no request |
 
 The policy reads `changes` strictly: only an exact `true` enables, only `none` or `stands` is a known standing, and anything
@@ -2586,7 +2586,7 @@ owner's notice says why.
 | `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... what you set aside, or the levels, changed while the review ran.` |
 | `request_standing` | a ledger row appeared | `... a request for changes of PRowlet's own already stands on this pull request.` |
 | `request_refused_before` | a request in this repository could not be taken back | `... an earlier request for changes in this repository could not be taken back.` |
-| `owner_dismissed_request` | the owner dismissed PRowlet's request on GitHub by hand and has not asked for a review of the pull request since (`hasOwnerDismissedRequest`) | `PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again to let it request changes.` |
+| `owner_dismissed_request` | the owner dismissed PRowlet's request on GitHub by hand and no review they asked for has started since (`hasOwnerDismissedRequest`; never for a review that is itself the owner's ask) | `PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again to let it request changes.` |
 | `not_logged` | the ledger row could not be written | `... PRowlet could not record the request before posting it.` |
 | `hidden_in_code` | the change adds hidden characters to code (the policy already returns the Comment; the last look reads the same fact again) | `... the change adds invisible characters to code (the review says where).` |
 | `refused` | not a last-look reason: the request was written and GitHub refused it for certain, and the reviews showed none | `PRowlet could not request changes: GitHub refused it.` (below) |
@@ -2609,9 +2609,11 @@ next request. The ledger's partial unique index admits one live row per pull req
 | a crash after the row, before the call | nothing | at the next start the job is finished as `done` with a needs-you notice ("PRowlet stopped while requesting changes on this commit and will not request again; it is looking for the review on GitHub. Check the pull request."), not put back in the queue; the head-move pass finds nothing and gives the row up (a `lost` row, one notice) once the pull request has moved, closed, or a day has passed |
 | a crash after the call, before the row is recorded | a request | the same start-up finish; the pass finds the review by its marker and its headline, and marks the row `standing` |
 | GitHub refused it for certain (401, 403, 404, 422, 429 or another 4xx except 408, 409, 423, 425 and 499, which are read as a fault that may have landed; or the writer's own refusal: kinds `auth`, `forbidden`, `not_found`, `rate_limited`, `rejected`, `pending_review_exists`, `line_not_in_diff`, `commit_not_in_pull_request`, `bad_request`) | nothing, once the reviews show it | the whole list of reviews is read twice, a wait between, for the marker (a list that was cut, or a page that could not be read, is unreadable, never "none"). Found: it is the request, recorded. Read twice and not found: the row is settled as never made (`lost`, no notice of its own), and the review goes out as the ordinary Comment, by the same path as any Comment: its own last look, a private draft when that says no, a lost answer looked for, a failed write reported as one. The notice is "PRowlet could not request changes: GitHub refused it.", or, for a request the writer refused to send before GitHub was asked (`bad_request`), "PRowlet could not send the request for changes.". The reviews could not be read, or the row will not settle: the next row applies |
+| the request was refused for certain and the reviews showed none, and the Comment that follows is limited too (429 and the like) | nothing | the rate-limited request waits the time GitHub asked (`retryAfterMs`, at most 60 seconds) before the Comment goes out; when the Comment is refused as well, the write fails for good and the failure carries the text it tried to send (`body`): the review record keeps it as `draftText`, nothing is posted, and the notice is "PRowlet could not post this review: GitHub was limiting writes. Read it with `prowlet ask <owner/repo#N> "show me the review"`, or review the pull request yourself." (the sentence names the real pull request; "... could not post this review. Read it with ..." for a failure that is not a limit). There is no private-draft fallback for a refused request |
 | the answer was lost, or a timeout, a server error, an answer nobody can read, or the look at the reviews failed | maybe a request | the review is looked for by its marker (twice, a wait between); found: recorded; not found: the review is kept as a private draft, the notice is "PRowlet may have requested changes on this pull request but could not confirm it, so check the pull request.", and the row stays `writing` for the pass; no second request |
 | the write never reached GitHub (`token_unavailable`, `refused_after_stop`) | nothing | the same draft, and the notice says the request could not be posted; the row stays until the pass gives it up |
 | the draft cannot be written either (after an answer that may have landed) | maybe a request | a needs-you notice that says the request may be live |
+| a request of PRowlet's own stands that no ledger row has (a request GitHub made after answering that it had not, or a crash that lost the row) | a request | before a request is written, the whole reviews list is read once (`adoptOrphan`): the viewer's latest opinion, `CHANGES_REQUESTED`, carrying PRowlet's marker (any head) and headline, whose id is in no row of the pull request, is logged as the live row (with the head its marker names) and recorded, and no new request is made: the review is the Comment that says a request stands. A list that was cut or cannot be read means no request: the ordinary Comment, no row |
 | a row from an earlier attempt exists and no review is found | | "PRowlet recorded a request for changes on this pull request earlier but could not find the review, so it will not request again. Check the pull request." |
 | the record cannot be written after the call | a request | nothing is undone: the pass finds the review by its marker |
 | the review is too long to post (more than 60,000 characters even by title) | nothing | the owner is told it is too long; no row |
@@ -2619,7 +2621,10 @@ next request. The ledger's partial unique index admits one live row per pull req
 **GitHub's refusals are not proved.** The real GitHub test of the request call was not run, so what GitHub answers to a
 request on one's own pull request, a refused dismissal on a protected branch and the like is documented, not observed.
 An answer that is not a plain success is therefore treated as "a request may be live" unless it is a clear refusal and the
-reviews, read once, show no request of PRowlet's: then, and only then, the request counts as not made. A timeout, a server
+reviews, read whole and twice, show no request of PRowlet's (two marked requests on one head are unreadable, never "none"):
+then, and only then, the request counts as not made. Even then a request GitHub did make stays possible (a gateway can
+answer after GitHub committed, and a list can lag), so the request path reads the whole list once more before it writes the
+next request, and the pass looks again at every row given up as not made in the last 24 hours (see the next section). A timeout, a server
 error, an answer nobody can read and a look that failed keep the row and the doubt, so a second request is never made on top
 of one that may stand.
 
@@ -2730,9 +2735,10 @@ evidence itself, and the next review takes its earlier findings from that record
 again and its absence must not lift the request. A request whose problems are fixed over several pushes is taken back with
 the last one: a review is asked only about the findings the review before it still listed, so a problem fixed in one push is
 not asked about in the next. The ledger row therefore keeps, beside the keys it rests on, the ones already answered fixed
-(`fixed_keys`). A key enters from a review that went out on its findings (a review handed to the owner or stopped adds
-nothing) and whose follow-up check answered it fixed with a founded citation; it leaves when a later review shows the same
-finding again. `requestStandingFromPanel` and `requestStandingFromRecord` read these keys beside the current answers (the
+(`fixed_keys`). A key enters from a review that went out on its findings and whose follow-up check answered it fixed with a
+founded citation; it is recorded only after the review's outcome is known (the publish step keeps it when the outcome is a
+posted Comment or an approval), so a review handed to the owner, kept as a draft, stopped or whose Comment failed adds
+nothing; it leaves when a later review shows the same finding again. `requestStandingFromPanel` and `requestStandingFromRecord` read these keys beside the current answers (the
 record's own `answeredFixed` still needs a checked later review). A finding that is still in the
 record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
 request; so does a record whose follow-up did not run and a request whose row has no keys. Lowering a level in the settings
@@ -2752,11 +2758,23 @@ review that does not prove, change nothing. The head-move pass calls it for each
 that is in the pinned repository, while PRowlet is not paused and the configuration can be read (the history says "PRowlet found its request for changes dismissed on the pull
 request, so it no longer stands"), and the publish step calls it before it decides a live review, so a review never says that a
 request still stands when it does not, and an approval is not held by one that is gone. After the owner dismissed it, PRowlet does not request changes on that pull request again by itself:
-the review is a Comment, and the owner's notice reads "You dismissed PRowlet's request for changes here, so this review is a
-Comment. Ask for a review again to let it request changes." The owner asking for a review of the pull request (`prowlet review`,
-or Review again) lifts that, whether the ask came after the dismissal was noticed or before. A dismissal that PRowlet sent
+the review is a Comment, and the owner's notice reads "PRowlet's request for changes here was dismissed on GitHub, so this review is a
+Comment. Ask for a review again to let it request changes." The row is marked when it settles as already dismissed
+(`dismissed_by_owner`); a review the owner asked for may request changes whatever is marked (`job.asked > 0`), and when it
+starts (after `refresh` has settled a dismissal made before it was noticed) the publish step clears the mark
+(`forgetOwnerDismissal`), so the reviews that follow are not held. The owner's ask itself (`prowlet review`, or Review
+again) lifts a mark already set and marks nothing on a request that stands: a dismissal made after an ask is still the
+owner's, so the next review PRowlet makes by itself is a Comment. A dismissal that PRowlet sent
 itself is not the owner's: `clearRequest` marks the row (`own_dismissal`) right before it writes the dismissal, so a crash
-between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block. A `writing` row is given up as lost only on a whole list of reviews: a list that was cut, or a page that could not be read, leaves it as it is.
+between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block. A `writing` row is given up as lost only on a whole list of reviews: a list that was cut, or a page that could not be read, leaves it as it is, for 72 hours (`REQUEST_UNREADABLE_GIVE_UP_MS`); after that it is given up as lost with the notice "PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. ..." so a pull request with more reviews than are read does not keep a row `writing` for ever.
+
+**A request given up as never made may stand after all.** Every head-move pass looks, in the whole reviews list, at each row
+given up as `lost` with no review id in the last 24 hours (`adoptLostRequests`, at most 20 rows a pass; a dry pass writes
+nothing): a request that is the viewer's latest opinion, carries PRowlet's marker and headline, names the row's head and is in
+no row of the pull request (`findOrphanRequest`) is adopted. The row stands again with its id (`adoptLostChangeRequest`; not
+when the pull request already has a live row), one history line says so, and the owner is told "PRowlet's request for changes
+did land on GitHub after all; it is now tracked and will be taken back like any other." A cut or unreadable list changes
+nothing. Together with the look before every request, a refused request that landed is one request in every ending.
 
 **Paused writes nothing.** `prowlet pause` and `prowlet status` list the requests that still stand, in the words "N requests for
 changes of yours still stand and are not taken back while PRowlet is paused: owner/repo#12, ..." (at most ten, then "and N
@@ -2767,7 +2785,7 @@ adds one pull request read per pass while it is kept (every pass for an hour, th
 reviews' list (one page for up to 100 reviews) in a pass that reconciles, takes it back or finds it unprovable, and in every pass that finds a standing row due on an open pull request, to see that the request is still there (`settleIfGone`). A row listed in
 the pass counts as standing for the request reserve, like an unsettled approval: it is read through the unguarded port.
 
-**`prowlet reset`.** A live row, the job it points at and the pull request's head record are carried with the standing approvals
+**`prowlet reset`.** A request the owner dismissed by hand keeps its block: the ledger rows marked `dismissed_by_owner` are carried (the rows alone, not their jobs, and the pull request is not watched for them). A live row, the job it points at and the pull request's head record are carried with the standing approvals
 (the SQL in `ports/history.ts` and the store's own definition of a live row agree; a test runs both), and with them the review
 record of the request's own job and the owner's live dismissals of that pull request, so the next review is asked about the
 request's findings (its follow-up check) and a dismissal still settles one: a carried request is cleared by its pull request
