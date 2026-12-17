@@ -47,11 +47,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `.adoc`, `.asciidoc` and `README.MD` stay held, because Ansible skips only a lower-case `.md`, `.rst` or `.txt` in a
   folder it reads. Every other file of those folders is still infrastructure. A Helm chart is found by a changed
   `Chart.yaml` or by a `helm` or `charts` folder; there only the `README` at the chart's own root is let through. The
-  folders named `templates`, `crds`, `files`, `roles`, `group_vars`, `host_vars` and `.terraform`, and Ansible's
-  `inventory`, `inventories`, `library`, `module_utils` and `*_plugins` folders, keep their rule, `docs/` included. Known
-  limit: a chart the check cannot find (a chart at `helm/` itself, or one under another folder whose `Chart.yaml` is not
-  changed) can have a README or a `docs/` file approved; Helm reads such a file only when a template asks for it, and
-  then as data. A document that is not a regular file (an executable, a link, a
+  folders named `templates`, `crds`, `files`, `roles`, `group_vars`, `host_vars` and `.terraform`, any folder whose name
+  ends in `.d` (`conf.d`, `logrotate.d`), and Ansible's `inventory`, `inventories`, `library`, `module_utils` and
+  `*_plugins` folders, keep their rule, `docs/` included. Known limit: a chart the check cannot find can have a file
+  approved: a `README` within one folder of a `helm` or `charts` folder that is itself the chart (`helm/docs/README.md`),
+  or a README or `docs/` file of a chart under another folder whose `Chart.yaml` is not changed (`k8s/app/docs/x.md`);
+  Helm reads such a file only when a template asks for it, and then as data. A document that is not a regular file (an executable, a link, a
   submodule, or one whose file mode the diff does not show) and an executable document anywhere also stay held. The other
   sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
   named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the

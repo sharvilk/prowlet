@@ -3397,6 +3397,8 @@ describe('a document in an infrastructure folder', () => {
       'ansible/inventory/README.md',
       'ansible/inventory/docs/x.md',
       'ansible/inventories/prod/hosts.asciidoc',
+      'ansible/inventories/prod/README.md',
+      'ansible/inventories/docs/x.md',
       'ansible/library/deploy.adoc',
       'ansible/library/docs/x.md',
       'ansible/module_utils/README.md',
@@ -3409,6 +3411,18 @@ describe('a document in an infrastructure folder', () => {
     ]) {
       assert.equal(kind(p), 'infrastructure', p)
     }
+  })
+
+  it('nothing in a .d folder is let through, whose every file its tool reads as configuration', () => {
+    for (const p of [
+      'infra/conf.d/README.md',
+      'infra/logrotate.d/docs/x.md',
+      'k8s/app/sudoers.d/CHANGELOG.md',
+    ]) {
+      assert.equal(kind(p), 'infrastructure', p)
+    }
+    for (const p of ['infra/README.md', 'infra/docs/conf.md', 'infra/docs/d/README.md'])
+      assert.equal(kind(p), null, p)
   })
 
   it('is a document only when every side of the change is a regular file', () => {

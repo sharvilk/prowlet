@@ -288,11 +288,13 @@ const isDocumentName = (name: string): boolean => /\.(md|markdown|rst|adoc|ascii
 
 /**
  * A folder whose files a tool renders, copies or loads whatever their extension (a chart's `templates/` and `crds/`,
- * Ansible's `templates/`, `files/` and `roles/`, a Terraform `.terraform/` cache): a document in one is not inert, so it
- * keeps the folder's infrastructure rule. The allow-list in `isInertDocument` is the main rule; this is the second net
- * under it, so a `docs/` folder or a readme file inside one of these folders is still held.
+ * Ansible's `templates/`, `files/` and `roles/`, a Terraform `.terraform/` cache, and a `.d` folder such as `conf.d/` or
+ * `logrotate.d/`, whose every file its tool reads as configuration): a document in one is not inert, so it keeps the
+ * folder's infrastructure rule. The allow-list in `isInertDocument` is the main rule; this is the second net under it, so
+ * a `docs/` folder or a readme file inside one of these folders is still held.
  */
-const LOADED_FOLDER = /(^|\/)(templates?|crds|files|roles|group_vars|host_vars|\.terraform)\//
+const LOADED_FOLDER =
+  /(^|\/)(templates?|crds|files|roles|group_vars|host_vars|\.terraform|[^/]+\.d)\//
 
 /** Ansible folders whose files are read as inventory, modules or plugins whatever their extension, `docs/` included. */
 const ANSIBLE_LOADED_FOLDER =
@@ -484,12 +486,9 @@ export function chartRootsOf(files: ChangedFile[]): string[] {
  * either side is sensitive. A lockfile counts unless the change is only hashes (see `isHashesOnly`).
  */
 export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): SensitiveKind | null {
-  // A rename between a document and anything else is judged by the folder rules as if the document were not one; so is a
-  // file that only has a document's name: one whose mode on any side is unknown or is not a regular file's (a script, a
-  // link, a submodule).
-  const mixed =
-    file.oldPath !== null &&
-    isDocumentName(baseName(norm(file.path))) !== isDocumentName(baseName(norm(file.oldPath)))
+  // A file is judged as a document only when every side of the change is a regular file written as `.md` or `.rst`; a
+  // rename between a document and anything else, and a file whose mode on any side is unknown or is not a regular file's
+  // (a script, a link, a submodule), is judged by the folder rules as if it were not one.
   const regular =
     file.modes !== undefined && file.modes.length > 0 && file.modes.every((m) => m === REGULAR_MODE)
   // Ansible skips only a lower-case `.md`, `.rst` or `.txt` in an inventory or module folder it reads, and it reads
@@ -497,7 +496,7 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
   const writtenAsProse = [file.path, file.oldPath].every(
     (p) => p === null || PROSE_EXTENSION.test(p),
   )
-  const asDocument = !mixed && regular && writtenAsProse
+  const asDocument = regular && writtenAsProse
   const now = kindOfPath(file.path, chartRoots, asDocument)
   const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, asDocument)
   if (now === 'lockfile' || before === 'lockfile') {
