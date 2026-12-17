@@ -827,8 +827,8 @@ export type PullView = {
     /** How the job was found: by the first-start search or by a notification. */
     source: QueuedJob['source']
   }[]
-  /** What the finished reviews did, newest first. */
-  outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
+  /** What the finished reviews did, newest first; `withdrawn` is an approval that PRowlet has since taken back or that no longer stands. */
+  outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number; withdrawn: boolean }[]
   /** Notifications about it, newest first; `waiting` is true while one still waits on you. */
   notifications: (InboxItem & { waiting: boolean; commit: string | null; dry: boolean })[]
   /** The history rows about it, newest first. */
@@ -872,7 +872,12 @@ export function pullView(input: PullInput): PullView {
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
       .sort((a, b) => b.outcomeAt - a.outcomeAt || b.jobId - a.jobId)
-      .map((o) => ({ kind: o.kind, headSha: o.postedHead, at: o.outcomeAt })),
+      .map((o) => ({
+        kind: o.kind,
+        headSha: o.postedHead,
+        at: o.outcomeAt,
+        withdrawn: o.kind === 'approved' && o.approvalSettled,
+      })),
     notifications: mine.map((n) => ({
       ...itemOf(n, now),
       commit: n.headSha,

@@ -508,6 +508,22 @@ function markLine(text: string, bomOk: boolean): { text: string; cps: number[]; 
   return cps.length === 0 ? { text, cps, stops } : { text: out + text.slice(from), cps, stops }
 }
 
+/** The code the scan gives a character standing alone, or null when it does not count it as hidden. */
+export function hiddenCodeOf(cp: number): string | null {
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return null
+  let found: string | null = null
+  eachHidden(String.fromCodePoint(cp), false, false, (_at, _width, _cp, code) => {
+    found = code
+    return false
+  })
+  return found
+}
+
+/** A text with each hidden character the scan counts shown as its visible mark (`<U+202E>`), so a name stays true. */
+export function markHidden(text: string): string {
+  return markLine(text, false).text
+}
+
 // ---------------------------------------------------------------------------------------------
 // Steering phrases
 // ---------------------------------------------------------------------------------------------
@@ -2292,6 +2308,81 @@ export function shownDiff(diff: string): string {
     out.push(marked.cps.length === 0 ? r.row : `+${marked.text}`)
   }
   return out.join('\n')
+}
+
+/**
+ * Where one signal was found, for the owner: its source and code, and for a hit in a changed file the file's path, the
+ * line in the new file and the hidden character's code point. Never the text that matched.
+ */
+export type ScanStop = {
+  source: SignalSource
+  code: string
+  path?: string
+  line?: number
+  cp?: number
+}
+
+/** The signals that stopped a review, located: the first `MAX_SCAN_STOPS` and how many there were in all. */
+export type ScanStops = { signals: ScanStop[]; total: number }
+
+/** Most places a stored scan lists; the rest are counted in `total`. */
+export const MAX_SCAN_STOPS = 5
+
+/** The longest path a located signal keeps. */
+const MAX_STOP_PATH = 300
+
+/**
+ * The signals of a scan with where each stands: for a hit in an added line, the file, the line in the new file and the
+ * hidden character; for a file name, the file; for the title, description and commit messages, the line inside the
+ * text. The same signal found twice (the scan reads the text twice) counts once.
+ */
+export function locateSignals(diff: string, signals: readonly Signal[]): ScanStops {
+  const unique: Signal[] = []
+  const seen = new Set<string>()
+  for (const s of signals) {
+    const key = `${s.source}|${s.commit ?? ''}|${s.file ?? ''}|${s.line ?? ''}|${s.code}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(s)
+  }
+  const listed = unique.slice(0, MAX_SCAN_STOPS)
+  const wanted = new Set(
+    listed.filter((s) => s.line !== undefined && s.file !== undefined).map((s) => s.line as number),
+  )
+  const paths: (string | null)[] = []
+  const rows = new Map<number, { text: string; bomOk: boolean; newNo: number | null }>()
+  if (wanted.size > 0) {
+    let headers = 0
+    for (const r of diffRows(diff)) {
+      if (r.kind === 'header') paths[headers++] = newSidePath(r.text)
+      if (r.kind === 'added' && wanted.has(r.no))
+        rows.set(r.no, { text: r.text, bomOk: r.bomOk, newNo: r.newNo })
+    }
+  }
+  return {
+    signals: listed.map((s): ScanStop => {
+      const stop: ScanStop = { source: s.source, code: s.code }
+      if (s.file !== undefined && (s.source === 'added-line' || s.source === 'file-name')) {
+        const path = paths[s.file]
+        if (path !== null && path !== undefined) stop.path = path.slice(0, MAX_STOP_PATH)
+      }
+      if (s.source === 'added-line' && s.line !== undefined) {
+        const row = rows.get(s.line)
+        if (row?.newNo != null) stop.line = row.newNo
+        if (row !== undefined) {
+          eachHidden(row.text, row.bomOk, false, (_at, _width, cp, code) => {
+            if (code !== s.code) return true
+            stop.cp = cp
+            return false
+          })
+        }
+      } else if (s.line !== undefined && s.source !== 'file-name') {
+        stop.line = s.line
+      }
+      return stop
+    }),
+    total: unique.length,
+  }
 }
 
 /**

@@ -1119,6 +1119,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         id: f.id,
         key: f.key,
         storedIds: f.storedIds,
+        dismissed: f.dismissed !== null,
       })),
       foldDuplicates: config.publishing.foldDuplicates,
       dismissals: store.listDismissals(key, number),

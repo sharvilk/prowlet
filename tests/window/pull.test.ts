@@ -16,6 +16,7 @@ type Pull = {
   pullView(doc: unknown, now: number, tab?: string): Node[]
   findingCard(finding: unknown, hold?: unknown, repo?: string | null): Node
   passPanel(detail: unknown): Node
+  summaryLine(detail: unknown): string
   verdictWords(finding: unknown): string
   clock(ms: number | null): string
   totalWords(ms: number): string
@@ -1351,6 +1352,216 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.ok(text.includes('Set aside by your note m-3f9a1c20.'))
     assert.ok(text.includes('A finding was set aside by one of your notes, so none stands.'))
     assert.equal(text.includes('No finding stood after the verifier.'), false)
+  })
+})
+
+// A review that ran and left the pull request to its owner: the card in the order the owner needs it.
+describe('the card of a review that left the pull request to its owner', () => {
+  const STOP = {
+    stopped: [
+      [
+        'An invisible character (U+FEFF, byte order mark) is in ',
+        { code: 'tests/a.test.ts' },
+        ', line 38.',
+      ],
+      ['The scan found 2 more places.'],
+    ],
+    author: 'This review was not posted, so the author has not seen it. It found 1 major, 1 minor.',
+    approval: 'The 1 major would have stopped an approval too.',
+    todo: [
+      'Ask the author to write it as an escape (',
+      { code: 'uFEFF' },
+      '), or review it yourself on GitHub.',
+    ],
+    again: null,
+    copy: true,
+  }
+  const NOTE = {
+    id: 9,
+    kind: 'needs_you',
+    repo: 'acme/api',
+    number: 412,
+    title: 'Add retry to the uploader',
+    commit: HEAD,
+    counts: null,
+    why: 'The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.',
+    at: '2026-11-25T20:36:00.000Z',
+    ageMs: 24 * 60_000,
+    waiting: true,
+  }
+  const stopDoc = (story: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    view({
+      notifications: [NOTE],
+      outcomes: [{ kind: 'needs_you', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      draft: null,
+      detail: detail({ postedKind: 'nothing', forAuthor: '**Major: x** (`a.ts:1`)' }),
+      story: { head: HEAD, stop: STOP, ...story },
+      ...extra,
+    })
+  const whyOf = (nodes: Node[]): Node => {
+    const why = nodesOf(nodes, (n) => String(n.attrs['class']).startsWith('why'))[0]
+    assert.ok(why)
+    return why
+  }
+
+  const rowsOf = (nodes: Node[]): [string, string][] =>
+    nodesOf(nodes, (n) => n.attrs['class'] === 'stop-row').map((row) => [
+      textOf(row.children[0] as Node),
+      textOf(row.children[1] as Node),
+    ])
+
+  it('draws four labelled rows in order, then where it is', () => {
+    const why = whyOf(stopDoc({}))
+    assert.deepEqual(rowsOf([why]), [
+      [
+        'Stopped by',
+        'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.The scan found 2 more places.',
+      ],
+      ['The author', STOP.author],
+      ['Approval', STOP.approval],
+      [
+        'What to do',
+        'Ask the author to write it as an escape (uFEFF), or review it yourself on GitHub.',
+      ],
+    ])
+    assert.equal(nodesOf([why], (n) => n.tag === 'dl').length, 1)
+    assert.equal(nodesOf([why], (n) => n.tag === 'dt').length, 4)
+    const last = nodesOf([why], (n) => String(n.attrs['class']).startsWith('why-line')).map(textOf)
+    assert.ok((last[0] ?? '').includes('On commit b7d4e90'))
+    assert.ok(!textOf(why).includes('Open it on GitHub and review it yourself'))
+  })
+
+  it('leaves out a row with nothing true to say', () => {
+    const labels = (stop: Record<string, unknown>) =>
+      rowsOf([whyOf(stopDoc({ stop: { ...STOP, ...stop } }))]).map(([label]) => label)
+    assert.deepEqual(labels({ author: null }), ['Stopped by', 'Approval', 'What to do'])
+    assert.deepEqual(labels({ approval: null }), ['Stopped by', 'The author', 'What to do'])
+    assert.deepEqual(labels({ author: null, approval: null }), ['Stopped by', 'What to do'])
+  })
+
+  it('gives the author row the counts the header strip gives, a refuted finding in neither and nits in both', async () => {
+    const mk = (id: string, severity: string, over: Record<string, unknown> = {}) => ({
+      id,
+      severity,
+      category: 'correctness',
+      file: 'a.ts',
+      line: 1,
+      endLine: null,
+      text: `${id} title\nbody`,
+      kept: true,
+      lens: 'correctness',
+      verdict: 'confirmed',
+      ...over,
+    })
+    const rec = {
+      jobId: 1,
+      repo: 'acme/api',
+      number: 1,
+      headSha: HEAD,
+      baseSha: 'c'.repeat(40),
+      gate: 'REVISE',
+      reasons: [],
+      findingsText: '',
+      findings: [
+        mk('a', 'major'),
+        mk('b', 'minor'),
+        mk('c', 'minor'),
+        mk('n', 'nit'),
+        mk('r', 'blocker', { kept: false, verdict: 'refuted' }),
+      ],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'draft',
+      reviewId: 9,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: 1,
+    }
+    const { pullDetail } = await import('../../src/core/pullDetail.js')
+    const { authorSentence } = await import('../../src/core/stopCard.js')
+    const d = pullDetail({ record: rec as never, usage: [] })
+    assert.ok(d)
+    const strip = pull.summaryLine(d)
+    const inside = /It found (.*)\.$/.exec(authorSentence('draft', d.counts, 0) ?? '')?.[1]
+    assert.equal(inside, '1 major, 2 minors, 1 nit')
+    assert.ok(strip.startsWith(inside?.replaceAll(', ', ' \u00b7 ') ?? 'x'), strip)
+    assert.ok(!strip.includes('blocker'), strip)
+  })
+
+  it('draws the path as text in a code element, whatever it holds', () => {
+    const hostile = '<img src=x onerror=alert(1)>'
+    const nodes = stopDoc({
+      stop: { ...STOP, stopped: [['A hidden character in ', { code: hostile }, '.']] },
+    })
+    const code = nodesOf(nodes, (n) => n.tag === 'code' && n.attrs['class'] === 'stop-code')
+    assert.deepEqual(code.map(textOf), [hostile, 'uFEFF'])
+    assert.equal(nodesOf(nodes, (n) => n.tag === 'img').length, 0)
+  })
+
+  it('keeps the notice’s own sentence and the usual step when the record kept no places', () => {
+    const text = textOf(whyOf(stopDoc({ stop: { ...STOP, stopped: [], todo: null } })))
+    assert.ok(text.includes('hidden characters or phrases aimed at an AI reviewer'))
+    assert.ok(text.includes('Open it on GitHub and review it yourself.'))
+    assert.ok(text.includes(STOP.author))
+  })
+
+  it('shows today’s card, with no new lines, when the story has none', () => {
+    const nodes = stopDoc({ stop: null })
+    assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'why-line').length, 0)
+    assert.ok(textOf(whyOf(nodes)).includes('hidden characters or phrases'))
+  })
+
+  it('says a new review of the same commit stops the same way unless PRowlet changed, when the story says so', () => {
+    const again =
+      'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
+    assert.ok(textOf(whyOf(stopDoc({ stop: { ...STOP, again } }))).includes(again))
+    assert.ok(!textOf(whyOf(stopDoc({}))).includes('same stop'))
+  })
+
+  it('offers "Copy findings for the author" only when there are findings to copy and nothing was posted', () => {
+    const button = (nodes: Node[]) => nodesOf(nodes, (n) => n.attrs['data-copy'] === 'findings')
+    const [one] = button(stopDoc({}))
+    assert.equal(textOf(one as Node), 'Copy findings for the author')
+    assert.equal(one?.tag, 'button')
+    assert.equal(button(stopDoc({ stop: { ...STOP, copy: false } })).length, 0)
+    assert.equal(button(stopDoc({}, { detail: detail({ forAuthor: null }) })).length, 0)
+    assert.equal(button(stopDoc({ stop: null })).length, 0)
+  })
+
+  it('shows the path once: a heading above the cards leaves the card with the line only', () => {
+    const nodes = view({
+      detail: detail({
+        findings: [
+          finding({ id: 'a', file: 'src/a.ts', line: 3 }),
+          finding({ id: 'b', file: 'src/b.ts', line: 9, endLine: 12 }),
+          finding({ id: 'c', file: 'src/b.ts', line: null }),
+        ],
+        counts: { major: 3 },
+      }),
+    })
+    const heads = nodesOf(nodes, (n) => n.attrs['class'] === 'file-head').map(textOf)
+    assert.deepEqual(heads, ['src/a.ts', 'src/b.ts'])
+    const where = nodesOf(nodes, (n) => n.attrs['class'] === 'where').map(textOf)
+    assert.deepEqual(where, ['line 3', 'lines 9-12'])
+  })
+
+  it('still gives the whole place on a card when no heading stands above it', () => {
+    const nodes = view({
+      detail: detail({
+        findings: [finding({ id: 'a', file: 'src/a.ts', line: 3 })],
+        counts: { major: 1 },
+      }),
+    })
+    assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'file-head').length, 0)
+    assert.deepEqual(nodesOf(nodes, (n) => n.attrs['class'] === 'where').map(textOf), [
+      'src/a.ts:3',
+    ])
   })
 })
 

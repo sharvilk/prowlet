@@ -119,7 +119,12 @@ const pull = (repo: string, number: number, title: string): PullView => ({
     },
   ],
   outcomes: [
-    { kind: 'draft', headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', at: NOW - 2 * HOUR },
+    {
+      kind: 'draft',
+      headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+      at: NOW - 2 * HOUR,
+      withdrawn: false,
+    },
   ],
   notifications: [],
   activity: [

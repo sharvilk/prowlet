@@ -939,6 +939,21 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
 an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
 
+`locateSignals(diff, signals)` turns a scan's signals into the places the owner is told: the first five (`MAX_SCAN_STOPS`) and
+the total (when the card reads it again, "The scan found N more places" counts only places that are valid but not listed, a kept place that
+fails the reading is not one), the same signal found by both reads of the text counted once. A hit in an added line gets its file (the `+++`
+header the signal's file index names), the line in the new file (the hunk's number, absent when no hunk says) and the code
+point of the character the signal's rule flagged; a hit in the title, description or a commit message gets the line inside
+that text; nothing carries the text that matched. The publish step calls it only when the decision is "needs the owner" for a
+scan hit, hands the result on as `PublishStepResult.scan`, and `buildReviewRecord` keeps it in `coverage.scan` (the path
+cleaned like any stored text).
+
+```
+scanPreTrust ─ signals ─► locateSignals(diff) ─► ScanStops { signals[≤5], total } ─► coverage.scan (review record)
+                                                                                     ├─► pullDetail.scan ─► stopCard.ts ─► story.stop ─► the page's card
+                                                                                     └─► FindingsView.stop (first line) ─► the terminal row
+```
+
 *A hidden character in an added line of a changed file is marked, not a hit, with two exceptions.* In a line the change adds
 (a `+` row inside a hunk, in a file whose `+++` header names a path and whose hunk says the line's number in the new file),
 every hidden character the table below would flag is not a signal, except the tag characters (U+E0000 to U+E007F, apart from
@@ -2295,7 +2310,7 @@ retention"). The record holds the gate and its reasons, the findings as cleaned 
 full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
 the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
 again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
-about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"): it is written after the job is closed, a failure to build or save it is caught and
+about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review the pre-trust scan stopped, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
 `pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
@@ -5508,6 +5523,48 @@ address; `app.js` only calls them.
 nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
 and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. Ask shows `ASK_SOON`.
+
+*The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
+needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the
+page draws as up to four labelled rows (a definition list; a row with nothing true to say is left out):
+
+```
+Stopped by   stopped (+ again)   one line per kept scan place, then "The scan found N more places."
+The author   author              what the author has seen of this commit, the standing findings, dismissals, an earlier posted review
+Approval     approval            only when a standing blocker or major (a question of that rating included) exists
+What to do   todo                by what stopped it
+```
+
+`stopped` is one line per scan place read again by `readScan` ("An invisible character (U+FEFF, byte order mark) is in `path`, line 38.",
+"A phrase aimed at an AI reviewer is in the description."), at most five, every sentence with a verb; it is empty for a record that kept no
+places, and the page then shows the notice's own sentence. `readScan` treats the record as untrusted: it keeps five signals, shows a hidden or
+bidirectional character in a path as its mark (`<U+202E>`, so the name stays true and cannot reorder the text), and keeps a code point only when
+the scan's own table (`hiddenCodeOf`) counts that character under the signal's code. `author` is "This review was not posted, so the
+author has not seen it. It found 1 major, 11 minors, 1 nit." (with "(2 more dismissed since)" when the owner dismissed some), or the same with
+"This review is in your private draft". It speaks of this review, never of the commit: PRowlet keeps one record for a commit, so a review it
+posted on the same commit before this one is no longer known. The newest review or approval it posted on another commit, older than the record by
+time, adds "An earlier review, on commit abc1234, was posted." or, for an approval PRowlet has since taken back, "An earlier approval, on commit
+abc1234, was withdrawn."; an outcome newer than the record is never called earlier. It is null after a posted Comment. The counts are `detail.counts`:
+the findings that stand (folded ones once, a question as a question, a refuted or dismissed finding never), the same numbers as the header strip
+and the outcome line, which both read them, and as every other count of a review's findings (home, lists, the terminal, the menu bar, notices
+and the webhook): `countsOf` in the publish step leaves a refuted finding out for every kind of review; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) feeds
+both the outcome line's "Not approved: N blockers" and `approval` ("The 1 major would have stopped an approval too."), so the two cannot
+disagree. Minors alone give no approval row: the limit for them depends on settings the record does not hold. `todo` asks for an escape (`\uFEFF`)
+only for a hidden character in a source line, to remove it for one in a title, description, commit message or file name, to reword it for a
+phrase, and is null otherwise. `again` is "The new review reads the same commit, so expect the same stop, unless PRowlet was updated since."
+while a job of the same commit, other than the one that made the record, is queued, in the backlog or running and the last stop was the scan (it
+never blocks Review again); `copy` is true when `detail.forAuthor` holds text. `detail.forAuthor` is the Markdown of the findings the author
+would be told (listed or a question, above a nit), set only when the record's posted kind is `nothing` or `draft`: one first line, "Findings
+from a review of commit abc1234, 12 in all:" (no product name, no mention), then each as `**Major: title** (`path:line`)` and its explanation, a question with the fixed question sentence, an entry that absorbed others with "Also at
+...". It is cleaned again when made, whatever the store holds: the title and explanation go through the findings cleaner (no live mention, no
+link that hides its target, no bare link, no open code fence, no hidden character, no command line; a text it cannot make safe is replaced by a
+sentence saying so), a diagram is carried apart from the explanation (`DetailFinding.diagram`, with the explanation alone in `explanation`),
+passes the cleaner's diagram rule (`diagramFits`, plain ASCII, within the line and width caps, no HTML comment marker) and is written with the
+publisher's own `diagramBlock`, a fenced block no line of it can close; one the rule refuses is replaced by "(A diagram is left out here.)",
+a place goes through `shown`, a severity outside the fixed list reads as a nit, and no HTML comment opening survives; at most
+50,000 characters with the rest counted. The terminal's inbox row for the selected item adds the first `stopped` line after the reason
+(`FindingsView.stop`) when the row has room for both. Tests: `stopCard.test.ts`, `authorText.test.ts`, `pretrust-locate.test.ts`,
+`scanPlaces.test.ts`, `pullStory.test.ts`, `tui-render.test.ts`.
 `copyTarget(data)` rebuilds the GitHub address from a Copy link button's repository and number (the same plain-name
 rule as a link); `copyLink(url, writeText)` returns `{ copied: true, say: "Copied" }` after `writeText` resolves, and
 `{ copied: false, say }` when it is missing or rejects, in which case `app.js` shows the address in the read-only

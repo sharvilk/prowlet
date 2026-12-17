@@ -11,6 +11,8 @@ import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
+import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
+import type { StopCard } from './stopCard.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
 import type { PullView } from './views.js'
@@ -32,6 +34,8 @@ export type PullStory = {
   pending: string | null
   /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
   held: string | null
+  /** What the "why it needs you" card adds about the review that stopped on this commit; null when no review was kept of it. */
+  stop: StopCard | null
   /** No review ran for the newest commit: PRowlet stopped before reading it (a fork, a sensitive or too big change). */
   notRun: boolean
   /** What happened last, in words; shown when nothing waits on the owner. */
@@ -98,14 +102,7 @@ export function reviewLine(
   // the posted Comment say the same numbers
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
   // only a blocker that stands holds the approval; a refuted one a draft lists does not
-  const blockers = detail.findings.filter(
-    (f) =>
-      f.posted !== 'refuted' &&
-      f.posted !== 'folded' &&
-      f.posted !== 'dismissed' &&
-      f.posted !== 'set-aside' &&
-      f.postedSeverity === 'blocker',
-  ).length
+  const blockers = detail.blocking.blocker
   const notApproved =
     blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
   const findings = count(keptAll, 'finding', 'findings')
@@ -229,6 +226,48 @@ function keptNoMore(
       ? ' The approval still stands: the pull request was last read open at the same commit.'
       : ''
   return `${did} with ${word}; the review itself is no longer kept.${stands}`
+}
+
+/** The review is of the same commit as a job that is waiting or running now, which reads the same text. */
+const REVIEW_ON_ITS_WAY: ReadonlySet<string> = new Set(['queued', 'backlog', 'reviewing'])
+
+/** What the card says of a review that stopped on a commit: where the scan hit, what became of the findings, what to do. */
+function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | null): StopCard {
+  // only what PRowlet posted before this review, by time: a later outcome is not an "earlier" one
+  const recordAt = Date.parse(detail.reviewedAt)
+  const before = view.outcomes.filter(
+    (o) => (o.kind === 'posted' || o.kind === 'approved') && o.at < recordAt,
+  )
+  const other = before.find((o) => o.headSha.toLowerCase() !== detail.headSha.toLowerCase())
+  const newest = view.jobs[0]
+  const sameCommit =
+    newest !== undefined &&
+    newest.id !== detail.jobId &&
+    REVIEW_ON_ITS_WAY.has(newest.state) &&
+    newest.headSha.toLowerCase() === detail.headSha.toLowerCase()
+  const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
+  return {
+    stopped: detail.scan === null ? [] : stopLines(detail.scan),
+    author: authorSentence(
+      detail.postedKind,
+      detail.counts,
+      detail.dismissed,
+      other === undefined
+        ? null
+        : {
+            commit: other.headSha,
+            kind: other.kind === 'approved' ? 'approved' : 'posted',
+            withdrawn: other.withdrawn,
+          },
+    ),
+    approval: approvalSentence(detail.blocking),
+    todo: detail.scan === null ? null : todoOf(detail.scan),
+    again:
+      sameCommit && onScan
+        ? 'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
+        : null,
+    copy: detail.forAuthor !== null,
+  }
 }
 
 export function pullStory(
@@ -361,6 +400,7 @@ export function pullStory(
     pending,
     held,
     notRun,
+    stop: detail === null || stopNotice === undefined ? null : stopCardOf(view, detail, whyNothing),
     review:
       detail === null
         ? null
