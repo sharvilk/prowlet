@@ -1541,10 +1541,11 @@ describe('publish: the body it returns', () => {
     assert.equal(out.kind === 'drafted' ? out.body : undefined, rec.creates[0]?.body)
   })
 
-  it('a write GitHub refuses returns no body', async () => {
-    const { input } = build({}, fakeWriter([failure('forbidden')]))
+  it('a write GitHub refuses returns the body it tried to send, so the text is not lost', async () => {
+    const { input, rec } = build({}, fakeWriter([failure('forbidden')]))
     const out = await publish(input)
     assert.equal(out.kind, 'write_failed')
-    assert.ok(!('body' in out), 'a refused write has no body')
+    assert.equal(out.kind === 'write_failed' ? out.body : undefined, rec.creates[0]?.body)
+    assert.ok((rec.creates[0]?.body ?? '') !== '')
   })
 })

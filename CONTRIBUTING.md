@@ -71,16 +71,20 @@ because the tools would then judge something else. Never skip it with `--no-veri
 These are what PRowlet promises its users. A pull request that loosens one is declined, and each has tests that fail
 when it is loosened:
 
-- **Approval is switched on in code, opt-in for each repository, and nothing requests changes.** `APPROVAL_ENABLED` (in
+- **Approval is switched on in code and opt-in for each repository; requesting changes is opt-in for each repository.** `APPROVAL_ENABLED` (in
   `src/core/approvalSwitch.ts`) is `true`, and that is not permission to approve anywhere: no approval is produced unless
   every gate holds, whatever a review's findings say. Turning it off again is a change of its own that the owner approves,
   and the owner's `prowlet approvals off` stops every approval at once. Every path stays gated:
   the repository's exact `approve = true` entry with `publish = "post"` and its pinned id, the owner's `prowlet approvals` switch, a clean review,
-  the pull request's state, and the last look right before the write. The writer's calls are pinned, and none can
-  request changes.
+  the pull request's state, and the last look right before the write. The writer's calls are pinned: only
+  `createChangesReview` can request changes, and only the publisher names it. A request for changes needs the same
+  kind of key: the repository's own exact `request_changes = true` entry with `publish = "post"`, the owner's
+  `prowlet request-changes` switch, a finding the verifier confirmed at the level set for its kind, and the last look
+  right before the write, with the ledger row written before the call. Only `withdraw.ts` takes it back, and only a
+  request PRowlet recorded.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
-  only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else; the window's Post action submits the owner's own draft as a Comment, never an approval, and it is allowed on a repository left on `publish = "draft"` because it is the owner's own click.
+  only its owner sees. It requests changes only where `request_changes = true` (see AGENTS.md). The GitHub writer makes its review calls and nothing else; the window's Post action submits the owner's own draft as a Comment, never an approval, and it is allowed on a repository left on `publish = "draft"` because it is the owner's own click.
 - **The pre-trust scan runs first.** The text a pull request's author wrote (title, description, commit messages, added
   lines, file names, the repository's `REVIEW.md`) is scanned for hidden characters and for phrases aimed at an AI
   reviewer before the model's output is trusted. A hit sends the pull request to its owner with no draft, and a scan

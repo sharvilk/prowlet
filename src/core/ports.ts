@@ -135,7 +135,13 @@ export type MovedAside = {
 /** The switches the owner (or PRowlet's own usage-limit pause) set in the state database, which a reset carries over. */
 export type CarriedSwitches = Pick<
   WatchState,
-  'paused' | 'pausedAt' | 'pausedFor' | 'usageLimit' | 'approvalsOff' | 'login'
+  | 'paused'
+  | 'pausedAt'
+  | 'pausedFor'
+  | 'usageLimit'
+  | 'approvalsOff'
+  | 'requestChangesOff'
+  | 'login'
 >
 
 /** A pull request with an approval of PRowlet's own that still stands. */

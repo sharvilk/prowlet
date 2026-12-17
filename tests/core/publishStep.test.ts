@@ -831,8 +831,9 @@ describe('publishing a review: facts and failures', () => {
       assert.equal(step.notification?.reviewId, null)
       assert.equal(
         step.notification?.summary,
-        'The review could not be written, so it needs your own review.',
+        `PRowlet could not leave this review as a private draft${kind === 'rate_limited' ? ': GitHub was limiting writes' : ''}. Its findings are on this pull request's page in the window (\`prowlet open\`); post them or review the pull request yourself.`,
       )
+      assert.match(step.draftText ?? '', /blocker/i, 'the text is kept for the record')
       assert.deepEqual(step.outcome, {
         kind: 'needs_you',
         reviewId: null,
@@ -1049,12 +1050,15 @@ describe('publishing a review: a write whose answer may have been lost', () => {
     const t = build({ reviews: [], outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(t, 'network')
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /could not be written/)
+    assert.match(step.notification?.summary ?? '', /could not leave this review as a private draft/)
     assert.equal(step.reviewId, null)
     const clear = build({ reviews: [own], outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(clear, 'rate_limited')
     const refused = await clear.step()
-    assert.match(refused.notification?.summary ?? '', /could not be written/)
+    assert.match(
+      refused.notification?.summary ?? '',
+      /could not leave this review as a private draft/,
+    )
     assert.deepEqual(
       clear.gh.paths().filter((p) => p.includes('/reviews')),
       [],
@@ -1065,7 +1069,7 @@ describe('publishing a review: a write whose answer may have been lost', () => {
     const t = build({ reviews: 'nope', outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(t, 'network')
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /could not be written/)
+    assert.match(step.notification?.summary ?? '', /could not leave this review as a private draft/)
     assert.equal(step.reviewId, null)
     assert.equal(step.outcome?.reviewId, null)
   })

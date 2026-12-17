@@ -8,7 +8,11 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { REQUEST_GIVE_UP_MS, REQUEST_NOTICES } from '../../src/core/changeRequests.js'
+import {
+  REQUEST_GIVE_UP_MS,
+  REQUEST_NOTICES,
+  REQUEST_UNREADABLE_GIVE_UP_MS,
+} from '../../src/core/changeRequests.js'
 import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import { othersRequestChanges } from '../../src/core/prStateReviews.js'
@@ -18,6 +22,7 @@ import { NO_LIMITS } from '../../src/core/limits.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { PrState } from '../../src/core/prState.js'
 import { createReserve } from '../../src/core/reserve.js'
+import { needsYouNotification } from '../../src/core/notifications.js'
 import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import type {
@@ -687,6 +692,110 @@ describe('what the newest stored review shows', () => {
   }
 })
 
+describe('a request that is gone from GitHub', () => {
+  const events = () => store.listEvents(50).map((e) => e.detail)
+
+  it('dismissed there by hand: the row is settled with no write, the owner’s mark is kept, and the history says so', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    const report = await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.ok(events().some((e) => e.includes('found its request for changes dismissed')))
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+  })
+
+  it('replaced by a review of the owner’s own after it: settled too, and it is not a dismissal', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(), byHand(200, 'APPROVED')])
+    request(1)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.deepEqual(dismissals(r), [])
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.ok(events().some((e) => e.includes('found a review of yours')))
+  })
+
+  it('dismissed after PRowlet marked its own dismissal: settled, and not the owner’s', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    const id = request(1)
+    store.markOwnDismissal(id)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+  })
+
+  const stays: [string, (r: Rig) => void][] = [
+    ['the reviews cannot be read', (r) => void r.reviews.set(1, 'fail')],
+    ['the review is no longer listed', (r) => void r.reviews.set(1, [])],
+    [
+      'another account wrote it',
+      (r) => void r.reviews.set(1, [requestReview(OLD, 'DISMISSED', REVIEW, 'mallory')]),
+    ],
+    ['its marker names another commit', (r) => void r.reviews.set(1, [requestReview(NEW)])],
+    [
+      'its state is one nobody expects',
+      (r) => void r.reviews.set(1, [requestReview(OLD, 'APPROVED')]),
+    ],
+  ]
+  for (const [name, setup] of stays) {
+    it(`leaves the row as it is when ${name}`, async () => {
+      const r = rig()
+      setup(r)
+      request(1)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1)?.state, 'standing')
+      assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+      assert.ok(!events().some((e) => e.includes('no longer stands')))
+    })
+  }
+
+  it('reads no reviews, and settles nothing, while paused, in a dry pass, or when the settings cannot be read', async () => {
+    store.patchState({ paused: true, pausedAt: T0 })
+    const paused = rig()
+    paused.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    await headMovePass(paused.deps)
+    assert.equal(reads(paused, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+    store.patchState({ paused: false })
+    const dry = rig({ dry: true })
+    dry.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    await headMovePass(dry.deps)
+    assert.equal(reads(dry, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+    const unread = rig()
+    unread.mutable.settings = null
+    unread.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    await headMovePass(unread.deps)
+    assert.equal(reads(unread, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a pull request of another repository id is not read for it', async () => {
+    const r = rig()
+    r.gh.on('/repos/acme/api/pulls/1$', json(200, pullJson({ number: 1, head: OLD, repoId: 9999 })))
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    await headMovePass(r.deps)
+    assert.equal(reads(r, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a row still being written whose marked request was dismissed is settled as dismissed by a person, with the block, never as lost', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1, { writing: true })
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.deepEqual(notices(), [], 'nothing says it could not be found')
+  })
+})
+
 describe('paused', () => {
   it('writes nothing and reads no reviews for a request that stands, even for a closed pull request, and clears after the resume', async () => {
     const r = rig()
@@ -821,7 +930,7 @@ describe('a dismissal that fails', () => {
     }
   }
 
-  it('a refusal marks the row stuck, tells the owner once, is tried again every pass, and the block lifts when it clears', async () => {
+  it('a refusal marks the row stuck, tells the owner once, is tried again with a growing wait, and the block lifts when it clears', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })
     r.reviews.set(1, [requestReview()])
@@ -835,7 +944,10 @@ describe('a dismissal that fails', () => {
     assert.equal(told.length, 1)
     assert.match(told[0]?.summary ?? '', /GitHub refused the dismissal/)
     await headMovePass(r.deps)
-    assert.equal(dismissals(r).length, 2, 'tried again')
+    assert.equal(dismissals(r).length, 1, 'not tried again at the very next pass')
+    r.clock.set(T0 + 11 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, 2, 'tried again after the first wait')
     assert.equal(
       notices().filter((n) => n.episode === `request_refused:${id}`).length,
       1,
@@ -846,10 +958,43 @@ describe('a dismissal that fails', () => {
       1,
       'one history line for the refusal, not one per pass',
     )
+    // the wait grows with the age of the refusal: it was 10 minutes, now 11, so the next try is about 11 minutes on
+    r.clock.set(T0 + 15 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, 2, 'the second wait is longer than the first')
+    r.clock.set(T0 + 30 * 60_000)
     const third = await headMovePass(r.deps)
     assert.equal(third.cleared, 1)
     assert.equal(store.hasStuckChangeRequest(REPO), false)
     assert.equal(rowOf(1), null)
+  })
+
+  it('after the first day a refused dismissal is tried once a day, no oftener', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    failWith(r, 'forbidden', 99)
+    let at = T0
+    const DAY = 24 * 60 * 60_000
+    for (let i = 0; i < 40; i++) {
+      r.clock.set(at)
+      await headMovePass(r.deps)
+      at += 5 * 60_000
+    }
+    const early = dismissals(r).length
+    assert.ok(early < 40 && early >= 4, `a growing wait: ${early} tries in 200 minutes`)
+    r.clock.set(T0 + 2 * DAY)
+    await headMovePass(r.deps)
+    const day2 = dismissals(r).length
+    for (const hours of [1, 6, 12, 20]) {
+      r.clock.set(T0 + 2 * DAY + hours * 60 * 60_000)
+      await headMovePass(r.deps)
+    }
+    assert.equal(dismissals(r).length, day2, 'nothing within a day of the last try')
+    r.clock.set(T0 + 3 * DAY + 60_000)
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, day2 + 1, 'then one a day')
   })
 
   it('a server fault is not a refusal: no stuck mark, no notice, tried again', async () => {
@@ -932,6 +1077,89 @@ describe('a request that may have landed', () => {
     }
   })
 
+  it('a reviews list that was cut cannot show the request is missing: the row is not given up, and a request found in the whole list is recorded', async () => {
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, crowd)
+    const id = request(1, { writing: true })
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'writing', 'still being looked for')
+    assert.equal(notices().filter((n) => n.episode === `request_lost:${id}`).length, 0)
+    const whole = rig()
+    whole.pulls.set(1, { head: NEW })
+    whole.reviews.set(1, [...crowd.slice(0, 50), requestReview()])
+    await headMovePass(whole.deps)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a pull request whose reviews cannot be read whole is given up after 72 hours, with the owner told to check it', async () => {
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    for (const listed of [crowd, 'fail' as const]) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig()
+      r.reviews.set(1, listed)
+      const id = request(1, { writing: true })
+      r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS - 1)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1)?.state, 'writing', 'not yet')
+      r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1), null, 'given up')
+      assert.equal(notices().filter((n) => n.episode === `request_unreadable:${id}`).length, 1)
+      assert.ok(notices().some((n) => JSON.stringify(n).includes(REQUEST_NOTICES.unreadable)))
+    }
+  })
+
+  it('two marked requests on the head cannot be told apart: not given up as lost after a day, only as unreadable after 72 hours', async () => {
+    const r = rig()
+    r.reviews.set(1, [
+      requestReview(OLD, 'CHANGES_REQUESTED', 100),
+      requestReview(OLD, 'CHANGES_REQUESTED', 101),
+    ])
+    const id = request(1, { writing: true })
+    r.clock.set(T0 + 25 * 60 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'writing', 'a day on, it is still looked for')
+    assert.deepEqual(notices(), [], 'nothing says the request could not be found')
+    r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.equal(notices().filter((n) => n.episode === `request_unreadable:${id}`).length, 1)
+    assert.equal(notices().filter((n) => n.episode === `request_lost:${id}`).length, 0)
+  })
+
+  it('a second request on the same head, after the first was replaced by the owner’s own review, is found and recorded, not given up as lost', async () => {
+    const r = rig()
+    const id = request(1)
+    // the first request was settled when the owner reviewed by hand; it is still listed as a request on this head
+    assert.equal(store.settleChangeRequest(id, 'superseded', T0 + 1), true)
+    r.reviews.set(1, [
+      requestReview(OLD, 'CHANGES_REQUESTED', 100),
+      requestReview(OLD, 'CHANGES_REQUESTED', 101),
+    ])
+    assert.equal(
+      store.logChangeRequest({
+        jobId: id,
+        repo: REPO,
+        number: 1,
+        headSha: OLD,
+        repositoryId: '5001',
+        now: T0,
+        findingKeys: [keyOf(kept('F1'))],
+      }),
+      'logged',
+    )
+    assert.equal(rowOf(1)?.state, 'writing')
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'standing')
+    assert.equal(rowOf(1)?.reviewId, 101)
+    assert.equal(notices().filter((n) => n.episode?.startsWith('request_lost') === true).length, 0)
+  })
+
   it('the notice for a lost one says that a request that landed late is the owner’s to dismiss', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })
@@ -969,6 +1197,128 @@ describe('a request that may have landed', () => {
       true,
       'a request by hand that is not in the ledger holds',
     )
+  })
+})
+
+describe('a request given up as never made that stands on GitHub after all', () => {
+  /** A row settled as "no request found", with its review not yet known to the ledger. */
+  function givenUp(n = 1, at = T0): number {
+    const id = request(n, { writing: true })
+    assert.equal(store.settleChangeRequest(id, 'not_found', at), true)
+    return id
+  }
+
+  it('is adopted by the next pass: it stands again with its id, the owner is told it did land, and nothing is written', async () => {
+    const r = rig()
+    const id = givenUp()
+    r.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(r.deps)
+    assert.deepEqual([rowOf(1)?.state, rowOf(1)?.reviewId, rowOf(1)?.jobId], ['standing', 321, id])
+    const told = store.listRecent(50).filter((n) => n.episode === `request_adopted:${id}`)
+    assert.equal(told.length, 1, 'the owner is told once')
+    assert.equal(told[0]?.summary, REQUEST_NOTICES.adopted)
+    assert.equal(told[0]?.kind, 'needs_you', 'raised for the owner to see')
+    const since = T0 - 60_000
+    assert.deepEqual(
+      store.listNotificationsOfKindSince('posted', since, 50),
+      [],
+      'no Review posted notice, no Commented row',
+    )
+    assert.equal(store.countNotificationsSince(since).posted, 0, 'the Commented count is unchanged')
+    // sent, left untouched and long past four hours: still no reminder is picked for it
+    store.markSent(told[0]?.id ?? -1, T0)
+    const later = T0 + 24 * 60 * 60_000
+    assert.deepEqual(store.listWaiting(later), [], 'no reminder follows')
+    // control: an ordinary notice that needs the owner is picked
+    const other = request(2, { writing: true })
+    const row = needsYouNotification(
+      { jobId: other, repo: REPO, number: 2, headSha: OLD, title: `${REPO}#2` },
+      'x',
+      T0,
+      false,
+    )
+    const rawId = store.raiseNotification({ ...row, episode: 'other:1' })
+    store.markSent(rawId ?? -1, T0)
+    assert.equal(store.listWaiting(later).length, 1, 'an ordinary needs-you item is reminded')
+    assert.equal(
+      REQUEST_NOTICES.adopted,
+      "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",
+    )
+    assert.deepEqual(dismissals(r), [])
+  })
+
+  it('is not adopted when no request is there, when it is not the latest opinion, or when the head is another', async () => {
+    const cases: [string, unknown[]][] = [
+      ['no request', []],
+      [
+        'the owner reviewed by hand after it',
+        [requestReview(OLD, 'CHANGES_REQUESTED', 321), byHand(400, 'APPROVED')],
+      ],
+      ['dismissed', [requestReview(OLD, 'DISMISSED', 321)]],
+      ['another head', [requestReview(NEW, 'CHANGES_REQUESTED', 321)]],
+      ['a review by hand', [byHand(321, 'CHANGES_REQUESTED')]],
+      ['someone else’s', [requestReview(OLD, 'CHANGES_REQUESTED', 321, 'someone-else')]],
+    ]
+    for (const [name, listed] of cases) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig()
+      givenUp()
+      r.reviews.set(1, listed)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1), null, name)
+      assert.equal(
+        store.listRecent(50).filter((n) => n.episode?.startsWith('request_adopted') === true)
+          .length,
+        0,
+        name,
+      )
+    }
+  })
+
+  it('looks only at rows given up in the last 24 hours, and a cut or unreadable list adopts nothing', async () => {
+    const old = rig()
+    givenUp(1, T0 - REQUEST_GIVE_UP_MS - 1)
+    old.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(old.deps)
+    assert.equal(rowOf(1), null, 'a day old')
+    assert.equal(reads(old, 1), 0, 'and not even read')
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    store.pinRepository(REPO, '5001', T0)
+    const cut = rig()
+    givenUp()
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    cut.reviews.set(
+      1,
+      [...crowd.slice(0, 50), requestReview(OLD, 'CHANGES_REQUESTED', 321)].concat(crowd.slice(50)),
+    )
+    await headMovePass(cut.deps)
+    assert.equal(rowOf(1), null, 'a cut list')
+    cut.reviews.set(1, 'fail')
+    await headMovePass(cut.deps)
+    assert.equal(rowOf(1), null, 'an unreadable list')
+  })
+
+  it('writes nothing in a dry pass, while another request stands, and for a pull request that has a live row', async () => {
+    const dry = rig({ dry: true })
+    givenUp()
+    dry.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(dry.deps)
+    assert.equal(rowOf(1), null)
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    store.pinRepository(REPO, '5001', T0)
+    const live = rig()
+    givenUp()
+    const standing = request(1, { head: NEW })
+    live.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(live.deps)
+    assert.equal(rowOf(1)?.jobId, standing, 'the live row is not replaced')
   })
 })
 
@@ -1190,13 +1540,17 @@ describe('what a pass costs', () => {
     )
   })
 
-  it('one live row adds one pull read per pass while it is kept, and the reviews list once more only when it is taken back', async () => {
+  it('one live row adds one pull read and one reviews read per pass while it is kept, and no more when it is taken back', async () => {
     const kept1 = rig()
     kept1.reviews.set(1, [requestReview()])
     request(1)
     await headMovePass(kept1.deps)
-    assert.deepEqual(kept1.gh.paths().length, 1, 'kept: the pull request is read, nothing else')
-    assert.equal(reads(kept1, 1), 0)
+    assert.deepEqual(
+      kept1.gh.paths().length,
+      2,
+      'kept: the pull request is read, and the reviews once to see that the request is still there',
+    )
+    assert.equal(reads(kept1, 1), 1)
     store.close()
     store = await openWatchStore(':memory:')
     store.patchState({ login: OWNER })

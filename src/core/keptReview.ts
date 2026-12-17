@@ -174,10 +174,16 @@ const KIND_OF_OUTCOME: Record<NewOutcome['kind'], PostedKind> = {
   needs_you: 'draft',
 }
 
-function postedKindOf(outcome: NewOutcome | undefined, wroteBody: boolean): PostedKind {
+function postedKindOf(
+  outcome: NewOutcome | undefined,
+  wroteBody: boolean,
+  requested: boolean,
+): PostedKind {
   if (outcome === undefined) return wroteBody ? 'draft' : 'nothing'
   // A needs-you outcome carries a review id only when a private draft was left.
   if (outcome.kind === 'needs_you' && outcome.reviewId === null) return 'nothing'
+  // A request for changes is a posted outcome of its own kind: the stored word says what was done on GitHub.
+  if (requested && outcome.kind === 'posted') return 'changes_requested'
   return KIND_OF_OUTCOME[outcome.kind]
 }
 
@@ -199,6 +205,8 @@ export type BuildRecordInput = {
     draftText?: string
     scan?: ScanStops
     notification?: Pick<NewNotification, 'kind'>
+    /** The review written was a request for changes. */
+    requested?: true
   }
   /** The `fold_duplicates` setting the review was written up with; kept in the record. */
   foldDuplicates?: boolean
@@ -222,7 +230,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
     coverage: coverageOf(panel, input.foldDuplicates, step.scan, handedToOwner(step)),
     lenses: lensesOf(panel),
-    postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
+    postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),
     reviewId: step.outcome?.reviewId ?? null,
     model: totals.models.length === 0 ? null : totals.models.join(', '),
     costUsd: totals.costUsd,

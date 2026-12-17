@@ -30,7 +30,7 @@ import type {
   WaitingNotification,
 } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
-import { CHANGE_REQUEST_SETTLED } from '../core/watch-ports.js'
+import { CHANGE_REQUEST_SETTLED, REQUEST_ADOPTED_EPISODE } from '../core/watch-ports.js'
 import type {
   KeptCoverage,
   KeptFinding,
@@ -568,6 +568,51 @@ export const MIGRATIONS: readonly string[] = [
   CREATE UNIQUE INDEX change_requests_live ON change_requests (repo, number) WHERE state IN ('writing', 'standing');
   CREATE INDEX change_requests_due ON change_requests (next_check_at, job_id) WHERE state IN ('writing', 'standing');
   `,
+  // Version 27: the `changes_requested` kind of what a finished review did on GitHub (a request for changes). A CHECK
+  // cannot be widened in place, so `review_records` is rebuilt with the same columns, every row copied across, and its
+  // index made again. A database at this version is refused by an older PRowlet.
+  `
+  CREATE TABLE review_records_next (
+    job_id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    gate TEXT NOT NULL CHECK (gate IN ('PASS', 'REVISE', 'STOP')),
+    reasons TEXT NOT NULL,
+    findings_text TEXT NOT NULL,
+    findings TEXT NOT NULL,
+    draft_text TEXT,
+    coverage TEXT NOT NULL,
+    lenses TEXT NOT NULL,
+    posted_kind TEXT NOT NULL CHECK (posted_kind IN ('comment', 'approval', 'changes_requested', 'draft', 'nothing')),
+    review_id INTEGER,
+    model TEXT,
+    cost_usd REAL,
+    cost_partial INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO review_records_next (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+    SELECT job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at FROM review_records;
+  DROP TABLE review_records;
+  ALTER TABLE review_records_next RENAME TO review_records;
+  CREATE INDEX review_records_by_pull ON review_records (repo, number, created_at, job_id);
+  `,
+  // Version 28: three columns of the request ledger. `fixed_keys`: which of the findings a request rests on were answered
+  // fixed by a review that went out on its findings (the next review is asked only about what the last one still listed,
+  // so a problem fixed in one push has to be remembered until the others are fixed too); JSON text of finding keys.
+  // `own_dismissal` is set when PRowlet is about to dismiss the request itself: a dismissed review is then not the
+  // owner's doing. `dismissed_by_owner` is set when a row settles as already dismissed without that, and cleared when a
+  // review the owner asked for starts: until then PRowlet does not request changes there again by itself. A row from before has none of these.
+  `
+  ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE change_requests ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE change_requests ADD COLUMN dismissed_by_owner INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -595,6 +640,7 @@ function requestOf(r: Record<string, unknown>): StoredChangeRequest {
     refusedAt: nullable(r['refused_at']),
     nextCheckAt: r['next_check_at'] as number,
     findingKeys: keysOf(r['finding_keys']),
+    fixedKeys: keysOf(r['fixed_keys']),
   }
 }
 
@@ -616,7 +662,7 @@ const MAX_REQUEST_KEYS = 200
 const MAX_REQUEST_KEY_LENGTH = 500
 
 const REQUEST_COLUMNS = `job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at,
-  settled_at, settled_why, refused_at, next_check_at, finding_keys`
+  settled_at, settled_why, refused_at, next_check_at, finding_keys, fixed_keys`
 const LIVE_REQUEST = `state IN ('writing', 'standing')`
 
 /** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
@@ -2001,6 +2047,41 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    listLostChangeRequests(since, limit) {
+      checkNow(since)
+      if (!Number.isSafeInteger(limit) || limit <= 0) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      return all(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests
+         WHERE state = 'lost' AND review_id IS NULL AND settled_at >= ? ORDER BY settled_at DESC, job_id DESC LIMIT ?`,
+        since,
+        limit,
+      ).map(requestOf)
+    },
+
+    adoptLostChangeRequest(jobId, reviewId, now) {
+      checkJobId(jobId)
+      checkNow(now)
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
+        throw new StoreError('a request review id must be a positive integer')
+      }
+      return (
+        run(
+          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
+             settled_at = NULL, settled_why = NULL
+           WHERE job_id = ? AND state = 'lost' AND review_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM change_requests o
+               WHERE o.repo = change_requests.repo AND o.number = change_requests.number AND o.state IN ('writing', 'standing'))`,
+          reviewId,
+          now,
+          now,
+          jobId,
+        ) > 0
+      )
+    },
+
     liveChangeRequest(repo, number) {
       checkRepo(repo)
       checkNumber(number)
@@ -2050,10 +2131,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       return (
         run(
-          `UPDATE change_requests SET state = ?, settled_at = ?, settled_why = ?
+          `UPDATE change_requests SET state = ?, settled_at = ?, settled_why = ?,
+             dismissed_by_owner = CASE WHEN ? = 'already_dismissed' AND own_dismissal = 0 THEN 1 ELSE 0 END
            WHERE job_id = ? AND ${LIVE_REQUEST}`,
           why === 'not_found' ? 'lost' : 'cleared',
           now,
+          why,
           why,
           jobId,
         ) > 0
@@ -2070,6 +2153,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    noteFixedRequestKeys(jobId, keys) {
+      checkJobId(jobId)
+      run(
+        `UPDATE change_requests SET fixed_keys = ? WHERE job_id = ? AND ${LIVE_REQUEST}`,
+        JSON.stringify([...new Set(keys)].slice(0, MAX_REQUEST_KEYS)),
+        jobId,
+      )
+    },
+
     refuseChangeRequest(jobId, now) {
       checkJobId(jobId)
       checkNow(now)
@@ -2077,6 +2169,25 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         `UPDATE change_requests SET refused_at = ? WHERE job_id = ? AND ${LIVE_REQUEST} AND refused_at IS NULL`,
         now,
         jobId,
+      )
+    },
+
+    markOwnDismissal(jobId) {
+      checkJobId(jobId)
+      run(
+        `UPDATE change_requests SET own_dismissal = 1 WHERE job_id = ? AND ${LIVE_REQUEST}`,
+        jobId,
+      )
+    },
+
+    hasOwnerDismissedRequest(repo, number) {
+      checkRepo(repo)
+      return (
+        get(
+          `SELECT 1 AS found FROM change_requests WHERE repo = ? AND number = ? AND dismissed_by_owner = 1 LIMIT 1`,
+          repo.toLowerCase(),
+          number,
+        ) !== undefined
       )
     },
 
@@ -2962,6 +3073,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     requestReview(repo, number, now, draft) {
       return transaction(() => {
+        // The owner asking for a review lets PRowlet request changes again after they dismissed its request, whatever
+        // state the head is in (the ask looks at the live row first, so a dismissal made before it is already marked).
+        // A request that stands at the ask is not marked: a dismissal of it after the ask is still the owner's, and the
+        // next review PRowlet makes by itself is a Comment.
+        const owner = {
+          asked: (): void => {
+            run(
+              `UPDATE change_requests SET dismissed_by_owner = 0 WHERE repo = ? AND number = ? AND dismissed_by_owner = 1`,
+              repo.toLowerCase(),
+              number,
+            )
+          },
+        }
         const row = get(
           `SELECT id, state, dry, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
            ORDER BY updated_at DESC, id DESC LIMIT 1`,
@@ -2978,9 +3102,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             row['id'] as number,
           )
+          owner.asked()
           return 'moved-up'
         }
-        if (state === 'reviewing') return 'reviewing'
+        if (state === 'reviewing') {
+          owner.asked()
+          return 'reviewing'
+        }
         if (state === 'done' && row['dry'] !== 1) {
           const id = row['id'] as number
           // An approval stays the last word on its head: never queue another review over it. A Comment whose approval
@@ -3029,6 +3157,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             id,
           )
+          owner.asked()
           return 'again'
         }
         // The owner asking for this head is their own request for it, so it counts as requested and as standing in for the list.
@@ -3037,6 +3166,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           row['id'] as number,
         )
+        owner.asked()
         return 'queued'
       })
     },
@@ -3172,8 +3302,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 0
            AND (last_touched_at IS NULL OR last_touched_at < notified_at)
            AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
+           AND (episode IS NULL OR episode NOT LIKE ?)
          ORDER BY notified_at, id LIMIT 200`,
         now,
+        `${REQUEST_ADOPTED_EPISODE}%`,
       ).map((row) => toNotification(row) as WaitingNotification)
     },
 

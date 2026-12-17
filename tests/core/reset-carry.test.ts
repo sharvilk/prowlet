@@ -149,6 +149,27 @@ describe('the owner’s switches are carried over', () => {
     assert.ok(out.includes('approving  off, as before'), out)
   })
 
+  it('requesting changes off stays off, and the output says so; on leaves it alone and prints no line', async () => {
+    await seedFolder({ requestChangesOff: true })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().requestChangesOff, true)
+    assert.equal(store.getState().approvalsOff, false, 'the other switch is its own')
+    store.close()
+    assert.ok(out.includes('requesting changes is off, as before'), out)
+  })
+
+  it('requesting changes on is carried as on, with no line', async () => {
+    await seedFolder()
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().requestChangesOff, false)
+    store.close()
+    assert.ok(!out.includes('requesting changes is off'), out)
+  })
+
   it('approvals on leaves the switch alone and prints no approving line', async () => {
     await seedFolder()
     const m = await machine()
@@ -416,6 +437,36 @@ describe('the requests for changes that still stand keep being watched', () => {
     store.close()
   })
 
+  it('a request the owner dismissed by hand keeps its block across the reset, and the pull request is not watched for it', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        const dismissed = requested(s, 7)
+        assert.equal(s.settleChangeRequest(dismissed, 'already_dismissed', T0 - 20_000), true)
+        assert.equal(s.hasOwnerDismissedRequest(REPO, 7), true)
+        const own = requested(s, 8)
+        s.markOwnDismissal(own)
+        assert.equal(s.settleChangeRequest(own, 'already_dismissed', T0 - 20_000), true)
+        assert.equal(s.hasOwnerDismissedRequest(REPO, 8), false)
+      },
+    })
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    const store = await freshState()
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 7), true)
+    assert.equal(
+      store.hasOwnerDismissedRequest(REPO, 8),
+      false,
+      'PRowlet’s own dismissal is not the owner’s',
+    )
+    assert.equal(store.liveChangeRequest(REPO, 7), null)
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
+  })
+
   it('a job with a settled row and a fresh live row carries only the live one', async () => {
     await seedFolder({
       plain: true,
@@ -646,6 +697,11 @@ describe('a database that cannot be read does not block a reset', () => {
       const store = await freshState()
       assert.equal(store.getState().paused, true)
       assert.equal(store.getState().approvalsOff, true)
+      assert.equal(
+        store.getState().requestChangesOff,
+        true,
+        'a history that cannot be read never requests',
+      )
       assert.deepEqual(store.listJobs(), [])
       store.close()
       assert.deepEqual(await readFile(at('backups/reset-20261125-210000/state.db')), before)
@@ -1525,6 +1581,7 @@ describe('a settings value that is not valid JSON', () => {
     const store = await freshState()
     assert.equal(store.getState().paused, true)
     assert.equal(store.getState().approvalsOff, true)
+    assert.equal(store.getState().requestChangesOff, true)
     store.close()
   })
 })

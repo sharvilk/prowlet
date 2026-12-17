@@ -7,6 +7,9 @@
 // Both switches stop NEW approvals only. Turning one off, pausing PRowlet, or the code switch being off never
 // dismisses an approval that is already standing: that is taken back by a moved head, a stop signal on the pull
 // request, or a close, and by nothing else.
+//
+// Neither switch takes a standing request for changes back either: the request switch (requestSwitch.ts) stops new
+// requests only.
 
 import type { WatchState } from './watch-types.js'
 

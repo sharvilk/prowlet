@@ -32,6 +32,8 @@ const REQUEST_TIMEOUT_MS = 30_000
 const MAX_BODY_BYTES = 1024 * 1024
 /** How long to wait when GitHub limits requests without saying for how long. */
 const DEFAULT_RETRY_MS = 60_000
+/** 4xx answers that are about the connection or a lock, not the review: the write may have been made (408, 409, 423, 425, 499). */
+const MAY_HAVE_LANDED: ReadonlySet<number> = new Set([408, 409, 423, 425, 499])
 /** The longest wait handed back; a longer Retry-After or rate-limit reset is cut to this. */
 const MAX_RETRY_MS = 60 * 60 * 1000
 /** Well above any file GitHub reviews; a line beyond it cannot be real. */
@@ -310,7 +312,8 @@ export function githubWriter(options: {
     if (status === 404) return fail('not_found', { status })
     if (status === 422)
       return fail(route === ROUTES.create ? classify422(body) : 'rejected', { status })
-    if (status >= 500) return fail('server', { status })
+    // a timeout, a conflict, a lock or an answer nobody can place does not say the write did not happen
+    if (status >= 500 || MAY_HAVE_LANDED.has(status)) return fail('server', { status })
     return fail('rejected', { status })
   }
 

@@ -116,8 +116,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
-  request_standing:
-    "PRowlet's own request for changes on this pull request still stands, and an approval waits until it is taken back",
+  request_standing: "PRowlet's own request for changes on this pull request still stands",
   others_changes_requested:
     "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
@@ -129,6 +128,9 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   approval_failed: 'the approval could not be posted',
   unspecified: 'PRowlet leaves approving this pull request to you',
 }
+
+/** What the owner is told, after the sentence of a request that stands, when the Comment left a hold that approves once it is taken back. */
+export const REQUEST_STANDING_WAIT_CLAUSE = ', and an approval waits until it is taken back'
 
 /** What a posted Comment tells its reader (the author) in place of an owner-side reason. */
 const PUBLIC_CLAUSES = {

@@ -3,7 +3,6 @@ import { describe, it } from 'node:test'
 
 import {
   DEFAULT_REPO_SETTINGS,
-  REQUEST_CHANGES_AVAILABLE,
   DEFAULT_WATCH_CONFIG,
   parseWatchConfig,
   resolveRepo,
@@ -432,12 +431,12 @@ describe('request_changes and its levels', () => {
     repos: { 'acme/api': { publish: 'post', request_changes: true, ...over } },
   })
   const parsedOn = (raw: unknown): WatchConfig => {
-    const parsed = parseWatchConfig(raw, true)
+    const parsed = parseWatchConfig(raw)
     assert.ok(parsed.ok, parsed.ok ? '' : parsed.error)
     return parsed.config
   }
   const refusedOn = (raw: unknown): string => {
-    const parsed = parseWatchConfig(raw, true)
+    const parsed = parseWatchConfig(raw)
     assert.ok(!parsed.ok, 'expected the configuration to be refused')
     return parsed.error
   }
@@ -453,19 +452,15 @@ describe('request_changes and its levels', () => {
     assert.equal(settings(ok({ repos: { 'acme/api': { publish: 'post' } } })).requestChanges, false)
   })
 
-  it('this version cannot request changes yet: request_changes = true is refused with one sentence', () => {
-    assert.equal(REQUEST_CHANGES_AVAILABLE, false)
-    assert.equal(
-      error(on()),
-      "'repos.acme/api.request_changes' cannot be true yet: this version of PRowlet cannot request changes",
-    )
+  it('request_changes = true is accepted on an exact entry that posts, and false stays accepted', () => {
+    assert.equal(settings(ok(on())).requestChanges, true)
     assert.equal(
       settings(ok({ repos: { 'acme/api': { request_changes: false } } })).requestChanges,
       false,
     )
   })
 
-  it('with the constant switched on, an exact entry that posts accepts true and its levels', () => {
+  it('an exact entry that posts accepts true and its levels', () => {
     const config = parsedOn(
       on({
         request_changes_security: 'blocker',
@@ -543,7 +538,7 @@ describe('request_changes and its levels', () => {
         )
       }
       for (const good of ['major', 'blocker', 'never']) {
-        assert.ok(parseWatchConfig(on({ [key]: good }), true).ok, `${key} ${good}`)
+        assert.ok(parseWatchConfig(on({ [key]: good })).ok, `${key} ${good}`)
       }
     }
   })

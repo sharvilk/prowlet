@@ -161,7 +161,6 @@ max_gib = 5
       ['[repos."acme/api"]\npublish = "post"\nrequest_changes = "yes"\n', 3, 'request_changes'],
       ['[repos."acme/*"]\npublish = "post"\nrequest_changes = true\n', 3, 'request_changes'],
       ['[repos."acme/api"]\nrequest_changes = true\n', 2, 'request_changes'],
-      ['[repos."acme/api"]\npublish = "post"\nrequest_changes = true\n', 3, 'request_changes'],
       ['[repos."acme/api"]\nrequest_changes_other = "minor"\n', 2, 'request_changes_other'],
       ['[repos."acme/*"]\nrequest_changes_security = "major"\n', 2, 'request_changes_security'],
     ]
