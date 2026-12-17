@@ -11,11 +11,15 @@
 // and with no examiner (a panel of nits only) nothing folds. A link needs one root cause: the same mechanism and
 // the same fix, which is what the examiner is asked to mean by it.
 //
+// A question (a finding the verifier could not settle) is never in one set with a finding that stands, a blocking
+// one or a nit: the examiner links before the verifier rules, so a link can point either way, and a question folded
+// into a finding would vanish from the review. Such a link, and any chain through it, joins nothing; questions may
+// still fold with each other.
+//
 // The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
 // folds into an equal or higher section. In a blocking or question entry the posted severity is the highest of the
-// set's members that are not refuted, so a minor that outranks a question by section does not hide that the set
-// holds a major; a nit entry keeps its own severity. A refuted member is folded silently and never named; a set that is all
+// set's members that are not refuted; a nit entry keeps its own severity. A refuted member is folded silently and never named; a set that is all
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
 // of its first link and the two sets stay separate entries. The verdict's counts of questions, dropped findings and
 // nits are made from every finding before this runs; `blocking` and its parts are counted from what is left, so one
@@ -29,6 +33,7 @@ import type { CleanedFinding, PublishFindings } from './publisher.js'
 const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
 type Section = (typeof SECTIONS)[number]
 const REFUTED = SECTIONS.indexOf('dropped')
+const QUESTION = SECTIONS.indexOf('questions')
 
 /** A finding the verifier could not disprove (verdict `unsure`) is posted as a question, whatever else is said of it. */
 export const isQuestionVerdict = (verdict: string): boolean => verdict === 'unsure'
@@ -112,9 +117,13 @@ function linkedSets<T extends Foldable>(
   }
   const confirmed = present.filter((m) => m.section !== REFUTED)
   const refuted = present.filter((m) => m.section === REFUTED)
+  // The examiner links before the verifier has ruled, so a link can join a question to a finding that stands; it
+  // never does here, in either direction or through a chain: a question is its own entry, and questions may fold
+  // with each other.
+  const asked = (id: string): boolean => byId.get(id)?.section === QUESTION
   const rootOf = unionFind(
     confirmed.map((m) => m.finding.id),
-    pairs.filter(([from, to]) => live(from) && live(to)),
+    pairs.filter(([from, to]) => live(from) && live(to) && asked(from) === asked(to)),
   )
   const sets = new Map<string, Member<T>[]>()
   for (const member of confirmed) {

@@ -2149,11 +2149,25 @@ entry per linked set.
              (the count line, the title-only notice and the notification counts count the shorter lists)
 ```
 
+The examiner links findings before the verifier rules, so it cannot know which finding will end as a question (verdict
+`unsure`). A link between a question and a finding that stands (blocking or a nit) therefore joins nothing, whichever way
+it points, and a chain through such a finding does not join the questions on either side of it: question, finding,
+question stay three entries. Questions with direct links to each other still fold, and a refuted finding still follows its
+first link silently. The rule lives in one place, `linkedSets` in `foldDuplicates.ts`, which both callers use:
+`panelVerdict` calls `foldDuplicates` (the verdict's counts, the posted Comment or draft, and the notification all read
+its lists) and `postedView` calls `foldLists` (the window and the stored record's numbers). A review with no question is
+folded exactly as before; when a question was merged into a finding before, the finding's severity is no longer raised
+by the question's and the question is a separate, open one.
+
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
 another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
 other's id (either direction), wherever they are: the same range, the same file or different files. Links join
 transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
-A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. The examiner is asked to point every
+finding of one problem at the lowest-numbered one (so a set of six is six pointers, not a chain of luck), to count the
+same mistake in several files as one problem when one sentence and one fix, or the same fix repeated at each place,
+clears them all, never to link a finding that is a question or that needs a different fix, to leave two different problems apart even on one line, and to separate when in doubt; the fold below
+is unchanged and is what makes a wrong pointer cost a merged-away place rather than a lost count. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
 into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
 The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
@@ -2164,9 +2178,9 @@ towards posting more.
 
 **Which one stays.** Within a linked set the entry that ranks first stays: its section (blocking, then questions, then
 nits, then refuted), its severity (highest first), an inline anchor with a line over a general one, then the lowest
-F-number. So a member only ever folds into an equal or higher section: a question linked to a blocking finding is
-absorbed (the problem is confirmed, so the question is moot) and a nit into a blocking finding or a question. The
-kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
+F-number. So a member only ever folds into an equal or higher section: a nit into a blocking finding, and a
+question into another question. A question and a finding that stands never share a set (see above), so a question is
+never absorbed by a blocking finding or a nit. The kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
 posted; the kept record has it. A refuted member is folded silently and never named, in a draft too; a set that is all
 refuted is one refuted entry (a draft lists it, with no sentence). Unlinked refuted members stay under the refuted
 findings in a draft and never appear in a Comment.
