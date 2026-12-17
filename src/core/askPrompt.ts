@@ -13,7 +13,7 @@
 
 import { NOTE_ID_PATTERN } from './memory.js'
 import { block } from './prompts.js'
-import { scanPreTrust } from './pretrust.js'
+import { scanPreTrust, shownDiff, shownText } from './pretrust.js'
 import type { AskContext, ConversationEntry } from './askContext.js'
 
 /** What the pre-trust scan found in the texts a question reads. */
@@ -207,7 +207,7 @@ function entryBlock(entry: ConversationEntry): string {
   ]
   return block(
     `${entry.id} (${KIND_LABEL[entry.kind]}; ${THIRD_PARTY})`,
-    `${head.join('\n')}\n\n${entry.text}`,
+    `${head.join('\n')}\n\n${shownText(entry.text)}`,
   )
 }
 
@@ -231,7 +231,7 @@ export function renderAskContext(context: AskContext): string {
     blocks.push(
       block(
         `The pull request's title and description (written by its author; ${THIRD_PARTY})`,
-        `${context.live.title}\n\n${context.live.body}`,
+        `${shownText(context.live.title)}\n\n${shownText(context.live.body)}`,
       ),
     )
   }
@@ -252,7 +252,7 @@ export function renderAskContext(context: AskContext): string {
     )
   }
   if (context.diff !== null) {
-    blocks.push(block(`The diff of the reviewed commits (${THIRD_PARTY})`, context.diff))
+    blocks.push(block(`The diff of the reviewed commits (${THIRD_PARTY})`, shownDiff(context.diff)))
   }
   for (const entry of context.conversation ?? []) blocks.push(entryBlock(entry))
   for (const b of blocks) if (b !== null) parts.push('', b)
