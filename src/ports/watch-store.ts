@@ -545,10 +545,12 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 26: the request ledger. One row per request for changes PRowlet wrote or is writing, written before the
   // review is posted and kept after it is taken back, so nothing is ever dismissed that is not in it. The partial
-  // unique index lets one live row stand per pull request; a settled row is history. Nothing existing is rebuilt.
+  // unique index lets one live row stand per pull request; a settled row is history, so a job may own several rows over time
+  // (one settled by hand, then a fresh one for the same head). Nothing existing is rebuilt.
   `
   CREATE TABLE change_requests (
-    job_id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     head_sha TEXT NOT NULL,
@@ -2049,7 +2051,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkNumber(number)
       return all(
         `SELECT review_id FROM change_requests
-         WHERE repo = ? AND number = ? AND review_id IS NOT NULL ORDER BY job_id`,
+         WHERE repo = ? AND number = ? AND review_id IS NOT NULL ORDER BY rowid`,
         repo.toLowerCase(),
         number,
       ).map((r) => r['review_id'] as number)

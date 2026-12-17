@@ -160,6 +160,68 @@ describe('the request ledger', () => {
     store.close()
   })
 
+  it('lets a job that settled by hand write a new request for the same head, and still answers already while one is live', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = job(store, 1, { kind: 'posted', reviewId: 11 })
+    assert.equal(log(store, a, 1), 'logged')
+    store.recordChangeRequest(a, 7001, T0)
+    assert.equal(log(store, a, 1), 'already', 'a live row of the job still blocks it')
+    store.settleChangeRequest(a, 'owner_dismissed', T0 + 1)
+    assert.equal(log(store, a, 1), 'logged', 'a settled row of the job blocks nothing')
+    assert.equal(log(store, a, 1), 'already', 'the fresh row is live and blocks again')
+    assert.equal(store.liveChangeRequest(REPO, 1)?.state, 'writing')
+    assert.equal(
+      store.recordChangeRequest(a, 7002, T0 + 2),
+      true,
+      'the review goes to the live row',
+    )
+    assert.deepEqual(
+      store.changeRequestIds(REPO, 1),
+      [7001, 7002],
+      'both rows keep their review, in order',
+    )
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 3), true, 'only the live row settles')
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
+  })
+
+  it('meets a file that kept the first key of the ledger without an error', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'oldkey.db')
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 25)) old.exec(migration)
+    old.exec(
+      (MIGRATIONS[25] ?? '').replace(
+        'id INTEGER PRIMARY KEY AUTOINCREMENT,\n    job_id INTEGER NOT NULL,',
+        'job_id INTEGER PRIMARY KEY,',
+      ),
+    )
+    assert.match(
+      (
+        old.prepare("SELECT sql FROM sqlite_master WHERE name = 'change_requests'").get() as {
+          sql: string
+        }
+      ).sql,
+      /job_id INTEGER PRIMARY KEY,/,
+    )
+    old.exec('PRAGMA user_version = 26')
+    old.close()
+    const store = await openWatchStore(path)
+    const a = job(store, 1, { kind: 'posted', reviewId: 11 })
+    assert.equal(log(store, a, 1), 'logged')
+    assert.equal(store.recordChangeRequest(a, 7001, T0), true)
+    assert.equal(store.liveChangeRequest(REPO, 1)?.reviewId, 7001)
+    assert.deepEqual(store.changeRequestIds(REPO, 1), [7001])
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
+    assert.equal(store.listStandingChangeRequests().length, 0)
+    assert.equal(
+      log(store, a, 1),
+      'already',
+      'the old key still holds one row per job; nothing throws',
+    )
+    store.close()
+  })
+
   it('treats the repository without regard to case, and keeps pull requests apart', async () => {
     const store = await openWatchStore(':memory:')
     const a = job(store, 1, { kind: 'posted', reviewId: 11 })

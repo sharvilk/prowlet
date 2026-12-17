@@ -437,6 +437,37 @@ describe('the requests for changes that still stand keep being watched', () => {
     store.close()
   })
 
+  it('a job with a settled row and a fresh live row carries only the live one', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        const id = requested(s, 6, true)
+        assert.equal(
+          s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: 6,
+            headSha: OLD,
+            repositoryId: '5001',
+            now: T0 - 20_000,
+          }),
+          'logged',
+        )
+        s.recordChangeRequest(id, 9006, T0 - 20_000)
+      },
+    })
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    const store = await freshState()
+    const row = store.liveChangeRequest(REPO, 6)
+    assert.deepEqual([row?.state, row?.reviewId], ['standing', 9006])
+    assert.deepEqual(store.changeRequestIds(REPO, 6), [9006], 'the settled row stayed behind')
+    store.close()
+  })
+
   it('the request’s review record and the live dismissals of its pull request come with it, and no other pull request’s', async () => {
     const KEY = 'src/a.ts|correctness|the old problem'
     const kept = {

@@ -316,7 +316,7 @@ approval_holds job_id (primary key), kind a posted Comment whose approval the pu
               base_ref, repository_id,
               held_at, next_check_at,
               settled_at
-change_requests job_id (primary key), repo, number, head_sha, repository_id, state, review_id, logged_at,
+change_requests id (primary key), job_id, repo, number, head_sha, repository_id, state, review_id, logged_at,
               standing_at, settled_at, settled_why, refused_at, next_check_at, finding_keys
                                         a request for changes of PRowlet's own, from the moment before it is posted until it is taken back (below)
 review_records job_id (primary key),     what PRowlet kept of one finished review (below)
@@ -551,7 +551,8 @@ PRowlet's only when its id is in a live row, and nothing is ever dismissed on an
    (before the POST;      │                                  │                              (fixed, owner_dismissed, stopped,
     INSERT OR IGNORE)     └────────── settleChangeRequest(not_found) ─► lost               closed, merged, superseded, already_dismissed)
 
-  change_requests       job_id (primary key: the job whose review wrote it), repo (lower case), number, head_sha (the head the
+  change_requests       id (primary key, its own), job_id (the job whose review wrote it; a job may own several rows over time,
+                        one settled by hand and a fresh one for the same head), repo (lower case), number, head_sha (the head the
                         request was written at, the one its marker names), repository_id (the pinned id then), state
                         writing|standing|cleared|lost, review_id (null while writing), logged_at, standing_at, settled_at,
                         settled_why (fixed, owner_dismissed, stopped, closed, merged, superseded, already_dismissed, not_found),
@@ -568,6 +569,14 @@ gives the due rows, `listStandingChangeRequests` every live row (for `pause`, `s
 the review ids of every row of the pull request, live or settled, that are PRowlet's own, and `hasStuckChangeRequest(repo)` whether a live row of the
 repository has a refused dismissal. Nothing is deleted: a settled row stays, and is not pruned. A request and its job are
 separate: the job's own outcome is `posted`, one per reviewed head, while the request spans heads.
+
+Only a live row stands in the way of a new one: a job whose request was settled (dismissed by hand, say) writes a fresh row for
+the same head, and `logChangeRequest` answers `already` only while a `writing` or `standing` row exists for the pull request.
+Every query that names a job reads live rows only, so a job with several rows is never ambiguous; `changeRequestIds` lists
+the review ids of all of them in the order the rows were made. A state file made by a build that carried migration 26 before it
+was reshaped keeps the old key (the job as the primary key) and nothing in the store reads or writes the `id` column, so such a
+file runs without error; the only difference is that a job there still owns one row, so asking again for the same head after
+a settled one answers `already`. No migration rewrites it.
 
 `finding_keys` is what lets a request be taken back as fixed only when every finding it rests on is settled (a damaged
 list reads as none, and a request with none is never taken back as fixed).
