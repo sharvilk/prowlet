@@ -21,14 +21,21 @@ import {
   REQUEST_NOTICES,
   clearRequest,
   decideRequestStep,
-  findOwnRequestReview,
+  REQUEST_GIVE_UP_MS,
+  REQUEST_UNREADABLE_GIVE_UP_MS,
+  findOrphanRequest,
+  findOwnDismissedRequest,
+  lookOwnRequestReview,
   givesUp,
+  nextRefusedCheck,
   requestStandingFromRecord,
+  settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
-import { listReviews } from './publishFacts.js'
+import { listAllReviews } from './publishFacts.js'
+import { REQUEST_ADOPTED_EPISODE } from './watch-ports.js'
 import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts } from './watch-types.js'
 
@@ -43,8 +50,13 @@ export type RequestPassEnv = {
     | 'getLatestReviewRecord'
     | 'listDismissals'
     | 'recordChangeRequest'
+    | 'liveChangeRequest'
+    | 'listLostChangeRequests'
+    | 'adoptLostChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
+    | 'markOwnDismissal'
+    | 'changeRequestIds'
     | 'deferChangeRequest'
     | 'raiseNotification'
   >
@@ -71,8 +83,16 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
 
 const LOST_LINE =
   'PRowlet found no request for changes on the pull request for the one it logged: nothing stands from it'
+const UNREADABLE_LINE =
+  'PRowlet could not read all the reviews on the pull request for three days and stopped looking for the request for changes it logged: check the pull request'
 const RECONCILED_LINE =
   'PRowlet found its request for changes on the pull request and is watching it'
+const GONE_LINES = {
+  already_dismissed:
+    'PRowlet found its request for changes dismissed on the pull request, so it no longer stands',
+  superseded:
+    'PRowlet found a review of yours on the pull request after its request for changes, so its request no longer stands',
+} as const
 const CANNOT_TAKE_BACK_LINE =
   'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
 
@@ -140,14 +160,49 @@ async function reconcile(
   row: StoredChangeRequest,
   pull: PullFacts,
 ): Promise<void> {
-  const reviews = await listReviews(env.http, row.repo, row.number)
-  if (reviews === null) return
-  const id = findOwnRequestReview(reviews, env.login, row.headSha)
+  // a cut list cannot show that the review is not there
+  const reviews = await listAllReviews(env.http, row.repo, row.number)
+  const earlier = env.store.changeRequestIds(row.repo, row.number)
+  const look =
+    reviews === null ? 'ambiguous' : lookOwnRequestReview(reviews, env.login, row.headSha, earlier)
+  // two marked requests on the head cannot be told apart: that is no more a list that shows the review missing
+  if (reviews === null || look === 'ambiguous') {
+    // a pull request with more reviews than are read, or whose reviews keep failing, is not looked at for ever
+    if (!env.dry && env.clock.now() - row.loggedAt >= REQUEST_UNREADABLE_GIVE_UP_MS) {
+      if (env.store.settleChangeRequest(row.jobId, 'not_found', env.clock.now())) {
+        env.log({
+          repo: row.repo,
+          number: row.number,
+          headSha: row.headSha,
+          detail: UNREADABLE_LINE,
+        })
+        notice(env, row, pull, REQUEST_NOTICES.unreadable, `request_unreadable:${row.jobId}`)
+      }
+    }
+    return
+  }
+  const id = typeof look === 'number' ? look : null
   const now = env.clock.now()
   if (id !== null) {
     if (env.dry) return
     if (env.store.recordChangeRequest(row.jobId, id, now)) {
       env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: RECONCILED_LINE })
+    }
+    return
+  }
+  // a person dismissed it on GitHub before the record was written: it is settled as any dismissal on GitHub is, with the block
+  const dismissed = findOwnDismissedRequest(reviews, env.login, row.headSha, earlier)
+  if (dismissed !== null) {
+    if (env.dry) return
+    if (env.store.recordChangeRequest(row.jobId, dismissed, now)) {
+      if (env.store.settleChangeRequest(row.jobId, 'already_dismissed', now)) {
+        env.log({
+          repo: row.repo,
+          number: row.number,
+          headSha: row.headSha,
+          detail: GONE_LINES.already_dismissed,
+        })
+      }
     }
     return
   }
@@ -220,6 +275,9 @@ async function clear(
             detail: CANNOT_TAKE_BACK_LINE,
           })
         }
+        // a refusal will not pass by itself: try again with a growing wait, at most once a day after the first day
+        const now = env.clock.now()
+        env.store.deferChangeRequest(row.jobId, nextRefusedCheck(row.refusedAt ?? now, now))
         return 'done'
       }
       env.log({ repo: row.repo, number: row.number, headSha: null, detail: CANNOT_TAKE_BACK_LINE })
@@ -248,6 +306,18 @@ export async function stepRequest(
     const state = pull.merged ? 'merged' : pull.state
     const settings =
       row.state === 'standing' && open ? await env.approval.readSettings(row.repo) : null
+    // A request the owner dismissed by hand, or replaced with a review of their own, is no longer there to watch: the row
+    // is settled before anything is said of it. Reviews that cannot be read leave the row as it is.
+    if (settings !== null && !paused && !env.dry && pull.repositoryId === row.repositoryId) {
+      const gone = await settleIfGone(
+        { http: env.http, store: env.store, viewer: env.login, now: env.clock.now() },
+        row,
+      )
+      if (gone.kind === 'settled') {
+        env.log({ repo: row.repo, number: row.number, headSha: null, detail: GONE_LINES[gone.why] })
+        return 'done'
+      }
+    }
     const facts: RequestStepFacts = {
       row,
       paused,
@@ -302,5 +372,67 @@ export async function stepRequest(
     }
   } catch {
     return 'done'
+  }
+}
+
+/** The most given-up rows looked at in one pass. */
+const LOST_LOOKS_PER_PASS = 20
+
+const ADOPTED_LINE =
+  'PRowlet found a request for changes of its own on the pull request that it had given up looking for, and is watching it'
+
+/**
+ * Looks once, with the whole reviews list, at every row given up as "no request found" in the last 24 hours: a request
+ * GitHub made after all (its answer was a refusal, or never came) stands on the pull request with no row to say so. One
+ * that is the viewer's latest opinion, marked and headlined as PRowlet's own, on the head the row logged and known to no
+ * row is adopted: the row stands again with its review id, the owner is told the earlier notice was wrong, and it is taken
+ * back like any other. A cut list, an unreadable one or two candidates change nothing. Never throws; a dry run writes nothing.
+ */
+export async function adoptLostRequests(
+  env: Pick<RequestPassEnv, 'http' | 'store' | 'clock' | 'dry' | 'login' | 'log' | 'counts'>,
+): Promise<void> {
+  if (env.dry) return
+  try {
+    const now = env.clock.now()
+    for (const row of env.store.listLostChangeRequests(
+      now - REQUEST_GIVE_UP_MS,
+      LOST_LOOKS_PER_PASS,
+    )) {
+      try {
+        if (env.store.liveChangeRequest(row.repo, row.number) !== null) continue
+        const reviews = await listAllReviews(env.http, row.repo, row.number)
+        if (reviews === null) continue
+        const known = env.store.changeRequestIds(row.repo, row.number)
+        const look = findOrphanRequest(reviews, env.login, known, row.headSha)
+        if (look.kind !== 'found') continue
+        if (!env.store.adoptLostChangeRequest(row.jobId, look.reviewId, env.clock.now())) continue
+        env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: ADOPTED_LINE })
+        // raised as a notice for the owner, but nothing waits on them, so the reminder pick leaves its episode out
+        const base = needsYouNotification(
+          {
+            jobId: row.jobId,
+            repo: row.repo,
+            number: row.number,
+            headSha: row.headSha,
+            title: `${row.repo}#${row.number}`,
+          },
+          REQUEST_NOTICES.adopted,
+          env.clock.now(),
+          false,
+        )
+        if (
+          env.store.raiseNotification({
+            ...base,
+            episode: `${REQUEST_ADOPTED_EPISODE}${row.jobId}`,
+          }) !== null
+        ) {
+          env.counts.notified++
+        }
+      } catch {
+        // one row that cannot be looked at does not stop the others
+      }
+    }
+  } catch {
+    // the rows could not be listed: the next pass tries again
   }
 }

@@ -182,7 +182,7 @@ export type KeptCoverage = {
 
 export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }
 
-export type PostedKind = 'comment' | 'approval' | 'draft' | 'nothing'
+export type PostedKind = 'comment' | 'approval' | 'changes_requested' | 'draft' | 'nothing'
 
 /**
  * What PRowlet keeps of one finished review. Every text in it has already been cleaned (hidden characters, secrets
@@ -271,6 +271,9 @@ export type StoredApprovalHold = {
 /** Where a request for changes of PRowlet's own is in its life: `writing` (logged before the write), `standing`, then `cleared` or `lost` (nothing was found on GitHub). */
 export type ChangeRequestState = 'writing' | 'standing' | 'cleared' | 'lost'
 
+/** Prefix of the `episode` of the notice that a request for changes landed on GitHub after all; it is never reminded. */
+export const REQUEST_ADOPTED_EPISODE = 'request_adopted:'
+
 /** Why a request left the ledger: a closed list; `not_found` is the reason of a `lost` one. */
 export const CHANGE_REQUEST_SETTLED = [
   'fixed',
@@ -305,6 +308,8 @@ export type StoredChangeRequest = {
   nextCheckAt: number
   /** The keys (fingerprints) of the findings the request rests on. It is taken back as fixed only when every one of them is settled; none means it is never taken back as fixed. */
   findingKeys: string[]
+  /** Those of `findingKeys` that a review which went out on its findings answered fixed with a cited fix, and no later review has shown again. */
+  fixedKeys: string[]
 }
 
 /** What the head-move pass read a pull request to be. */
@@ -697,6 +702,10 @@ export type WatchStore = NotificationStore & {
   }): 'logged' | 'already'
   /** The request's review was found or written: `writing` becomes `standing` with its id. False when the row is not `writing`. */
   recordChangeRequest(jobId: number, reviewId: number, now: number): boolean
+  /** The rows given up (`lost`, no review id) at or after `since`, newest first, at most `limit`: a request that may have landed after all. */
+  listLostChangeRequests(since: number, limit: number): StoredChangeRequest[]
+  /** A given-up row's request was found on GitHub after all: it stands again with its review id. False when the row is not a given-up one without an id, or the pull request has a live row. */
+  adoptLostChangeRequest(jobId: number, reviewId: number, now: number): boolean
   /** The pull request's live row (`writing` or `standing`), or null. */
   liveChangeRequest(repo: string, number: number): StoredChangeRequest | null
   /** The review ids of every ledger row of the pull request that has one, live or settled: the only reviews of the owner's account that are PRowlet's own, and never forgotten once the row is settled. */
@@ -709,10 +718,16 @@ export type WatchStore = NotificationStore & {
   settleChangeRequest(jobId: number, why: ChangeRequestSettled, now: number): boolean
   /** Postpones a live row's next check. */
   deferChangeRequest(jobId: number, nextCheckAt: number): void
+  /** Replaces which of the findings the request rests on are fixed so far, as the newest review leaves it. */
+  noteFixedRequestKeys(jobId: number, keys: readonly string[]): void
   /** A dismissal of the request was refused: the row says so (first time kept), and it blocks a new request in the repository. */
   refuseChangeRequest(jobId: number, now: number): void
   /** Whether a live row of the repository has a refused dismissal. */
   hasStuckChangeRequest(repo: string): boolean
+  /** The owner is known to have dismissed PRowlet's request on this pull request by hand, and has not asked for a review since: no new request is made by itself. */
+  hasOwnerDismissedRequest(repo: string, number: number): boolean
+  /** PRowlet is about to dismiss the live request itself: a dismissed review is then not the owner's doing. */
+  markOwnDismissal(jobId: number): void
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
   /** The pull request's holds that are not settled, due or not. */

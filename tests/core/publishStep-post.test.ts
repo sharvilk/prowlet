@@ -531,8 +531,9 @@ describe('a Comment that may already be posted', () => {
     assert.deepEqual(t.sleeps, [])
     assert.equal(
       step.notification?.summary,
-      'The review could not be written, so it needs your own review.',
+      "PRowlet could not post this review. Its findings are on this pull request's page in the window (`prowlet open`); post them or review the pull request yourself.",
     )
+    assert.ok((step.draftText ?? '') !== '', 'the text is kept for the record')
   })
 
   describe('a review the owner already has for the pull request is never posted beside', () => {

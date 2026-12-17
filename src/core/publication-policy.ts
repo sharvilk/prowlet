@@ -301,6 +301,7 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
       rest.kind === 'draft' ||
       rest.kind === 'approve' ||
       rest.kind === 'comment' ||
+      rest.kind === 'request-changes' ||
       (rest.kind === 'needs-you' && rest.draftAllowed)
     return needsYou(untrusted, hasFindings(verdict) && restDrafts)
   }
@@ -409,6 +410,22 @@ function gatesOf(
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
   })
+}
+
+/** What a request for changes needs, read strictly: anything but an exact `true` is off, and an unknown standing is `unknown`. */
+function changesOf(input: PolicyInput): {
+  enabled: boolean
+  ownerSwitch: boolean
+  standing: string
+} {
+  const changes: unknown = input.changes
+  if (!isObject(changes)) return { enabled: false, ownerSwitch: false, standing: 'unknown' }
+  const standing = changes.standing
+  return {
+    enabled: changes.enabled === true,
+    ownerSwitch: changes.ownerSwitch === true,
+    standing: standing === 'none' || standing === 'stands' ? standing : 'unknown',
+  }
 }
 
 /** The approval facts when they are an object; anything else reads as the defaults. */
@@ -539,6 +556,24 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
 
   // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
   if (verdict.gate === 'REVISE') {
+    // A finding the verifier confirmed at the level its kind sets asks for changes, ahead of every approval row (it
+    // is a different outcome from the approve-with-minors one: such a review has a major or a blocker, never only
+    // minors). Only where the repository's own entry says so and the review posts; the owner's switch stops a new
+    // request, and a request that already stands is never made twice.
+    const changes = changesOf(input)
+    if (posting && changes.enabled && (verdict.requesting ?? 0) > 0) {
+      if (changes.standing === 'stands') {
+        return { kind: 'comment', reason: 'findings', requestStands: true }
+      }
+      // Hidden characters in added code never end in a request, as they never end in an approval: the Comment below.
+      if (
+        changes.ownerSwitch &&
+        changes.standing === 'none' &&
+        input.preTrust.hidden === undefined
+      ) {
+        return { kind: 'request-changes', reason: 'findings' }
+      }
+    }
     if (posting && approvesWithMinors(verdict, approval)) return approvedWithMinors()
     // Not posting, the note is the only thing that keeps minors from "approved with comments": left to the owner, as a PASS with nits is.
     if (

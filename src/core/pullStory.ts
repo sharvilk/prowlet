@@ -118,6 +118,8 @@ export function reviewLine(
       ]
         .filter((x) => x !== null)
         .join('. ')
+    case 'changes_requested':
+      return `Requested changes with ${findings}`
     case 'draft':
       return [notApproved, `Kept as a private draft with ${findings}`]
         .filter((x) => x !== null)
@@ -160,6 +162,7 @@ const RAN_SENTENCES: ReadonlySet<string> = new Set(RAN_REASONS.map((r) => NEEDS_
 const DID_OF_KIND: Record<string, string> = {
   approval: 'approved it',
   comment: 'posted a Comment',
+  changes_requested: 'requested changes',
   draft: 'left a private draft',
   nothing: 'left it for you to review',
 }

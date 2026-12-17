@@ -61,15 +61,16 @@ Comment review. A report is in scope when it concerns:
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
-  approve one it should not (a request that came through a team may be approved: that is intended), request changes, post a
+  approve one it should not (a request that came through a team may be approved: that is intended), request changes where it should not (no opt-in, a finding that is not confirmed or below the configured level, a second request on one pull request, while a gate does not hold), post a
   review on a repository whose `publish` is not `post` on its own (or while PRowlet is paused), or write to GitHub beyond
   its review calls, the dismissal of its own approval and the owner's own Post of a draft as a Comment. The owner's own
   click on Post is allowed on a repository left on `publish = "draft"`, because it is the owner choosing to send their
   own waiting draft; it is refused when the repository is switched off, PRowlet is paused or switched off by an
   administrator, or the signed-in account is not the pinned one.
-- **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval, to make it
-  approve a head twice, or to leave an approval standing after the head moved, the owner told it to stop, or the
-  pull request closed.
+- **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval or its own
+  recorded request for changes, to make it approve a head twice, to leave an approval standing after the head moved, the
+  owner told it to stop, or the pull request closed, or to leave a request standing after it should have been taken back
+  (a fix, the owner's dismissal, the repository's setting, a close).
 - **The local API**: any way for a web page, another user or another program on the network to read what the API serves
   without the token, to write through it, to reach it from outside 127.0.0.1, to make it send the GitHub token, or to hold
   the service's review loop up (see [The local API](#the-local-api)).

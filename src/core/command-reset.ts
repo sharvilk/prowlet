@@ -84,6 +84,7 @@ type Renewed =
       paused: boolean
       pausedFor: CarriedSwitches['pausedFor']
       approvalsOff: boolean
+      requestChangesOff: boolean
       kept: number
       /** How many requests for changes of PRowlet's own stood and were carried over. */
       requests: number
@@ -327,7 +328,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
       `  old state  could not be read (${result.unreadable}), so nothing was carried over and no approval or request for changes of PRowlet's is being watched; the old files are in the backup folder`,
     )
     say(
-      '  reviews    paused and approving off until you have looked; `prowlet resume` and `prowlet approvals on` undo that',
+      '  reviews    paused, approving and requesting changes off until you have looked; `prowlet resume`, `prowlet approvals on` and `prowlet request-changes on` undo that',
     )
   } else {
     say(
@@ -349,6 +350,11 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     )
     if (result.approvalsOff) {
       say('  approving  off, as before; `prowlet approvals on` turns it on')
+    }
+    if (result.requestChangesOff) {
+      say(
+        '  requests   requesting changes is off, as before; `prowlet request-changes on` turns it on',
+      )
     }
     for (const { pull, head, closed, notified } of result.unwatched) {
       const carried = !closed
@@ -390,6 +396,7 @@ const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
   pausedAt: now,
   pausedFor: null,
   approvalsOff: true,
+  requestChangesOff: true,
 })
 
 /** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
@@ -510,6 +517,7 @@ async function moveAndRenew(
     paused: switches.paused === true,
     pausedFor: switches.pausedFor ?? null,
     approvalsOff: switches.approvalsOff === true,
+    requestChangesOff: switches.requestChangesOff === true,
     kept,
     requests,
     pins,

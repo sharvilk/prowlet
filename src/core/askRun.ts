@@ -386,7 +386,9 @@ const TITLE_MAX = 200
 function factsOf(context: AskContext, changed: readonly string[] | null): SourceFacts {
   const { record } = context
   const posted =
-    (record.postedKind === 'comment' || record.postedKind === 'approval') &&
+    (record.postedKind === 'comment' ||
+      record.postedKind === 'approval' ||
+      record.postedKind === 'changes_requested') &&
     record.reviewId !== null
   return {
     repo: context.repo,

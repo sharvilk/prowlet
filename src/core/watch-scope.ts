@@ -7,13 +7,6 @@ import { DEFAULT_REQUEST_LEVELS, REQUEST_LEVEL_VALUES } from './changeRequest.js
 import type { RequestLevel, RequestLevels } from './changeRequest.js'
 import type { RepoKey } from './watch-types.js'
 
-/**
- * Whether this version of PRowlet can request changes at all. This version cannot, so the reader refuses
- * `request_changes = true`: a repository cannot believe it is on when nothing would act on it. It is the one switch
- * for that refusal.
- */
-export const REQUEST_CHANGES_AVAILABLE = false
-
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
@@ -219,7 +212,6 @@ function readRequestSettings(
   pattern: string,
   value: Record<string, unknown>,
   posts: boolean,
-  available: boolean,
 ): Partial<RepoSettings> | string {
   const wildcard = pattern.endsWith('/*')
   const out: Partial<RepoSettings> = {}
@@ -231,9 +223,6 @@ function readRequestSettings(
     if (typeof flag !== 'boolean') return `'repos.${pattern}.request_changes' must be true or false`
     if (flag && !posts) {
       return `'repos.${pattern}.request_changes' = true needs publish = "post" in the same entry`
-    }
-    if (flag && !available) {
-      return `'repos.${pattern}.request_changes' cannot be true yet: this version of PRowlet cannot request changes`
     }
     out.requestChanges = flag
   }
@@ -266,10 +255,7 @@ function readRequestSettings(
  * Anything it does not understand is an error, never a guess: an allow-list that is read wrongly
  * could watch repositories nobody chose.
  */
-export function parseWatchConfig(
-  raw: unknown,
-  requestChangesAvailable: boolean = REQUEST_CHANGES_AVAILABLE,
-): ConfigResult {
+export function parseWatchConfig(raw: unknown): ConfigResult {
   const fail = (error: string): ConfigResult => ({ ok: false, error })
   if (raw === undefined) return { ok: true, config: DEFAULT_WATCH_CONFIG }
   if (!isObject(raw)) return fail('the configuration must be a table')
@@ -354,12 +340,7 @@ export function parseWatchConfig(
         }
         settings.publish = publish
       }
-      const requestChanges = readRequestSettings(
-        pattern,
-        value,
-        settings.publish === 'post',
-        requestChangesAvailable,
-      )
+      const requestChanges = readRequestSettings(pattern, value, settings.publish === 'post')
       if (typeof requestChanges === 'string') return fail(requestChanges)
       Object.assign(settings, requestChanges)
       const refuted = value['refuted_holds_approval']
