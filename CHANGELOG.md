@@ -10,6 +10,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or
+  its policies, a deployed setting, another repository, or a document's word that such a thing exists) is no longer
+  confirmed. The verifier now says what each finding rests on, and one that rests on something outside the checkout
+  becomes a question to the author, with the fixed lead every question has (the verifier's reason stays in PRowlet's
+  own record and is not posted). It never asks for changes, and it holds an approval as any question does: a major,
+  blocker, security or description question still stops one. A finding the code alone proves is unchanged, and so is one the verifier
+  refutes.
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added
@@ -27,13 +37,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or
-  its policies, a deployed setting, another repository, or a document's word that such a thing exists) is no longer
-  confirmed. The verifier now says what each finding rests on, and one that rests on something outside the checkout
-  becomes a question to the author, with the fixed lead every question has (the verifier's reason stays in PRowlet's
-  own record and is not posted). It never asks for changes, and it holds an approval as any question does: a major,
-  blocker, security or description question still stops one. A finding the code alone proves is unchanged, and so is one the verifier
-  refutes.
 - A pull request that needs you now says why, in labelled rows: "Stopped by" (an invisible character with its code, the
   file and the line; a phrase aimed at an AI reviewer in the description; at most five places, then how many more the
   scan found), "The author" (that this review was not posted, so the author has not seen it, what it found with the same counts
