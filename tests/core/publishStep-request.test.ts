@@ -117,6 +117,21 @@ describe('a review that requests changes', () => {
     }
   })
 
+  it('a finding that was never put to the verifier asks for nothing, even at a level it reaches', async () => {
+    const outcome = outcomeOf({ kept: [blocker()] })
+    const unverified = {
+      ...outcome,
+      panel: {
+        ...outcome.panel,
+        blocking: outcome.panel.blocking.map((f) => ({ ...f, verdict: 'unverified' as const })),
+      },
+    }
+    const t = build({ ...ASKS, outcome: unverified })
+    await t.step()
+    assert.deepEqual([t.w.changed(), t.order], [[], []])
+    assert.equal(t.w.commented().length, 1)
+  })
+
   it('a team request may be asked for changes, like it may be commented on, and the body says the team asked', async () => {
     const t = build({ ...ASKS, via: 'team', teamSlug: 'core' })
     await t.step()
