@@ -24,6 +24,7 @@ import {
   REQUEST_GIVE_UP_MS,
   REQUEST_UNREADABLE_GIVE_UP_MS,
   findOrphanRequest,
+  findOwnDismissedRequest,
   findOwnRequestReview,
   givesUp,
   nextRefusedCheck,
@@ -182,6 +183,22 @@ async function reconcile(
     if (env.dry) return
     if (env.store.recordChangeRequest(row.jobId, id, now)) {
       env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: RECONCILED_LINE })
+    }
+    return
+  }
+  // a person dismissed it on GitHub before the record was written: it is settled as any dismissal on GitHub is, with the block
+  const dismissed = findOwnDismissedRequest(reviews, env.login, row.headSha, earlier)
+  if (dismissed !== null) {
+    if (env.dry) return
+    if (env.store.recordChangeRequest(row.jobId, dismissed, now)) {
+      if (env.store.settleChangeRequest(row.jobId, 'already_dismissed', now)) {
+        env.log({
+          repo: row.repo,
+          number: row.number,
+          headSha: row.headSha,
+          detail: GONE_LINES.already_dismissed,
+        })
+      }
     }
     return
   }

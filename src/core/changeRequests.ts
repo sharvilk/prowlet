@@ -155,6 +155,29 @@ export function lookOwnRequestReview(
   return found[0]?.id ?? 'none'
 }
 
+/**
+ * The viewer's request of PRowlet's own on `head` that a person has dismissed, though no ledger row has its id: what an
+ * asked request that landed just before a crash leaves behind once somebody dismisses it. Its id, or null when none is
+ * there. `earlier` are the review ids of PRowlet's earlier requests on the pull request, which are never the one looked for.
+ */
+export function findOwnDismissedRequest(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  head: string,
+  earlier: readonly number[] = [],
+): number | null {
+  const found = reviews.filter(
+    (review) =>
+      !earlier.includes(review.id) &&
+      review.state === 'DISMISSED' &&
+      review.authorLogin !== null &&
+      asciiLower(review.authorLogin) === asciiLower(viewer) &&
+      readMarker(review.body ?? '', review.authorLogin, viewer) === head &&
+      isOwnRequestBody(review.body ?? ''),
+  )
+  return found.length === 1 ? (found[0]?.id ?? null) : null
+}
+
 /** What a look for a request of PRowlet's own that no ledger row knows of found. */
 export type OrphanLook =
   | { kind: 'none' }

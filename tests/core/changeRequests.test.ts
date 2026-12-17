@@ -11,6 +11,7 @@ import {
   clearRequest,
   decideRequestStep,
   findOrphanRequest,
+  findOwnDismissedRequest,
   findOwnRequestReview,
   givesUp,
   lookOwnRequestReview,
@@ -244,6 +245,33 @@ describe('telling two marked requests on one head from none', () => {
     assert.equal(lookOwnRequestReview(two, OWNER, HEAD), 'ambiguous')
     assert.equal(lookOwnRequestReview([], OWNER, HEAD), 'none')
     assert.equal(lookOwnRequestReview(two, OWNER, HEAD, [100]), 101)
+  })
+})
+
+describe('finding the dismissed request a writing row left on GitHub', () => {
+  it('finds the viewer’s marked request for the head that a person dismissed, and only that', () => {
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, HEAD), 100)
+    assert.equal(findOwnDismissedRequest([review(100, 'CHANGES_REQUESTED')], OWNER, HEAD), null)
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, OTHER), null)
+    assert.equal(
+      findOwnDismissedRequest([review(100, 'DISMISSED', { authorLogin: 'quinn' })], OWNER, HEAD),
+      null,
+    )
+    assert.equal(
+      findOwnDismissedRequest(
+        [review(100, 'DISMISSED', { body: `by hand\n${markerFor(HEAD) ?? ''}` })],
+        OWNER,
+        HEAD,
+      ),
+      null,
+    )
+  })
+
+  it('skips an earlier request of PRowlet’s and reads two as none', () => {
+    const two = [review(100, 'DISMISSED'), review(101, 'DISMISSED')]
+    assert.equal(findOwnDismissedRequest(two, OWNER, HEAD), null)
+    assert.equal(findOwnDismissedRequest(two, OWNER, HEAD, [100]), 101)
+    assert.equal(findOwnDismissedRequest([review(100, 'DISMISSED')], OWNER, HEAD, [100]), null)
   })
 })
 

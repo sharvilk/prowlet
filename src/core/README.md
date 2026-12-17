@@ -2704,6 +2704,7 @@ with a fixed message and settles the row. It is called from two places:
 
 ```text
  live row ──► row `writing`                          reconcile: read the reviews (no write): the marked review is the request (`standing`);
+              │                                       the marked review a person dismissed ─► settled as dismissed, with the block;
               │                                       not found and the head moved, or closed, or 24 hours old ─► `lost` (not_found) and a notice
               ├─ the pull request is another repository's now ─► unprovable: a notice, no write
               ├─ PRowlet is paused ─────────────────────────────► wait: no write, no reviews read
@@ -2767,7 +2768,7 @@ starts (after `refresh` has settled a dismissal made before it was noticed) the 
 again) lifts a mark already set and marks nothing on a request that stands: a dismissal made after an ask is still the
 owner's, so the next review PRowlet makes by itself is a Comment. A dismissal that PRowlet sent
 itself is not the owner's: `clearRequest` marks the row (`own_dismissal`) right before it writes the dismissal, so a crash
-between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block. A `writing` row is given up as lost only on a whole list of reviews: a list that was cut, or a page that could not be read, leaves it as it is, for 72 hours (`REQUEST_UNREADABLE_GIVE_UP_MS`); after that it is given up as lost with the notice "PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. ..." so a pull request with more reviews than are read does not keep a row `writing` for ever.
+between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block. A `writing` row whose marked request a person dismissed before the record was written (an asked request landed, the process died, then it was dismissed) is settled as dismissed by a person, with the block set as for any dismissal on GitHub, never as lost. A `writing` row is given up as lost only on a whole list of reviews: a list that was cut, or a page that could not be read, leaves it as it is, for 72 hours (`REQUEST_UNREADABLE_GIVE_UP_MS`); after that it is given up as lost with the notice "PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. ..." so a pull request with more reviews than are read does not keep a row `writing` for ever.
 
 **A request given up as never made may stand after all.** Every head-move pass looks, in the whole reviews list, at each row
 given up as `lost` with no review id in the last 24 hours (`adoptLostRequests`, at most 20 rows a pass; a dry pass writes

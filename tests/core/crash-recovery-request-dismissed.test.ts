@@ -228,6 +228,45 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     assert.ok(!w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
   })
 
+  it('an asked request lands, the process dies before its record, a person dismisses it: the restart settles it as dismissed, and a push is a Comment', async () => {
+    const { w } = await requestedThenDismissed(REQUESTS)
+    w.clock.set(w.clock.now() + 24 * 60 * MIN)
+    const noticed = await boot(w, { reviewer: bad, advance: () => 30 * MIN })
+    await noticed.start(REQUESTS, 4)
+    assert.equal(noticed.store.hasOwnerDismissedRequest('acme/api', 1), true)
+    assert.equal(noticed.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    w.clock.set(w.clock.now() + 30 * MIN)
+    await killAt(w, 'after-request', REQUESTS, 8, bad)
+    const asked = w.reviews.find((r) => r.state === 'CHANGES_REQUESTED')
+    assert.ok(asked, 'the asked request landed before the kill')
+    asked.state = 'DISMISSED'
+    w.clock.set(w.clock.now() + 60 * MIN)
+    const restart = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await restart.start(REQUESTS, 8)
+    assert.equal(row(restart), null, 'the row is settled')
+    assert.equal(
+      restart.store.hasOwnerDismissedRequest('acme/api', 1),
+      true,
+      'a person dismissed it: the block is set',
+    )
+    assert.ok(
+      restart.store
+        .listEvents(50)
+        .some((e) => e.detail.includes('found its request for changes dismissed')),
+    )
+    assert.ok(
+      !restart.store.listEvents(50).some((e) => e.detail.includes('found no request for changes')),
+    )
+    assert.ok(!w.sent.some((e) => e.summary?.includes('could not find')))
+    const requests = w.writes.createChangesReview
+    w.state.head = HEAD2
+    w.clock.set(w.clock.now() + 30 * MIN)
+    const push = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await push.start(REQUESTS, 8)
+    assert.equal(w.writes.createChangesReview, requests, 'no request by itself after the dismissal')
+    assert.ok(comments(w).length >= 1)
+  })
+
   it('the owner approves by hand after it: the request is replaced, so the row is settled and nothing is dismissed', async () => {
     const { w } = await requestedThenDismissed(REQUESTS)
     const review = w.reviews[0]
