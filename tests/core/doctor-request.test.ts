@@ -5,11 +5,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { main } from '../../src/core/cli.js'
 import { requestChecks } from '../../src/core/doctor-request.js'
 import type { CheckResult, StateView } from '../../src/core/doctor-types.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { fakePorts } from '../fakes.js'
+import { CONFIG, rig } from '../setup-rig.js'
 import { classicBody, notAdmin, notProtected, ok } from '../fixtures/prState.js'
 
 const MAY_NOT = 'your account may not be able to take back a request for changes here'
@@ -56,6 +58,7 @@ function run(
         readConfig: () =>
           Promise.resolve(config === null ? { kind: 'missing' } : { kind: 'text', text: config }),
         github: () => gh,
+        openStore: () => Promise.reject(new Error('the doctor opened the writable store')),
       },
     },
     state,
@@ -172,5 +175,36 @@ describe('doctor: requesting changes', () => {
     await run(ASKING, gh, state)
     assert.deepEqual([...new Set(state.touched)].sort(), ['getState', 'listStandingChangeRequests'])
     assert.deepEqual(gh.paths(), ['/repos/acme/api', '/repos/acme/api/branches/main/protection'])
+  })
+})
+
+describe('prowlet doctor with a repository that requests changes', () => {
+  async function doctor(config: string, gh: FakeGithub) {
+    const r = await rig()
+    r.files.files.set(CONFIG, { text: config, mode: 0o600 })
+    const ports = { ...r.ports, app: { ...r.ports.app, github: () => gh } }
+    const out: string[] = []
+    const code = await main(
+      ['doctor', '--json'],
+      { out: (t) => out.push(t), err: () => undefined },
+      ports,
+      { version: '0' },
+    )
+    const report = JSON.parse(out.join('')) as { checks: CheckResult[] }
+    return { code, checks: report.checks }
+  }
+
+  it('lists the request results, and a warning among them does not change the exit code', async () => {
+    const without = await doctor(`${PIN}[repos."acme/api"]\n`, new FakeGithub())
+    assert.equal(
+      without.checks.some((c) => c.id.startsWith('request.')),
+      false,
+    )
+    const warned = await doctor(ASKING, github(notAdmin))
+    assert.equal(warned.checks.find((c) => c.id === 'request.entry.acme/api')?.status, 'ok')
+    const dismissal = warned.checks.find((c) => c.id === 'request.dismissal.acme/api')
+    assert.equal(dismissal?.status, 'warn')
+    assert.ok(dismissal?.message.includes(MAY_NOT))
+    assert.equal(warned.code, without.code)
   })
 })
