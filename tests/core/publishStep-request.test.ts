@@ -683,7 +683,7 @@ describe('an answer that was lost or refused', () => {
     assert.match(step.draftText ?? '', /found 1 blocker finding|blocker/i)
     assert.equal(
       step.notification?.summary,
-      'PRowlet could not post this review: GitHub was limiting writes. Read it with `prowlet ask acme/api#1 "show me the review"`, or review the pull request yourself.',
+      'PRowlet could not post this review: GitHub was limiting writes. The text it tried to send is kept with the review; or review the pull request yourself.',
     )
   })
 

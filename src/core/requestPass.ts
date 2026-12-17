@@ -25,7 +25,7 @@ import {
   REQUEST_UNREADABLE_GIVE_UP_MS,
   findOrphanRequest,
   findOwnDismissedRequest,
-  findOwnRequestReview,
+  lookOwnRequestReview,
   givesUp,
   nextRefusedCheck,
   requestStandingFromRecord,
@@ -161,7 +161,11 @@ async function reconcile(
 ): Promise<void> {
   // a cut list cannot show that the review is not there
   const reviews = await listAllReviews(env.http, row.repo, row.number)
-  if (reviews === null) {
+  const earlier = env.store.changeRequestIds(row.repo, row.number)
+  const look =
+    reviews === null ? 'ambiguous' : lookOwnRequestReview(reviews, env.login, row.headSha, earlier)
+  // two marked requests on the head cannot be told apart: that is no more a list that shows the review missing
+  if (reviews === null || look === 'ambiguous') {
     // a pull request with more reviews than are read, or whose reviews keep failing, is not looked at for ever
     if (!env.dry && env.clock.now() - row.loggedAt >= REQUEST_UNREADABLE_GIVE_UP_MS) {
       if (env.store.settleChangeRequest(row.jobId, 'not_found', env.clock.now())) {
@@ -176,8 +180,7 @@ async function reconcile(
     }
     return
   }
-  const earlier = env.store.changeRequestIds(row.repo, row.number)
-  const id = findOwnRequestReview(reviews, env.login, row.headSha, earlier)
+  const id = typeof look === 'number' ? look : null
   const now = env.clock.now()
   if (id !== null) {
     if (env.dry) return

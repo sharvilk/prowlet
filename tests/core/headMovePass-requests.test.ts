@@ -1113,6 +1113,24 @@ describe('a request that may have landed', () => {
     }
   })
 
+  it('two marked requests on the head cannot be told apart: not given up as lost after a day, only as unreadable after 72 hours', async () => {
+    const r = rig()
+    r.reviews.set(1, [
+      requestReview(OLD, 'CHANGES_REQUESTED', 100),
+      requestReview(OLD, 'CHANGES_REQUESTED', 101),
+    ])
+    const id = request(1, { writing: true })
+    r.clock.set(T0 + 25 * 60 * 60_000)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'writing', 'a day on, it is still looked for')
+    assert.deepEqual(notices(), [], 'nothing says the request could not be found')
+    r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.equal(notices().filter((n) => n.episode === `request_unreadable:${id}`).length, 1)
+    assert.equal(notices().filter((n) => n.episode === `request_lost:${id}`).length, 0)
+  })
+
   it('a second request on the same head, after the first was replaced by the owner’s own review, is found and recorded, not given up as lost', async () => {
     const r = rig()
     const id = request(1)

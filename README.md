@@ -363,7 +363,8 @@ cannot be told apart) the request counts as not made. You are told "PRowlet coul
 the Comment it would have been, after the wait GitHub asked for (at most a minute) when the answer was a rate limit. There
 is no private-draft fallback for a refused request any more: if that Comment cannot be written either, nothing is lost. The
 text it tried to send is kept in the review record, and the notice says "PRowlet could not post this review: GitHub was
-limiting writes. Read it with `prowlet ask <owner/repo#N> "show me the review"`, or review the pull request yourself." (the
+limiting writes. The text it tried to send is kept with the review; or review the pull request yourself." (a review that
+was to be a private draft says "send" instead of "post"; the
 words after the colon in the first sentence are left out when GitHub gave another reason).
 
 **One request, even when GitHub's answers disagree.** Right before it writes a request, PRowlet reads the whole list of

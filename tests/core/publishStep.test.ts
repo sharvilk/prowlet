@@ -818,7 +818,7 @@ describe('publishing a review: facts and failures', () => {
       assert.equal(step.notification?.reviewId, null)
       assert.equal(
         step.notification?.summary,
-        `PRowlet could not post this review${kind === 'rate_limited' ? ': GitHub was limiting writes' : ''}. Read it with \`prowlet ask acme/api#1 "show me the review"\`, or review the pull request yourself.`,
+        `PRowlet could not send this review${kind === 'rate_limited' ? ': GitHub was limiting writes' : ''}. The text it tried to send is kept with the review; or review the pull request yourself.`,
       )
       assert.match(step.draftText ?? '', /blocker/i, 'the text is kept for the record')
       assert.deepEqual(step.outcome, {
@@ -1037,12 +1037,12 @@ describe('publishing a review: a write whose answer may have been lost', () => {
     const t = build({ reviews: [], outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(t, 'network')
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /could not post this review/)
+    assert.match(step.notification?.summary ?? '', /could not send this review/)
     assert.equal(step.reviewId, null)
     const clear = build({ reviews: [own], outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(clear, 'rate_limited')
     const refused = await clear.step()
-    assert.match(refused.notification?.summary ?? '', /could not post this review/)
+    assert.match(refused.notification?.summary ?? '', /could not send this review/)
     assert.deepEqual(
       clear.gh.paths().filter((p) => p.includes('/reviews')),
       [],
@@ -1053,7 +1053,7 @@ describe('publishing a review: a write whose answer may have been lost', () => {
     const t = build({ reviews: 'nope', outcome: outcomeOf({ kept: [blocker()] }) })
     failWith(t, 'network')
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /could not post this review/)
+    assert.match(step.notification?.summary ?? '', /could not send this review/)
     assert.equal(step.reviewId, null)
     assert.equal(step.outcome?.reviewId, null)
   })

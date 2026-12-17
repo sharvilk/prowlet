@@ -56,8 +56,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   could not request changes: GitHub refused it." (or, for a request PRowlet never sent, "PRowlet could not send the
   request for changes.") and the review goes out as the Comment it would have been, after the wait GitHub asked for when
   it was a rate limit. When that Comment cannot be posted either, nothing is lost: the text is kept in the review record
-  and you are told "PRowlet could not post this review: GitHub was limiting writes. Read it with `prowlet ask
-  <owner/repo#N> "show me the review"`, or review the pull request yourself." Right before it writes a request, PRowlet
+  and you are told "PRowlet could not post this review: GitHub was limiting writes. The text it tried to send is kept
+  with the review; or review the pull request yourself." (a review that was to be a private draft says "send" instead of
+  "post") Right before it writes a request, PRowlet
   reads the whole list of reviews once: a request of its own that no record has is taken as the live request and no second
   one is made (a list that was cut or cannot be read means no request), and a request it gave up as never made in the
   last day is looked for again on every pass and tracked if it is there ("PRowlet's request for changes did land on GitHub

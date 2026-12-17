@@ -63,7 +63,7 @@ describe('GitHub limits the writes', () => {
       w.sent.some(
         (e) =>
           e.summary ===
-          'PRowlet could not post this review: GitHub was limiting writes. Read it with `prowlet ask acme/api#1 "show me the review"`, or review the pull request yourself.',
+          'PRowlet could not post this review: GitHub was limiting writes. The text it tried to send is kept with the review; or review the pull request yourself.',
       ),
       JSON.stringify(w.sent.map((e) => e.summary)),
     )
