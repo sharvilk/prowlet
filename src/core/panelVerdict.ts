@@ -42,6 +42,8 @@
 // gives no verdict. So does a finding whose text would change under the cleaning again. The findings
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
+import { entryRequests } from './changeRequest.js'
+import type { RequestLevels } from './changeRequest.js'
 import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
 import {
@@ -51,7 +53,13 @@ import {
   noteAsideCount,
 } from './publisher.js'
 import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
-import { SEVERITIES, isSecurityFinding, scrubText, withoutNote } from './findings.js'
+import {
+  SEVERITIES,
+  isIntentFinding,
+  isSecurityFinding,
+  scrubText,
+  withoutNote,
+} from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -129,8 +137,8 @@ const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
  * major or blocker, then a minor.
  */
 function weightOf(finding: PanelFinding): Weight {
-  if (finding.category === 'security' || finding.lens === 'security') return 'security'
-  if (finding.lens === 'intent' || finding.claim === true) return 'intent'
+  if (isSecurityFinding(finding.category, finding.lens)) return 'security'
+  if (isIntentFinding(finding.lens, finding.claim)) return 'intent'
   return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
 }
 
@@ -154,6 +162,28 @@ function weighed(
     counts[WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'] += 1
   }
   return counts
+}
+
+/**
+ * The ids of the listed standing entries that may ask for changes. Each finding is judged by its own verdict, kind and
+ * severity as the panel kept it (not by the listed entry's raised severity), and an entry that absorbed others asks
+ * when it or any member does.
+ */
+function requestingEntries(
+  listed: PublishFindings,
+  panelBlocking: readonly PanelFinding[],
+  levels: RequestLevels,
+): string[] {
+  const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
+  return listed.blocking
+    .filter((entry) => {
+      const ids = [entry.id, ...(listed.folded?.[entry.id] ?? []).map((member) => member.id)]
+      return entryRequests(
+        ids.flatMap((id) => byId.get(id) ?? []),
+        levels,
+      )
+    })
+    .map((entry) => entry.id)
 }
 
 /** The surviving findings that were rated on both sides of the nit line. */
@@ -261,7 +291,7 @@ function samePairs(panel: PanelResult): SamePair[] {
  */
 export function panelVerdict(
   panel: PanelResult,
-  options: { foldDuplicates?: boolean } = {},
+  options: { foldDuplicates?: boolean; requestLevels?: RequestLevels } = {},
 ): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
   const since = sinceOf(panel)
@@ -288,13 +318,18 @@ export function panelVerdict(
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
   const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
-  const findings: PublishFindings =
+  const listed: PublishFindings =
     folded === null
       ? all
       : Object.keys(folded.folded).length === 0
         ? folded.lists
         : { ...folded.lists, folded: folded.folded }
-  const weights = weighed(findings.blocking, panel.blocking, findings.folded ?? {})
+  const weights = weighed(listed.blocking, panel.blocking, listed.folded ?? {})
+  const requesting =
+    options.requestLevels === undefined
+      ? undefined
+      : requestingEntries(listed, panel.blocking, options.requestLevels)
+  const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
@@ -317,6 +352,7 @@ export function panelVerdict(
       blockingMajors: weights.major,
       blockingSecurity: weights.security,
       blockingIntent: weights.intent,
+      ...(requesting === undefined ? {} : { requesting: requesting.length }),
       dropped: dropped.length,
       refutedTrace: panel.dropped.filter(
         (finding) =>

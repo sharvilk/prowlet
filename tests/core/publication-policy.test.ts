@@ -203,10 +203,23 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.equal(reasonOf(on(withVerdict({ dropped: Number.NaN }))), 'malformed_verdict')
     assert.equal(reasonOf(on(withVerdict({ questions: -1 }))), 'malformed_verdict')
     assert.equal(reasonOf(on(withVerdict({ blocking: 1.5 }))), 'malformed_verdict')
+    assert.equal(reasonOf(on(withVerdict({ requesting: -1 }))), 'malformed_verdict')
+    assert.equal(reasonOf(on(withVerdict({ requesting: 0.5 }))), 'malformed_verdict')
     assert.equal(
       reasonOf(on(withVerdict({ reviewedHead: '' }, { currentHead: '' }))),
       'malformed_verdict',
     )
+  })
+
+  it('the entries that may request changes are never more than the blocking ones, and change no decision', () => {
+    const plain = on(withVerdict({ gate: 'REVISE', blocking: 2 }))
+    assert.equal(
+      reasonOf(on(withVerdict({ gate: 'REVISE', blocking: 2, requesting: 3 }))),
+      'malformed_verdict',
+    )
+    for (const requesting of [0, 1, 2]) {
+      assert.deepEqual(on(withVerdict({ gate: 'REVISE', blocking: 2, requesting })), plain)
+    }
   })
 
   it('outside contributors, forks, unlistable teams: needs-you; a team-only request is treated like a direct one', () => {

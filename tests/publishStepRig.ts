@@ -1,6 +1,7 @@
 // The rig the publish step's tests share: a scripted GitHub that answers the reads, a recording writer
 // and the setup that wires them into a `PublishStepInput`.
 
+import { DEFAULT_REQUEST_LEVELS } from '../src/core/changeRequest.js'
 import type { Finding } from '../src/core/findings.js'
 import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
@@ -328,6 +329,8 @@ export function build(over: Setup = {}) {
               noteAsideHoldsApproval:
                 over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
+              requestChanges: false,
+              requestLevels: DEFAULT_REQUEST_LEVELS,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },
