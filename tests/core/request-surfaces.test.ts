@@ -233,6 +233,14 @@ describe('where a request stands, in words', () => {
     }
   })
 
+  it('says only that a request is taken back when the stored reason is one it does not know', () => {
+    const now = requestNowOf(
+      row({ state: 'cleared', settledAt: 300, settledWhy: 'from_a_later_version' as never }),
+    )
+    assert.equal(now?.label, 'Request taken back')
+    assert.equal(now?.detail, "PRowlet's request for changes on commit a1a1a1a is taken back.")
+  })
+
   it('does not say a request stands while it is only being written', () => {
     const writing = requestNowOf(row({ state: 'writing', reviewId: null, standingAt: null }))
     assert.equal(writing?.stands, false)

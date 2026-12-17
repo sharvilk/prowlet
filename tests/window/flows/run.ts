@@ -2889,55 +2889,7 @@ flow(
   true,
 )
 
-flow(
-  'connection and session',
-  async ({ page, server }, step) => {
-    await go(page, '#/', title('Home'))
-    const banner = (): Promise<string> =>
-      page.eval<string>(
-        "document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText",
-      )
-    await step(
-      'a lost connection shows the banner, and it clears when the service returns',
-      async () => {
-        await server.stopListening()
-        await page.click('#refresh')
-        await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
-        assert.match(await banner(), /reach/i)
-        assert.equal(await page.text('#owl-word'), 'PRowlet cannot be reached')
-        await server.startListening()
-        await page.click('#refresh')
-        await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
-        await page.waitFor("document.getElementById('owl-word').innerText.trim() === ''", 'the owl')
-      },
-    )
-    await step('an error reply says the service answered with an error', async () => {
-      server.failWith(500)
-      await page.click('#refresh')
-      await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
-      assert.match(await banner(), /answered with an error/)
-      server.failWith(null)
-      await page.click('#refresh')
-      await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
-    })
-    await step(
-      'the session ending shows "Open PRowlet again" with the problem mascot',
-      async () => {
-        await server.signOut()
-        await page.click('#refresh')
-        await page.waitFor(
-          "document.body.innerText.includes('Open PRowlet again')",
-          'the signed-out message',
-        )
-        await has(page, 'prowlet open')
-        assert.equal(await page.count('#screen .mascot-problem'), 1)
-      },
-    )
-  },
-  true,
-)
-
-// Runs last: it adds its own pull requests, which no other flow's counts or tabs expect.
+// Runs after every flow but the one that ends the session: it adds its own pull requests, which no other flow's counts or tabs expect, and a session that has ended cannot draw its pages.
 flow('requests for changes', async ({ page, server }, step) => {
   const commentedTab = (): Promise<string> =>
     page.eval<string>(`document.querySelector('[data-list="changes"]')?.innerText ?? ''`)
@@ -3019,6 +2971,12 @@ flow('requests for changes', async ({ page, server }, step) => {
           1,
           'exactly the blocker is marked',
         )
+        assert.ok(
+          await page.eval<boolean>(
+            `[...document.querySelectorAll('#screen .finding-note')].some((n) => n.innerText.includes('rests on this finding') && n.closest('li, article, section, div')?.innerText.includes('checked and confirmed'))`,
+          ),
+          'the blocker reads checked and confirmed beside the note',
+        )
       },
     )
   }
@@ -3038,6 +2996,54 @@ flow('requests for changes', async ({ page, server }, step) => {
     )
   })
 })
+
+flow(
+  'connection and session',
+  async ({ page, server }, step) => {
+    await go(page, '#/', title('Home'))
+    const banner = (): Promise<string> =>
+      page.eval<string>(
+        "document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText",
+      )
+    await step(
+      'a lost connection shows the banner, and it clears when the service returns',
+      async () => {
+        await server.stopListening()
+        await page.click('#refresh')
+        await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+        assert.match(await banner(), /reach/i)
+        assert.equal(await page.text('#owl-word'), 'PRowlet cannot be reached')
+        await server.startListening()
+        await page.click('#refresh')
+        await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+        await page.waitFor("document.getElementById('owl-word').innerText.trim() === ''", 'the owl')
+      },
+    )
+    await step('an error reply says the service answered with an error', async () => {
+      server.failWith(500)
+      await page.click('#refresh')
+      await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+      assert.match(await banner(), /answered with an error/)
+      server.failWith(null)
+      await page.click('#refresh')
+      await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+    })
+    await step(
+      'the session ending shows "Open PRowlet again" with the problem mascot',
+      async () => {
+        await server.signOut()
+        await page.click('#refresh')
+        await page.waitFor(
+          "document.body.innerText.includes('Open PRowlet again')",
+          'the signed-out message',
+        )
+        await has(page, 'prowlet open')
+        assert.equal(await page.count('#screen .mascot-problem'), 1)
+      },
+    )
+  },
+  true,
+)
 
 // ---------------------------------------------------------------------------------------------------------------------
 

@@ -545,6 +545,14 @@ const t = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+describe('the request prefix', () => {
+  it('is the same text the core writes at the start of a request for changes', async () => {
+    const { REQUEST_PREFIX } = await import('../../src/core/notifyEvent.js')
+    const prefix = (render as unknown as { REQUEST_SUMMARY_PREFIX: string }).REQUEST_SUMMARY_PREFIX
+    assert.equal(prefix, REQUEST_PREFIX)
+  })
+})
+
 describe('links', () => {
   it('builds the GitHub address from a plain repository and a positive number only', () => {
     assert.equal(render.githubUrl('acme/api', 412), 'https://github.com/acme/api/pull/412')

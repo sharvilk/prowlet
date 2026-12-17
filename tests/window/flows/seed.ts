@@ -673,9 +673,11 @@ export function seedRequests(store: WatchStore, now: number): void {
     n: number,
     title: string,
     ageMin: number,
-    findings: KeptFinding[],
+    asked: KeptFinding[],
     how: 'standing' | 'taken back',
   ): void => {
+    // a request rests only on findings the verifier checked and confirmed
+    const findings = asked.map((f): KeptFinding => ({ ...f, verdict: 'confirmed' }))
     const spec = { repo: 'acme/api', n, title, author: 'sam-r', ageMin }
     store.saveCheck(
       {
@@ -702,8 +704,16 @@ export function seedRequests(store: WatchStore, now: number): void {
         source: 'notification',
       },
     )
-    const claimed = store.claimNext(now - (ageMin + 4) * MIN)
-    if (claimed === undefined || claimed.number !== n) throw new Error(`seed: wrong job for ${n}`)
+    // other flows leave jobs waiting in the queue: take them in turn until this pull request's own comes up, then put
+    // the others back
+    const others: number[] = []
+    let claimed = store.claimNext(now - (ageMin + 4) * MIN)
+    while (claimed !== undefined && !(claimed.repo === spec.repo && claimed.number === n)) {
+      others.push(claimed.id)
+      claimed = store.claimNext(now - (ageMin + 4) * MIN)
+    }
+    if (claimed === undefined) throw new Error(`seed: no job for ${n}`)
+    for (const id of others) store.requeue(id, now)
     const counts: Record<string, number> = {}
     for (const f of findings) counts[f.severity] = (counts[f.severity] ?? 0) + 1
     const words = Object.entries(counts)

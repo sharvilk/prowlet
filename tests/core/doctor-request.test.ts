@@ -91,7 +91,7 @@ describe('doctor: requesting changes', () => {
     )
     assert.equal(
       results[1]?.message,
-      'acme/api: its default branch does not limit who may dismiss reviews, so PRowlet can take back a request for changes.',
+      "acme/api: its default branch's classic protection does not limit who may dismiss reviews (rulesets and organisation settings are not checked).",
     )
     // read only: the default branch's own name, then its protection, and nothing else
     assert.deepEqual(gh.paths(), ['/repos/acme/api', '/repos/acme/api/branches/trunk/protection'])

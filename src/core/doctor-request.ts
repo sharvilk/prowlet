@@ -64,7 +64,7 @@ function dismissalResult(repo: string, limit: DismissalLimit): CheckResult {
     return result(
       id,
       'ok',
-      `${repo}: its default branch does not limit who may dismiss reviews, so PRowlet can take back a request for changes.`,
+      `${repo}: its default branch's classic protection does not limit who may dismiss reviews (rulesets and organisation settings are not checked).`,
     )
   }
   if (limit === 'limited') {
@@ -129,7 +129,7 @@ export async function requestChecks(
         `request.stale.${repo}#${number}`,
         'warn',
         `${repo}#${number}: a request for changes of PRowlet's still stands, but request_changes is not true in the repository's own entry any more.`,
-        'PRowlet takes it back at its next pass; you can also dismiss it on GitHub.',
+        'PRowlet takes it back at its next pass, if your account may dismiss reviews there.',
       ),
     )
   }

@@ -65,7 +65,8 @@ export function requestNowOf(row: StoredChangeRequest | null): RequestNow | null
       detail: `PRowlet could not find the request for changes it tried to write on commit ${head}; nothing is standing from it.`,
     }
   }
-  const why = row.settledWhy === null ? '' : `: ${SETTLED_WORDS[row.settledWhy]}`
+  const words = row.settledWhy === null ? undefined : SETTLED_WORDS[row.settledWhy]
+  const why = words === undefined ? '' : `: ${words}`
   return {
     ...base,
     stands: false,
