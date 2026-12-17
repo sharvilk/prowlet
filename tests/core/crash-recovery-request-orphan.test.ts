@@ -8,6 +8,7 @@ import { rmSync } from 'node:fs'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { REQUEST_NOTICES } from '../../src/core/changeRequests.js'
+import { notificationText } from '../../src/core/notifyEvent.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { HEAD2, MIN, REQUESTS, T0, boot, enqueue, newFolder, world } from '../crashRig.js'
 import type { Boot, World } from '../crashRig.js'
@@ -114,6 +115,20 @@ describe('a request that landed although GitHub refused it', () => {
       const pass = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
       await pass.start(config, 4)
       assert.ok(told(w).includes(REQUEST_NOTICES.adopted), JSON.stringify(told(w)))
+      const adopted = w.sent.filter((e) => e.summary === REQUEST_NOTICES.adopted)
+      assert.equal(adopted.length, 1)
+      assert.equal(
+        notificationText(adopted[0]!).title,
+        'PRowlet: Needs you',
+        'not a "Review posted" notification',
+      )
+      const since = w.clock.now() - 24 * 60 * MIN
+      const comments = pass.store.listNotificationsOfKindSince('posted', since, 50)
+      assert.ok(
+        comments.every((n) => n.summary !== REQUEST_NOTICES.adopted),
+        'no Commented row for it',
+      )
+      assert.equal(pass.store.countNotificationsSince(since).posted, comments.length)
       const key = pass.store.liveChangeRequest('acme/api', 1)?.findingKeys[0]
       assert.ok(key, 'it is tracked, with the findings it rests on')
       const next = fixed ? fixedNow(key) : bad

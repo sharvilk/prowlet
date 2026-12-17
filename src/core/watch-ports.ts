@@ -269,6 +269,9 @@ export type StoredApprovalHold = {
 export type ChangeRequestState = 'writing' | 'standing' | 'cleared' | 'lost'
 
 /** Why a request left the ledger: a closed list; `not_found` is the reason of a `lost` one. */
+/** Prefix of the `episode` of the notice that a request for changes landed on GitHub after all; it needs the owner for nothing, so no reminder follows it. */
+export const REQUEST_ADOPTED_EPISODE = 'request_adopted:'
+
 export const CHANGE_REQUEST_SETTLED = [
   'fixed',
   'owner_dismissed',
@@ -720,8 +723,6 @@ export type WatchStore = NotificationStore & {
   hasStuckChangeRequest(repo: string): boolean
   /** The owner is known to have dismissed PRowlet's request on this pull request by hand, and has not asked for a review since: no new request is made by itself. */
   hasOwnerDismissedRequest(repo: string, number: number): boolean
-  /** A review the owner asked for starts: the dismissal block of the pull request is lifted, so that review may request changes. */
-  forgetOwnerDismissal(repo: string, number: number): void
   /** PRowlet is about to dismiss the live request itself: a dismissed review is then not the owner's doing. */
   markOwnDismissal(jobId: number): void
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */

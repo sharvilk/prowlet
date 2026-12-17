@@ -72,6 +72,25 @@ const fixedNow = (key: string) => () =>
     lenses: ['correctness', 'intent', 'followup' as never],
   })
 
+/** The request, written and standing. */
+async function standingRequest(): Promise<{ w: World; first: Boot }> {
+  const w = make()
+  const seed = await boot(w, { reviewer: bad })
+  seed.store.pinRepository('acme/api', '5001', T0)
+  enqueue(seed.store)
+  const first = await boot(w, { reviewer: bad })
+  await first.start(REQUESTS, 2)
+  assert.equal(w.reviews[0]?.state, 'CHANGES_REQUESTED')
+  return { w, first }
+}
+
+/** The owner dismisses PRowlet's request on GitHub. */
+function dismissNow(w: World): void {
+  const review = w.reviews[0]
+  assert.ok(review)
+  review.state = 'DISMISSED'
+}
+
 /** The request, written; the owner then dismisses it on GitHub. */
 async function requestedThenDismissed(config: string): Promise<{ w: World; first: Boot }> {
   const w = make()
@@ -271,13 +290,64 @@ describe('a request the owner dismissed by hand on GitHub', () => {
   it('the owner dismisses it and asks for a review before PRowlet noticed: it requests again at once', async () => {
     const { w, first } = await requestedThenDismissed(REQUESTS)
     w.clock.set(w.clock.now() + 30 * MIN)
-    assert.equal(first.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    assert.match((await first.ask(REQUESTS)).out, /to be reviewed again/)
     const second = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
     await second.start(REQUESTS, 6)
     assert.equal(w.writes.createChangesReview, 2)
     assert.equal(row(second)?.state, 'standing')
     assert.equal(row(second)?.headSha, HEAD1)
     assert.ok(!w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
+  })
+
+  it('an ask that did not look first (the look failed) lifts nothing: the dismissal is noticed after it and the asked review is a Comment', async () => {
+    const { w, first } = await requestedThenDismissed(REQUESTS)
+    w.clock.set(w.clock.now() + 30 * MIN)
+    assert.equal(first.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    const second = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await second.start(REQUESTS, 6)
+    assert.equal(w.writes.createChangesReview, 1, 'no second request')
+    assert.equal(comments(w).length, 1)
+    assert.ok(w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
+  })
+
+  /** The asked review, run after the owner dismissed the request, and then the review of a push. */
+  async function askedThenDismissed(w: World): Promise<void> {
+    dismissNow(w)
+    w.clock.set(w.clock.now() + 30 * MIN)
+    const asked = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await asked.start(REQUESTS, 8)
+    assert.equal(w.writes.createChangesReview, 1, 'the asked review is a Comment')
+    assert.ok(comments(w).length >= 1)
+    assert.ok(w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
+    w.state.head = 'c3'.padStart(40, '0')
+    w.clock.set(w.clock.now() + 30 * MIN)
+    const push = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await push.start(REQUESTS, 8)
+    assert.equal(w.writes.createChangesReview, 1, 'nor is the next a request')
+  }
+
+  it('a dismissal made after the ask (finished head) is a new one: the asked review is a Comment, and so is the next', async () => {
+    const { w, first } = await standingRequest()
+    await first.ask(REQUESTS)
+    await askedThenDismissed(w)
+  })
+
+  it('a dismissal made after the ask (queued head) is a new one: the asked review is a Comment, and so is the next', async () => {
+    const { w } = await standingRequest()
+    await (await queuedHead(w, HEAD2)).ask(REQUESTS)
+    await askedThenDismissed(w)
+  })
+
+  it('the asked review running while the owner dismisses: a Comment, never a request', async () => {
+    const { w, first } = await standingRequest()
+    await first.ask(REQUESTS)
+    const b = await running(w, async () => {
+      dismissNow(w)
+      await Promise.resolve()
+    })
+    assert.equal(w.writes.createChangesReview, 1, 'no request')
+    assert.ok(comments(w).length >= 1)
+    void b
   })
 
   it('an asked request lands, the process dies before its record, a person dismisses it: the restart settles it as dismissed, and a push is a Comment', async () => {

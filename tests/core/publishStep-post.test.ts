@@ -527,7 +527,7 @@ describe('a Comment that may already be posted', () => {
     assert.deepEqual(t.sleeps, [])
     assert.equal(
       step.notification?.summary,
-      'PRowlet could not post this review. The text it tried to send is kept with the review; or review the pull request yourself.',
+      "PRowlet could not post this review. Its findings are on this pull request's page in the window (`prowlet open`); post them or review the pull request yourself.",
     )
     assert.ok((step.draftText ?? '') !== '', 'the text is kept for the record')
   })

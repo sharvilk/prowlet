@@ -30,7 +30,7 @@ import type {
   WaitingNotification,
 } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
-import { CHANGE_REQUEST_SETTLED } from '../core/watch-ports.js'
+import { CHANGE_REQUEST_SETTLED, REQUEST_ADOPTED_EPISODE } from '../core/watch-ports.js'
 import type {
   KeptCoverage,
   KeptFinding,
@@ -2191,15 +2191,6 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
-    forgetOwnerDismissal(repo, number) {
-      checkRepo(repo)
-      run(
-        `UPDATE change_requests SET dismissed_by_owner = 0 WHERE repo = ? AND number = ? AND dismissed_by_owner = 1`,
-        repo.toLowerCase(),
-        number,
-      )
-    },
-
     hasStuckChangeRequest(repo) {
       checkRepo(repo)
       return (
@@ -3311,8 +3302,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 0
            AND (last_touched_at IS NULL OR last_touched_at < notified_at)
            AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
+           AND (episode IS NULL OR episode NOT LIKE ?)
          ORDER BY notified_at, id LIMIT 200`,
         now,
+        `${REQUEST_ADOPTED_EPISODE}%`,
       ).map((row) => toNotification(row) as WaitingNotification)
     },
 

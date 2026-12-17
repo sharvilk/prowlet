@@ -233,6 +233,8 @@ export type ReviewList = {
    * be missing.
    */
   complete: boolean
+  /** True when the list ran on past the page cap (the pull request really has more reviews than are read); false for a cut that has another cause, such as a next link that cannot be followed. */
+  atPageCap?: boolean
 }
 
 /**
@@ -275,7 +277,7 @@ export async function readReviewList(
     // no next link and a short page is the end; a full page with no link may still have a page behind it
     if (after === 'last' && body.length < PAGE_SIZE) return { entries, complete: true }
   }
-  return { entries, complete: false }
+  return { entries, complete: false, atPageCap: true }
 }
 
 /** The reviews `readReviewList` got, cut or not; null when a page could not be read. */
@@ -384,18 +386,18 @@ export async function listAllReviews(
   number: number,
 ): Promise<HeadMoveReview[] | null> {
   const all = await lookAllReviews(http, repo, number)
-  return all === 'cut' ? null : all
+  return all === 'cut' || all === 'partial' ? null : all
 }
 
-/** `listAllReviews`, telling a list that was cut (`cut`) from one that could not be read (null). */
+/** `listAllReviews`, telling a list that ran past the page cap (`cut`) and one cut for another reason (`partial`) from one that could not be read (null). */
 export async function lookAllReviews(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
-): Promise<HeadMoveReview[] | 'cut' | null> {
+): Promise<HeadMoveReview[] | 'cut' | 'partial' | null> {
   const list = await readReviewList(http, repo, number)
   if (list === null) return null
-  if (!list.complete) return 'cut'
+  if (!list.complete) return list.atPageCap === true ? 'cut' : 'partial'
   return list.entries.flatMap((e) =>
     e.id === null ? [] : [{ id: e.id, authorLogin: e.login, state: e.state, body: e.body }],
   )

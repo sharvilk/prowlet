@@ -207,7 +207,7 @@ describe('a request for changes over its whole life', () => {
     assert.ok(firstReview)
     firstReview.state = 'DISMISSED'
     w.clock.set(w.clock.now() + 30 * MIN)
-    assert.equal(first.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    assert.match((await first.ask(REQUESTS)).out, /to be reviewed again/)
     const second = await boot(w, { reviewer: asks })
     await second.start(REQUESTS, 4)
     assert.equal(w.writes.dismissReview, 0, 'PRowlet dismissed nothing')

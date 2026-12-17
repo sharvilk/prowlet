@@ -195,10 +195,8 @@ export type RequestStepInput = {
   notMade: () => boolean
   /** Settles the live row when its request is already gone from GitHub (`settleIfGone`), so nothing is said to stand that does not. Reviews that cannot be read leave it. */
   refresh: () => Promise<void>
-  /** Whether the owner dismissed PRowlet's request on this pull request by hand and no review they asked for has started since; it throws when the database cannot be read. */
+  /** Whether the owner dismissed PRowlet's request on this pull request by hand and has not asked for a review since (the ask lifts the block itself); it throws when the database cannot be read. */
   dismissedByOwner: () => boolean
-  /** Lifts that block: a review the owner asked for is starting. */
-  forgetDismissal: () => void
   /** Whether the owner was already told, on this pull request, that PRowlet does not request changes on one with more reviews than it reads. */
   reviewsCutToldBefore?: () => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
@@ -293,9 +291,9 @@ export type PublishStepResult = {
 const UNEXPECTED_SUMMARY =
   'PRowlet could not decide what to post for this review, so it needs your own review.'
 const WRITE_FAILED_SUMMARY = 'The review could not be written, so it needs your own review.'
-/** Said when a review could not be posted for good and its text is kept in the review record; `limited` says GitHub was limiting writes, `asDraft` that it was to be a private draft the owner sends. */
+/** Said when a review could not be posted for good and its findings are kept in the review record, which the window shows on the pull request's page; `limited` says GitHub was limiting writes, `asDraft` that it was to be a private draft. */
 export function keptTextSummary(limited: boolean, asDraft: boolean): string {
-  return `PRowlet could not ${asDraft ? 'send' : 'post'} this review${limited ? ': GitHub was limiting writes' : ''}. The text it tried to send is kept with the review; or review the pull request yourself.`
+  return `PRowlet could not ${asDraft ? 'leave this review as a private draft' : 'post this review'}${limited ? ': GitHub was limiting writes' : ''}. Its findings are on this pull request's page in the window (\`prowlet open\`); post them or review the pull request yourself.`
 }
 const TOO_LONG_SUMMARY = 'The review is too long to post, so it needs your own review.'
 const ACCESS_SUMMARY =
@@ -345,6 +343,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
     'an earlier request for changes in this repository could not be taken back',
   owner_dismissed_request: "PRowlet's request for changes here was dismissed on GitHub",
   reviews_cut: REQUEST_TOO_MANY_REVIEWS_SENTENCE.slice(0, -1),
+  reviews_partial: 'PRowlet could not read every review on this pull request',
   not_logged: 'PRowlet could not record the request before posting it',
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
@@ -1041,8 +1040,8 @@ async function takeBackRequest(
     const settings = await input.readPostSettings()
     if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
     if (input.panel.gate === 'STOP') return false
-    // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row, but
-    // only once the review has gone out on its findings (see `publishStep`)
+    // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
+    // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
     fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
@@ -1255,7 +1254,7 @@ export async function requestLook(
   try {
     if (requests.live() !== null) return 'request_standing'
     if (requests.stuck()) return 'request_refused_before'
-    if (input.job.asked === 0 && requests.dismissedByOwner()) return 'owner_dismissed_request'
+    if (requests.dismissedByOwner()) return 'owner_dismissed_request'
   } catch {
     return 'unreadable'
   }
@@ -1745,11 +1744,14 @@ async function liveEffect(
         lookUpOnce: lookUpRequestOnce,
         notMade: requests.notMade,
         waitRetry: (ms) => input.sleep(ms),
-        adoptOrphan: async (keys): Promise<'adopted' | 'none' | 'cut' | 'unreadable'> => {
+        adoptOrphan: async (
+          keys,
+        ): Promise<'adopted' | 'none' | 'cut' | 'partial' | 'unreadable'> => {
           try {
             const reviews = await lookAllReviews(http, repo, job.number)
             if (reviews === null) return 'unreadable'
             if (reviews === 'cut') return 'cut'
+            if (reviews === 'partial') return 'partial'
             const look = findOrphanRequest(reviews, viewer, requests.ids())
             if (look.kind === 'none') return 'none'
             const logged = requests.log({
@@ -1964,14 +1966,6 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
         await input.requests?.refresh()
       } catch {
         // a row that cannot be checked stays as it is
-      }
-      // a review the owner asked for may request changes whatever was dismissed before, and lifts the block for the next one
-      if (input.job.asked > 0) {
-        try {
-          input.requests?.forgetDismissal()
-        } catch {
-          // the block stays; this review is allowed to request all the same
-        }
       }
     }
     let p = await plan(input)

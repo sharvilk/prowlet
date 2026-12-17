@@ -82,6 +82,8 @@ export type Setup = {
   reviewsLater?: unknown
   /** With requests on: the reviews list at the read right before the request is written (the look for a request no record has); default what `reviews` says. */
   reviewsAtOrphanLook?: unknown
+  /** A `Link` header on that read: one that names a next page that cannot be followed cuts the list for a reason other than its length. */
+  orphanLookLink?: string
   /** The reviews list from the second read after the write on (the second lookup, after a wait); default what `reviewsLater` says. */
   reviewsFinally?: unknown
   /** The pull request's own commit count; default the number of messages given (1 when none). */
@@ -227,7 +229,7 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
-  const refreshed = { count: 0, forgotten: 0 }
+  const refreshed = { count: 0 }
   const fixedNoted: { row: StoredChangeRequest; keys: readonly string[] }[] = []
   const order: string[] = []
   const recorded: number[] = []
@@ -297,7 +299,8 @@ export function build(over: Setup = {}) {
       (nth >= before + 1 ? over.reviewsFinally : undefined) ??
       (nth >= before ? over.reviewsLater : undefined) ??
       over.reviews
-    return json(200, listed ?? [])
+    const link = before === 2 && nth === 1 ? over.orphanLookLink : undefined
+    return json(200, listed ?? [], link === undefined ? undefined : { link })
   })
   const input: PublishStepInput = {
     footerFiles: over.footerFiles ?? null,
@@ -425,9 +428,6 @@ export function build(over: Setup = {}) {
             dismissedByOwner: () => {
               if (over.ownerDismissed === 'throws') throw new Error('the ledger cannot be read')
               return over.ownerDismissed === true
-            },
-            forgetDismissal: () => {
-              refreshed.forgotten++
             },
             noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => {
               fixedNoted.push({ row, keys })

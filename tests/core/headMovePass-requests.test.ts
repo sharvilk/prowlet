@@ -22,7 +22,7 @@ import { NO_LIMITS } from '../../src/core/limits.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { PrState } from '../../src/core/prState.js'
 import { createReserve } from '../../src/core/reserve.js'
-import { shouldRemind } from '../../src/core/reminder.js'
+import { needsYouNotification } from '../../src/core/notifications.js'
 import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import type {
@@ -1217,16 +1217,29 @@ describe('a request given up as never made that stands on GitHub after all', () 
     const told = store.listRecent(50).filter((n) => n.episode === `request_adopted:${id}`)
     assert.equal(told.length, 1, 'the owner is told once')
     assert.equal(told[0]?.summary, REQUEST_NOTICES.adopted)
-    assert.equal(told[0]?.kind, 'posted', 'a notice, not an item that needs the owner')
-    assert.equal(notices().length, 0)
-    assert.equal(
-      shouldRemind(
-        { kind: 'posted', notifiedAt: T0, lastTouchedAt: null, reminded: false },
-        T0 + 24 * 60 * 60_000,
-      ),
-      false,
-      'no reminder follows',
+    assert.equal(told[0]?.kind, 'needs_you', 'raised for the owner to see')
+    const since = T0 - 60_000
+    assert.deepEqual(
+      store.listNotificationsOfKindSince('posted', since, 50),
+      [],
+      'no Review posted notice, no Commented row',
     )
+    assert.equal(store.countNotificationsSince(since).posted, 0, 'the Commented count is unchanged')
+    // sent, left untouched and long past four hours: still no reminder is picked for it
+    store.markSent(told[0]?.id ?? -1, T0)
+    const later = T0 + 24 * 60 * 60_000
+    assert.deepEqual(store.listWaiting(later), [], 'no reminder follows')
+    // control: an ordinary notice that needs the owner is picked
+    const other = request(2, { writing: true })
+    const row = needsYouNotification(
+      { jobId: other, repo: REPO, number: 2, headSha: OLD, title: `${REPO}#2` },
+      'x',
+      T0,
+      false,
+    )
+    const rawId = store.raiseNotification({ ...row, episode: 'other:1' })
+    store.markSent(rawId ?? -1, T0)
+    assert.equal(store.listWaiting(later).length, 1, 'an ordinary needs-you item is reminded')
     assert.equal(
       REQUEST_NOTICES.adopted,
       "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",

@@ -497,14 +497,19 @@ describe('the ledger', () => {
     assert.deepEqual([unreadable.w.changed(), unreadable.order], [[], []])
   })
 
-  it('a review the owner asked for requests changes although a dismissal is on record, and lifts the block; one they did not ask for does not', async () => {
+  it('a block still marked when the review runs holds an asked review too: the ask lifts it, the publish step does not', async () => {
     const asked = build({ ...ASKS, ownerDismissed: true, asked: 1 })
-    await asked.step()
-    assert.equal(asked.w.changed().length, 1, 'asked: the request goes out')
-    assert.equal(asked.refreshed.forgotten, 1, 'and the block is lifted')
-    const unasked = build({ ...ASKS, ownerDismissed: true })
-    await unasked.step()
-    assert.deepEqual([unasked.w.changed(), unasked.refreshed.forgotten], [[], 0])
+    const step = await asked.step()
+    assert.deepEqual(
+      [asked.w.changed(), asked.order],
+      [[], []],
+      'asked: still a Comment, never a request',
+    )
+    assert.equal(asked.w.commented().length, 1)
+    assert.equal(step.notification?.summary, REQUEST_DISMISSED_SENTENCE)
+    const lifted = build({ ...ASKS, ownerDismissed: false, asked: 1 })
+    await lifted.step()
+    assert.equal(lifted.w.changed().length, 1, 'the ask lifted the block: the request goes out')
   })
 
   it('looks once, before it decides, whether the request is still on GitHub, in a live run only; a look that fails changes nothing', async () => {
@@ -683,7 +688,7 @@ describe('an answer that was lost or refused', () => {
     assert.match(step.draftText ?? '', /found 1 blocker finding|blocker/i)
     assert.equal(
       step.notification?.summary,
-      'PRowlet could not post this review: GitHub was limiting writes. The text it tried to send is kept with the review; or review the pull request yourself.',
+      "PRowlet could not post this review: GitHub was limiting writes. Its findings are on this pull request's page in the window (`prowlet open`); post them or review the pull request yourself.",
     )
   })
 
@@ -744,10 +749,33 @@ describe('an answer that was lost or refused', () => {
         (await first.step()).notification?.summary,
         'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.',
       )
+      assert.doesNotMatch(
+        first.w.commented()[0]?.body ?? '',
+        /500 reviews|cannot read them all/,
+        'the Comment says nothing of it',
+      )
       const again = build({ ...ASKS, reviewsAtOrphanLook: crowd, cutToldBefore: true })
       assert.equal((await again.step()).notification?.summary ?? null, null, 'told already')
       const unread = build({ ...ASKS, reviewsAtOrphanLook: 'not a list' })
       assert.equal((await unread.step()).notification?.summary ?? null, null)
+    })
+
+    it('a list cut for another reason than its length says it could not read every review, in each review’s notice, and never the 500 sentence', async () => {
+      const over = {
+        ...ASKS,
+        reviewsAtOrphanLook: crowd.slice(0, 3),
+        orphanLookLink: '<https://api.github.com/x>; rel="next"',
+      }
+      for (const cutToldBefore of [false, true]) {
+        const t = build({ ...over, cutToldBefore })
+        const step = await t.step()
+        assert.deepEqual([t.w.changed(), t.requestLogs, t.recorded], [[], [], []])
+        assert.equal(t.w.commented().length, 1)
+        assert.equal(
+          step.notification?.summary,
+          'Not requested because: PRowlet could not read every review on this pull request.',
+        )
+      }
     })
 
     it('one a row already has, a hand-made review, and one the owner replaced do not stop the request', async () => {

@@ -348,7 +348,10 @@ again by itself: the review is a Comment that says "PRowlet's request for change
 review is a Comment. Ask for a review again to let it request changes." Asking for a review after the
 dismissal (`prowlet review`, or Review again) lifts the block for that pull request until you dismiss a request again, whether
 its head is queued, being reviewed or already reviewed: the review you asked for may request changes, and so may the ones
-that follow. A dismissal you make after you asked is a new dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
+that follow. The ask does not lift the block in two cases: when PRowlet's look at GitHub fails (it cannot tell that the request
+was dismissed, so the dismissal is noticed only later, after the ask, and holds like any new one), and when the ask is refused
+(the repository is not on the allow-list, or there is no review of that pull request to ask for again); the review is then a
+Comment. A dismissal you make after you asked is a new dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
 the block. A dismissal PRowlet sent itself is not counted as yours.
 
 **What is not proved.** PRowlet's requests have not been run against a real GitHub repository, so GitHub's refusals are not
@@ -363,19 +366,19 @@ cannot be told apart) the request counts as not made. You are told "PRowlet coul
 the Comment it would have been, after the wait GitHub asked for (at most a minute) when the answer was a rate limit. There
 is no private-draft fallback for a refused request any more: if that Comment cannot be written either, nothing is lost. The
 text it tried to send is kept in the review record, and the notice says "PRowlet could not post this review: GitHub was
-limiting writes. The text it tried to send is kept with the review; or review the pull request yourself." (a review that
-was to be a private draft says "send" instead of "post"; the
-words after the colon in the first sentence are left out when GitHub gave another reason).
+limiting writes. Its findings are on this pull request's page in the window (`prowlet open`); post them or review the pull
+request yourself." (a review that was to be a private draft says "could not leave this review as a private draft" instead
+of "could not post this review"; the words after the colon in the first sentence are left out when GitHub gave another reason).
 
 **One request, even when GitHub's answers disagree.** Right before it writes a request, PRowlet reads the whole list of
 reviews once. A request of PRowlet's own (its marker and headline) that is your latest opinion and that no record has is
 taken as the live request, and no new one is made: the review is a Comment, and the request is taken back like any other
 when its problems are gone. When the list could not be read, no request is made. When the pull request has more reviews than PRowlet reads, it makes
-none on it and tells you once, in the first Comment: "PRowlet does not request changes on a pull request with more than 500
-reviews: it cannot read them all." Every pass also looks once more,
+none on it and tells you once, in the notice that goes with the first Comment there (the Comment itself says nothing of it): "PRowlet does not request changes on a pull request with more than 500
+reviews: it cannot read them all." (a list that was cut for another reason says "PRowlet could not read every review on this pull request" in the notice of each review). Every pass also looks once more,
 in the whole list, at each request it gave up as not made during the last day, and takes one that turns out to be there the
 same way; you are then told "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken
-back like any other." (a notice, not an item that waits on you, so no reminder follows). A request whose pull request has more reviews than PRowlet reads is looked for for three days, and
+back like any other." (a notice about this one request, not an item that waits on you, so no reminder follows). A request whose pull request has more reviews than PRowlet reads is looked for for three days, and
 then given up with a notice that tells you to check the pull request yourself.
 
 ### Earlier findings, new commits and asking again

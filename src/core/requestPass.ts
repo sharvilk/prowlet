@@ -32,9 +32,10 @@ import {
   settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
-import { needsYouNotification, publisherNotification } from './notifications.js'
+import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import { listAllReviews } from './publishFacts.js'
+import { REQUEST_ADOPTED_EPISODE } from './watch-ports.js'
 import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts } from './watch-types.js'
 
@@ -406,25 +407,24 @@ export async function adoptLostRequests(
         if (look.kind !== 'found') continue
         if (!env.store.adoptLostChangeRequest(row.jobId, look.reviewId, env.clock.now())) continue
         env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: ADOPTED_LINE })
-        // told as a posted review, not as something that needs the owner: nothing waits on them, so no reminder follows
-        const base = publisherNotification(
+        // raised as a notice for the owner, but nothing waits on them, so the reminder pick leaves its episode out
+        const base = needsYouNotification(
           {
-            kind: 'posted',
-            job: {
-              jobId: row.jobId,
-              repo: row.repo,
-              number: row.number,
-              headSha: row.headSha,
-              title: `${row.repo}#${row.number}`,
-            },
-            reviewId: String(look.reviewId),
-            summary: REQUEST_NOTICES.adopted,
-            dry: false,
+            jobId: row.jobId,
+            repo: row.repo,
+            number: row.number,
+            headSha: row.headSha,
+            title: `${row.repo}#${row.number}`,
           },
+          REQUEST_NOTICES.adopted,
           env.clock.now(),
+          false,
         )
         if (
-          env.store.raiseNotification({ ...base, episode: `request_adopted:${row.jobId}` }) !== null
+          env.store.raiseNotification({
+            ...base,
+            episode: `${REQUEST_ADOPTED_EPISODE}${row.jobId}`,
+          }) !== null
         ) {
           env.counts.notified++
         }

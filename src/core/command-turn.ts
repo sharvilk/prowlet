@@ -1054,7 +1054,6 @@ export async function claimAndReview(
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
         dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
-        forgetDismissal: () => store.forgetOwnerDismissal(target.repo, job.number),
         reviewsCutToldBefore: () =>
           store
             .listPullNotifications(target.repo, job.number, 200)
