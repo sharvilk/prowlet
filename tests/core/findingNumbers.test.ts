@@ -229,3 +229,28 @@ describe('one finding, one number on every surface', () => {
     assert.match(dismissal?.title ?? '', /^The retry never stops on a 4xx/)
   })
 })
+
+describe('a question that counts as a minor', () => {
+  const holding = (over: Partial<KeptFinding>) =>
+    holdingFindingsOf(
+      {
+        createdAt: T0,
+        postedKind: 'comment',
+        findings: [kept({ id: 'F1', kept: false, verdict: 'unsure', ...over })],
+      },
+      {},
+      [],
+    )[0]
+
+  it('is a plain minor question only: not a major one, a security one, an intent one, a claim or a standing finding', () => {
+    assert.equal(holding({})?.kind, 'question')
+    assert.equal(holding({})?.countsAsMinor, true)
+    assert.equal(holding({ severity: 'major' })?.countsAsMinor, false)
+    assert.equal(holding({ severity: 'blocker' })?.countsAsMinor, false)
+    assert.equal(holding({ category: 'security' })?.countsAsMinor, false)
+    assert.equal(holding({ lens: 'security' })?.countsAsMinor, false)
+    assert.equal(holding({ lens: 'intent' })?.countsAsMinor, false)
+    assert.equal(holding({ claim: true })?.countsAsMinor, false)
+    assert.equal(holding({ kept: true, verdict: 'confirmed' })?.countsAsMinor, false)
+  })
+})

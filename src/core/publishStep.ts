@@ -1113,9 +1113,15 @@ function approved(
 ): PublishStepResult {
   const { decision } = p
   const minors = p.findings.blocking.length
+  const asked = p.findings.questions.length
+  // Every question of an approval is a minor one, asked in the open part of its body.
+  const counted = [
+    ...(minors > 0 ? [`${minors} minor ${minors === 1 ? 'finding' : 'findings'}`] : []),
+    ...(asked > 0 ? [`${asked} ${asked === 1 ? 'question' : 'questions'}`] : []),
+  ].join(' and ')
   const told = withRedactionClause(
     decision.kind === 'approve' && decision.reason === 'approved_with_comments'
-      ? `${APPROVED_WITH_PREFIX}${minors} minor ${minors === 1 ? 'finding' : 'findings'} (${input.approval.approvalMode ?? 'balanced'} mode).`
+      ? `${APPROVED_WITH_PREFIX}${counted} (${input.approval.approvalMode ?? 'balanced'} mode).`
       : undefined,
     p,
   )

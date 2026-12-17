@@ -68,6 +68,30 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A question PRowlet could not settle, rated minor, that is not a security finding and not about whether the pull request
+  does what it says, no longer stops an approval by itself: it counts as one minor toward the repository's
+  `approval_mode` (up to 5 minors in all under `balanced`, any number under `lenient`, none under `strict`), and the approval
+  asks it in the open part of its body ("Approved with 1 question"). A question rated major or blocker, a security one and
+  one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
+  those kinds.
+  The window and the terminal screen show such a question as one minor toward the mode's limit; under `strict` any minor stops the approval.
+- A README-style file in an infrastructure folder is now judged as the document it is, so a pull request that changes only
+  such files can be approved like any other, but only for a short list: a `.md` or `.rst` file named `README`,
+  `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY`, or a `.md` or `.rst` file under a `docs` or `doc` folder. The
+  extension must be written exactly `.md` or `.rst` in the diff (lower case, on both sides of a rename): `.markdown`,
+  `.adoc`, `.asciidoc` and `README.MD` stay held, because Ansible skips only a lower-case `.md`, `.rst` or `.txt` in a
+  folder it reads. Every other file of those folders is still infrastructure. A Helm chart is found by a changed
+  `Chart.yaml` or by a `helm` or `charts` folder; there only the `README` at the chart's own root is let through. The
+  folders named `templates`, `crds`, `files`, `roles`, `group_vars`, `host_vars` and `.terraform`, any folder whose name
+  ends in `.d` (`conf.d`, `logrotate.d`), and Ansible's `inventory`, `inventories`, `library`, `module_utils` and
+  `*_plugins` folders, keep their rule, `docs/` included. Known limit: a chart the check cannot find can have a file
+  approved: a `README` within one folder of a `helm` or `charts` folder that is itself the chart (`helm/docs/README.md`),
+  or a README or `docs/` file of a chart under another folder whose `Chart.yaml` is not changed (`k8s/app/docs/x.md`);
+  Helm reads such a file only when a template asks for it, and then as data. A document that is not a regular file (an executable, a link, a
+  submodule, or one whose file mode the diff does not show) and an executable document anywhere also stay held. The other
+  sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
+  named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the
+  something else.
 - An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
   GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
   account. It now keeps a record of the requests for changes it makes (it cannot make one yet) and tells yours from its

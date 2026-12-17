@@ -614,6 +614,7 @@ function findingLines(
     ...findings.holding.map((f) => ({
       id: f.id,
       what: `${f.severity}  ${f.path}  ${plainTitle(f.title)}`,
+      countsAsMinor: f.countsAsMinor,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
     })),
@@ -622,6 +623,7 @@ function findingLines(
       what: `${plainTitle(f.title)}  (not in the newest review)`,
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
+      countsAsMinor: false,
     })),
   ]
   entries.forEach((entry, index) => {
@@ -630,6 +632,16 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.countsAsMinor) {
+      lines.push(
+        ...paragraph(
+          'a question: it counts as one minor toward the limit of the approval mode (under strict, any minor holds the approval)',
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
+    }
     if (entry.setAsideByNote !== null) {
       lines.push(
         ...paragraph(
