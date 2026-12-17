@@ -335,3 +335,42 @@ describe('parseTiebreak', () => {
     assert.ok(!text.includes('xxx'))
   })
 })
+
+describe('parseVerdicts: what a confirmation rests on', () => {
+  const finding = { id: 'f1' } as never
+  const parse = (item: string) => parseVerdicts(`{"verdicts":[${item}]}`, [finding])
+  const first = (item: string) => {
+    const r = parse(item)
+    assert.ok(r.ok)
+    return r.ok ? r.value.verdicts[0] : undefined
+  }
+
+  it('keeps a confirmation that rests on code', () => {
+    const v = first('{"id":"f1","verdict":"confirmed","rests_on":"code","reason":"r"}')
+    assert.equal(v?.verdict, 'confirmed')
+    assert.equal(v?.outside, undefined)
+  })
+
+  for (const rests of [
+    '"rests_on":"outside",',
+    '',
+    '"rests_on":"CODE",',
+    '"rests_on":null,',
+    '"rests_on":["code"],',
+  ]) {
+    it(`reads a confirmation with ${rests === '' ? 'no rests_on' : rests} as unsure, and marks it`, () => {
+      for (const word of ['confirmed', 'confirmed_with_corrections']) {
+        const v = first(`{"id":"f1","verdict":"${word}",${rests}"reason":"the table"}`)
+        assert.equal(v?.verdict, 'unsure')
+        assert.equal(v?.outside, true)
+        assert.equal(v?.severity, undefined)
+        assert.equal(v?.reason, 'Rests on something the checkout does not show: the table')
+      }
+    })
+  }
+
+  it('leaves a refuted or unsure answer as it was', () => {
+    assert.equal(first('{"id":"f1","verdict":"refuted","reason":"r"}')?.verdict, 'refuted')
+    assert.equal(first('{"id":"f1","verdict":"unsure","reason":"r"}')?.outside, undefined)
+  })
+})

@@ -462,7 +462,7 @@ describe('parseFindings and parseVerdicts', () => {
 
   it('keeps each verdict, and treats a missing one as unsure', () => {
     const r = parseVerdicts(
-      '{"verdicts":[{"id":"f1","verdict":"confirmed","reason":"r"},{"id":"f2","verdict":"refuted"}]}',
+      '{"verdicts":[{"id":"f1","verdict":"confirmed","rests_on":"code","reason":"r"},{"id":"f2","verdict":"refuted"}]}',
       findings,
     )
     assert.ok(r.ok)

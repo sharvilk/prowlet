@@ -268,6 +268,7 @@ describe('bench-review: a bare clone, end to end, with a stand-in claude', () =>
                 verdicts: ids.map((id) => ({
                   id,
                   verdict: 'confirmed',
+                  rests_on: 'code',
                   reason: 'a.js:2 has no stop',
                 })),
               }

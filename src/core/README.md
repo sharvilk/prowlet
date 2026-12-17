@@ -6117,6 +6117,27 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   puts the finding to the author as a question. The code keeps its own guard: a refutation, an `unsure` or a corrected
   severity applies only when the refuter opened the file the finding names and gave a reason; otherwise the finding stays
   at its own severity and blocks.
+- **What a finding rests on** (`RESTS_ON_RULE`, `parseVerdicts`). For every finding the refuter also answers `rests_on`:
+  `code` when the checkout alone proves it (the code, its own configuration, its tests, the diff), or `outside` when it
+  is true only if something the checkout does not show is so: a live database or its schema, a cloud account, role,
+  policy or bucket, a deployed setting or secret, another repository or service, or a document's description of any of
+  these (a planning document, a guide or a comment saying something exists is not proof that it does). Two shapes it is
+  told about: "this role can read that data", true only if two environments share an account and a policy lets the role
+  in; and "this query reads a column the table lacks", resting only on a document that lists the table's columns. What a
+  file in the checkout defines (a policy, role, grant, setting or schema written in the repository) is `code`, whatever
+  it governs; only what the checkout does not show is `outside`. Code
+  decides, not the model: a `confirmed` or `confirmed_with_corrections` answer with `rests_on` other than exactly
+  `code` (`outside`, missing, misspelled, any odd value) is read as `unsure` and marked `outside`, with the reason
+  starting "Rests on something the checkout does not show: " and then the refuter's own words (just "Rests on something
+  the checkout does not show." when it gave none). A corrected severity that is higher than the finding's own is kept
+  (when the refuter opened the file and gave a reason), so the question carries the higher of the two and an approval is
+  never looser than when the finding was confirmed; a lower correction is not applied. The panel keeps it as a question
+  whether or not the refuter opened the file (the "unfounded" rule above does not turn it back into a blocking
+  finding). A question never counts as a confirmed finding, so it never asks for changes; for an approval it counts as
+  any question does: a major, blocker, security or description question still stops an approval, and a plain minor
+  question counts as one minor. The author sees it as a question with the fixed lead every question has; the refuter's
+  reason is kept in PRowlet's own record (`verifierReason`) and is not posted. A `refuted` finding stays refuted, and a `confirmed` one with `rests_on: "code"` is
+  unchanged. A refuter answer for a finding it was asked nothing about is not affected.
 - Every prompt carries the same untrusted-data framing (`UNTRUSTED`, `fenceFor`) for the pull request's text, the diff
   and the code.
 
