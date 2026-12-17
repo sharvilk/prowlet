@@ -108,6 +108,7 @@ export type HeadMovePassDeps = {
     | 'recordChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
+    | 'markOwnDismissal'
     | 'deferChangeRequest'
     | 'getPin'
     | 'getLatestReviewRecord'

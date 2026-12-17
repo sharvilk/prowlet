@@ -687,6 +687,109 @@ describe('what the newest stored review shows', () => {
   }
 })
 
+describe('a request that is gone from GitHub', () => {
+  const events = () => store.listEvents(50).map((e) => e.detail)
+
+  it('dismissed there by hand: the row is settled with no write, the owner’s mark is kept, and the history says so', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    const report = await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.ok(events().some((e) => e.includes('found its request for changes dismissed')))
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+  })
+
+  it('replaced by a review of the owner’s own after it: settled too, and it is not a dismissal', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(), byHand(200, 'APPROVED')])
+    request(1)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.deepEqual(dismissals(r), [])
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.ok(events().some((e) => e.includes('found a review of yours')))
+  })
+
+  it('dismissed after PRowlet marked its own dismissal: settled, and not the owner’s', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    const id = request(1)
+    store.markOwnDismissal(id)
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+  })
+
+  const stays: [string, (r: Rig) => void][] = [
+    ['the reviews cannot be read', (r) => void r.reviews.set(1, 'fail')],
+    ['the review is no longer listed', (r) => void r.reviews.set(1, [])],
+    [
+      'another account wrote it',
+      (r) => void r.reviews.set(1, [requestReview(OLD, 'DISMISSED', REVIEW, 'mallory')]),
+    ],
+    ['its marker names another commit', (r) => void r.reviews.set(1, [requestReview(NEW)])],
+    [
+      'its state is one nobody expects',
+      (r) => void r.reviews.set(1, [requestReview(OLD, 'APPROVED')]),
+    ],
+  ]
+  for (const [name, setup] of stays) {
+    it(`leaves the row as it is when ${name}`, async () => {
+      const r = rig()
+      setup(r)
+      request(1)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1)?.state, 'standing')
+      assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+      assert.ok(!events().some((e) => e.includes('no longer stands')))
+    })
+  }
+
+  it('reads no reviews, and settles nothing, while paused, in a dry pass, or when the settings cannot be read', async () => {
+    store.patchState({ paused: true, pausedAt: T0 })
+    const paused = rig()
+    paused.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    await headMovePass(paused.deps)
+    assert.equal(reads(paused, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+    store.patchState({ paused: false })
+    const dry = rig({ dry: true })
+    dry.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    await headMovePass(dry.deps)
+    assert.equal(reads(dry, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+    const unread = rig()
+    unread.mutable.settings = null
+    unread.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    await headMovePass(unread.deps)
+    assert.equal(reads(unread, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a pull request of another repository id is not read for it', async () => {
+    const r = rig()
+    r.gh.on('/repos/acme/api/pulls/1$', json(200, pullJson({ number: 1, head: OLD, repoId: 9999 })))
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1)
+    await headMovePass(r.deps)
+    assert.equal(reads(r, 1), 0)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a row still being written is reconciled, not settled as gone', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    request(1, { writing: true })
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'writing')
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+  })
+})
+
 describe('paused', () => {
   it('writes nothing and reads no reviews for a request that stands, even for a closed pull request, and clears after the resume', async () => {
     const r = rig()
@@ -1226,13 +1329,17 @@ describe('what a pass costs', () => {
     )
   })
 
-  it('one live row adds one pull read per pass while it is kept, and the reviews list once more only when it is taken back', async () => {
+  it('one live row adds one pull read and one reviews read per pass while it is kept, and no more when it is taken back', async () => {
     const kept1 = rig()
     kept1.reviews.set(1, [requestReview()])
     request(1)
     await headMovePass(kept1.deps)
-    assert.deepEqual(kept1.gh.paths().length, 1, 'kept: the pull request is read, nothing else')
-    assert.equal(reads(kept1, 1), 0)
+    assert.deepEqual(
+      kept1.gh.paths().length,
+      2,
+      'kept: the pull request is read, and the reviews once to see that the request is still there',
+    )
+    assert.equal(reads(kept1, 1), 1)
     store.close()
     store = await openWatchStore(':memory:')
     store.patchState({ login: OWNER })

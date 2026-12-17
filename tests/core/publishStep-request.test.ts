@@ -12,6 +12,7 @@ import { markerFor } from '../../src/core/marker.js'
 import {
   HIDDEN_IN_CODE_NOTICE,
   NOT_REQUESTED_SUMMARIES,
+  REQUEST_DISMISSED_SENTENCE,
   REQUEST_REFUSED_KEPT_SUMMARY,
   REQUEST_REFUSED_SENTENCE,
   requestLook,
@@ -469,6 +470,40 @@ describe('the ledger', () => {
       step.notification?.summary,
       `Not requested because: ${NOT_REQUESTED_SUMMARIES.request_standing}.`,
     )
+  })
+
+  it('a request the owner dismissed on GitHub by hand stops a new one until they ask for a review: a Comment that says so', async () => {
+    const t = build({ ...ASKS, ownerDismissed: true })
+    const step = await t.step()
+    assert.deepEqual([t.w.changed(), t.order], [[], []])
+    assert.equal(t.w.commented().length, 1)
+    assert.equal(step.notification?.summary, REQUEST_DISMISSED_SENTENCE)
+    assert.equal(
+      REQUEST_DISMISSED_SENTENCE,
+      "You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes.",
+    )
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /still stands/)
+    // not dismissed by them: the request goes out
+    const fine = build({ ...ASKS, ownerDismissed: false })
+    await fine.step()
+    assert.equal(fine.w.changed().length, 1)
+    // a ledger that cannot be read is a no
+    const unreadable = build({ ...ASKS, ownerDismissed: 'throws' })
+    await unreadable.step()
+    assert.deepEqual([unreadable.w.changed(), unreadable.order], [[], []])
+  })
+
+  it('looks once, before it decides, whether the request is still on GitHub, in a live run only; a look that fails changes nothing', async () => {
+    const live = build({ ...ASKS })
+    await live.step()
+    assert.equal(live.refreshed.count, 1)
+    const dry = build({ ...ASKS, dry: true })
+    await dry.step()
+    assert.equal(dry.refreshed.count, 0)
+    const fails = build({ ...ASKS, refreshFails: true })
+    await fails.step()
+    assert.equal(fails.refreshed.count, 1)
+    assert.equal(fails.w.changed().length, 1, 'the review went on')
   })
 
   it('a request that could not be taken back in this repository stops every new one, and a ledger that cannot be read is a no', async () => {

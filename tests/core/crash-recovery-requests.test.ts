@@ -195,7 +195,26 @@ describe('a request for changes over its whole life', () => {
     assert.equal(w.writes.createChangesReview, 1, 'no second request')
   })
 
-  it('dismissed by hand, then asked again on the same head: the row is settled, and a fresh request goes out', async () => {
+  it('the owner dismisses the request itself on GitHub, then asks for the same head again: the row is settled, and a fresh request goes out', async () => {
+    const { w, first } = await requested(REQUESTS)
+    const jobId = first.store.liveChangeRequest('acme/api', 1)?.jobId
+    const firstReview = w.reviews[0]
+    assert.ok(firstReview)
+    firstReview.state = 'DISMISSED'
+    w.clock.set(w.clock.now() + 30 * MIN)
+    assert.equal(first.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    const second = await boot(w, { reviewer: asks })
+    await second.start(REQUESTS, 4)
+    assert.equal(w.writes.dismissReview, 0, 'PRowlet dismissed nothing')
+    assert.equal(w.state.reviewerRuns, 2, 'the head was reviewed again')
+    assert.equal(w.writes.createChangesReview, 2, 'a fresh request went out')
+    const row = second.store.liveChangeRequest('acme/api', 1)
+    assert.equal(row?.state, 'standing')
+    assert.equal(row?.jobId, jobId, 'by the same job, on a row of its own')
+    assert.equal(row?.reviewId, w.reviews[1]?.id)
+  })
+
+  it('the owner dismisses the finding it rests on and takes the dismissal back, asked again on the same head: the row is settled, and a fresh request goes out', async () => {
     const { w, first } = await requested(REQUESTS)
     const jobId = first.store.liveChangeRequest('acme/api', 1)?.jobId
     const firstReview = w.reviews[0]

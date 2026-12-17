@@ -2563,6 +2563,7 @@ and the findings themselves.
 | the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, kind and severity (see "Which findings may request changes") | not a request |
 | a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
 | a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
+| a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, with no ask for a review since | `owner_dismissed_request` |
 | what the owner dismissed | the dismissals as they are now, and the review's own dismissals and notes read again | no request |
 
 The policy reads `changes` strictly: only an exact `true` enables, only `none` or `stands` is a known standing, and anything
@@ -2572,7 +2573,7 @@ else reads as off or unknown. A request is not an approval, so a sensitive file,
 
 Right before the call, over one read of the pause, the configuration and the owner's request that the Comment's own look
 shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists, the owner still asked), the
-owner's switch, the entry's own `request_changes` and `publish`, a live ledger row, a stuck request in the repository, the
+owner's switch, the entry's own `request_changes` and `publish`, a live ledger row, a stuck request in the repository, a request the owner dismissed by hand, the
 repository's id, the review's own dismissals and notes, the owner's dismissals as they are now, and the levels as they are
 now; first of all, the plan's hidden characters. Any `no`, and anything that cannot be read, is a reason; the review goes out as the Comment it would have been and the
 owner's notice says why.
@@ -2585,6 +2586,7 @@ owner's notice says why.
 | `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... the findings that would have requested changes are dismissed.` |
 | `request_standing` | a ledger row appeared | `... a request for changes of PRowlet's own already stands on this pull request.` |
 | `request_refused_before` | a request in this repository could not be taken back | `... an earlier request for changes in this repository could not be taken back.` |
+| `owner_dismissed_request` | the owner dismissed PRowlet's request on GitHub by hand and has not asked for a review of the pull request since (`hasOwnerDismissedRequest`) | `You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes.` |
 | `not_logged` | the ledger row could not be written | `... PRowlet could not record the request before posting it.` |
 | `hidden_in_code` | the change adds hidden characters to code (the policy already returns the Comment; the last look reads the same fact again) | `... the change adds invisible characters to code (the review says where).` |
 | `refused` | not a last-look reason: the request was written and GitHub refused it for certain, and the reviews showed none | `PRowlet could not request changes: GitHub refused it.` (below) |
@@ -2742,6 +2744,19 @@ answer that is not `DISMISSED`) is first checked once more: when the review now 
 first) the row settles as already dismissed with no notice and no mark. Otherwise it marks the row (`refused_at`), tells the owner
 once (one history line, too), is tried again at every pass, and blocks a new request in that repository until the row settles; a fault that passes (the network, a server error, a rate limit) marks nothing and says nothing,
 and a rate limit or network fault ends the pass. The review's ledger rows are not pruned.
+
+**A request dismissed on GitHub is noticed.** The owner can dismiss PRowlet's request on the pull request by hand, or replace
+it with a review of their own. `settleIfGone` reads the reviews once and settles the row when `proveOwnRequest` says the
+request is gone (`already_dismissed` or `superseded`); nothing is written on GitHub, and reviews that cannot be read, or a
+review that does not prove, change nothing. The head-move pass calls it for each due standing row of an open pull request
+that is in the pinned repository, while PRowlet is not paused and the configuration can be read (the history says "PRowlet found its request for changes dismissed on the pull
+request, so it no longer stands"), and the publish step calls it before it decides a live review, so a review never says that a
+request still stands when it does not, and an approval is not held by one that is gone. After the owner dismissed it, PRowlet does not request changes on that pull request again by itself:
+the review is a Comment, and the owner's notice reads "You dismissed PRowlet's request for changes here, so this review is a
+Comment. Ask for a review again to let it request changes." The owner asking for a review of the pull request (`prowlet review`,
+or Review again) lifts that, whether the ask came after the dismissal was noticed or before. A dismissal that PRowlet sent
+itself is not the owner's: `clearRequest` marks the row (`own_dismissal`) right before it writes the dismissal, so a crash
+between the dismissal and the settling of the row leaves a dismissed review the next pass settles with no block.
 
 **Paused writes nothing.** `prowlet pause` and `prowlet status` list the requests that still stand, in the words "N requests for
 changes of yours still stand and are not taken back while PRowlet is paused: owner/repo#12, ..." (at most ten, then "and N

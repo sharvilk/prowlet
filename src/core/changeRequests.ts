@@ -349,7 +349,7 @@ export type ClearEnv = {
   http: GithubHttp
   /** The writer, built only when a dismissal is about to be sent; it throws once a stop was asked for. */
   writer: () => WithdrawWriter
-  store: Pick<WatchStore, 'settleChangeRequest' | 'refuseChangeRequest'>
+  store: Pick<WatchStore, 'settleChangeRequest' | 'refuseChangeRequest' | 'markOwnDismissal'>
   now: number
   /** The signed-in account: the owner's, which PRowlet writes as. */
   viewer: string
@@ -410,6 +410,12 @@ export async function clearRequest(
   } catch {
     return { kind: 'paused' }
   }
+  // a dismissed review that follows is PRowlet's own doing, not the owner's, whatever happens to this call
+  try {
+    env.store.markOwnDismissal(row.jobId)
+  } catch {
+    return { kind: 'failed', failure: 'internal', refused: false }
+  }
   const done = await withdrawRequest(writer, {
     repo: row.repo,
     number: row.number,
@@ -434,6 +440,35 @@ export async function clearRequest(
   }
   env.store.settleChangeRequest(row.jobId, why satisfies ChangeRequestSettled, env.now)
   return { kind: 'cleared' }
+}
+
+/** What `settleIfGone` found. */
+export type GoneResult =
+  /** The request is no longer on the pull request: dismissed there, or replaced by a later review of the owner's own. The row is settled. */
+  | { kind: 'settled'; why: 'already_dismissed' | 'superseded' }
+  /** The row is still PRowlet's request, or cannot be proved either way: nothing changed. */
+  | { kind: 'standing' }
+  /** The reviews could not be read: nothing changed. */
+  | { kind: 'unreadable' }
+
+/**
+ * Settles a standing row whose request is gone from GitHub: dismissed there by hand, or replaced by a later review of the
+ * owner's own. One read, no write on GitHub. A reviews list that cannot be read, a review that does not prove (missing,
+ * changed, not the viewer's) and a row that is not standing settle nothing.
+ */
+export async function settleIfGone(
+  env: Pick<ClearEnv, 'http' | 'viewer' | 'now'> & {
+    store: Pick<WatchStore, 'settleChangeRequest'>
+  },
+  row: Pick<StoredChangeRequest, 'jobId' | 'repo' | 'number' | 'state' | 'reviewId' | 'headSha'>,
+): Promise<GoneResult> {
+  if (row.state !== 'standing') return { kind: 'standing' }
+  const reviews = await listReviews(env.http, row.repo, row.number)
+  if (reviews === null) return { kind: 'unreadable' }
+  const proof = proveOwnRequest(row, reviews, env.viewer)
+  if (proof.kind !== 'settle') return { kind: 'standing' }
+  if (!env.store.settleChangeRequest(row.jobId, proof.why, env.now)) return { kind: 'standing' }
+  return { kind: 'settled', why: proof.why }
 }
 
 /** The wait before the first new try at a dismissal GitHub refused; it then grows with the time since the first refusal. */

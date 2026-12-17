@@ -170,6 +170,10 @@ export type Setup = {
   requestRow?: StoredChangeRequest | null | 'throws'
   /** The review ids of PRowlet's own requests; default the live row's review id. */
   requestIds?: readonly number[]
+  /** The look at whether the request is still on GitHub fails. */
+  refreshFails?: boolean
+  /** The owner dismissed PRowlet's request on GitHub by hand and has not asked for a review since. */
+  ownerDismissed?: boolean | 'throws'
   /** What taking the request back answers; default `cleared`. A `cleared` answer leaves no row behind. */
   clearAnswer?: ClearResult
   /** The repository's `request_changes` in the configuration read right before writing (default off). */
@@ -219,6 +223,7 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  const refreshed = { count: 0 }
   const fixedNoted: { row: StoredChangeRequest; keys: readonly string[] }[] = []
   const order: string[] = []
   const recorded: number[] = []
@@ -395,6 +400,16 @@ export function build(over: Setup = {}) {
                 (row === null || row === undefined || row.reviewId === null ? [] : [row.reviewId])
               )
             },
+            refresh: () => {
+              refreshed.count++
+              return over.refreshFails === true
+                ? Promise.reject(new Error('the reviews cannot be read'))
+                : Promise.resolve()
+            },
+            dismissedByOwner: () => {
+              if (over.ownerDismissed === 'throws') throw new Error('the ledger cannot be read')
+              return over.ownerDismissed === true
+            },
             noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => {
               fixedNoted.push({ row, keys })
             },
@@ -472,6 +487,7 @@ export function build(over: Setup = {}) {
     logs,
     cleared,
     fixedNoted,
+    refreshed,
     order,
     recorded,
     notMades,

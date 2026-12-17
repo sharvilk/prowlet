@@ -143,6 +143,7 @@ export type NotRequestedWhy =
   | 'dismissed'
   | 'request_standing'
   | 'request_refused_before'
+  | 'owner_dismissed_request'
   | 'not_logged'
   | 'hidden_in_code'
   | 'refused'
@@ -2150,6 +2151,7 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'dismissed' ||
     why === 'request_standing' ||
     why === 'request_refused_before' ||
+    why === 'owner_dismissed_request' ||
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
     why === 'refused'

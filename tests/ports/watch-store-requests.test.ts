@@ -624,6 +624,8 @@ describe('migration 28', () => {
       sql,
       /ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '\[\]';/,
     )
+    assert.match(sql, /ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;/)
+    assert.match(sql, /ADD COLUMN dismissed_by_owner INTEGER NOT NULL DEFAULT 0;/)
     assert.doesNotMatch(sql, /DROP |RENAME|DELETE |UPDATE /)
     assert.doesNotMatch(
       MIGRATIONS[25] ?? '',
@@ -661,6 +663,82 @@ describe('migration 28', () => {
     assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
     store.noteFixedRequestKeys(a, ['k9'])
     assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
+  })
+})
+
+describe('a request the owner dismissed by hand', () => {
+  async function standing(store: WatchStore, n = 1): Promise<number> {
+    const id = job(store, n, { kind: 'posted', reviewId: 10 + n })
+    assert.equal(log(store, id, n), 'logged')
+    assert.equal(store.recordChangeRequest(id, 7000 + n, T0), true)
+    return id
+  }
+
+  it('is known only when the row settles as already dismissed with no dismissal of PRowlet’s own', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), false, 'another pull request is not')
+    assert.equal(
+      store.hasOwnerDismissedRequest('Acme/API', 1),
+      true,
+      'the repository without regard to case',
+    )
+    store.close()
+  })
+
+  it('is not known for a row PRowlet marked as its own dismissal, nor for any other way a row settles', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    store.markOwnDismissal(a)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    for (const [n, why] of [
+      [2, 'fixed'],
+      [3, 'superseded'],
+      [4, 'closed'],
+    ] as const) {
+      const id = await standing(store, n)
+      assert.equal(store.settleChangeRequest(id, why, T0 + 1), true)
+      assert.equal(store.hasOwnerDismissedRequest(REPO, n), false, why)
+    }
+    store.close()
+  })
+
+  it('the mark touches only the live row', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'fixed', T0 + 1), true)
+    store.markOwnDismissal(a)
+    assert.equal(store.liveChangeRequest(REPO, 1), null)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    store.close()
+  })
+
+  it('an ask for a review lifts it, and a request that stands when the owner asks is not later read as dismissed by them', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
+    assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 1, T0 + 2)))
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false, 'asked: it may request again')
+    // a request standing now: the owner's ask is recorded on it, so its later dismissal is not held against the next review
+    const b = await standing(store, 2)
+    assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 2, T0 + 3)))
+    assert.equal(store.settleChangeRequest(b, 'already_dismissed', T0 + 4), true)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), false)
+    store.close()
+  })
+
+  it('an ask that did nothing (the review is running, or there is no job) leaves it', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.requestReview(REPO, 9, T0 + 2), 'none')
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
     store.close()
   })
 })

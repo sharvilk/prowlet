@@ -602,11 +602,17 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE review_records_next RENAME TO review_records;
   CREATE INDEX review_records_by_pull ON review_records (repo, number, created_at, job_id);
   `,
-  // Version 28: which of the findings a request rests on were answered fixed by a review that went out on its findings.
-  // The next review is asked only about what the last one still listed, so a problem fixed in one push has to be
-  // remembered on the row until the others are fixed too. JSON text of finding keys; a row from before has none.
+  // Version 28: three columns of the request ledger. `fixed_keys`: which of the findings a request rests on were answered
+  // fixed by a review that went out on its findings (the next review is asked only about what the last one still listed,
+  // so a problem fixed in one push has to be remembered until the others are fixed too); JSON text of finding keys.
+  // `own_dismissal` is set when PRowlet is about to dismiss the request itself, or the owner asked for a review while it
+  // stood: a dismissed review is then not the owner's doing. `dismissed_by_owner` is set when a row settles as already
+  // dismissed without that, and cleared when the owner asks for a review of the pull request: until then PRowlet does
+  // not request changes there again by itself. A row from before has none of these.
   `
   ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE change_requests ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE change_requests ADD COLUMN dismissed_by_owner INTEGER NOT NULL DEFAULT 0;
   `,
 ]
 
@@ -2091,10 +2097,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       return (
         run(
-          `UPDATE change_requests SET state = ?, settled_at = ?, settled_why = ?
+          `UPDATE change_requests SET state = ?, settled_at = ?, settled_why = ?,
+             dismissed_by_owner = CASE WHEN ? = 'already_dismissed' AND own_dismissal = 0 THEN 1 ELSE 0 END
            WHERE job_id = ? AND ${LIVE_REQUEST}`,
           why === 'not_found' ? 'lost' : 'cleared',
           now,
+          why,
           why,
           jobId,
         ) > 0
@@ -2127,6 +2135,25 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         `UPDATE change_requests SET refused_at = ? WHERE job_id = ? AND ${LIVE_REQUEST} AND refused_at IS NULL`,
         now,
         jobId,
+      )
+    },
+
+    markOwnDismissal(jobId) {
+      checkJobId(jobId)
+      run(
+        `UPDATE change_requests SET own_dismissal = 1 WHERE job_id = ? AND ${LIVE_REQUEST}`,
+        jobId,
+      )
+    },
+
+    hasOwnerDismissedRequest(repo, number) {
+      checkRepo(repo)
+      return (
+        get(
+          `SELECT 1 AS found FROM change_requests WHERE repo = ? AND number = ? AND dismissed_by_owner = 1 LIMIT 1`,
+          repo.toLowerCase(),
+          number,
+        ) !== undefined
       )
     },
 
@@ -3012,6 +3039,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     requestReview(repo, number, now, draft) {
       return transaction(() => {
+        // The owner asking for a review lets PRowlet request changes again after they dismissed its request, and a
+        // request standing now is not told apart from one dismissed after this ask.
+        const owner = {
+          asked: (): void => {
+            run(
+              `UPDATE change_requests SET dismissed_by_owner = 0 WHERE repo = ? AND number = ? AND dismissed_by_owner = 1`,
+              repo.toLowerCase(),
+              number,
+            )
+            run(
+              `UPDATE change_requests SET own_dismissal = 1 WHERE repo = ? AND number = ? AND ${LIVE_REQUEST}`,
+              repo.toLowerCase(),
+              number,
+            )
+          },
+        }
         const row = get(
           `SELECT id, state, dry, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
            ORDER BY updated_at DESC, id DESC LIMIT 1`,
@@ -3028,6 +3071,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             row['id'] as number,
           )
+          owner.asked()
           return 'moved-up'
         }
         if (state === 'reviewing') return 'reviewing'
@@ -3079,6 +3123,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             id,
           )
+          owner.asked()
           return 'again'
         }
         // The owner asking for this head is their own request for it, so it counts as requested and as standing in for the list.
@@ -3087,6 +3132,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           row['id'] as number,
         )
+        owner.asked()
         return 'queued'
       })
     },

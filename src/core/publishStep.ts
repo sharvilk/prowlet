@@ -179,6 +179,10 @@ export type RequestStepInput = {
   record: (reviewId: number) => boolean
   /** The request was refused for certain and the reviews show none: the live row is settled as never made. False when there was no live row. */
   notMade: () => boolean
+  /** Settles the live row when its request is already gone from GitHub (`settleIfGone`), so nothing is said to stand that does not. Reviews that cannot be read leave it. */
+  refresh: () => Promise<void>
+  /** Whether the owner dismissed PRowlet's request on this pull request by hand and has not asked for a review since; it throws when the database cannot be read. */
+  dismissedByOwner: () => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -314,10 +318,14 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   request_standing: "a request for changes of PRowlet's own already stands on this pull request",
   request_refused_before:
     'an earlier request for changes in this repository could not be taken back',
+  owner_dismissed_request: "you dismissed PRowlet's request for changes here",
   not_logged: 'PRowlet could not record the request before posting it',
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
 }
+/** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
+export const REQUEST_DISMISSED_SENTENCE =
+  "You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes."
 /** Said when GitHub (or PRowlet's own writer) refused a request for changes and the reviews showed it was not made. */
 export const REQUEST_REFUSED_SENTENCE = 'PRowlet could not request changes: GitHub refused it.'
 /** The same, when the review went out as a private draft. */
@@ -1202,6 +1210,7 @@ export async function requestLook(
   try {
     if (requests.live() !== null) return 'request_standing'
     if (requests.stuck()) return 'request_refused_before'
+    if (requests.dismissedByOwner()) return 'owner_dismissed_request'
   } catch {
     return 'unreadable'
   }
@@ -1304,13 +1313,15 @@ function posted(
   const told = withRedactionClause(
     notRequested === 'refused'
       ? REQUEST_REFUSED_SENTENCE
-      : notRequested !== undefined
-        ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
-        : decision.kind === 'comment' && decision.requestStands === true
-          ? standsSummary(input, p)
-          : notApprovedText === undefined
-            ? undefined
-            : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+      : notRequested === 'owner_dismissed_request'
+        ? REQUEST_DISMISSED_SENTENCE
+        : notRequested !== undefined
+          ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+          : decision.kind === 'comment' && decision.requestStands === true
+            ? standsSummary(input, p)
+            : notApprovedText === undefined
+              ? undefined
+              : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1860,6 +1871,14 @@ async function liveEffect(
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
   const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
+    // a request the owner dismissed on GitHub is settled before anything is decided or said of it
+    if (!input.dry) {
+      try {
+        await input.requests?.refresh()
+      } catch {
+        // a row that cannot be checked stays as it is
+      }
+    }
     let p = await plan(input)
     // The review is decided first, with the request still standing: only a review that goes out on its findings can take
     // the request back, and then it is decided again so it can approve in the same breath.

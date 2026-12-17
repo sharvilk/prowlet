@@ -23,7 +23,7 @@
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import { sameLogin } from './account.js'
-import { clearRequest } from './changeRequests.js'
+import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
@@ -1052,6 +1052,13 @@ export async function claimAndReview(
         ownerSwitch: requestChangesOnAtStart(store),
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
+        dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
+        refresh: async () => {
+          const viewer = store.getState().login
+          const row = store.liveChangeRequest(target.repo, job.number)
+          if (viewer === null || row === null) return
+          await settleIfGone({ http: publishHttp, store, viewer, now: clock.now() }, row)
+        },
         dismissalsNow: () => store.listDismissals(target.repo, job.number),
         log: ({ repositoryId, findingKeys }) => {
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.

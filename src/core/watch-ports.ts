@@ -714,6 +714,10 @@ export type WatchStore = NotificationStore & {
   refuseChangeRequest(jobId: number, now: number): void
   /** Whether a live row of the repository has a refused dismissal. */
   hasStuckChangeRequest(repo: string): boolean
+  /** The owner is known to have dismissed PRowlet's request on this pull request by hand, and has not asked for a review since: no new request is made by itself. */
+  hasOwnerDismissedRequest(repo: string, number: number): boolean
+  /** PRowlet is about to dismiss the live request itself: a dismissed review is then not the owner's doing. */
+  markOwnDismissal(jobId: number): void
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
   /** The pull request's holds that are not settled, due or not. */

@@ -25,6 +25,7 @@ import {
   givesUp,
   nextRefusedCheck,
   requestStandingFromRecord,
+  settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
 import { needsYouNotification } from './notifications.js'
@@ -46,6 +47,7 @@ export type RequestPassEnv = {
     | 'recordChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
+    | 'markOwnDismissal'
     | 'deferChangeRequest'
     | 'raiseNotification'
   >
@@ -74,6 +76,12 @@ const LOST_LINE =
   'PRowlet found no request for changes on the pull request for the one it logged: nothing stands from it'
 const RECONCILED_LINE =
   'PRowlet found its request for changes on the pull request and is watching it'
+const GONE_LINES = {
+  already_dismissed:
+    'PRowlet found its request for changes dismissed on the pull request, so it no longer stands',
+  superseded:
+    'PRowlet found a review of yours on the pull request after its request for changes, so its request no longer stands',
+} as const
 const CANNOT_TAKE_BACK_LINE =
   'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
 
@@ -252,6 +260,18 @@ export async function stepRequest(
     const state = pull.merged ? 'merged' : pull.state
     const settings =
       row.state === 'standing' && open ? await env.approval.readSettings(row.repo) : null
+    // A request the owner dismissed by hand, or replaced with a review of their own, is no longer there to watch: the row
+    // is settled before anything is said of it. Reviews that cannot be read leave the row as it is.
+    if (settings !== null && !paused && !env.dry && pull.repositoryId === row.repositoryId) {
+      const gone = await settleIfGone(
+        { http: env.http, store: env.store, viewer: env.login, now: env.clock.now() },
+        row,
+      )
+      if (gone.kind === 'settled') {
+        env.log({ repo: row.repo, number: row.number, headSha: null, detail: GONE_LINES[gone.why] })
+        return 'done'
+      }
+    }
     const facts: RequestStepFacts = {
       row,
       paused,

@@ -13,6 +13,7 @@ import {
   givesUp,
   isOwnRequestBody,
   proveOwnRequest,
+  settleIfGone,
   fixedKeysAfter,
   requestStandingFromPanel,
   requestStandingFromRecord,
@@ -714,12 +715,14 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
   writerOver?.(w)
   const settled: Settled[] = []
   const refused: number[] = []
+  const marked: number[] = []
   let builds = 0
   return {
     gh,
     w,
     settled,
     refused,
+    marked,
     builds: () => builds,
     env: {
       http: gh,
@@ -733,6 +736,7 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
           return true
         },
         refuseChangeRequest: (jobId: number) => void refused.push(jobId),
+        markOwnDismissal: (jobId: number) => void marked.push(jobId),
       },
       now: T0,
       viewer: OWNER,
@@ -764,7 +768,26 @@ describe('taking a request back', () => {
         why,
       )
       assert.deepEqual(t.settled, [{ jobId: 7, why }])
+      assert.deepEqual(
+        t.marked,
+        [7],
+        'the row says the dismissal is PRowlet’s own before it is sent',
+      )
     }
+  })
+
+  it('writes nothing when the row cannot be marked first: a dismissal that is not marked would read as the owner’s', async () => {
+    const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
+    t.env.store.markOwnDismissal = () => {
+      throw new Error('the database cannot be written')
+    }
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+      kind: 'failed',
+      failure: 'internal',
+      refused: false,
+    })
+    assert.deepEqual(t.w.dismissed(), [])
+    assert.deepEqual(t.settled, [])
   })
 
   it('writes nothing, and builds no writer, for a review that is not provably its own', async () => {
@@ -939,5 +962,57 @@ describe('listing what still stands', () => {
       standingSentence(rows.slice(0, 2), false),
       'standing requests for changes: acme/api#1, acme/api#2',
     )
+  })
+})
+
+describe('a request that is gone from GitHub', () => {
+  it('settles a row whose review was dismissed there, or replaced by a review of the owner’s own', async () => {
+    for (const [reviews, why] of [
+      [[apiReview(100, 'DISMISSED')], 'already_dismissed'],
+      [[apiReview(100, 'CHANGES_REQUESTED'), apiReview(101, 'APPROVED', 'by hand')], 'superseded'],
+    ] as const) {
+      const t = clearEnv(reviews)
+      assert.deepEqual(await settleIfGone(t.env as never, row()), { kind: 'settled', why })
+      assert.deepEqual(t.settled, [{ jobId: 7, why }])
+      assert.deepEqual(t.w.dismissed(), [], 'nothing is written on GitHub')
+      assert.equal(t.builds(), 0)
+    }
+  })
+
+  it('settles nothing for a request that is still there, one it cannot prove, or reviews it cannot read', async () => {
+    const cases: [string, unknown, string][] = [
+      ['standing', [apiReview(100, 'CHANGES_REQUESTED')], 'standing'],
+      ['another author', [apiReview(100, 'DISMISSED', requestBody(), 'mallory')], 'standing'],
+      [
+        'a mismatched marker',
+        [apiReview(100, 'CHANGES_REQUESTED', requestBody(OTHER))],
+        'standing',
+      ],
+      ['not a request body', [apiReview(100, 'CHANGES_REQUESTED', 'by hand')], 'standing'],
+      ['no such review', [apiReview(101, 'DISMISSED')], 'standing'],
+      ['an unreadable list', 'fail', 'unreadable'],
+    ]
+    for (const [name, reviews, kind] of cases) {
+      const t = clearEnv(reviews)
+      assert.deepEqual(await settleIfGone(t.env as never, row()), { kind }, name)
+      assert.deepEqual(t.settled, [], name)
+    }
+  })
+
+  it('reads nothing for a row that is not standing', async () => {
+    const t = clearEnv([apiReview(100, 'DISMISSED')])
+    assert.deepEqual(
+      await settleIfGone(t.env as never, row({ state: 'writing', reviewId: null })),
+      {
+        kind: 'standing',
+      },
+    )
+    assert.deepEqual(t.gh.paths(), [])
+  })
+
+  it('a row that will not settle is still standing', async () => {
+    const t = clearEnv([apiReview(100, 'DISMISSED')])
+    t.env.store.settleChangeRequest = () => false
+    assert.deepEqual(await settleIfGone(t.env as never, row()), { kind: 'standing' })
   })
 })
