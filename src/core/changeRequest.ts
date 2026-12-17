@@ -64,3 +64,28 @@ export function requests(finding: Candidate, levels: RequestLevels): boolean {
 export function entryRequests(members: readonly Candidate[], levels: RequestLevels): boolean {
   return members.some((member) => requests(member, levels))
 }
+
+/**
+ * Whether every entry a request was decided on still asks for changes, over what stands now: the levels as the
+ * repository's entry says them now, and the findings a live dismissal covers left out. `entries` are the ids of the
+ * listed entries that asked, `members` the findings folded into each, and `findings` the reviewed findings by id.
+ * An entry with nothing left that asks, or an empty list, is no.
+ */
+export function stillRequests(input: {
+  entries: readonly string[]
+  members: (id: string) => readonly string[]
+  findings: ReadonlyMap<string, Candidate>
+  levels: RequestLevels
+  covered: (finding: Candidate) => boolean
+}): boolean {
+  if (input.entries.length === 0) return false
+  return input.entries.every((id) =>
+    entryRequests(
+      [id, ...input.members(id)].flatMap((member) => {
+        const finding = input.findings.get(member)
+        return finding === undefined || input.covered(finding) ? [] : [finding]
+      }),
+      input.levels,
+    ),
+  )
+}

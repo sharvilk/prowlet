@@ -119,8 +119,9 @@ export type ApprovalWriter = Pick<
 
 /**
  * What the request path may call: the one fixed-event request for changes and nothing else. It is a separate object
- * from the approval path's writer, made for the publisher alone, so the publish step, the head-move pass and the
- * approval commands never hold the call.
+ * from the approval path's writer, made for the publisher alone: the publish step only carries it to the publisher
+ * beside the approval path's writer (whose draft and Comment calls a held or failed request falls back on), and the
+ * head-move pass and the approval commands never hold it.
  */
 export type RequestWriter = Pick<ReviewWriter, 'createChangesReview'>
 

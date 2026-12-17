@@ -314,6 +314,18 @@ const schemaOf = (db: Raw, skip: string[]): unknown[] =>
     }[]
   ).filter((r) => !skip.includes(r.name) && !skip.includes(r.tbl_name))
 
+/** The name, type, not-null flag, default and key position of each column of `review_records`, in order. */
+const columnsOf = (db: Raw): unknown[] =>
+  (
+    db.prepare('PRAGMA table_info(review_records)').all() as {
+      name: string
+      type: string
+      notnull: number
+      dflt_value: unknown
+      pk: number
+    }[]
+  ).map((c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk])
+
 const planOf = (db: Raw, sql: string): string[] =>
   (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail)
 
@@ -333,7 +345,7 @@ const HOT_QUERIES = [
 
 describe('migration 26', () => {
   it('adds only the ledger, and the first twenty-five migrations are exactly the released ones', () => {
-    assert.equal(MIGRATIONS.length, 26)
+    assert.equal(MIGRATIONS.length, 27)
     // pinned from the released build's schema: an edit to an old migration changes this and fails here
     const digest = createHash('sha256')
       .update(JSON.stringify(MIGRATIONS.slice(0, 25)))
@@ -343,7 +355,7 @@ describe('migration 26', () => {
     assert.doesNotMatch(MIGRATIONS[25] ?? '', /ALTER TABLE|DROP |RENAME/)
   })
 
-  it('upgrades a version 25 file with rows in every table: every row kept, every old schema object and query plan unchanged', async () => {
+  it('upgrades a version 25 file with rows in every table: every row kept, every old schema object and query plan unchanged (but the one table migration 27 rebuilds)', async () => {
     const { DatabaseSync } = await loadSqlite()
     // fill a current store through its own methods, then copy every row into a file built from the first 25 migrations
     const filled = await openWatchStore(join(dir, 'filled.db'))
@@ -393,6 +405,7 @@ describe('migration 26', () => {
     }
     const schemaBefore = schemaOf(old, [])
     const plansBefore = HOT_QUERIES.map((q) => planOf(old, q))
+    const columnsBefore = columnsOf(old)
     old.close()
 
     const store = await openWatchStore(path)
@@ -400,7 +413,7 @@ describe('migration 26', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      26,
+      27,
     )
     assert.deepEqual(
       dumpOf(after, ['change_requests']),
@@ -411,10 +424,16 @@ describe('migration 26', () => {
       (after.prepare('SELECT COUNT(*) AS n FROM change_requests').get() as { n: number }).n,
       0,
     )
+    // `review_records` is the one table migration 27 rebuilds (its CHECK is wider): same columns, same index
+    const sameTable = (rows: unknown[]): unknown[] =>
+      rows.filter((r) => (r as { name: string }).name !== 'review_records')
     assert.deepEqual(
-      schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
-      schemaBefore,
+      sameTable(
+        schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
+      ),
+      sameTable(schemaBefore),
     )
+    assert.deepEqual(columnsOf(after), columnsBefore, 'the same columns, in the same order')
     assert.deepEqual(
       HOT_QUERIES.map((q) => planOf(after, q)),
       plansBefore,
@@ -462,3 +481,75 @@ function record(jobId: number): NewReviewRecord {
 
 /** sha256 of `JSON.stringify(MIGRATIONS.slice(0, 25))` of the released build (origin/main). */
 const RELEASED_SCHEMA_DIGEST = '7c0689e8cf973b6a73904b7547e1ee8e09825af833344caf0b84e293766aef12'
+
+describe('migration 27', () => {
+  it('is only the rebuild of review_records, with the one wider CHECK', () => {
+    assert.equal(MIGRATIONS.length, 27)
+    const sql = MIGRATIONS[26] ?? ''
+    assert.match(sql, /CREATE TABLE review_records_next/)
+    assert.match(
+      sql,
+      /posted_kind IN \('comment', 'approval', 'changes_requested', 'draft', 'nothing'\)/,
+    )
+    assert.match(sql, /DROP TABLE review_records;/)
+    assert.match(sql, /ALTER TABLE review_records_next RENAME TO review_records;/)
+    assert.match(
+      sql,
+      /CREATE INDEX review_records_by_pull ON review_records \(repo, number, created_at, job_id\);/,
+    )
+    assert.doesNotMatch(sql, /DELETE |UPDATE /)
+  })
+
+  it('keeps every review record, its index and the plan of the newest-record read, and then accepts the new kind', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const path = join(dir, 'v26.db')
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 26)) old.exec(migration)
+    old.exec('PRAGMA user_version = 26')
+    const insert = old.prepare(
+      `INSERT INTO review_records (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+       VALUES (?, 'acme/api', ?, ?, ?, 'REVISE', '[]', 't', '[]', NULL, '{}', '[]', ?, ?, 'm', 1.5, 1, 1, 2, 3, 4, ?)`,
+    )
+    const kinds = ['comment', 'approval', 'draft', 'nothing']
+    kinds.forEach((kind, i) => {
+      insert.run(i + 1, i + 1, HEAD, sha(0xb1), kind, 100 + i, T0 + i)
+    })
+    const before = (
+      old.prepare('SELECT * FROM review_records ORDER BY job_id').all() as unknown[]
+    ).map((row) => ({ ...(row as object) }))
+    const planBefore = planOf(old, HOT_QUERIES[4] as string)
+    old.close()
+
+    const store = await openWatchStore(path)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.deepEqual(
+      (after.prepare('SELECT * FROM review_records ORDER BY job_id').all() as unknown[]).map(
+        (row) => ({ ...(row as object) }),
+      ),
+      before,
+      'every record is as it was',
+    )
+    assert.deepEqual(planOf(after, HOT_QUERIES[4] as string), planBefore)
+    const indexes = after
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'review_records'",
+      )
+      .all() as { name: string }[]
+    assert.deepEqual(
+      indexes.map((i) => i.name),
+      ['review_records_by_pull'],
+    )
+    const write = (kind: string, id: number): void => {
+      after
+        .prepare(
+          `INSERT INTO review_records (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, coverage, lenses, posted_kind, created_at)
+           VALUES (?, 'acme/api', 9, ?, ?, 'REVISE', '[]', 't', '[]', '{}', '[]', ?, 1)`,
+        )
+        .run(id, HEAD, sha(0xb1), kind)
+    }
+    write('changes_requested', 50)
+    assert.throws(() => write('rejected', 51), /CHECK/)
+    after.close()
+  })
+})

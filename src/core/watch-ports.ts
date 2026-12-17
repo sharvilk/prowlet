@@ -179,7 +179,7 @@ export type KeptCoverage = {
 
 export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }
 
-export type PostedKind = 'comment' | 'approval' | 'draft' | 'nothing'
+export type PostedKind = 'comment' | 'approval' | 'changes_requested' | 'draft' | 'nothing'
 
 /**
  * What PRowlet keeps of one finished review. Every text in it has already been cleaned (hidden characters, secrets

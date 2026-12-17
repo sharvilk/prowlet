@@ -22,17 +22,26 @@
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
 //                            above goes out instead, and a Comment held back by the pull request's state alone, or
 //                            by another reviewer's request for changes, leaves a hold the head-move pass re-decides
+//                   request-changes: the same checks, then the request's own last look (the owner's switch, the pause, the
+//                            repository's settings, the owner's dismissals and notes, the ledger, the levels) ─► the body
+//                            is built and fits ─► the ledger row ─► one createChangesReview; when the look says no, the
+//                            Comment above goes out instead with the reason
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
-// and a few fixed words. Nothing here asks the writer for a request for changes, a dismissal or a
-// deletion, and every sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
+// and a few fixed words. Nothing here names the writer's request call, a dismissal or a deletion (the publisher writes
+// the request with the writer it is handed here, and only withdraw.ts dismisses), and every sentence is PRowlet's own:
+// nothing from the model, the pull request or GitHub reaches one.
 
 import { changedFilesOf } from './changedFiles.js'
-import { requestStandingFromPanel } from './changeRequests.js'
+import { stillRequests } from './changeRequest.js'
+import type { RequestLevels } from './changeRequest.js'
+import { findOwnRequestReview, requestStandingFromPanel } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
-import { fingerprintOf } from './earlierFindings.js'
-import { countFindings } from './notifyEvent.js'
+import { dismissalReach, fingerprintOf } from './earlierFindings.js'
+import { SEVERITIES, isSecurityFinding } from './findings.js'
+import { liveDismissals } from './findingDismissals.js'
+import { countFindings, describeCounts } from './notifyEvent.js'
 import type { FindingCounts } from './notifyEvent.js'
 import {
   needsYouNotification,
@@ -43,6 +52,8 @@ import {
   publisherNotification,
   APPROVED_WITH_PREFIX,
   REASON_PREFIX,
+  REQUEST_NOT_MADE_PREFIX,
+  REQUEST_PREFIX,
 } from './notifications.js'
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
@@ -70,6 +81,7 @@ import type {
   DismissedNote,
   LivePull,
   NotPostedWhy,
+  NotRequestedWhy,
   PublishFindings,
   PublishOutcome,
   Since,
@@ -78,6 +90,7 @@ import {
   GITHUB_COMMIT_LIST_MAX,
   RETRY_AFTER_MS,
   findViewerReviews,
+  listReviews,
   ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
@@ -86,8 +99,8 @@ import {
 import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
 import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
-import type { ApprovalWriter } from './review-writer-types.js'
-import type { GithubHttp, NewOutcome, StoredChangeRequest } from './watch-ports.js'
+import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
+import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
 import type {
   ApprovalMode,
@@ -134,8 +147,31 @@ export type ApprovalStepInput = {
   switchOverride?: boolean
 }
 
-/** What the publish step needs of the request ledger: what stands, and the one call that takes a request back. */
+/**
+ * What the publish step needs of the request ledger and of what a request needs: what stands, the one call that takes
+ * a request back, and what the request's own last look reads.
+ */
 export type RequestStepInput = {
+  /** The repository's own exact entry says `request_changes = true`, as of the start of the turn; the review's `publish` is read beside it. */
+  enabled: boolean
+  /** The levels the entry sets for each kind of finding, as of the start of the turn. */
+  levels: RequestLevels
+  /** The owner's `prowlet request-changes` switch at the start of the turn: false when it is off or could not be read. */
+  ownerSwitch: boolean
+  /** The owner's switch right now; it throws when the database cannot be read, which the last look takes for "off". */
+  ownerSwitchNow: () => boolean
+  /** Whether a request in this repository could not be taken back (its dismissal was refused); it throws when the ledger cannot be read. */
+  stuck: () => boolean
+  /** The owner's dismissals of this pull request as they are now; it throws when they cannot be read. */
+  dismissalsNow: () => readonly StoredDismissal[]
+  /**
+   * Writes the ledger row of the request about to be sent (`WatchStore.logChangeRequest`): `logged` the first time,
+   * `already` when this pull request has a live row. It asks the attempt's gate first, so a stop before it sends nothing,
+   * and it throws when the row cannot be written.
+   */
+  log: (row: { repositoryId: string; findingKeys: readonly string[] }) => 'logged' | 'already'
+  /** The request's review was written or found: the row becomes `standing` with its id. False when it was not `writing`. */
+  record: (reviewId: number) => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -196,6 +232,8 @@ export type PublishStepInput = {
   requests?: RequestStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
   writer: () => ApprovalWriter
+  /** Builds the request path's writer (the one fixed-event call); handed to the publisher with `writer`'s calls, and called only when a request is about to be written. */
+  requestWriter?: () => RequestWriter
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
   sleep: Sleep
 }
@@ -214,8 +252,10 @@ export type PublishStepResult = {
   stopped?: true
   /** Set when the head moved during a review the owner asked for again: nothing was posted, and the caller puts the job back so the ask follows the head. */
   moved?: true
-  /** The body of the review this step had written (a draft, a Comment or an approval), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
+  /** The body of the review this step had written (a draft, a Comment, an approval or a request), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
   draftText?: string
+  /** The review that was written is a request for changes (a recorded one, or one found and adopted): the review record says so. */
+  requested?: true
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -242,6 +282,31 @@ export const APPROVAL_UNCONFIRMED_SUMMARY =
 /** Said at the restart that finds an approval record with no outcome: nothing has been looked for yet. */
 export const APPROVAL_RESTART_SUMMARY =
   'PRowlet stopped while approving this commit and will not approve it again; it is looking for the approval on GitHub. Check the pull request.'
+/** Said when a request for changes may have been posted: GitHub's answer was lost or refused and no request was found. */
+export const MAYBE_REQUESTED_SUMMARY =
+  'PRowlet may have requested changes on this pull request but could not confirm it, so check the pull request.'
+/** Said when an earlier attempt recorded a request on this pull request and no review was found. */
+export const REQUEST_UNCONFIRMED_SUMMARY =
+  'PRowlet recorded a request for changes on this pull request earlier but could not find the review, so it will not request again. Check the pull request.'
+/** Said at the restart that finds a request record with no outcome: nothing has been looked for yet. */
+export const REQUEST_RESTART_SUMMARY =
+  'PRowlet stopped while requesting changes on this commit and will not request again; it is looking for the review on GitHub. Check the pull request.'
+/** Said when the request could not be posted for a reason that proves GitHub was never asked. */
+const REQUEST_FAILED_SUMMARY =
+  'The request for changes could not be posted, so the review stays a private draft for you to send.'
+/** Why a decided request went out as a Comment; the Comment's own last look speaks for itself. */
+export const NOT_REQUESTED_SUMMARIES: Readonly<
+  Record<Exclude<NotRequestedWhy, NotPostedWhy>, string>
+> = {
+  owner_switch_off:
+    'requests for changes are turned off (`prowlet request-changes on` turns them back on)',
+  not_opted_in: 'requesting changes is not turned on for this repository',
+  dismissed: 'the findings that would have requested changes are dismissed',
+  request_standing: "a request for changes of PRowlet's own already stands on this pull request",
+  request_refused_before:
+    'an earlier request for changes in this repository could not be taken back',
+  not_logged: 'PRowlet could not record the request before posting it',
+}
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'
 const NOT_OURS_SUMMARY =
@@ -400,7 +465,13 @@ function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
 
 /** Whether a decision would write a review: a Comment always, a draft decision, or a needs-you that allows one, with something to say. */
 function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
-  if (decision.kind === 'comment' || decision.kind === 'approve') return true
+  if (
+    decision.kind === 'comment' ||
+    decision.kind === 'approve' ||
+    decision.kind === 'request-changes'
+  ) {
+    return true
+  }
   if (total(findings) === 0) return false
   return decision.kind === 'draft' || (decision.kind === 'needs-you' && decision.draftAllowed)
 }
@@ -410,7 +481,13 @@ const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [],
 async function plan(input: PublishStepInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  const verdict = panelVerdict(panel, { foldDuplicates: input.foldDuplicates })
+  // A finding counts for a request only where the repository's own entry asks for them and posts (the policy reads both
+  // again); everywhere else the verdict carries no request at all.
+  const asking = input.requests?.enabled === true && input.publish === 'post'
+  const verdict = panelVerdict(panel, {
+    foldDuplicates: input.foldDuplicates,
+    ...(asking && input.requests !== undefined ? { requestLevels: input.requests.levels } : {}),
+  })
   if (!verdict.ok) {
     return {
       decision: needsYou('malformed_verdict'),
@@ -513,6 +590,13 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     files: changedFilesOf(input.diff),
     preTrust,
     publish: input.publish,
+    changes: {
+      enabled: asking,
+      ownerSwitch: input.requests?.ownerSwitch === true,
+      // a row that is still being written may be live: nothing is requested and nothing is claimed
+      standing:
+        own === null || own.state === 'writing' ? 'unknown' : own.stands ? 'stands' : 'none',
+    },
     approval: {
       state: prState ?? null,
       acceptStaleApproval: input.approval.acceptStaleApproval,
@@ -618,6 +702,15 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
         ...done,
         notification: dryPostedNotification(notified, countsOf(findings, true), now),
         note: `would post a Comment review (${decision.reason})`,
+      }
+    case 'request-changes':
+      return {
+        ...done,
+        notification: {
+          ...dryPostedNotification(notified, countsOf(findings, true), now),
+          summary: requestSummary(p),
+        },
+        note: `would request changes (${decision.reason})`,
       }
     case 'draft':
     case 'needs-you': {
@@ -758,14 +851,32 @@ async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Pro
 }
 
 /** What the ledger says of PRowlet's own requests on this pull request: whether one stands, and their review ids. Null when it cannot be read. */
-function ownRequestOf(input: PublishStepInput): { stands: boolean; ids: readonly number[] } | null {
+function ownRequestOf(
+  input: PublishStepInput,
+): { stands: boolean; state: 'none' | 'writing' | 'standing'; ids: readonly number[] } | null {
   const { requests } = input
-  if (requests === undefined) return { stands: false, ids: [] }
+  if (requests === undefined) return { stands: false, state: 'none', ids: [] }
   try {
-    return { stands: requests.live() !== null, ids: requests.ids() }
+    const row = requests.live()
+    return {
+      stands: row !== null,
+      state: row === null ? 'none' : row.state === 'writing' ? 'writing' : 'standing',
+      ids: requests.ids(),
+    }
   } catch {
     return null
   }
+}
+
+/** The entries of a plan that ask for changes. */
+const requestingOf = (p: Pick<Plan, 'findings'>): PublishFindings['blocking'] => {
+  const asks = new Set(p.findings.requesting ?? [])
+  return p.findings.blocking.filter((entry) => asks.has(entry.id))
+}
+
+/** What the owner is told of a request: how many problems of which severity it rests on. */
+function requestSummary(p: Pick<Plan, 'findings'>): string {
+  return `${REQUEST_PREFIX}${describeCounts(countFindings(requestingOf(p)))}.`
 }
 
 /** Whether a decision publishes the review on its findings (an approval, a Comment, a draft or a clean pass), as opposed to handing it to the owner unread. */
@@ -1009,6 +1120,105 @@ async function approvalLook(
     : { why }
 }
 
+/**
+ * The request's last look over the same read: the Comment's own look first (an unreadable read, the pause, the setting,
+ * the skip lists, the owner still asked), then the owner's switch, the repository's own entry (read again), a request
+ * of PRowlet's own that stands or could not be taken back, the repository's identity, and what the owner set aside
+ * since the review began. Anything that cannot be read is a no, and a no sends the review out as the Comment it would
+ * have been. The pull request's open state, draft state and head are the publisher's own checks, made just before this.
+ */
+async function requestLook(
+  input: PublishStepInput,
+  p: Plan,
+  look: Look,
+  live: LivePull,
+): Promise<NotRequestedWhy | null> {
+  const comment = commentLook(look, live)
+  if (comment !== null) return comment
+  if (!look.readable) return 'unreadable'
+  const { requests } = input
+  if (requests === undefined) return 'not_opted_in'
+  try {
+    if (!requests.ownerSwitchNow()) return 'owner_switch_off'
+  } catch {
+    return 'unreadable'
+  }
+  const { settings } = look
+  if (!settings.requestChanges || settings.publish !== 'post') return 'not_opted_in'
+  try {
+    if (requests.live() !== null) return 'request_standing'
+    if (requests.stuck()) return 'request_refused_before'
+  } catch {
+    return 'unreadable'
+  }
+  if (
+    p.repositoryId === null ||
+    live.repositoryId === null ||
+    live.repositoryId !== p.repositoryId
+  ) {
+    return 'unreadable'
+  }
+  // what the owner set aside while the review ran: an undone dismissal, a removed note, or a new dismissal of a finding
+  // that asks for changes
+  if (input.dismissalsStandNow !== undefined) {
+    let stands = false
+    try {
+      stands = input.dismissalsStandNow()
+    } catch {
+      // dismissals that cannot be read count as not standing
+    }
+    if (!stands) return 'dismissed'
+  }
+  const asideNotes = (input.panel.noteAside ?? []).map((one) => one.noteId)
+  if (asideNotes.length > 0) {
+    let present: ReadonlySet<string> | null = null
+    try {
+      present = (await input.noteIdsNow?.()) ?? null
+    } catch {
+      // notes that cannot be read count as gone
+    }
+    if (present === null) return 'unreadable'
+    if (asideNotes.some((id) => !present.has(id))) return 'dismissed'
+  }
+  let dismissals: readonly StoredDismissal[]
+  try {
+    dismissals = requests.dismissalsNow()
+  } catch {
+    return 'unreadable'
+  }
+  const standing = liveDismissals(dismissals)
+  const covered = (finding: {
+    path: string
+    category: string
+    title: string
+    severity: string
+    lens?: string | undefined
+  }): boolean => {
+    const dismissal = standing.get(fingerprintOf(finding.path, finding.category, finding.title))
+    const severity = SEVERITIES.find((word) => word === finding.severity)
+    return (
+      dismissal !== undefined &&
+      severity !== undefined &&
+      dismissalReach(dismissal, {
+        severity,
+        security: isSecurityFinding(finding.category, finding.lens),
+      }) === 'covers'
+    )
+  }
+  const byId = new Map(input.panel.blocking.map((finding) => [finding.id, finding]))
+  const still = stillRequests({
+    entries: p.findings.requesting ?? [],
+    members: (id) => (p.findings.folded?.[id] ?? []).map((member) => member.id),
+    findings: byId,
+    levels: settings.requestLevels,
+    covered: (candidate) => {
+      const finding = byId.get(candidate.id)
+      return finding !== undefined && covered(finding)
+    },
+  })
+  return still ? null : 'dismissed'
+}
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
@@ -1017,6 +1227,7 @@ function posted(
   note = 'posted a Comment review',
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
+  notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
 ): PublishStepResult {
   // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
@@ -1034,11 +1245,16 @@ function posted(
     !listsMinors &&
     (liftsByItself(notApprovedWhy) ||
       (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
-  // The Comment words this reason neutrally for the author; the owner is told the exact one.
+  // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
+  // and not made says why in its own words, and a Comment that says a request still stands says so.
   const told = withRedactionClause(
-    notApprovedText === undefined
-      ? undefined
-      : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+    notRequested !== undefined
+      ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+      : decision.kind === 'comment' && decision.requestStands === true
+        ? standsSummary(input, p)
+        : notApprovedText === undefined
+          ? undefined
+          : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1058,6 +1274,83 @@ function posted(
     events: [],
     reviewId,
   }
+}
+
+/** What the owner is told when a Comment says PRowlet's request for changes still stands: the commit it was made at and how many problems still ask for it. */
+function standsSummary(input: PublishStepInput, p: Plan): string {
+  let from = ''
+  try {
+    const row = input.requests?.live() ?? null
+    if (row !== null) from = ` from ${row.headSha.slice(0, 7)}`
+  } catch {
+    // the commit is only a detail
+  }
+  const n = requestingOf(p).length
+  return `A request for changes of yours${from} still stands: ${n} ${n === 1 ? 'problem is' : 'problems are'} still in this commit.`
+}
+
+/**
+ * A request for changes was posted (or found already posted): tell the owner, record the request as standing in the same
+ * turn (a failure leaves the row `writing`, which the head-move pass settles by finding the review by its marker), and
+ * mark the review as a request so the review record says so.
+ */
+function requested(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  note = 'requested changes',
+): PublishStepResult {
+  try {
+    input.requests?.record(reviewId)
+  } catch {
+    // the review exists; the pass finds it by its marker
+  }
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'posted',
+      counts: countsOf(p.findings, true),
+      summary: requestSummary(p),
+    }),
+    ...outcomeFor(input, p, 'posted', reviewId),
+    note: `${note} as review ${reviewId}`,
+    events: [],
+    reviewId,
+    requested: true,
+  }
+}
+
+/**
+ * A request for changes PRowlet's ledger wrote before sending it, whose review is on the pull request but was never
+ * recorded (a crash between the write and the record): the review the ledger row vouches for is recorded as standing.
+ * Null when there is no such row, or the review is not provably the request.
+ */
+async function adoptedRequest(
+  input: PublishStepInput,
+  p: Plan,
+  repo: string,
+  viewer: string,
+  reviewId: number,
+): Promise<PublishStepResult | null> {
+  const { requests, job } = input
+  if (requests === undefined) return null
+  let row: StoredChangeRequest | null
+  try {
+    row = requests.live()
+  } catch {
+    return null
+  }
+  if (
+    row === null ||
+    row.state !== 'writing' ||
+    row.headSha.toLowerCase() !== job.headSha.toLowerCase()
+  ) {
+    return null
+  }
+  const reviews = await listReviews(input.http, repo, job.number)
+  if (reviews === null || findOwnRequestReview(reviews, viewer, job.headSha) !== reviewId) {
+    return null
+  }
+  return requested(input, p, reviewId, 'found its request already posted and recorded it')
 }
 
 /** An approval was posted (or found already posted): tell the owner, and record it so a later push withdraws it. */
@@ -1176,6 +1469,7 @@ async function liveEffect(
         : quiet(`stayed silent (${decision.reason})`)
     case 'approve':
     case 'comment':
+    case 'request-changes':
     case 'draft':
     case 'needs-you':
       break
@@ -1214,12 +1508,21 @@ async function liveEffect(
   const owned = () =>
     findViewerReviews(http, repo, job.number, viewer, job.headSha, null, job.asked)
   let result: PublishOutcome
-  if (decision.kind === 'comment' || decision.kind === 'approve') {
-    // Never post beside a review that is already there: a Comment or an approval a crash lost the record of, or a
-    // pending review (this head's own, an earlier head's, or the owner's own in progress).
+  if (
+    decision.kind === 'comment' ||
+    decision.kind === 'approve' ||
+    decision.kind === 'request-changes'
+  ) {
+    // Never post beside a review that is already there: a Comment, an approval or a request a crash lost the record of,
+    // or a pending review (this head's own, an earlier head's, or the owner's own in progress).
     const earlier = await owned()
     if (earlier.postedForHead !== null) {
       trace.reviewId = earlier.postedForHead
+      // A request the ledger wrote before a crash is recorded as the standing request it is.
+      if (earlier.postedState === 'CHANGES_REQUESTED') {
+        const adopted = await adoptedRequest(input, p, repo, viewer, earlier.postedForHead)
+        if (adopted !== null) return adopted
+      }
       // An approval a crash lost the record of is recorded as one, so the head-move pass can take it back.
       if (earlier.approvedForHead !== null && input.approval.approvalLogged()) {
         return approved(
@@ -1254,24 +1557,56 @@ async function liveEffect(
     const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
       commentLook(await look(live), live)
-    result =
-      decision.kind === 'approve'
-        ? await publish({
-            ...shared,
-            decision,
-            writer: input.writer(),
-            beforeApprove: async (live) => approvalLook(input, p, await look(live), live),
-            logApproval: async () => input.approval.logApproval(),
-            beforeSubmit: beforeSubmitLook,
-            lookUpPosted,
-          })
-        : await publish({
-            ...shared,
-            decision,
-            writer: input.writer(),
-            beforeSubmit: beforeSubmitLook,
-            lookUpPosted: () => lookUpPosted(false),
-          })
+    // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
+    const lookUpRequested = async (): Promise<number | null> => {
+      const find = async (): Promise<number | null> => {
+        const reviews = await listReviews(http, repo, job.number)
+        return reviews === null ? null : findOwnRequestReview(reviews, viewer, job.headSha)
+      }
+      const first = await find()
+      if (first !== null) return first
+      await input.sleep(RETRY_AFTER_MS)
+      return find()
+    }
+    if (decision.kind === 'request-changes') {
+      // A request needs its ledger and its writer; a step wired without them cannot make one.
+      const { requests, requestWriter } = input
+      if (requests === undefined || requestWriter === undefined || p.repositoryId === null) {
+        return notice(input, p, BAD_INPUT_SUMMARY, SENTENCES.bad_input, [
+          'the publish step was given no request ledger, request writer or repository: this is a PRowlet fault, not a pull request one',
+        ])
+      }
+      const repositoryId = p.repositoryId
+      result = await publish({
+        ...shared,
+        decision,
+        writer: input.writer(),
+        requestWriter: requestWriter(),
+        beforeRequest: async (live) => requestLook(input, p, await look(live), live),
+        logRequest: (keys) =>
+          Promise.resolve().then(() => requests.log({ repositoryId, findingKeys: keys })),
+        beforeSubmit: beforeSubmitLook,
+        lookUpPosted: (wantRequest) => (wantRequest ? lookUpRequested() : lookUpPosted(false)),
+      })
+    } else if (decision.kind === 'approve') {
+      result = await publish({
+        ...shared,
+        decision,
+        writer: input.writer(),
+        beforeApprove: async (live) => approvalLook(input, p, await look(live), live),
+        logApproval: async () => input.approval.logApproval(),
+        beforeSubmit: beforeSubmitLook,
+        lookUpPosted,
+      })
+    } else {
+      result = await publish({
+        ...shared,
+        decision,
+        writer: input.writer(),
+        beforeSubmit: beforeSubmitLook,
+        lookUpPosted: () => lookUpPosted(false),
+      })
+    }
   } else {
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
@@ -1280,6 +1615,30 @@ async function liveEffect(
     case 'approved':
       trace.reviewId = result.reviewId
       return approved(input, p, result.reviewId)
+    case 'requested':
+      trace.reviewId = result.reviewId
+      return requested(
+        input,
+        p,
+        result.reviewId,
+        result.inline === null ? 'found its request already posted and recorded it' : undefined,
+      )
+    case 'request_unconfirmed':
+      return notice(input, p, REQUEST_UNCONFIRMED_SUMMARY, result.sentence)
+    case 'request_failed':
+      // The ledger row stays, so there is no second attempt: the review is a private draft and a request that may exist is reconciled later.
+      trace.reviewId = result.reviewId
+      return {
+        notification: reviewNotification(input, result.reviewId, {
+          kind: 'needs_you',
+          counts: countsOf(p.findings, false),
+          summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
+        }),
+        ...outcomeFor(input, p, 'needs_you', result.reviewId),
+        note: `the request for changes could not be posted (${result.failure}); left a private draft as review ${result.reviewId}`,
+        events: [],
+        reviewId: result.reviewId,
+      }
     case 'posted':
       trace.reviewId = result.reviewId
       return posted(
@@ -1289,6 +1648,7 @@ async function liveEffect(
         undefined,
         result.notApproved,
         result.notApprovedSentence,
+        result.notRequested,
       )
     case 'approval_failed': {
       // The record exists, so there is no second attempt: the review is a private draft and an approval that may exist is reconciled later.
@@ -1362,11 +1722,16 @@ async function liveEffect(
       }
       if (result.maybePosted === true) {
         const approving = result.approving === true
+        const requesting = result.requesting === true
         return notice(
           input,
           p,
-          approving ? MAYBE_APPROVED_SUMMARY : MAYBE_POSTED_SUMMARY,
-          `the ${approving ? 'approval' : 'Comment'} may have been posted (${result.failure}): check the pull request`,
+          requesting
+            ? MAYBE_REQUESTED_SUMMARY
+            : approving
+              ? MAYBE_APPROVED_SUMMARY
+              : MAYBE_POSTED_SUMMARY,
+          `the ${requesting ? 'request for changes' : approving ? 'approval' : 'Comment'} may have been posted (${result.failure}): check the pull request`,
           [],
           true,
           approving ? { unconfirmedApproval: true } : {},

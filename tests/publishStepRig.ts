@@ -2,17 +2,19 @@
 // and the setup that wires them into a `PublishStepInput`.
 
 import { DEFAULT_REQUEST_LEVELS } from '../src/core/changeRequest.js'
+import type { RequestLevels } from '../src/core/changeRequest.js'
 import type { Finding } from '../src/core/findings.js'
 import type { ClearResult, ClearWhy } from '../src/core/changeRequests.js'
 import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../src/core/publishStep.js'
-import type { StoredChangeRequest } from '../src/core/watch-ports.js'
+import type { StoredChangeRequest, StoredDismissal } from '../src/core/watch-ports.js'
 import type { ApprovalMode, PublishMode } from '../src/core/watch-scope.js'
 import type { ReviewJob } from '../src/core/watch-types.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
 import { fakeWriter } from './fakeWriter.js'
+import type { WriteResult } from '../src/core/review-writer-types.js'
 import { panelRun } from './panelFixtures.js'
 import type { PanelRun, PanelRunSpec } from './panelFixtures.js'
 import { OWNER, TEAM_CORE, pullJson, sha } from './fixtures/github.js'
@@ -172,6 +174,24 @@ export type Setup = {
   clearAnswer?: ClearResult
   /** The repository's `request_changes` in the configuration read right before writing (default off). */
   requestChanges?: boolean
+  /** The repository's `request_changes` at the start of the turn; default what `requestChanges` says. */
+  requestsEnabled?: boolean
+  /** The levels the entry sets at the start of the turn, and as the last look reads them again (default the defaults). */
+  requestLevels?: RequestLevels
+  requestLevelsLater?: RequestLevels
+  /** The owner's `prowlet request-changes` switch at the start of the turn (default on), and right before writing. */
+  requestSwitch?: boolean
+  requestSwitchLater?: boolean | 'throws'
+  /** What the request's ledger row answers: the first time, or an earlier attempt's row; `throws` cannot be written. */
+  requestLogged?: 'logged' | 'already' | 'throws'
+  /** Whether a request in this repository could not be taken back; `throws` cannot be read. */
+  requestStuck?: boolean | 'throws'
+  /** The owner's dismissals as read right before the request is written; `throws` cannot be read. */
+  dismissalsNow?: readonly StoredDismissal[] | 'throws'
+  /** What the request call answers; default review 4242. */
+  requestAnswer?: WriteResult<{ reviewId: number }>
+  /** Builds the step without the request writer. */
+  noRequestWriter?: boolean
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
   /** Replaces the pull request's `requested_teams` outright. */
@@ -197,9 +217,17 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  const order: string[] = []
+  const recorded: number[] = []
+  const requestLogs: { repositoryId: string; findingKeys: readonly string[] }[] = []
+  let stuckReads = 0
   const tookBackLines: string[] = []
   let gone = false
   const w = fakeWriter()
+  w.changeWith(() => {
+    order.push('request written')
+    return over.requestAnswer ?? { ok: true, reviewId: 4242 }
+  })
   const built = { writers: 0 }
   let reads = 0
   const first = over.pull ?? { head: HEAD }
@@ -310,10 +338,39 @@ export function build(over: Setup = {}) {
       approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
       ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
-    ...(over.requestRow === undefined
+    ...(over.requestRow === undefined &&
+    over.requestsEnabled === undefined &&
+    over.requestChanges === undefined
       ? {}
       : {
           requests: {
+            enabled: over.requestsEnabled ?? over.requestChanges ?? false,
+            levels: over.requestLevels ?? DEFAULT_REQUEST_LEVELS,
+            ownerSwitch: over.requestSwitch ?? true,
+            ownerSwitchNow: () => {
+              if (over.requestSwitchLater === 'throws') throw new Error('the state cannot be read')
+              return over.requestSwitchLater ?? over.requestSwitch ?? true
+            },
+            stuck: () => {
+              stuckReads++
+              if (over.requestStuck === 'throws') throw new Error('the ledger cannot be read')
+              return over.requestStuck === true
+            },
+            dismissalsNow: () => {
+              if (over.dismissalsNow === 'throws') throw new Error('the dismissals cannot be read')
+              return over.dismissalsNow ?? []
+            },
+            log: (row: { repositoryId: string; findingKeys: readonly string[] }) => {
+              if (over.requestLogged === 'throws') throw new Error('the state cannot be written')
+              order.push('request logged')
+              requestLogs.push(row)
+              return over.requestLogged ?? 'logged'
+            },
+            record: (reviewId: number) => {
+              order.push('request recorded')
+              recorded.push(reviewId)
+              return true
+            },
             tookBack: (event: string) => {
               tookBackLines.push(event)
             },
@@ -370,7 +427,8 @@ export function build(over: Setup = {}) {
                 over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
               requestChanges: over.requestChanges ?? false,
-              requestLevels: DEFAULT_REQUEST_LEVELS,
+              requestLevels:
+                over.requestLevelsLater ?? over.requestLevels ?? DEFAULT_REQUEST_LEVELS,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },
@@ -387,6 +445,7 @@ export function build(over: Setup = {}) {
       built.writers++
       return w.writer
     },
+    ...(over.noRequestWriter === true ? {} : { requestWriter: () => w.writer }),
     sleep: (ms) => {
       sleeps.push(ms)
       return Promise.resolve()
@@ -400,6 +459,10 @@ export function build(over: Setup = {}) {
     sleeps,
     logs,
     cleared,
+    order,
+    recorded,
+    requestLogs,
+    stuckReads: () => stuckReads,
     tookBackLines,
     step: () => publishStep(input),
   }

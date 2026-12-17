@@ -366,6 +366,7 @@ const REASON_WORDS = {
 const DECISION_WORDS = {
   comment: 'Posted a Comment review.',
   approval: 'Approved the pull request.',
+  changes_requested: 'Requested changes on the pull request.',
   draft: 'Left a private draft for you.',
   nothing: 'Wrote nothing on GitHub.',
 }

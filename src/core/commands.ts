@@ -3,6 +3,7 @@
 // `handler` when it is built; until then it is listed and answers that it is not built.
 
 import { approvalsCommand } from './command-approvals.js'
+import { requestChangesCommand } from './command-request-changes.js'
 import { askCommand } from './command-ask.js'
 import { dismissCommand } from './command-dismiss.js'
 import {
@@ -276,6 +277,13 @@ export const COMMANDS: readonly Command[] = [
     summary: 'turn approving off or on at any time, or show where it stands',
     choices: ['off', 'on', 'status'],
     handler: approvalsCommand,
+  },
+  {
+    name: 'request-changes',
+    synopsis: 'request-changes off|on|status',
+    summary: 'turn requesting changes off or on at any time, or show where it stands',
+    choices: ['off', 'on', 'status'],
+    handler: requestChangesCommand,
   },
   {
     name: 'log',

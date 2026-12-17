@@ -24,6 +24,7 @@
 
 import { sameLogin } from './account.js'
 import { clearRequest } from './changeRequests.js'
+import { requestChangesOn } from './requestSwitch.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
@@ -52,7 +53,12 @@ import {
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
-import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
+import {
+  APPROVAL_RESTART_SUMMARY,
+  REQUEST_RESTART_SUMMARY,
+  publishStep,
+  stepEvents,
+} from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
@@ -238,6 +244,58 @@ function leaveApprovalUnrecorded(
 type StartupApprovals = { finished: number; unrecorded: UnrecordedApproval[] }
 
 /**
+ * Finishes each `reviewing` job whose own request-for-changes row is still `writing` as a needs-you notice, and does not
+ * put it back in the queue: the row is written before the request is sent, so the request may be on GitHub, and a queued
+ * job would be dropped at the claim (GitHub takes the owner off the requested reviewers once their review is submitted)
+ * with nobody looking. The head-move pass reconciles the row by finding the review by its marker. A job whose row cannot
+ * be read, or that cannot be finished, stays claimed and out of the release (`keep`) and is tried again at the next start.
+ */
+function finishLoggedRequests(
+  state: Pick<State, 'store' | 'context'>,
+  now: number,
+): { finished: number; keep: number[] } {
+  const { store } = state
+  const result = { finished: 0, keep: [] as number[] }
+  for (const job of store.listJobs(['reviewing'])) {
+    const notified: NotifiedJob = {
+      jobId: job.id,
+      repo: job.repo,
+      number: job.number,
+      headSha: job.headSha,
+      title: job.title,
+    }
+    try {
+      const row = store.liveChangeRequest(job.repo, job.number)
+      if (row === null || row.jobId !== job.id || row.state !== 'writing') continue
+      const finish = (): void =>
+        store.finish(
+          job.id,
+          'done',
+          now,
+          undefined,
+          false,
+          needsYouNotification(notified, REQUEST_RESTART_SUMMARY, now, false),
+          {
+            kind: 'needs_you',
+            reviewId: null,
+            postedHead: job.headSha,
+            repositoryId: row.repositoryId,
+          },
+        )
+      try {
+        finish()
+      } catch {
+        finish()
+      }
+      result.finished++
+    } catch {
+      result.keep.push(job.id)
+    }
+  }
+  return result
+}
+
+/**
  * A job closed earlier for an approval that could not be watched, when its notice could not be written (its failure
  * reason says so), gets the notice now, and the reason changes to the told one in the same transaction, so it is
  * written once however long ago the notice is pruned. Returns the jobs it wrote one for.
@@ -376,8 +434,9 @@ export function releaseInterruptedReviews(
   const now = context.ports.clock.now()
   const late = noticeForClosedJobs(state, now)
   const { finished: unconfirmed, unrecorded: fresh } = finishLoggedApprovals(state, now)
+  const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
-  const stuck = unrecorded.filter((u) => !u.closed).map((u) => u.jobId)
+  const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep]
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
@@ -390,6 +449,15 @@ export function releaseInterruptedReviews(
       number: null,
       headSha: null,
       detail: `${unconfirmed} interrupted ${unconfirmed === 1 ? 'review' : 'reviews'} that may have approved a pull request ${unconfirmed === 1 ? 'is' : 'are'} being checked on GitHub`,
+    })
+  }
+  if (requesting > 0) {
+    logEvent(state, {
+      kind: 'review_requeued',
+      repo: null,
+      number: null,
+      headSha: null,
+      detail: `${requesting} interrupted ${requesting === 1 ? 'review' : 'reviews'} that may have requested changes on a pull request ${requesting === 1 ? 'is' : 'are'} being checked on GitHub`,
     })
   }
   if (interrupted > 0) {
@@ -607,6 +675,15 @@ export async function postSettingsNow(
     }
   } catch {
     return null
+  }
+}
+
+/** The owner's request-changes switch as the publish step starts; a database that cannot be read counts as off. */
+function requestChangesOnAtStart(store: State['store']): boolean {
+  try {
+    return requestChangesOn(store.getState())
+  } catch {
+    return false
   }
 }
 
@@ -970,6 +1047,26 @@ export async function claimAndReview(
         },
       },
       requests: {
+        enabled: repoSettings.requestChanges,
+        levels: repoSettings.requestLevels,
+        ownerSwitch: requestChangesOnAtStart(store),
+        ownerSwitchNow: () => requestChangesOn(store.getState()),
+        stuck: () => store.hasStuckChangeRequest(target.repo),
+        dismissalsNow: () => store.listDismissals(target.repo, job.number),
+        log: ({ repositoryId, findingKeys }) => {
+          // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
+          if (!gate.admit()) throw new Error('a stop was requested')
+          return store.logChangeRequest({
+            jobId: job.jobId,
+            repo: target.repo,
+            number: job.number,
+            headSha: job.headSha,
+            repositoryId,
+            now: clock.now(),
+            findingKeys,
+          })
+        },
+        record: (reviewId) => store.recordChangeRequest(job.jobId, reviewId, clock.now()),
         tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
         live: () => store.liveChangeRequest(target.repo, job.number),
         ids: () => store.changeRequestIds(target.repo, job.number),
@@ -1013,6 +1110,7 @@ export async function claimAndReview(
       now: clock.now(),
       http: publishHttp,
       writer: () => app.approvalWriter(gate),
+      requestWriter: () => app.requestWriter(gate),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
     if (step.stopped === true) {

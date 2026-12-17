@@ -153,6 +153,22 @@ export type ApprovalInput = {
   unusualFiles?: 'post' | 'hold'
 }
 
+/**
+ * What a request for changes needs besides the review: the repository's own opt-in, the owner's switch, and whether a
+ * request of PRowlet's own already stands on the pull request. Absent counts as off.
+ */
+export type ChangesInput = {
+  /** The repository's own exact entry says `request_changes = true` (and `publish = "post"`, which the policy reads itself). */
+  enabled: boolean
+  /** The owner's `prowlet request-changes` switch. */
+  ownerSwitch: boolean
+  /**
+   * `stands`: the ledger has a standing request on this pull request, so no second one is made and the Comment says so.
+   * `unknown`: the ledger could not be read, or its row is still being written: nothing is requested and nothing is claimed.
+   */
+  standing: 'none' | 'stands' | 'unknown'
+}
+
 export type PolicyInput = {
   verdict: ReviewVerdict
   /** The pull request's head commit now. */
@@ -166,6 +182,8 @@ export type PolicyInput = {
   /** What the repository's `publish` setting says. Only the exact string `post` posts, and not while paused; anything else is a draft. */
   publish: PublishMode
   approval: ApprovalInput
+  /** What a request for changes needs; absent counts as off. */
+  changes?: ChangesInput
 }
 
 export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'
@@ -201,6 +219,9 @@ export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings
  */
 export type CommentReason = 'findings' | 'no_blocking'
 
+/** `findings`: a finding the verifier confirmed reaches the level its kind sets, so the review requests changes. */
+export type RequestChangesReason = 'findings'
+
 /**
  * `clean_pass_opted_in`: nothing above a nit survived. `approved_with_comments`: only minors survived, and the
  * repository's approval mode allows approving with them, which the approval lists.
@@ -222,7 +243,14 @@ export type Decision =
       draftAllowed: boolean
     }
   | { kind: 'draft'; reason: DraftReason }
-  | { kind: 'comment'; reason: CommentReason; notApproved?: NotApprovedWhy }
+  | {
+      kind: 'comment'
+      reason: CommentReason
+      notApproved?: NotApprovedWhy
+      /** A request for changes of PRowlet's own already stands and a finding still asks for it: the Comment says so, and no second request is made. */
+      requestStands?: true
+    }
+  | { kind: 'request-changes'; reason: RequestChangesReason }
   | { kind: 'approve'; reason: ApproveReason }
 
 export type SensitiveKind =

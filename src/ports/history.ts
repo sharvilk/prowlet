@@ -204,6 +204,7 @@ const SWITCH_KEYS = [
   'pausedFor',
   'usageLimit',
   'approvalsOff',
+  'requestChangesOff',
   'login',
 ] as const
 

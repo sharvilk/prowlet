@@ -566,6 +566,40 @@ export const MIGRATIONS: readonly string[] = [
   CREATE UNIQUE INDEX change_requests_live ON change_requests (repo, number) WHERE state IN ('writing', 'standing');
   CREATE INDEX change_requests_due ON change_requests (next_check_at, job_id) WHERE state IN ('writing', 'standing');
   `,
+  // Version 27: the `changes_requested` kind of what a finished review did on GitHub (a request for changes). A CHECK
+  // cannot be widened in place, so `review_records` is rebuilt with the same columns, every row copied across, and its
+  // index made again. A database at this version is refused by an older PRowlet.
+  `
+  CREATE TABLE review_records_next (
+    job_id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    gate TEXT NOT NULL CHECK (gate IN ('PASS', 'REVISE', 'STOP')),
+    reasons TEXT NOT NULL,
+    findings_text TEXT NOT NULL,
+    findings TEXT NOT NULL,
+    draft_text TEXT,
+    coverage TEXT NOT NULL,
+    lenses TEXT NOT NULL,
+    posted_kind TEXT NOT NULL CHECK (posted_kind IN ('comment', 'approval', 'changes_requested', 'draft', 'nothing')),
+    review_id INTEGER,
+    model TEXT,
+    cost_usd REAL,
+    cost_partial INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO review_records_next (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+    SELECT job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses, posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at FROM review_records;
+  DROP TABLE review_records;
+  ALTER TABLE review_records_next RENAME TO review_records;
+  CREATE INDEX review_records_by_pull ON review_records (repo, number, created_at, job_id);
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
