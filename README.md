@@ -231,7 +231,7 @@ request's code goes to Anthropic through your own `claude`; nothing else leaves 
 
 Before it is posted, findings the cross-examination called the same problem become one entry, under the highest
 severity, with one sentence naming the other places it shows (`[publishing] fold_duplicates`). A different problem on
-nearby lines keeps its own entry. Folding changes the entries a review lists and, under `balanced`, how many minors count against its cap of 5; every other part of the decision is worked out from every finding. PRowlet never requests changes.
+nearby lines keeps its own entry. Folding changes the entries a review lists and, under `balanced`, how many minors count against its cap of 5; every other part of the decision is worked out from every finding. Whether a review requests changes is decided from the findings the verifier confirmed (see [Requesting changes](#requesting-changes)).
 
 ## What it posts
 
@@ -241,7 +241,7 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
 - Short findings. A title is one line and a body is at most three short sentences; every nit of a posted review is one line (its place and title, and the places a folded nit also shows at) in a single closed `<details>` section at the end of the body, never an inline comment, so the author opens it only if they want (`[publishing] fold_nits = false` posts nits as inline comments and an open list instead; `[publishing] nit_detail = "short"` adds the first sentence of each nit's body and `"full"` the whole body; the default is `"title"`, a change from the first sentence it used to show), and a finding where a flow, an ordering or a race is clearer as a picture carries a small plain-text diagram in a fenced block (`[publishing] diagrams = false` leaves it out). Your private draft always has the whole text.
 - Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted and, under `approval_mode = "balanced"`, the number of minors counted against its cap of 5; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
 - A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind); a posted Comment leaves out what PRowlet itself could not read and says "Approving is left to the reviewer." instead.
-- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review that the repository's `approval_mode` allows (by default `balanced`: nothing above a nit, or only up to 5 minors; see [What an approval needs](#what-an-approval-needs)), no finding a lens reported that the verifier refuted (one the trace pass reported and the verifier refuted does not hold it, unless the repository sets `refuted_holds_approval = "all"`), no finding the verifier left as a question, (a finding the verifier lowered to a nit, or the tie-break settled as one, is listed as a nit and does not hold the approval unless the repository sets `lowered_holds_approval = true`), and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, never when the pull request changes a sensitive file (a CI workflow, a dependency manifest or lockfile, CODEOWNERS or a repository setting, AI review instructions, a migration, a secret, infrastructure, an access policy, or a file that runs code by itself such as an editor task, dev container, direnv or build script: approving those stays yours, under either `sensitive_files` value), never while another reviewer's request for changes still stands, or one you wrote by hand on your own account (on by default; `hold_for_others = false` in the repository's entry turns that off, and the author's reviews never count), never while a request for changes of PRowlet's own still stands (`hold_for_others` does not turn that off), and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. Only a request for changes that is some reviewer's latest standing review holds an approval; unresolved review threads are not read (GitHub shows thread resolution only through its GraphQL API, which PRowlet does not use), so a thread left open does not hold an approval. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings, including a state it could not read or does not recognise, such as unreadable checks or merge rules it cannot check) is worded neutrally there ("approving is left to the reviewer", once), and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
+- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate. It requests changes only on a repository you opt in with `request_changes = true` and `publish = "post"`, and `prowlet request-changes off` stops new ones at once. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review that the repository's `approval_mode` allows (by default `balanced`: nothing above a nit, or only up to 5 minors; see [What an approval needs](#what-an-approval-needs)), no finding a lens reported that the verifier refuted (one the trace pass reported and the verifier refuted does not hold it, unless the repository sets `refuted_holds_approval = "all"`), no finding the verifier left as a question, (a finding the verifier lowered to a nit, or the tie-break settled as one, is listed as a nit and does not hold the approval unless the repository sets `lowered_holds_approval = true`), and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, never when the pull request changes a sensitive file (a CI workflow, a dependency manifest or lockfile, CODEOWNERS or a repository setting, AI review instructions, a migration, a secret, infrastructure, an access policy, or a file that runs code by itself such as an editor task, dev container, direnv or build script: approving those stays yours, under either `sensitive_files` value), never while another reviewer's request for changes still stands, or one you wrote by hand on your own account (on by default; `hold_for_others = false` in the repository's entry turns that off, and the author's reviews never count), never while a request for changes of PRowlet's own still stands (`hold_for_others` does not turn that off), and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. Only a request for changes that is some reviewer's latest standing review holds an approval; unresolved review threads are not read (GitHub shows thread resolution only through its GraphQL API, which PRowlet does not use), so a thread left open does not hold an approval. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings, including a state it could not read or does not recognise, such as unreadable checks or merge rules it cannot check) is worded neutrally there ("approving is left to the reviewer", once), and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Severity is calibrated, and every pass that rates one is given the same definitions. A **blocker** breaks production, loses or exposes data, or is a security hole. A **major** is wrong behaviour in a real path a user or caller reaches. A **minor** is a real defect in an edge case, or a compatibility, maintainability or performance cost that a user or caller would see because of this change. A security weakness an attacker could reach, a real defect in code this change adds that nothing calls yet, and a breaking change to an interface that callers outside the repository use are never a nit; whether an attacker could reach it is decided from code you can read, and a statement in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise that never lowers a severity. A claim in the title, description or commit messages that the change does not do is a major, and one it does only in part is a minor. A behaviour change that text describes is at most a nit only when it is a deliberate choice about what users see (wording, layout, a format, a default), the code does exactly what the text says and it breaks no caller; a disclosure never lowers a security weakness, a loss of data, a dropped error, a removed check, retry or test, or a broken caller, and only the title, description and commit messages count as disclosure. A finding that depends on a condition checks it in the code and cites the line; a condition that can always happen (a failed call, an unexpected answer, outside input) is assumed, and one that cannot be checked keeps its severity for the refuter to decide. A repository check counts toward an operational risk only when the reviewer opens it and it would stop this change, never one the pull request adds; and the same defect is rated at its highest severity everywhere. A **nit** is anything with no visible effect because of this change: style, naming, wording and structure with no behavioural effect, a missing or weak test (unless the missing test hides a real defect the change introduces, in which case the defect is the finding, at its own severity), and a compatibility, maintainability or performance concern nobody would see. A concern that depends only on code outside the checkout (another service or app, an API's server side) is not a finding (unless the diff itself shows the risk), but a concern about what code in the repository does or lacks is never outside-only, and a statement that another system handles it does not make it so; if one still reaches the refuter with no mechanism in the repository, it answers that the claim depends only on code outside the repository, and the finding is listed as refuted, not asked of the author as a question. A refuted finding a lens reported still holds an approval; one the trace pass reported does not, by default.
 - Your own pull requests are skipped.
 
@@ -279,8 +279,68 @@ A request for changes that still stands holds an approval whatever the mode. Tha
 request: PRowlet and you are one GitHub account, and PRowlet used to ignore your own request because it could not tell it from
 one of its own. It now keeps a record of the requests for changes it makes and tells yours from its own by that record, so
 yours holds the approval (as another reviewer's does, and `hold_for_others = false` in the repository's entry approves over
-it) and PRowlet never touches it. PRowlet cannot make a request for changes yet. `prowlet pause` and `prowlet status` list
-the requests of its own that still stand.
+it) and PRowlet never touches it. `prowlet pause` and `prowlet status` list the requests of its own that still stand.
+
+### Requesting changes
+
+PRowlet requests changes on a pull request only where you ask it to, by name, and only for a problem its verifier
+confirmed. It is off everywhere until a repository's own entry says so:
+
+```toml
+[repos."acme/api"]
+publish = "post"
+request_changes = true                 # default false; needs publish = "post" in this same entry
+request_changes_security = "major"     # "major" (default) | "blocker" | "never"
+request_changes_intent   = "blocker"   # "blocker" (default) | "major" | "never"
+request_changes_other    = "blocker"   # "blocker" (default) | "major" | "never"
+```
+
+`request_changes = true` is refused on an `owner/*` entry, so is any level key, and so is a level below `major`: a
+`minor` or a nit never requests changes. A level of `"never"` switches a kind off. The three kinds are a **security**
+finding (the security category, or reported by the security lens), a finding that **the pull request does not do what it
+says** (the intent lens, or tagged as such), and everything else, checked in that order.
+
+A review requests changes only when all of this holds, and the last four are read again right before the request is
+written:
+
+- a finding the verifier **confirmed** reaches the level its kind sets (a question, a refuted finding, a finding that was
+  never put to the verifier and a finding you dismissed or a note of yours set aside do not count), and the review has
+  nothing that sends it to you instead (a fork, an author who is not trusted, a safety-scan hit and the other hand-overs
+  of [What it posts](#what-it-posts) still win);
+- the repository's own exact entry says `request_changes = true` and `publish = "post"`, and PRowlet is not paused;
+- your switch is on (`prowlet request-changes status`);
+- no request of PRowlet's own already stands on the pull request (one request stands per pull request, and a review of a
+  newer commit that still finds the problem is a Comment that says the request still stands), and no request in this
+  repository could not be taken back;
+- you did not dismiss the finding, and the repository's entry still asks, since the review began.
+
+If the last look says no, or anything it needs cannot be read, the review goes out as the Comment it would have been, and
+you are told why ("Not requested because: ..."). A request never stands beside an approval: while one stands, PRowlet does
+not approve, and a review that takes it back can approve in the same breath.
+
+What the author sees is one review that requests changes. Its first line says PRowlet, working for you, found N problems
+it double-checked and requests changes (a count and your login, nothing from the pull request or the model); the problems
+it rests on come first under **What needs a fix**; a closing line says what takes the request back.
+
+**How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
+vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
+is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
+follow-up check answered each one fixed, quoting the code), when you dismiss the findings it rests on, when you turn the
+repository's `request_changes` off or take it out of `config.toml`, and when the pull request is closed without merging.
+A new push to a pull request PRowlet holds a request on is reviewed again after the quiet period even where
+`[rereview] on_new_commits` is off, so the author can lift the request by fixing it. A request is never taken back on a
+guess: a finding that merely stops appearing keeps it.
+
+**`prowlet request-changes off`** stops new requests at once, including one about to be posted. It never takes a request
+back that already stands, and says so; `prowlet pause` does the same, and both list what stands. If GitHub refuses to
+let PRowlet dismiss its own request (your account may not be allowed to dismiss reviews on that branch), you are told
+once, it tries again at every pass, and it requests no more changes in that repository until the stuck request is gone;
+you can dismiss it on GitHub yourself.
+
+**What is not proved.** PRowlet's requests have not been run against a real GitHub repository, so GitHub's refusals are not
+known. PRowlet therefore never takes an answer it did not expect for "no request was made": a write that GitHub refused or
+whose answer was lost is looked for by its marker, and when it is not found the review is kept as your private draft and
+you are told the request may be live. Only a write that never reached GitHub is treated as not made.
 
 ### Earlier findings, new commits and asking again
 
@@ -536,6 +596,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
 | `prowlet resume` | start reviewing again |
 | `prowlet approvals off\|on\|status` | turn approving off or on at any time, or show where it stands (a repository approves only with `approve = true` and `publish = "post"`) |
+| `prowlet request-changes off\|on\|status` | turn new requests for changes off or on at any time, or show where it stands and which requests stand (a repository requests only with `request_changes = true` and `publish = "post"`); a request that already stands is not taken back by the switch |
 | `prowlet start --dry` | in a terminal: review and record, post nothing |
 
 `prowlet --help` lists every command.
@@ -1115,8 +1176,8 @@ read-only box, already selected, to copy by hand, and says so. **Open in GitHub*
 **Post as a Comment review** submits the private draft PRowlet left, from your account, as a Comment, on the commit the
 draft was written on (a pending review always posts on that commit). GitHub keeps one pending review per person per pull
 request, so comments you started on GitHub yourself join PRowlet's pending draft, and the post submits them too: it posts
-PRowlet's draft and any comments you added to it. It never approves and never requests changes (the
-writer's call has the event fixed to COMMENT). It is allowed on a repository left on `publish = "draft"`, because it is
+PRowlet's draft and any comments you added to it. The window's Post never approves and never requests changes (its
+call has the event fixed to COMMENT). It is allowed on a repository left on `publish = "draft"`, because it is
 your own click. `prowlet approvals off`, the no-approve label and `approve = false` do not stop it, since a Comment is not
 an approval; an administrator's switch-off of Claude for your account does (below). Before it writes, PRowlet looks again at
 everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
@@ -1191,7 +1252,7 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
-  never approves or requests changes on GitHub, never writes a review of its own, and never takes a command, a path or an
+  never approves, requests changes or takes a request back on GitHub, never writes a review of its own, and never takes a command, a path or an
   address from the page. Its one write to GitHub is **Post as a Comment review**, which submits the draft PRowlet already
   left, and any comments you added to it on GitHub (GitHub keeps one pending review per person per pull request), as a
   Comment, from your account, on the commit it was written on. A stolen window session could therefore post a
@@ -1385,7 +1446,7 @@ by hand when you no longer want the old history. A second reset in the same seco
 
 Some of the old state is not history, so it is copied into the new database:
 
-- the pause switch (`prowlet pause`) and the approvals switch (`prowlet approvals off`), as you left them; a pause PRowlet
+- the pause switch (`prowlet pause`), the approvals switch (`prowlet approvals off`) and the request-changes switch (`prowlet request-changes off`), as you left them; a pause PRowlet
   made itself for a usage limit stays that kind of pause;
 - the repository pins, which tell a repository that was deleted and made again from the one PRowlet watched;
 - the records of every approval PRowlet posted that may still be on GitHub, so a new commit still takes the approval
@@ -1420,6 +1481,7 @@ Reset done. PRowlet starts from a clean history.
   approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back
   reviews    paused, as before; `prowlet resume` starts them
   approving  off, as before; `prowlet approvals on` turns it on
+  requests   requesting changes is off, as before; `prowlet request-changes on` turns it on
   service    The background service was stopped and started again. PRowlet is running; its first check is done.
 ```
 

@@ -12,6 +12,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- PRowlet can request changes, on a repository you opt in by name and only for a problem its verifier confirmed. Set
+  `request_changes = true` and `publish = "post"` in the repository's own entry (a wildcard entry is refused), and a
+  review that has a confirmed security finding at major or above, or a confirmed finding of any other kind at blocker
+  (`request_changes_security`, `request_changes_intent` and `request_changes_other` change the level of each kind, or
+  switch it off with `"never"`) is posted as a request for changes instead of a Comment. One request stands per pull
+  request; it is recorded before it is posted, and PRowlet takes back only its own, with a fixed message, when a later
+  review shows the problems gone, when you dismiss the findings, when you stop asking for the repository, and when the
+  pull request closes. A push to a pull request with a request standing is reviewed again even where `on_new_commits`
+  is off, and a review that takes the request back can approve in the same breath. `prowlet request-changes off|on|status`
+  is your own switch for new requests (it never takes a standing request back); pause lists what stands. Anything the last
+  look right before the request cannot read, or does not like, leaves the review as the Comment it would have been, and
+  GitHub's refusals have not been tried against a real repository, so an answer PRowlet did not expect is never taken for
+  "no request was made": the review is kept as your private draft and you are told the request may be live.
 - You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
   page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
   (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
@@ -27,11 +40,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
   GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
-  account. It now keeps a record of the requests for changes it makes (it cannot make one yet) and tells yours from its
+  account. It now keeps a record of the requests for changes it makes and tells yours from its
   own by that record. Yours holds the approval like another reviewer's, and `hold_for_others = false` in the
   repository's entry approves over it; PRowlet never takes back a request you made. `prowlet pause` and `prowlet status`
-  list the requests of its own that still stand, none of which exists yet. The state database moves to version 26 (a
-  table for that record); an older PRowlet will not open it.
+  list the requests of its own that still stand. The state database moves to version 27 (a table for that record, and a
+  review record that can say it was a request for changes); an older PRowlet will not open it.
 - When a review reports one problem several times (the same mistake in several files, say), the examiner that
   weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
   clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different

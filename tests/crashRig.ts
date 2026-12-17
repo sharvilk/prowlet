@@ -57,6 +57,7 @@ export const BASE = `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\n[sc
 export const DRAFT = `${BASE}[repos."acme/api"]\npublish = "draft"\n`
 export const POST = `${BASE}[repos."acme/api"]\npublish = "post"\n`
 export const APPROVE = `${BASE}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
+export const REQUESTS = `${BASE}[repos."acme/api"]\npublish = "post"\nrequest_changes = true\n`
 
 export type CrashPoint =
   | 'after-claim'
@@ -66,12 +67,14 @@ export type CrashPoint =
   | 'after-comment'
   | 'before-approval-write'
   | 'after-approval'
+  | 'before-request-write'
+  | 'after-request'
   | 'after-dismiss'
   | 'send'
 
 export type Review = {
   id: number
-  state: 'PENDING' | 'COMMENTED' | 'APPROVED' | 'DISMISSED'
+  state: 'PENDING' | 'COMMENTED' | 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED'
   user: { login: string }
   body: string
   commit_id: string
@@ -87,6 +90,7 @@ export function world(folder: string) {
     createPendingReview: 0,
     createCommentReview: 0,
     createApprovalReview: 0,
+    createChangesReview: 0,
     dismissReview: 0,
   }
   const sent: NotifyEvent[] = []
@@ -122,7 +126,9 @@ export function world(folder: string) {
     return true
   }
   const ownerSpoke = (): boolean =>
-    reviews.some((r) => r.state === 'COMMENTED' || r.state === 'APPROVED')
+    reviews.some(
+      (r) => r.state === 'COMMENTED' || r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED',
+    )
 
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
@@ -215,7 +221,13 @@ export function world(folder: string) {
       if (hit('after-approval')) return hang()
       return { ok: true, reviewId: id }
     },
-    createChangesReview: () => Promise.reject(new Error('the crash rig never requests changes')),
+    async createChangesReview(input) {
+      if (hit('before-request-write')) return hang()
+      writes.createChangesReview++
+      const id = add(input, 'CHANGES_REQUESTED')
+      if (hit('after-request')) return hang()
+      return { ok: true, reviewId: id }
+    },
     async dismissReview(input) {
       writes.dismissReview++
       const review = reviews.find((r) => r.id === input.reviewId)

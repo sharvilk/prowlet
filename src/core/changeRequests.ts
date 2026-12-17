@@ -27,7 +27,7 @@ import type { PanelResult } from './panelResult.js'
 import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import { AGAIN_LINE } from './approvalGates.js'
-import { REQUEST_HEADLINE_PREFIX } from './reviewLines.js'
+import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 import type {
   ChangeRequestSettled,
@@ -43,11 +43,19 @@ import type { RequestWithdrawReason } from './withdraw.js'
 /** A `writing` row nobody found a review for is given up after this long. */
 export const REQUEST_GIVE_UP_MS = 24 * 60 * 60_000
 
-/** Whether a review body opens PRowlet's own request: its headline, after at most the line for a review asked for again. */
+/**
+ * Whether a review body opens PRowlet's own request: its headline, after at most each line PRowlet can put before a
+ * headline, once and in either order: that the owner asked for the review again, and that it took back an earlier
+ * request in the same breath. Anything else before it, a review the owner wrote by hand included, is not.
+ */
 export function isOwnRequestBody(body: string): boolean {
   const lines = body.replace(/^(?:[ \t]*\r?\n)+/, '').split(/\r?\n/)
+  const before = [AGAIN_LINE, TOOK_BACK_LINE]
   let at = 0
-  if (lines[at]?.trim() === AGAIN_LINE) {
+  for (let step = 0; step < 2; step++) {
+    const found = before.findIndex((line) => lines[at]?.trim() === line)
+    if (found < 0) break
+    before.splice(found, 1)
     at++
     while (lines[at]?.trim() === '') at++
   }

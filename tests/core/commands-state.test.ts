@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { EXIT, main } from '../../src/core/cli.js'
 import { markerFor } from '../../src/core/marker.js'
+import { requestChangesOn } from '../../src/core/requestSwitch.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { TurnOutcome } from '../../src/core/chatTurns.js'
@@ -1543,6 +1544,152 @@ describe('the requests for changes that stand, in pause and status', () => {
   it('status has no such line when none stands', async () => {
     const h = harness()
     assert.ok(!(await h.run('status')).out.includes('requests for changes'))
+  })
+})
+
+describe('prowlet request-changes', () => {
+  const CONFIG_ASKS = `${WATCH_ALL}[repos."acme/api"]\npublish = "post"\nrequest_changes = true\nrequest_changes_other = "major"\n[repos."acme/web"]\npublish = "post"\n`
+
+  /** A finished job on pull request `n`, and a standing ledger row for it. */
+  function standing(n: number): void {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: n,
+        headSha: HEAD,
+        baseSha: sha(0xb1),
+        baseRef: 'main',
+        title: `pull ${n}`,
+        author: 'sam-author',
+        via: 'user',
+        state: 'queued',
+        source: 'notification',
+      },
+    )
+    const claimed = store.claimNext(T0)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 11,
+      postedHead: HEAD,
+      repositoryId: '5001',
+    })
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: 'acme/api',
+      number: n,
+      headSha: HEAD,
+      repositoryId: '5001',
+      now: T0,
+    })
+    store.recordChangeRequest(claimed.id, 7000 + n, T0)
+  }
+
+  it('is on until turned off: the switch is its own, and approvals are not touched', async () => {
+    const h = harness()
+    assert.equal(store.getState().requestChangesOff, false)
+    assert.equal((await h.run('request-changes', 'on')).out, 'requesting changes is already on\n')
+    const off = await h.run('request-changes', 'off')
+    assert.equal(off.code, 0)
+    assert.match(
+      off.out,
+      /^requesting changes is off: no new request for changes from now on; a review that would have requested changes is a Comment\n/,
+    )
+    assert.equal(store.getState().requestChangesOff, true)
+    assert.equal(store.getState().approvalsOff, false, 'the approval switch is its own')
+    assert.equal((await h.run('request-changes', 'off')).out, 'requesting changes is already off\n')
+    const on = await h.run('request-changes', 'on')
+    assert.equal(
+      on.out,
+      'requesting changes is on: a repository with request_changes = true and publish = "post" may get one\n',
+    )
+    assert.equal(store.getState().requestChangesOff, false)
+    await h.run('approvals', 'off')
+    assert.equal(store.getState().requestChangesOff, false, 'and the other way round')
+    assert.deepEqual(
+      store.listEvents(9).map((e) => [e.kind, e.detail]),
+      [
+        ['request_changes', 'you turned requesting changes off'],
+        ['request_changes', 'you turned requesting changes on'],
+        ['approvals', 'you turned approvals off'],
+      ],
+    )
+  })
+
+  it('takes exactly one of off, on, status', async () => {
+    const h = harness()
+    for (const argv of [
+      ['request-changes'],
+      ['request-changes', 'maybe'],
+      ['request-changes', 'on', 'off'],
+      ['request-changes', ''],
+    ]) {
+      const { code, err } = await h.run(...argv)
+      assert.equal(code, 2, argv.join(' '))
+      assert.match(
+        err,
+        /usage: prowlet request-changes off\|on\|status|first argument|must be one of/i,
+      )
+    }
+    assert.equal(store.getState().requestChangesOff, false)
+  })
+
+  it('turning it off says what it does with a request that stands: nothing, and it lists them', async () => {
+    const h = harness()
+    standing(3)
+    const off = await h.run('request-changes', 'off')
+    assert.match(off.out, /a request that already stands is not taken back by this switch/)
+    assert.match(off.out, /standing requests for changes: acme\/api#3\n/)
+    assert.equal(store.liveChangeRequest('acme/api', 3)?.state, 'standing', 'the row is untouched')
+  })
+
+  it('a damaged stored value counts as off, so it never requests', async () => {
+    harness()
+    store.patchState({ requestChangesOff: 'false' as unknown as boolean })
+    const state = store.getState()
+    assert.equal(requestChangesOn(state), false)
+    store.patchState({ requestChangesOff: false })
+    assert.equal(requestChangesOn(store.getState()), true)
+  })
+
+  it('status shows the switch, each repository that asks with its levels, and the standing requests', async () => {
+    const h = harness({ kind: 'text', text: CONFIG_ASKS })
+    standing(3)
+    const on = await h.run('request-changes', 'status')
+    assert.equal(on.code, 0)
+    assert.match(on.out, /^prowlet request-changes\n/)
+    assert.match(on.out, /switch: on: requesting is up to the repository's own setting/)
+    assert.match(
+      on.out,
+      /repository acme\/api: posts; requests at: security major, intent blocker, anything else major\n/,
+    )
+    assert.doesNotMatch(on.out, /acme\/web/, 'a repository that does not ask is not listed')
+    assert.match(on.out, /standing requests for changes: acme\/api#3\n/)
+    await h.run('request-changes', 'off')
+    assert.match(
+      (await h.run('request-changes', 'status')).out,
+      /switch: off: every would-be request for changes is a Comment/,
+    )
+    assert.equal(store.getState().requestChangesOff, true, 'status writes nothing')
+  })
+
+  it('status with nothing asking says so', async () => {
+    const h = harness()
+    assert.match(
+      (await h.run('request-changes', 'status')).out,
+      /repositories: none has request_changes = true in config.toml/,
+    )
   })
 })
 

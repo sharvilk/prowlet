@@ -149,6 +149,27 @@ describe('the owner’s switches are carried over', () => {
     assert.ok(out.includes('approving  off, as before'), out)
   })
 
+  it('requesting changes off stays off, and the output says so; on leaves it alone and prints no line', async () => {
+    await seedFolder({ requestChangesOff: true })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().requestChangesOff, true)
+    assert.equal(store.getState().approvalsOff, false, 'the other switch is its own')
+    store.close()
+    assert.ok(out.includes('requesting changes is off, as before'), out)
+  })
+
+  it('requesting changes on is carried as on, with no line', async () => {
+    await seedFolder()
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    assert.equal(store.getState().requestChangesOff, false)
+    store.close()
+    assert.ok(!out.includes('requesting changes is off'), out)
+  })
+
   it('approvals on leaves the switch alone and prints no approving line', async () => {
     await seedFolder()
     const m = await machine()
@@ -615,6 +636,11 @@ describe('a database that cannot be read does not block a reset', () => {
       const store = await freshState()
       assert.equal(store.getState().paused, true)
       assert.equal(store.getState().approvalsOff, true)
+      assert.equal(
+        store.getState().requestChangesOff,
+        true,
+        'a history that cannot be read never requests',
+      )
       assert.deepEqual(store.listJobs(), [])
       store.close()
       assert.deepEqual(await readFile(at('backups/reset-20261125-210000/state.db')), before)
@@ -1494,6 +1520,7 @@ describe('a settings value that is not valid JSON', () => {
     const store = await freshState()
     assert.equal(store.getState().paused, true)
     assert.equal(store.getState().approvalsOff, true)
+    assert.equal(store.getState().requestChangesOff, true)
     store.close()
   })
 })

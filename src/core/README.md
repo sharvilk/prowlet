@@ -136,9 +136,9 @@ unusual_files = "post"               # "post" (default): a change to a file that
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
-# This version cannot request changes, so `request_changes = true` is refused (see "Which findings may request
-# changes" below). The keys are read and checked, and a level is kept, so a file written now stays valid.
-request_changes = false              # default false; true (an exact entry, with publish = "post" in the same entry) is refused for now
+# A request for changes is made only where an exact entry says `request_changes = true` with `publish = "post"` (see
+# "Requesting changes" below); the three level keys say how serious a confirmed finding of each kind must be.
+request_changes = false              # default false; true needs an exact entry with publish = "post" in the same entry
 request_changes_security = "major"   # "major" (default) | "blocker" | "never"
 request_changes_intent = "blocker"   # "blocker" (default) | "major" | "never"
 request_changes_other = "blocker"    # "blocker" (default) | "major" | "never"
@@ -1234,12 +1234,13 @@ like any other, posted with its severity.
 
 ### Which findings may request changes (`changeRequest.ts`)
 
-Nothing in this version writes a review that requests changes: the writer has one fixed-event call for it, but no caller,
-no outcome and no setting turns it on, and `request_changes = true` is refused by the configuration reader
-(`REQUEST_CHANGES_AVAILABLE` in `watch-scope.ts` is `false`, the one switch for that refusal). The call is on its own
-gated object, `app.requestWriter(gate)`, that the one file that builds the publisher's inputs will hand to the publisher (never the publish step, which does not name it, nor carry it under another name); the object the publish step and the head-move
-pass hold (`app.approvalWriter`) does not carry it. What exists is the decision of which findings could, and the verdict's count
-of them.
+`changeRequest.ts` decides which findings may ask for changes, and the verdict counts them (`verdict.requesting`, and the
+listed entries' ids in `findings.requesting`); the request path ([Requesting changes](#requesting-changes)) acts on that
+count. The request call is on its own gated object, `app.requestWriter(gate)`: `command-turn.ts` asks the port for it,
+`publishStep.ts` only carries it to the publisher beside the approval path's writer (it does not name the call), and the
+publisher is the one file that names `createChangesReview`. The object the publish step and the head-move pass hold for
+everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look's re-check of the same decision
+over the levels as they are now and without the findings a live dismissal covers.
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
@@ -1263,7 +1264,7 @@ The settings, in `config.toml` (exact `owner/name` entry only):
 
 | Key | Accepts | Refused when |
 | --- | --- | --- |
-| `request_changes` | `true` or `false` (default `false`) | not a boolean (`'repos.<entry>.request_changes' must be true or false`); `true` on an `owner/*` entry (`... is not allowed on an owner/* entry: requesting changes is a choice for one named repository`); `true` with `publish` not `"post"` in the same entry (`'repos.<entry>.request_changes' = true needs publish = "post" in the same entry`); `true` while this version cannot request changes (`'repos.<entry>.request_changes' cannot be true yet: this version of PRowlet cannot request changes`). `false` is accepted on an `owner/*` entry |
+| `request_changes` | `true` or `false` (default `false`) | not a boolean (`'repos.<entry>.request_changes' must be true or false`); `true` on an `owner/*` entry (`... is not allowed on an owner/* entry: requesting changes is a choice for one named repository`); `true` with `publish` not `"post"` in the same entry (`'repos.<entry>.request_changes' = true needs publish = "post" in the same entry`). `false` is accepted on an `owner/*` entry |
 | `request_changes_security`, `request_changes_intent`, `request_changes_other` | `"major"`, `"blocker"`, `"never"` | any other value, including `"minor"`, `"nit"`, `"MAJOR"`, a number or a boolean (`... must be "major", "blocker" or "never": a level below major is not allowed`); any of them on an `owner/*` entry, because an exact entry replaces a wildcard whole and a wildcard level could never apply |
 
 A level key is accepted and kept while `request_changes` is false or absent, so switching it off keeps the levels. The
@@ -2317,8 +2318,9 @@ head writes nothing, as for any review. The repository's pinned id must equal th
 
 **Another reviewer's standing request for changes (`hold_for_others`).** Someone else's unresolved blocking review holds
 PRowlet's approval. The setting is `hold_for_others` in a repository's entry, true unless the entry says `false`, and
-`false` is refused on an `owner/*` entry like `accept_stale_approval`. PRowlet never requests changes itself; this only
-stops it from approving over another reviewer's standing objection.
+`false` is refused on an `owner/*` entry like `accept_stale_approval`. `hold_for_others` only stops PRowlet from approving over another
+reviewer's standing objection; PRowlet's own request for changes is a different gate (`request_standing`), and the owner's own
+request by hand holds the approval too.
 
 **A refuted trace candidate (`refuted_holds_approval`).** The verdict counts `dropped` (findings above a nit the
 verifier refuted) and `refutedTrace`, how many of those the trace pass reported (`panelVerdict` counts them from the
@@ -2460,12 +2462,137 @@ Known limits:
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
 - A write failure is never retried: the job is done and the owner is told. Retrying the write alone would need the findings kept per job.
 
+## Requesting changes
+
+The code is in `publication-policy.ts` (the decision), `publisher.ts` (the write), `publishStep.ts` (the last look and the
+record) and `command-request-changes.ts` (the owner's switch). A review that has a finding the verifier confirmed, at the level the repository's own entry sets for its kind, is posted as
+a request for changes instead of a Comment, on a repository whose exact entry says `request_changes = true` with
+`publish = "post"`. This is the half that makes one; the half that tracks it, proves it is PRowlet's own and takes it back
+is "A request for changes of PRowlet's own", the section after this one.
+It is the one outcome that blocks a pull request, so every key is the owner's: a repository's own entry, the owner's switch,
+and the findings themselves.
+
+```text
+ review ends ─► panelVerdict(levels)            counts the listed entries that ask: verdict.requesting, findings.requesting
+      │            (levels only where the entry asks and posts; otherwise nothing asks)
+      ▼
+ decidePublication ─ every hand-over to the owner wins first (fork, untrusted author, safety-scan hit, too big, a tool the
+      │               review should not have used, reasons, STOP, files the repository holds for the owner, a moved head)
+      ▼  a REVISE, posting, the entry asks, verdict.requesting > 0
+      ├─ a request of PRowlet's own stands ─────────► comment (requestStands: the Comment says it still stands)
+      ├─ the owner's switch on, none standing ──────► request-changes
+      └─ the owner's switch off, the ledger unreadable or a row still being written ─► the Comment of today
+      ▼
+ publishStep ─ a review already there for this head? (a Comment, an approval, a request an earlier attempt wrote) ─► recorded, nothing written
+      ▼
+ publish ─ the pull request read again (closed, a draft, moved, its own: nothing is written)
+      │     beforeRequest ── the request's last look ──► a reason ──► the review goes out as the Comment it would have been
+      │     the body is built, in both layouts the write may use, and fits ──► (else: too long, nothing logged)
+      │     logRequest ── the ledger row, with the keys of the findings it rests on ──► `already`: nothing written
+      ▼
+ createChangesReview (the event is fixed in the writer; the one call, on its own gated object)
+      ├─ ok ─► recordChangeRequest ─► the row is `standing`; a `posted` outcome and notice, the record's kind is `changes_requested`
+      └─ anything else ─► look for the review by its marker ─► found: recorded
+                                                              ─► not found: kept as a private draft, the owner told it may be live
+```
+
+### What decides it
+
+| Input | Where it comes from | If it cannot be read |
+| --- | --- | --- |
+| `request_changes` and the three levels | the repository's own exact entry (an `owner/*` entry may not say `true`, nor give a level); read at the start of the turn and again at the last look | no request (a draft where the configuration is unreadable) |
+| `publish = "post"` | the same entry; a paused queue drafts | no request |
+| the owner's switch (`prowlet request-changes`) | `requestChangesOff` in the state database; a value that is not exactly `false` is off | no request |
+| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, kind and severity (see "Which findings may request changes") | not a request |
+| a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
+| a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
+| what the owner dismissed | the dismissals as they are now, and the review's own dismissals and notes read again | no request |
+
+The policy reads `changes` strictly: only an exact `true` enables, only `none` or `stands` is a known standing, and anything
+else reads as off or unknown. A request is not an approval, so a sensitive file, which bars an approval, does not bar a request.
+
+### The last look (`requestLook`)
+
+Right before the call, over one read of the pause, the configuration and the owner's request that the Comment's own look
+shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists, the owner still asked), the
+owner's switch, the entry's own `request_changes` and `publish`, a live ledger row, a stuck request in the repository, the
+repository's id, the review's own dismissals and notes, the owner's dismissals as they are now, and the levels as they are
+now. Any `no`, and anything that cannot be read, is a reason; the review goes out as the Comment it would have been and the
+owner's notice says why.
+
+| Reason | Meaning | The owner is told |
+| --- | --- | --- |
+| `unreadable`, `paused`, `setting_changed`, `skipped`, `not_requested` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
+| `owner_switch_off` | `prowlet request-changes off` since the review began | `Not requested because: requests for changes are turned off (`prowlet request-changes on` turns them back on).` |
+| `not_opted_in` | the entry no longer asks, or no longer posts | `... requesting changes is not turned on for this repository.` |
+| `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... the findings that would have requested changes are dismissed.` |
+| `request_standing` | a ledger row appeared | `... a request for changes of PRowlet's own already stands on this pull request.` |
+| `request_refused_before` | a request in this repository could not be taken back | `... an earlier request for changes in this repository could not be taken back.` |
+| `not_logged` | the ledger row could not be written | `... PRowlet could not record the request before posting it.` |
+
+### The order of writes, and what a crash leaves
+
+```text
+ ledger row (writing) ──► createChangesReview ──► recordChangeRequest (standing) ──► job finished (`posted`)
+        ▲ a stop before it sends nothing         ▲ a crash here: the row is `writing`, the review is on GitHub
+```
+
+The row is written only after the body is known to fit, so a review that cannot be posted never leaves a row that blocks the
+next request. The ledger's partial unique index admits one live row per pull request: a second `logRequest` answers
+`already` and the publisher writes nothing.
+
+| What goes wrong | On GitHub | What PRowlet does |
+| --- | --- | --- |
+| a stop, or a crash, before the ledger row | nothing | the job goes back in the queue; the next attempt decides again |
+| a crash after the row, before the call | nothing | at the next start the job is finished as `done` with a needs-you notice ("PRowlet stopped while requesting changes on this commit and will not request again; it is looking for the review on GitHub. Check the pull request."), not put back in the queue; the head-move pass finds nothing and gives the row up (a `lost` row, one notice) once the pull request has moved, closed, or a day has passed |
+| a crash after the call, before the row is recorded | a request | the same start-up finish; the pass finds the review by its marker and its headline, and marks the row `standing` |
+| the answer was lost, or GitHub refused (any `WriteFailureKind` but a write that never reached GitHub) | maybe a request | the review is looked for by its marker (twice, a wait between); found: recorded; not found: the review is kept as a private draft, the notice is "PRowlet may have requested changes on this pull request but could not confirm it, so check the pull request.", and the row stays `writing` for the pass; no second request |
+| the write never reached GitHub (`token_unavailable`, `refused_after_stop`) | nothing | the same draft, and the notice says the request could not be posted; the row stays until the pass gives it up |
+| the draft cannot be written either | maybe a request | a needs-you notice that says the request may be live |
+| a row from an earlier attempt exists and no review is found | | "PRowlet recorded a request for changes on this pull request earlier but could not find the review, so it will not request again. Check the pull request." |
+| the record cannot be written after the call | a request | nothing is undone: the pass finds the review by its marker |
+| the review is too long to post (more than 60,000 characters even by title) | nothing | the owner is told it is too long; no row |
+
+**GitHub's refusals are not proved.** The real GitHub test of the request call was not run, so what GitHub answers to a
+request on one's own pull request, a refused dismissal on a protected branch and the like is documented, not observed.
+Every answer that is not a plain success, a refusal included, is therefore treated as "a request may be live", never as "not
+made": only a write that never reached GitHub (`token_unavailable`, `refused_after_stop`) proves nothing was made. The
+ledger row stays in every other case, so a second request is never made on top of one that may stand.
+
+### What the author sees
+
+The body, in order: `PRowlet, an automated reviewer working for @<owner>, found N problem(s) it double-checked and requests
+changes.` (a count and the owner's login; nothing from the pull request or the model; this headline is what
+`isOwnRequestBody` tests, after at most the lines "Reviewed again at your request." and "PRowlet took back its earlier request
+for changes..." once each, in either order), the usual findings line, **What needs a fix** (every finding the request rests on:
+an inline one by its place and title, the rest in full, and the last to be shortened when the body is long), a closing
+paragraph that says what takes the request back, then the sections every review has, the footer and the marker as the last
+line. A Comment that says a request still stands opens with "PRowlet's request for changes still stands: the problems below
+are still in this commit." and lists what still asks under the same heading.
+
+### The command
+
+`prowlet request-changes off | on | status` (`command-request-changes.ts`, `requestSwitch.ts`): see the module table. `off` stops
+new requests at once, including one about to be posted (the last look reads the switch), and prints that a standing request is
+not taken back by it, with the list of those that stand. A fresh database has the switch on; a reset carries it, and a history
+that could not be read resets it to off with the other switches.
+
+### Start-up recovery
+
+`releaseInterruptedReviews` finishes each `reviewing` job whose own ledger row is still `writing` (`finishLoggedRequests`) as
+`done` with the notice above and a `needs_you` outcome, and keeps it out of the release; a job whose row cannot be read, or
+that cannot be finished, stays claimed and is tried again at the next start.
+
+### Alerts
+
+There is no separate alert: the needs-you notices above are the alerts (a desktop notice and the webhook, where set). A
+request that cannot be taken back, a row that cannot be proved and a row given up each raise one of them, once per episode.
+
 ## A request for changes of PRowlet's own (`changeRequests.ts`, `requestPass.ts`, the ledger in `ports/watch-store.ts`)
 
-This is the half of requesting changes that tracks and takes back a request. Nothing in PRowlet can make one yet: the
-configuration still refuses `request_changes = true`, the writer has no call for it, and the only way a row gets into the
-ledger is the store's own method (the tests use it). What is here is what has to exist before a request can: the record, the
-proof that a request is PRowlet's, the ways to take it back, and the rule that it holds PRowlet's own approval.
+This is the half of requesting changes that tracks and takes back a request: the record, the proof that a request is
+PRowlet's, the ways to take it back, and the rule that it holds PRowlet's own approval. A row gets into the ledger only
+from the request path ([Requesting changes](#requesting-changes)), which writes it before the request is sent.
 
 ```text
  ledger row (change_requests)  writing ─► standing ─► cleared | lost          one live row per pull request
@@ -3146,6 +3273,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
+| `command-request-changes.ts`, `requestSwitch.ts` | `prowlet request-changes off \| on \| status`: the owner's switch for new requests for changes, a stored `requestChangesOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `request_changes` history row, and say when it already is so; `off` also says a standing request is not taken back by it and lists the ones that stand; `status` shows the switch, each repository whose entry has `request_changes = true` with its `publish` setting and levels, and the requests that stand (it reads nothing from GitHub). Anything but one of the three words is a usage error (exit 2). |
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting, whether `accept_stale_approval` accepts the stale-approval rule and, only when it is true, `lowered_holds_approval` and, only when it is `all`, `refuted_holds_approval` (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
 | `changeRequests.ts`, `requestPass.ts`, `reviewLines.ts` | A request for changes of PRowlet's own, after it is written (see "A request for changes of PRowlet's own"): `proveOwnRequest`, `decideRequestStep`, `clearRequest`, `requestStandingFromRecord`, `requestStandingFromPanel`, and the pass's one step per live row. `reviewLines.ts` holds the fixed first lines of a review's body (`REQUEST_HEADLINE_PREFIX`, `TOOK_BACK_LINE`; `AGAIN_LINE` is in `approvalGates.ts`) so the code that writes them and the code that recognises them share one text. |
@@ -6051,7 +6179,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
-| `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes"; this version cannot request changes) |
+| `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
