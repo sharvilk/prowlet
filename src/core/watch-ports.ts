@@ -696,6 +696,10 @@ export type WatchStore = NotificationStore & {
   }): 'logged' | 'already'
   /** The request's review was found or written: `writing` becomes `standing` with its id. False when the row is not `writing`. */
   recordChangeRequest(jobId: number, reviewId: number, now: number): boolean
+  /** The rows given up (`lost`, no review id) at or after `since`, newest first, at most `limit`: a request that may have landed after all. */
+  listLostChangeRequests(since: number, limit: number): StoredChangeRequest[]
+  /** A given-up row's request was found on GitHub after all: it stands again with its review id. False when the row is not a given-up one without an id, or the pull request has a live row. */
+  adoptLostChangeRequest(jobId: number, reviewId: number, now: number): boolean
   /** The pull request's live row (`writing` or `standing`), or null. */
   liveChangeRequest(repo: string, number: number): StoredChangeRequest | null
   /** The review ids of every ledger row of the pull request that has one, live or settled: the only reviews of the owner's account that are PRowlet's own, and never forgotten once the row is settled. */

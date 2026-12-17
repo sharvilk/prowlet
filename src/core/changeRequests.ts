@@ -129,6 +129,17 @@ export function findOwnRequestReview(
   head: string,
   earlier: readonly number[] = [],
 ): number | null {
+  const look = lookOwnRequestReview(reviews, viewer, head, earlier)
+  return typeof look === 'number' ? look : null
+}
+
+/** `findOwnRequestReview`, telling "none" from "more than one": two marked requests on one head cannot be told apart, so neither is the one looked for. */
+export function lookOwnRequestReview(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  head: string,
+  earlier: readonly number[] = [],
+): number | 'none' | 'ambiguous' {
   const found = reviews.filter(
     (review) =>
       !earlier.includes(review.id) &&
@@ -138,7 +149,49 @@ export function findOwnRequestReview(
       readMarker(review.body ?? '', review.authorLogin, viewer) === head &&
       isOwnRequestBody(review.body ?? ''),
   )
-  return found.length === 1 ? (found[0]?.id ?? null) : null
+  if (found.length > 1) return 'ambiguous'
+  return found[0]?.id ?? 'none'
+}
+
+/** What a look for a request of PRowlet's own that no ledger row knows of found. */
+export type OrphanLook =
+  | { kind: 'none' }
+  /** One request, with the head its marker names. */
+  | { kind: 'found'; reviewId: number; headSha: string }
+
+/**
+ * A request for changes of PRowlet's own that stands on the pull request although no ledger row has its id: the viewer's
+ * latest opinion, still `CHANGES_REQUESTED`, carrying PRowlet's marker and opening with the request's headline. It is what
+ * a request GitHub made after answering that it had not leaves behind. `known` are the review ids of every ledger row of
+ * the pull request; `head`, when given, is the head its marker must name. The reviews must be a whole list.
+ */
+export function findOrphanRequest(
+  reviews: readonly HeadMoveReview[],
+  viewer: string,
+  known: readonly number[],
+  head?: string,
+): OrphanLook {
+  const standing = standingChangeRequests(
+    reviews.map((review) => ({ login: review.authorLogin, state: review.state, id: review.id })),
+  ).filter((request) => request.login === asciiLower(viewer))
+  const found = reviews.filter((review) => {
+    if (known.includes(review.id) || review.state !== 'CHANGES_REQUESTED') return false
+    if (review.authorLogin === null || asciiLower(review.authorLogin) !== asciiLower(viewer)) {
+      return false
+    }
+    if (!standing.some((request) => request.reviewId === review.id)) return false
+    const marked = readMarker(review.body ?? '', review.authorLogin, viewer)
+    if (marked === null || (head !== undefined && marked !== head)) return false
+    return isOwnRequestBody(review.body ?? '')
+  })
+  // GitHub keeps one standing opinion per reviewer, so at most one review can be the viewer's latest
+  const [one] = found
+  if (one === undefined) return { kind: 'none' }
+  return {
+    kind: 'found',
+    reviewId: one.id,
+    headSha: readMarker(one.body ?? '', one.authorLogin, viewer) ?? '',
+  }
 }
 
 /** How the findings a request rests on stand: how many are still open, and how many were settled by a cited fix. */
@@ -500,6 +553,8 @@ export const REQUEST_NOTICES = {
     'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again less and less often, down to once a day. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
   unsure:
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
+  adopted:
+    "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',

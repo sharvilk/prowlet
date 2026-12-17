@@ -78,9 +78,11 @@ export type Setup = {
   recheck?: PullOptions
   commits?: unknown
   reviews?: unknown
-  /** The reviews list from its second read on (a lookup after a failed post); default what `reviews` says. */
+  /** The reviews list from the first read after the write on (a lookup after a failed post); default what `reviews` says. The reads before it are the review's own look, and with requests on, the look for a request no record has. */
   reviewsLater?: unknown
-  /** The reviews list from its third read on (the second lookup, after a wait); default what `reviewsLater` says. */
+  /** With requests on: the reviews list at the read right before the request is written (the look for a request no record has); default what `reviews` says. */
+  reviewsAtOrphanLook?: unknown
+  /** The reviews list from the second read after the write on (the second lookup, after a wait); default what `reviewsLater` says. */
   reviewsFinally?: unknown
   /** The pull request's own commit count; default the number of messages given (1 when none). */
   commitCount?: number | null
@@ -228,7 +230,8 @@ export function build(over: Setup = {}) {
   const order: string[] = []
   const recorded: number[] = []
   const notMades: string[] = []
-  const requestLogs: { repositoryId: string; findingKeys: readonly string[] }[] = []
+  const requestLogs: { repositoryId: string; findingKeys: readonly string[]; headSha?: string }[] =
+    []
   let stuckReads = 0
   const tookBackLines: string[] = []
   let gone = false
@@ -280,11 +283,17 @@ export function build(over: Setup = {}) {
     return json(200, all.slice((page - 1) * 100, page * 100))
   })
   let reviewReads = 0
-  gh.on(REVIEWS, () => {
-    const nth = reviewReads++
+  gh.on(REVIEWS, (path) => {
+    // the pages of one list belong to one read
+    const nth =
+      /[?&]page=(\d+)/.exec(path)?.[1] === '1' ? reviewReads++ : Math.max(0, reviewReads - 1)
+    // A request reads the reviews once more before it is written (the look for a request no record has), so the
+    // lists that follow the write start one read later.
+    const before = over.requestChanges === true ? 2 : 1
     const listed =
-      (nth >= 2 ? over.reviewsFinally : undefined) ??
-      (nth >= 1 ? over.reviewsLater : undefined) ??
+      (before === 2 && nth === 1 ? over.reviewsAtOrphanLook : undefined) ??
+      (nth >= before + 1 ? over.reviewsFinally : undefined) ??
+      (nth >= before ? over.reviewsLater : undefined) ??
       over.reviews
     return json(200, listed ?? [])
   })
@@ -369,7 +378,11 @@ export function build(over: Setup = {}) {
               if (over.dismissalsNow === 'throws') throw new Error('the dismissals cannot be read')
               return over.dismissalsNow ?? []
             },
-            log: (row: { repositoryId: string; findingKeys: readonly string[] }) => {
+            log: (row: {
+              repositoryId: string
+              findingKeys: readonly string[]
+              headSha?: string
+            }) => {
               if (over.requestLogged === 'throws') throw new Error('the state cannot be written')
               order.push('request logged')
               requestLogs.push(row)

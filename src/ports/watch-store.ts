@@ -2047,6 +2047,41 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    listLostChangeRequests(since, limit) {
+      checkNow(since)
+      if (!Number.isSafeInteger(limit) || limit <= 0) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      return all(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests
+         WHERE state = 'lost' AND review_id IS NULL AND settled_at >= ? ORDER BY settled_at DESC, job_id DESC LIMIT ?`,
+        since,
+        limit,
+      ).map(requestOf)
+    },
+
+    adoptLostChangeRequest(jobId, reviewId, now) {
+      checkJobId(jobId)
+      checkNow(now)
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
+        throw new StoreError('a request review id must be a positive integer')
+      }
+      return (
+        run(
+          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
+             settled_at = NULL, settled_why = NULL
+           WHERE job_id = ? AND state = 'lost' AND review_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM change_requests o
+               WHERE o.repo = change_requests.repo AND o.number = change_requests.number AND o.state IN ('writing', 'standing'))`,
+          reviewId,
+          now,
+          now,
+          jobId,
+        ) > 0
+      )
+    },
+
     liveChangeRequest(repo, number) {
       checkRepo(repo)
       checkNumber(number)

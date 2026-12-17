@@ -1155,6 +1155,110 @@ describe('a request that may have landed', () => {
   })
 })
 
+describe('a request given up as never made that stands on GitHub after all', () => {
+  /** A row settled as "no request found", with its review not yet known to the ledger. */
+  function givenUp(n = 1, at = T0): number {
+    const id = request(n, { writing: true })
+    assert.equal(store.settleChangeRequest(id, 'not_found', at), true)
+    return id
+  }
+
+  it('is adopted by the next pass: it stands again with its id, the owner is told it did land, and nothing is written', async () => {
+    const r = rig()
+    const id = givenUp()
+    r.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(r.deps)
+    assert.deepEqual([rowOf(1)?.state, rowOf(1)?.reviewId, rowOf(1)?.jobId], ['standing', 321, id])
+    assert.equal(
+      notices().filter((n) => n.episode === `request_adopted:${id}`).length,
+      1,
+      'the owner is told once',
+    )
+    assert.ok(
+      notices().some((n) => JSON.stringify(n).includes(REQUEST_NOTICES.adopted)),
+      JSON.stringify(notices()),
+    )
+    assert.equal(
+      REQUEST_NOTICES.adopted,
+      "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",
+    )
+    assert.deepEqual(dismissals(r), [])
+  })
+
+  it('is not adopted when no request is there, when it is not the latest opinion, or when the head is another', async () => {
+    const cases: [string, unknown[]][] = [
+      ['no request', []],
+      [
+        'the owner reviewed by hand after it',
+        [requestReview(OLD, 'CHANGES_REQUESTED', 321), byHand(400, 'APPROVED')],
+      ],
+      ['dismissed', [requestReview(OLD, 'DISMISSED', 321)]],
+      ['another head', [requestReview(NEW, 'CHANGES_REQUESTED', 321)]],
+      ['a review by hand', [byHand(321, 'CHANGES_REQUESTED')]],
+      ['someone else’s', [requestReview(OLD, 'CHANGES_REQUESTED', 321, 'someone-else')]],
+    ]
+    for (const [name, listed] of cases) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig()
+      givenUp()
+      r.reviews.set(1, listed)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1), null, name)
+      assert.equal(
+        notices().filter((n) => n.episode?.startsWith('request_adopted') === true).length,
+        0,
+        name,
+      )
+    }
+  })
+
+  it('looks only at rows given up in the last 24 hours, and a cut or unreadable list adopts nothing', async () => {
+    const old = rig()
+    givenUp(1, T0 - REQUEST_GIVE_UP_MS - 1)
+    old.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(old.deps)
+    assert.equal(rowOf(1), null, 'a day old')
+    assert.equal(reads(old, 1), 0, 'and not even read')
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    store.pinRepository(REPO, '5001', T0)
+    const cut = rig()
+    givenUp()
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    cut.reviews.set(
+      1,
+      [...crowd.slice(0, 50), requestReview(OLD, 'CHANGES_REQUESTED', 321)].concat(crowd.slice(50)),
+    )
+    await headMovePass(cut.deps)
+    assert.equal(rowOf(1), null, 'a cut list')
+    cut.reviews.set(1, 'fail')
+    await headMovePass(cut.deps)
+    assert.equal(rowOf(1), null, 'an unreadable list')
+  })
+
+  it('writes nothing in a dry pass, while another request stands, and for a pull request that has a live row', async () => {
+    const dry = rig({ dry: true })
+    givenUp()
+    dry.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(dry.deps)
+    assert.equal(rowOf(1), null)
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    store.pinRepository(REPO, '5001', T0)
+    const live = rig()
+    givenUp()
+    const standing = request(1, { head: NEW })
+    live.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
+    await headMovePass(live.deps)
+    assert.equal(rowOf(1)?.jobId, standing, 'the live row is not replaced')
+  })
+})
+
 describe('a pushed commit while a request stands', () => {
   const queued = () => store.listJobs().filter((j) => j.headSha === NEW)
 

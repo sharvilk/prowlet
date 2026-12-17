@@ -21,6 +21,8 @@ import {
   REQUEST_NOTICES,
   clearRequest,
   decideRequestStep,
+  REQUEST_GIVE_UP_MS,
+  findOrphanRequest,
   findOwnRequestReview,
   givesUp,
   nextRefusedCheck,
@@ -45,6 +47,9 @@ export type RequestPassEnv = {
     | 'getLatestReviewRecord'
     | 'listDismissals'
     | 'recordChangeRequest'
+    | 'liveChangeRequest'
+    | 'listLostChangeRequests'
+    | 'adoptLostChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
     | 'markOwnDismissal'
@@ -329,5 +334,63 @@ export async function stepRequest(
     }
   } catch {
     return 'done'
+  }
+}
+
+/** The most given-up rows looked at in one pass. */
+const LOST_LOOKS_PER_PASS = 20
+
+const ADOPTED_LINE =
+  'PRowlet found a request for changes of its own on the pull request that it had given up looking for, and is watching it'
+
+/**
+ * Looks once, with the whole reviews list, at every row given up as "no request found" in the last 24 hours: a request
+ * GitHub made after all (its answer was a refusal, or never came) stands on the pull request with no row to say so. One
+ * that is the viewer's latest opinion, marked and headlined as PRowlet's own, on the head the row logged and known to no
+ * row is adopted: the row stands again with its review id, the owner is told the earlier notice was wrong, and it is taken
+ * back like any other. A cut list, an unreadable one or two candidates change nothing. Never throws; a dry run writes nothing.
+ */
+export async function adoptLostRequests(
+  env: Pick<RequestPassEnv, 'http' | 'store' | 'clock' | 'dry' | 'login' | 'log' | 'counts'>,
+): Promise<void> {
+  if (env.dry) return
+  try {
+    const now = env.clock.now()
+    for (const row of env.store.listLostChangeRequests(
+      now - REQUEST_GIVE_UP_MS,
+      LOST_LOOKS_PER_PASS,
+    )) {
+      try {
+        if (env.store.liveChangeRequest(row.repo, row.number) !== null) continue
+        const reviews = await listAllReviews(env.http, row.repo, row.number)
+        if (reviews === null) continue
+        const known = env.store.changeRequestIds(row.repo, row.number)
+        const look = findOrphanRequest(reviews, env.login, known, row.headSha)
+        if (look.kind !== 'found') continue
+        if (!env.store.adoptLostChangeRequest(row.jobId, look.reviewId, env.clock.now())) continue
+        env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: ADOPTED_LINE })
+        const base = needsYouNotification(
+          {
+            jobId: row.jobId,
+            repo: row.repo,
+            number: row.number,
+            headSha: row.headSha,
+            title: `${row.repo}#${row.number}`,
+          },
+          REQUEST_NOTICES.adopted,
+          env.clock.now(),
+          false,
+        )
+        if (
+          env.store.raiseNotification({ ...base, episode: `request_adopted:${row.jobId}` }) !== null
+        ) {
+          env.counts.notified++
+        }
+      } catch {
+        // one row that cannot be looked at does not stop the others
+      }
+    }
+  } catch {
+    // the rows could not be listed: the next pass tries again
   }
 }

@@ -694,6 +694,73 @@ describe('an answer that was lost or refused', () => {
     assert.match(step.draftText ?? '', /blocker/i)
   })
 
+  describe('right before a request is written, the whole reviews list is read for one that no record has', () => {
+    const OLD_HEAD = sha(0x5e)
+    const orphan = (id = 77, head = OLD_HEAD) => ({
+      id,
+      state: 'CHANGES_REQUESTED',
+      user: { login: OWNER },
+      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(head)}`,
+    })
+
+    it('a request of PRowlet’s own that is the owner’s latest opinion and in no row is the live request: none is made, the review is a Comment', async () => {
+      const t = build({ ...ASKS, reviews: [orphan()] })
+      const step = await t.step()
+      assert.deepEqual([t.w.changed(), t.recorded], [[], [77]])
+      assert.deepEqual(
+        t.requestLogs.map((row) => row.headSha),
+        [OLD_HEAD],
+        'its row is the head its marker names',
+      )
+      assert.equal(t.w.commented().length, 1)
+      assert.equal(
+        step.notification?.summary,
+        `Not requested because: ${NOT_REQUESTED_SUMMARIES.request_standing}.`,
+      )
+      assert.ok(t.tookBackLines.length === 1, 'the history says it was found')
+    })
+
+    it('a list that was cut, or cannot be read, means no request at all: the ordinary Comment, and no row is written', async () => {
+      const crowd = Array.from({ length: 100 }, (_, i) => ({
+        id: 1000 + i,
+        state: 'COMMENTED',
+        user: { login: 'someone' },
+        body: 'a comment',
+      }))
+      for (const reviews of [crowd, 'not a list']) {
+        const t = build({ ...ASKS, reviewsAtOrphanLook: reviews })
+        const step = await t.step()
+        assert.deepEqual([t.w.changed(), t.requestLogs, t.recorded], [[], [], []])
+        assert.equal(t.w.commented().length, 1)
+        assert.equal(step.notification?.kind, 'posted')
+      }
+    })
+
+    it('one a row already has, a hand-made review, and one the owner replaced do not stop the request', async () => {
+      const own = orphan(77)
+      const cases: [string, Setup][] = [
+        ['a row has it', { requestIds: [77] }],
+        [
+          'by hand',
+          {
+            reviews: [{ id: 5, state: 'CHANGES_REQUESTED', user: { login: OWNER }, body: 'mine' }],
+          },
+        ],
+        [
+          'replaced by the owner',
+          {
+            reviews: [own, { id: 90, state: 'APPROVED', user: { login: OWNER }, body: 'by hand' }],
+          },
+        ],
+      ]
+      for (const [name, extra] of cases) {
+        const t = build({ ...ASKS, reviews: [own], ...extra })
+        await t.step()
+        assert.equal(t.w.changed().length, 1, name)
+      }
+    })
+  })
+
   it('the request is looked for twice, a wait between: one that shows up late is the request', async () => {
     const own = {
       id: 91,

@@ -59,7 +59,7 @@ import type {
   HeadMoveReview,
 } from './headMoves.js'
 import type { Limits } from './limits.js'
-import { stepRequest } from './requestPass.js'
+import { adoptLostRequests, stepRequest } from './requestPass.js'
 import { asciiLower } from './marker.js'
 import { findViewerReviews, listReviews, ownerHasNotReviewedSince } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
@@ -105,6 +105,8 @@ export type HeadMovePassDeps = {
     | 'listLiveChangeRequests'
     | 'liveChangeRequest'
     | 'changeRequestIds'
+    | 'listLostChangeRequests'
+    | 'adoptLostChangeRequest'
     | 'recordChangeRequest'
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
@@ -784,6 +786,18 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     }
   } catch {
     return report
+  }
+  // a request that GitHub made although PRowlet was told it had not (and gave up looking for) is found and tracked
+  if (deps.approval !== undefined && login !== null && sameLogin(login, deps.account)) {
+    await adoptLostRequests({
+      http: deps.http,
+      store,
+      clock,
+      dry: deps.dry,
+      login,
+      log,
+      counts: report,
+    })
   }
   if (pulls.length === 0) {
     if (deps.memory !== undefined) deps.memory.unread = ''

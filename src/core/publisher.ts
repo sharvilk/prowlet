@@ -349,6 +349,13 @@ export type ChangesInput = Shared & {
   notMade?: () => boolean
   /** Waits that many milliseconds; used to give GitHub the time it asked for before the Comment that follows a rate-limited request. Absent means no wait. */
   waitRetry?: (ms: number) => Promise<void>
+  /**
+   * Asked right before the request is written, with the keys of the findings it would rest on: reads the whole reviews
+   * list once. `adopted` when a request of PRowlet's own that no ledger row knew of stands on the pull request (it is now
+   * tracked as the live request, and no new one is made), `none` when the list was read and there is none, `unreadable`
+   * when the list was cut or could not be read (no request is made). Absent counts as `none`.
+   */
+  adoptOrphan?: (findingKeys: readonly string[]) => Promise<'adopted' | 'none' | 'unreadable'>
 }
 
 export type PublishInput = DraftInput | CommentInput | ApproveInput | ChangesInput
@@ -1263,6 +1270,7 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
     lookUpOnce: NonNullable<ChangesInput['lookUpOnce']> | null
     notMade: NonNullable<ChangesInput['notMade']> | null
     waitRetry: NonNullable<ChangesInput['waitRetry']> | null
+    adoptOrphan: NonNullable<ChangesInput['adoptOrphan']> | null
   } | null
   foldNits: boolean
   nitDetail: NitDetail
@@ -1470,6 +1478,7 @@ function readInput(given: PublishInput): ReadInput | null {
       lookUpOnce,
       notMade,
       waitRetry,
+      adoptOrphan,
       requestWriter,
       ownerLogin,
       viewerLogin,
@@ -1668,6 +1677,9 @@ function readInput(given: PublishInput): ReadInput | null {
             waitRetry: callable<NonNullable<ChangesInput['waitRetry']>>(waitRetry)
               ? waitRetry
               : null,
+            adoptOrphan: callable<NonNullable<ChangesInput['adoptOrphan']>>(adoptOrphan)
+              ? adoptOrphan
+              : null,
           }
         : null,
       // An approval with comments that ends as a Comment is the Comment that lists the findings. A request for changes
@@ -1740,7 +1752,7 @@ function readLive(answer: unknown): LivePull | null {
 export async function publish(
   given: PublishInput,
   /** Set by the write itself, never by a caller: the request was refused for certain, nothing was made, and the review goes out as the Comment it would have been. */
-  afterRefusal?: 'refused' | 'not_sent',
+  afterRefusal?: 'refused' | 'not_sent' | 'request_standing',
 ): Promise<PublishOutcome> {
   const input = readInput(given)
   if (input === null) return outcome('bad_input')
@@ -1829,10 +1841,23 @@ export async function publish(
         (allInBody) => bodyFor(asking, plan(asking, allInBody).sections, marker, true) !== null,
       )
       if (!fits) return outcome('review_too_long')
-      try {
-        if ((await input.changes.log(keys)) === 'already') return outcome('request_unconfirmed')
-      } catch {
-        requestWhy = 'not_logged'
+      // A request of PRowlet's own that stands although no ledger row has it is the request: no second one is made.
+      if (input.changes.adoptOrphan !== null) {
+        let orphan: 'adopted' | 'none' | 'unreadable' = 'unreadable'
+        try {
+          orphan = await input.changes.adoptOrphan(keys)
+        } catch {
+          // a look that failed is a no
+        }
+        if (orphan === 'adopted') return publish(given, 'request_standing')
+        if (orphan === 'unreadable') requestWhy = 'unreadable'
+      }
+      if (requestWhy === null) {
+        try {
+          if ((await input.changes.log(keys)) === 'already') return outcome('request_unconfirmed')
+        } catch {
+          requestWhy = 'not_logged'
+        }
       }
     }
   }

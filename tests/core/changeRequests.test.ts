@@ -10,8 +10,10 @@ import {
   REQUEST_NOTICES,
   clearRequest,
   decideRequestStep,
+  findOrphanRequest,
   findOwnRequestReview,
   givesUp,
+  lookOwnRequestReview,
   isOwnRequestBody,
   proveOwnRequest,
   settleIfGone,
@@ -233,6 +235,50 @@ describe('finding the request a writing row left on GitHub', () => {
     assert.equal(findOwnRequestReview(two, OWNER, HEAD, [100, 101]), null)
     assert.equal(findOwnRequestReview(two, OWNER, HEAD, [7]), null, 'no earlier one among them')
     assert.equal(findOwnRequestReview([review(100, 'CHANGES_REQUESTED')], OWNER, HEAD, [100]), null)
+  })
+})
+
+describe('telling two marked requests on one head from none', () => {
+  it('says ambiguous for two and none for none, where the finder says null for both', () => {
+    const two = [review(100, 'CHANGES_REQUESTED'), review(101, 'CHANGES_REQUESTED')]
+    assert.equal(lookOwnRequestReview(two, OWNER, HEAD), 'ambiguous')
+    assert.equal(lookOwnRequestReview([], OWNER, HEAD), 'none')
+    assert.equal(lookOwnRequestReview(two, OWNER, HEAD, [100]), 101)
+  })
+})
+
+describe('finding a request no ledger row knows of', () => {
+  const kind = (reviews: HeadMoveReview[], known: number[] = [], head?: string) =>
+    findOrphanRequest(reviews, OWNER, known, head).kind
+  it('is the viewer’s latest opinion, a marked request on any head, in no row', () => {
+    const found = findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [])
+    assert.deepEqual(found, { kind: 'found', reviewId: 100, headSha: HEAD })
+    assert.equal(
+      findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [], OTHER).kind,
+      'none',
+    )
+    assert.equal(
+      findOrphanRequest([review(100, 'CHANGES_REQUESTED')], OWNER, [], HEAD).kind,
+      'found',
+    )
+  })
+
+  it('is not one a row knows, one that is not a request, not the viewer’s, not marked, or no longer the latest opinion', () => {
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED')], [100]), 'none', 'a row has it')
+    assert.equal(kind([review(100, 'DISMISSED')]), 'none')
+    assert.equal(kind([review(100, 'COMMENTED')]), 'none')
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED', { authorLogin: 'quinn' })]), 'none')
+    assert.equal(
+      kind([review(100, 'CHANGES_REQUESTED', { body: `by hand\n${markerFor(HEAD) ?? ''}` })]),
+      'none',
+      'a hand-made review with the marker is not one',
+    )
+    assert.equal(kind([review(100, 'CHANGES_REQUESTED', { body: 'no marker at all' })]), 'none')
+    assert.equal(
+      kind([review(100, 'CHANGES_REQUESTED'), review(101, 'APPROVED', { body: 'by hand' })]),
+      'none',
+      'replaced by the owner’s own review',
+    )
   })
 })
 

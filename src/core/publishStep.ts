@@ -36,7 +36,13 @@
 import { changedFilesOf } from './changedFiles.js'
 import { stillRequests } from './changeRequest.js'
 import type { RequestLevels } from './changeRequest.js'
-import { findOwnRequestReview, fixedKeysAfter, requestStandingFromPanel } from './changeRequests.js'
+import {
+  findOrphanRequest,
+  findOwnRequestReview,
+  fixedKeysAfter,
+  lookOwnRequestReview,
+  requestStandingFromPanel,
+} from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { dismissalReach, fingerprintOf } from './earlierFindings.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
@@ -176,7 +182,12 @@ export type RequestStepInput = {
    * `already` when this pull request has a live row. It asks the attempt's gate first, so a stop before it sends nothing,
    * and it throws when the row cannot be written.
    */
-  log: (row: { repositoryId: string; findingKeys: readonly string[] }) => 'logged' | 'already'
+  log: (row: {
+    repositoryId: string
+    findingKeys: readonly string[]
+    /** The head the request's marker names, when it is not the job's (a request found on an earlier head). */
+    headSha?: string
+  }) => 'logged' | 'already'
   /** The request's review was written or found: the row becomes `standing` with its id. False when it was not `writing`. */
   record: (reviewId: number) => boolean
   /** The request was refused for certain and the reviews show none: the live row is settled as never made. False when there was no live row. */
@@ -341,6 +352,9 @@ export const REQUEST_REFUSED_SENTENCE = 'PRowlet could not request changes: GitH
 /** The same, when the request never left PRowlet (the writer refused to send it). */
 export const REQUEST_NOT_SENT_SENTENCE =
   'PRowlet could not request changes: PRowlet could not send it.'
+/** The history line for a request of PRowlet's own that no ledger row knew of, found on the pull request before a new one was written. */
+const ORPHAN_ADOPTED_EVENT =
+  'PRowlet found a request for changes of its own on the pull request that its records did not have, and is watching it'
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'
 const NOT_OURS_SUMMARY =
@@ -1664,8 +1678,10 @@ async function liveEffect(
           if (look > 0) await input.sleep(RETRY_AFTER_MS)
           const reviews = await listAllReviews(http, repo, job.number)
           if (reviews === null) return 'unreadable'
-          const found = findOwnRequestReview(reviews, viewer, job.headSha, earlierRequestIds(input))
-          if (found !== null) return found
+          const found = lookOwnRequestReview(reviews, viewer, job.headSha, earlierRequestIds(input))
+          // two marked requests on one head cannot be told apart: never "none"
+          if (found === 'ambiguous') return 'unreadable'
+          if (found !== 'none') return found
         }
         return 'none'
       } catch {
@@ -1706,6 +1722,24 @@ async function liveEffect(
         lookUpOnce: lookUpRequestOnce,
         notMade: requests.notMade,
         waitRetry: (ms) => input.sleep(ms),
+        adoptOrphan: async (keys) => {
+          try {
+            const reviews = await listAllReviews(http, repo, job.number)
+            if (reviews === null) return 'unreadable'
+            const look = findOrphanRequest(reviews, viewer, requests.ids())
+            if (look.kind === 'none') return 'none'
+            const logged = requests.log({
+              repositoryId,
+              findingKeys: keys,
+              headSha: look.headSha,
+            })
+            if (logged !== 'logged' || !requests.record(look.reviewId)) return 'unreadable'
+            requests.tookBack(ORPHAN_ADOPTED_EVENT)
+            return 'adopted'
+          } catch {
+            return 'unreadable'
+          }
+        },
       })
     } else if (decision.kind === 'approve') {
       result = await publish({

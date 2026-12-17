@@ -1061,14 +1061,14 @@ export async function claimAndReview(
           await settleIfGone({ http: publishHttp, store, viewer, now: clock.now() }, row)
         },
         dismissalsNow: () => store.listDismissals(target.repo, job.number),
-        log: ({ repositoryId, findingKeys }) => {
+        log: ({ repositoryId, findingKeys, headSha }) => {
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
           if (!gate.admit()) throw new Error('a stop was requested')
           return store.logChangeRequest({
             jobId: job.jobId,
             repo: target.repo,
             number: job.number,
-            headSha: job.headSha,
+            headSha: headSha ?? job.headSha,
             repositoryId,
             now: clock.now(),
             findingKeys,
