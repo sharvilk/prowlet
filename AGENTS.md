@@ -64,7 +64,12 @@ what makes that safe, each has tests that fail when it is loosened, and a change
   stored findings, never a pull request's text or a model's answer.
 - **The pre-trust scan runs on every review** (`src/core/pretrust.ts`): hidden characters and phrases aimed at an AI
   reviewer in the title, description, commit messages, added lines, file names and `REVIEW.md`. A hit means the pull
-  request goes to its owner with no draft, and a scan that throws counts as a hit, never a pass.
+  request goes to its owner with no draft, and a scan that throws counts as a hit, never a pass. Two things are not
+  hits: a zero-width space directly after an `@` in the title, description or a commit message, and a hidden character
+  alone in a line the change adds, other than a tag character or a variation selector 17 to 256; for the second, the
+  model is shown a visible mark, the review says where, and the pull request is never approved. A repository's own
+  instruction file loses only the paragraph a phrase hits, or the whole file when it holds a hidden character, and the
+  review goes on.
 - **A review cannot read the owner's home folders.** Every pass runs with `--permission-mode dontAsk` and a deny rule
   for the credential folders under the home folder, and a tripwire fails a pass that opened a path outside its
   checkout. Never add an allow rule that reaches those folders.

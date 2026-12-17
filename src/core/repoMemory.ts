@@ -8,7 +8,8 @@
 //        ▼  in fill order (AGENTS, CLAUDE, CONTRIBUTING, .github/CONTRIBUTING, readme), each file:
 //   symlink / submodule / other mode ─► no text     binary / invalid UTF-8 / empty ─► no text     past the scan's size ─► too long
 //        │   a read git failed ─► `unreadable`, the review goes on
-//        ▼  scanPreTrust({ repoMemory })  hit ─► file skipped (its rule code is kept, never its text)
+//        ▼  scanRepoFile: a steering hit leaves out that paragraph only (the count and the rule codes are kept, never the
+//        │  text); a hidden character, a limit, or too much flagged ─► file skipped (its rule code is kept)
 //   text ──► the budget (`prompt_repo_memory_chars`, all files together)
 //        │      fits ─► used        crosses ─► cut there, marked          budget already spent ─► left out, named
 //        ▼
@@ -20,7 +21,7 @@
 
 import { headOf, inspectBlob, isRegular } from './gitText.js'
 import type { TreeEntry } from './gitText.js'
-import { scanPreTrust } from './pretrust.js'
+import { scanRepoFile } from './repoParagraphs.js'
 
 /** The kinds of file, in the order they fill the budget: the readme is last, being usually the largest. */
 const REPO_MEMORY_KINDS = [
@@ -60,6 +61,10 @@ type RepoMemoryFileRecord = {
   chars?: number
   /** Characters of the file that did not (cut). */
   leftOut?: number
+  /** Paragraphs the scan left out of a used or cut file; absent when none, and in records kept before this existed. */
+  paragraphs?: number
+  /** The scan's rule codes for those paragraphs. */
+  rules?: string[]
 }
 
 export type RepoMemoryRecord = {
@@ -172,18 +177,6 @@ export function fileTextFrom(rawText: string, cutByGit: boolean, scanChars: numb
   return { ok: true, text: blob.text }
 }
 
-/** The first rule code the scan reports for one file's text, or null when the file is clean. */
-function scanRule(text: string): string | null {
-  const result = scanPreTrust({
-    title: '',
-    body: '',
-    commitMessages: [],
-    diff: '',
-    repoMemory: text,
-  })
-  return result.hit ? (result.signals[0]?.code ?? 'scan-error') : null
-}
-
 /**
  * Gives the file's raw text on demand, so a file the budget has no room for is never read: the text (and whether git
  * ended it at its output cap), `failed` when git could not read it, `aborted` when the review was stopped.
@@ -238,15 +231,17 @@ export async function fillRepoMemory(
       records.push({ ...base, status: parsed.status })
       continue
     }
-    const rule = scanRule(parsed.text)
-    if (rule !== null) {
-      records.push({ ...base, status: 'skipped-by-scan', rule })
+    const scanned = scanRepoFile(parsed.text)
+    if (scanned.kind === 'refused') {
+      records.push({ ...base, status: 'skipped-by-scan', rule: scanned.code })
       continue
     }
-    const { text } = parsed
+    const { text } = scanned
+    const outOf =
+      scanned.kind === 'cut' ? { paragraphs: scanned.paragraphs, rules: scanned.codes } : {}
     if (text.length <= left) {
       files.push({ path: file.path, text })
-      records.push({ ...base, status: 'used', chars: text.length })
+      records.push({ ...base, status: 'used', chars: text.length, ...outOf })
       left -= text.length
       continue
     }
@@ -257,7 +252,13 @@ export async function fillRepoMemory(
       continue
     }
     files.push({ path: file.path, text: kept, leftOut: text.length - kept.length })
-    records.push({ ...base, status: 'cut', chars: kept.length, leftOut: text.length - kept.length })
+    records.push({
+      ...base,
+      status: 'cut',
+      chars: kept.length,
+      leftOut: text.length - kept.length,
+      ...outOf,
+    })
   }
   if (records.every((r) => r.status === 'missing')) return null
   return { files, record: { tip, files: records } }
@@ -271,6 +272,12 @@ export const KIND_NAMES: Record<RepoMemoryKind, string> = {
   readme: 'the readme',
 }
 
+/** "AGENTS.md: 1 paragraph left out by the scan (force-approve)": the count and the rule codes, never the text. */
+export function paragraphsWords(name: string, count: number, rules: readonly string[]): string {
+  const codes = rules.length === 0 ? '' : ` (${rules.join(', ')})`
+  return `${name}: ${count} ${count === 1 ? 'paragraph' : 'paragraphs'} left out by the scan${codes}`
+}
+
 /**
  * What the owner is told about files that were left out, cut or unreadable: names, rule codes and counts only, never a
  * file's text.
@@ -281,12 +288,18 @@ export function repoMemorySentence(record: RepoMemoryRecord | undefined): string
   const skipped = record.files.filter((f) => f.status === 'skipped-by-scan')
   const leftOut = record.files.filter((f) => f.status === 'left-out')
   const cut = record.files.filter((f) => f.status === 'cut')
+  const trimmed = record.files.filter((f) => (f.paragraphs ?? 0) > 0)
   const unreadable = record.files.filter((f) => f.status === 'unreadable')
   const parts: string[] = []
   if (skipped.length > 0) {
     parts.push(
       `repository file${skipped.length === 1 ? '' : 's'} left out by the scan: ` +
         skipped.map((f) => `${named(f)} (${f.rule ?? 'scan'})`).join(', '),
+    )
+  }
+  if (trimmed.length > 0) {
+    parts.push(
+      trimmed.map((f) => paragraphsWords(named(f), f.paragraphs ?? 0, f.rules ?? [])).join(', '),
     )
   }
   if (cut.length > 0) {

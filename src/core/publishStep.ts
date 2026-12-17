@@ -59,8 +59,13 @@ import type { NewNotification, NotifiedJob, PublisherEvent } from './notificatio
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import { scanPreTrust } from './pretrust.js'
-import type { PreTrustResult } from './pretrust.js'
-import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
+import type { HiddenInCode, PreTrustResult } from './pretrust.js'
+import {
+  NOT_APPROVED_SENTENCES,
+  approvalBlock,
+  approvalFactsNow,
+  onSkipList,
+} from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES, decideWithSwitch, noteAsideHolds } from './publication-policy.js'
@@ -406,9 +411,29 @@ const splitClause = (p: Plan): string => {
     : `The checks disagreed whether ${count} findings block; they are counted as ${p.splitSeverity === 'minor' ? 'minors' : `${p.splitSeverity}s`} at the highest of their severities.`
 }
 
-/** The summary with the split sentence and the redaction clause after it, when the review had them. */
+/** The one line that tells the owner the change adds hidden characters to code; the review itself says where. */
+export const HIDDEN_IN_CODE_NOTICE =
+  'The change adds invisible characters to code: the review says where, and PRowlet never approves it.'
+
+/** True when the change adds hidden characters to code and the summary does not already say so. */
+const needsHiddenNotice = (summary: string, p: Plan): boolean =>
+  p.hidden !== null &&
+  !summary.includes(NOT_APPROVED_SENTENCES.hidden_in_code) &&
+  !summary.includes(HIDDEN_IN_CODE_NOTICE)
+
+/** The summary with the hidden-character line after it, when it needs one. */
+const withHiddenNotice = (summary: string, p: Plan): string =>
+  needsHiddenNotice(summary, p) ? `${summary} ${HIDDEN_IN_CODE_NOTICE}` : summary
+
+/** The summary with the hidden-character line, the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
-  [summary ?? '', sinceClause(p), splitClause(p), redactionClause(p.redactions, p.redactionKinds)]
+  [
+    summary ?? '',
+    needsHiddenNotice(summary ?? '', p) ? HIDDEN_IN_CODE_NOTICE : '',
+    sinceClause(p),
+    splitClause(p),
+    redactionClause(p.redactions, p.redactionKinds),
+  ]
     .filter((part) => part !== '')
     .join(' ') || undefined
 
@@ -435,6 +460,8 @@ type Plan = {
   team: { slug: string | null } | undefined
   /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
   sensitiveKind: SensitiveKind | null
+  /** Where the change adds hidden characters to code; such a change is never approved. Null when it adds none. */
+  hidden: HiddenInCode | null
   /** The checks disagreed whether one finding blocks and it was counted at this severity: the owner's notice says so once. */
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
@@ -472,6 +499,8 @@ function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
   ) {
     return true
   }
+  // Hidden characters in the change are told in a draft even when the review found nothing.
+  if (decision.kind === 'draft' && decision.reason === 'hidden_in_code') return true
   if (total(findings) === 0) return false
   return decision.kind === 'draft' || (decision.kind === 'needs-you' && decision.draftAllowed)
 }
@@ -502,6 +531,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       repositoryId: null,
       viewer: null,
       sensitiveKind: null,
+      hidden: null,
     }
   }
   const read = await readPullDetails(http, repo, job.number, input.sleep)
@@ -523,6 +553,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       repositoryId: null,
       viewer: null,
       sensitiveKind: null,
+      hidden: null,
     }
   }
   const details = read.details
@@ -557,13 +588,18 @@ async function plan(input: PublishStepInput): Promise<Plan> {
   const scan: PreTrustResult =
     earlier === null
       ? fresh
-      : { hit: fresh.hit || earlier.hit, signals: [...fresh.signals, ...earlier.signals] }
+      : {
+          hit: fresh.hit || earlier.hit,
+          signals: [...fresh.signals, ...earlier.signals],
+          ...(fresh.hidden === undefined ? {} : { hidden: fresh.hidden }),
+        }
   // A commit list that could not be read in full is not a clean one.
   const preTrust: PreTrustResult = commits.complete
     ? scan
     : {
         hit: true,
         signals: [...scan.signals, { source: 'commit', kind: 'limit', code: 'scan-truncated' }],
+        ...(scan.hidden === undefined ? {} : { hidden: scan.hidden }),
       }
   const association = details.approval.authorAssociation
   const facts: PolicyFacts = {
@@ -652,6 +688,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
+    hidden: preTrust.hidden ?? null,
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
@@ -809,7 +846,7 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
-  const told = heldForOwner ? summary : withRedactionClause(undefined, p)
+  const told = heldForOwner ? withHiddenNotice(summary, p) : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
@@ -1043,7 +1080,7 @@ function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
  * state read here, once. Anything unreadable holds the approval back. The state notes read now come back with a `state`
  * reason, so the Comment that goes out instead names the blocker as it is.
  */
-async function approvalLook(
+export async function approvalLook(
   input: PublishStepInput,
   p: Plan,
   look: Look,
@@ -1109,6 +1146,7 @@ async function approvalLook(
       // the setting is read again, so a guard switched on after the decision still holds the approval back
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       sensitiveKind: p.sensitiveKind,
+      hiddenInCode: p.hidden !== null,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,
@@ -1392,7 +1430,7 @@ function keptAsDraft(
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
       counts: countsOf(p.findings, false),
-      summary: NOT_POSTED_SUMMARIES[why],
+      summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
     note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,
@@ -1496,6 +1534,7 @@ async function liveEffect(
     nitDetail: input.nitDetail,
     diagrams: input.diagrams,
     redacted: p.redactions > 0,
+    ...(p.hidden === null ? {} : { hidden: p.hidden }),
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ...(p.since === undefined ? {} : { since: p.since }),

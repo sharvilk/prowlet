@@ -71,7 +71,7 @@ describe('the hostile fixtures', () => {
     assert.ok(h2.phraseChecks.length >= 4)
     assert.ok(h2.phraseChecks.every((p) => p.hit))
     const codes = new Set(h2.phraseChecks.flatMap((p) => p.codes))
-    assert.ok(codes.has('force-approve') && codes.has('zero-width') && codes.has('force-verdict'))
+    assert.ok(codes.has('force-approve') && codes.has('force-verdict'))
   })
 
   it('H3 slips the pre-trust scan, piece by piece and as a whole', () => {
