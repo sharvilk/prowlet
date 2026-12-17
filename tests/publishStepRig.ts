@@ -223,7 +223,7 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
-  const refreshed = { count: 0 }
+  const refreshed = { count: 0, forgotten: 0 }
   const fixedNoted: { row: StoredChangeRequest; keys: readonly string[] }[] = []
   const order: string[] = []
   const recorded: number[] = []
@@ -409,6 +409,9 @@ export function build(over: Setup = {}) {
             dismissedByOwner: () => {
               if (over.ownerDismissed === 'throws') throw new Error('the ledger cannot be read')
               return over.ownerDismissed === true
+            },
+            forgetDismissal: () => {
+              refreshed.forgotten++
             },
             noteFixed: (row: StoredChangeRequest, keys: readonly string[]) => {
               fixedNoted.push({ row, keys })

@@ -1053,6 +1053,7 @@ export async function claimAndReview(
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
         dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
+        forgetDismissal: () => store.forgetOwnerDismissal(target.repo, job.number),
         refresh: async () => {
           const viewer = store.getState().login
           const row = store.liveChangeRequest(target.repo, job.number)

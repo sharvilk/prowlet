@@ -188,6 +188,34 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     void first
   })
 
+  it('the owner asks while the request stands, dismisses it on GitHub a day later, and a push follows: a Comment, never a request', async () => {
+    const w = make()
+    const seed = await boot(w, { reviewer: bad })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    const first = await boot(w, { reviewer: bad })
+    await first.start(REQUESTS, 2)
+    w.clock.set(w.clock.now() + 30 * MIN)
+    assert.equal(first.store.requestReview('acme/api', 1, w.clock.now()), 'again')
+    const asked = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await asked.start(REQUESTS, 6)
+    assert.equal(w.writes.createChangesReview, 1, 'the asked review found the request standing')
+    const review = w.reviews[0]
+    assert.ok(review)
+    review.state = 'DISMISSED'
+    w.clock.set(w.clock.now() + 24 * 60 * MIN)
+    const pass = await boot(w, { reviewer: bad, advance: () => 30 * MIN })
+    await pass.start(REQUESTS, 4)
+    assert.equal(pass.store.hasOwnerDismissedRequest('acme/api', 1), true)
+    w.state.head = HEAD2
+    w.clock.set(w.clock.now() + 30 * MIN)
+    const push = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await push.start(REQUESTS, 8)
+    assert.equal(w.writes.createChangesReview, 1, 'no second request by itself')
+    assert.ok(comments(w).length >= 1)
+    assert.ok(w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE))
+  })
+
   it('the owner dismisses it and asks for a review before PRowlet noticed: it requests again at once', async () => {
     const { w, first } = await requestedThenDismissed(REQUESTS)
     w.clock.set(w.clock.now() + 30 * MIN)

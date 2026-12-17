@@ -718,18 +718,30 @@ describe('a request the owner dismissed by hand', () => {
     store.close()
   })
 
-  it('an ask for a review lifts it, and a request that stands when the owner asks is not later read as dismissed by them', async () => {
+  it('an ask for a review lifts it; a request that stands when the owner asks is still read as dismissed by them when they dismiss it later', async () => {
     const store = await openWatchStore(':memory:')
     const a = await standing(store)
     assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
     assert.equal(store.hasOwnerDismissedRequest(REPO, 1), true)
     assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 1, T0 + 2)))
     assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false, 'asked: it may request again')
-    // a request standing now: the owner's ask is recorded on it, so its later dismissal is not held against the next review
+    // a request standing at the ask is not marked: its dismissal after the ask is the owner's, and holds the next review
     const b = await standing(store, 2)
     assert.ok(['again', 'queued', 'moved-up'].includes(store.requestReview(REPO, 2, T0 + 3)))
     assert.equal(store.settleChangeRequest(b, 'already_dismissed', T0 + 4), true)
-    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), false)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), true)
+    store.close()
+  })
+
+  it('forgetting the dismissal lifts it for that pull request only', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = await standing(store)
+    const b = await standing(store, 2)
+    assert.equal(store.settleChangeRequest(a, 'already_dismissed', T0 + 1), true)
+    assert.equal(store.settleChangeRequest(b, 'already_dismissed', T0 + 1), true)
+    store.forgetOwnerDismissal(REPO, 1)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 1), false)
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 2), true)
     store.close()
   })
 

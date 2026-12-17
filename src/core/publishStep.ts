@@ -183,8 +183,10 @@ export type RequestStepInput = {
   notMade: () => boolean
   /** Settles the live row when its request is already gone from GitHub (`settleIfGone`), so nothing is said to stand that does not. Reviews that cannot be read leave it. */
   refresh: () => Promise<void>
-  /** Whether the owner dismissed PRowlet's request on this pull request by hand and has not asked for a review since; it throws when the database cannot be read. */
+  /** Whether the owner dismissed PRowlet's request on this pull request by hand and no review they asked for has started since; it throws when the database cannot be read. */
   dismissedByOwner: () => boolean
+  /** Lifts that block: a review the owner asked for is starting. */
+  forgetDismissal: () => void
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -1224,7 +1226,7 @@ export async function requestLook(
   try {
     if (requests.live() !== null) return 'request_standing'
     if (requests.stuck()) return 'request_refused_before'
-    if (requests.dismissedByOwner()) return 'owner_dismissed_request'
+    if (input.job.asked === 0 && requests.dismissedByOwner()) return 'owner_dismissed_request'
   } catch {
     return 'unreadable'
   }
@@ -1892,6 +1894,14 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
         await input.requests?.refresh()
       } catch {
         // a row that cannot be checked stays as it is
+      }
+      // a review the owner asked for may request changes whatever was dismissed before, and lifts the block for the next one
+      if (input.job.asked > 0) {
+        try {
+          input.requests?.forgetDismissal()
+        } catch {
+          // the block stays; this review is allowed to request all the same
+        }
       }
     }
     let p = await plan(input)

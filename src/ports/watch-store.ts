@@ -605,10 +605,9 @@ export const MIGRATIONS: readonly string[] = [
   // Version 28: three columns of the request ledger. `fixed_keys`: which of the findings a request rests on were answered
   // fixed by a review that went out on its findings (the next review is asked only about what the last one still listed,
   // so a problem fixed in one push has to be remembered until the others are fixed too); JSON text of finding keys.
-  // `own_dismissal` is set when PRowlet is about to dismiss the request itself, or the owner asked for a review while it
-  // stood: a dismissed review is then not the owner's doing. `dismissed_by_owner` is set when a row settles as already
-  // dismissed without that, and cleared when the owner asks for a review of the pull request: until then PRowlet does
-  // not request changes there again by itself. A row from before has none of these.
+  // `own_dismissal` is set when PRowlet is about to dismiss the request itself: a dismissed review is then not the
+  // owner's doing. `dismissed_by_owner` is set when a row settles as already dismissed without that, and cleared when a
+  // review the owner asked for starts: until then PRowlet does not request changes there again by itself. A row from before has none of these.
   `
   ALTER TABLE change_requests ADD COLUMN fixed_keys TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE change_requests ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;
@@ -2157,6 +2156,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    forgetOwnerDismissal(repo, number) {
+      checkRepo(repo)
+      run(
+        `UPDATE change_requests SET dismissed_by_owner = 0 WHERE repo = ? AND number = ? AND dismissed_by_owner = 1`,
+        repo.toLowerCase(),
+        number,
+      )
+    },
+
     hasStuckChangeRequest(repo) {
       checkRepo(repo)
       return (
@@ -3039,17 +3047,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     requestReview(repo, number, now, draft) {
       return transaction(() => {
-        // The owner asking for a review lets PRowlet request changes again after they dismissed its request, and a
-        // request standing now is not told apart from one dismissed after this ask.
+        // The owner asking for a review lets PRowlet request changes again after they dismissed its request. A request
+        // that stands at the ask is not marked: a dismissal of it after the ask is still the owner's, and the next review
+        // PRowlet makes by itself is a Comment.
         const owner = {
           asked: (): void => {
             run(
               `UPDATE change_requests SET dismissed_by_owner = 0 WHERE repo = ? AND number = ? AND dismissed_by_owner = 1`,
-              repo.toLowerCase(),
-              number,
-            )
-            run(
-              `UPDATE change_requests SET own_dismissal = 1 WHERE repo = ? AND number = ? AND ${LIVE_REQUEST}`,
               repo.toLowerCase(),
               number,
             )

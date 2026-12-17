@@ -497,6 +497,16 @@ describe('the ledger', () => {
     assert.deepEqual([unreadable.w.changed(), unreadable.order], [[], []])
   })
 
+  it('a review the owner asked for requests changes although a dismissal is on record, and lifts the block; one they did not ask for does not', async () => {
+    const asked = build({ ...ASKS, ownerDismissed: true, asked: 1 })
+    await asked.step()
+    assert.equal(asked.w.changed().length, 1, 'asked: the request goes out')
+    assert.equal(asked.refreshed.forgotten, 1, 'and the block is lifted')
+    const unasked = build({ ...ASKS, ownerDismissed: true })
+    await unasked.step()
+    assert.deepEqual([unasked.w.changed(), unasked.refreshed.forgotten], [[], 0])
+  })
+
   it('looks once, before it decides, whether the request is still on GitHub, in a live run only; a look that fails changes nothing', async () => {
     const live = build({ ...ASKS })
     await live.step()
