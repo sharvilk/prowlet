@@ -107,6 +107,11 @@ export type PublishFindings = {
    * they point. Absent when nothing was absorbed.
    */
   folded?: Readonly<Record<string, readonly CleanedFinding[]>>
+  /**
+   * The ids of the `blocking` entries that may ask for changes (see changeRequest.ts). Absent when the repository's
+   * levels were not given. Nothing here renders it.
+   */
+  requesting?: readonly string[]
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -1207,6 +1212,19 @@ function readFolded(
   return copy
 }
 
+/** A copy of the `requesting` ids, or undefined when there are none given, or null when one is not the id of a listed standing entry. */
+function readRequesting(
+  value: unknown,
+  blocking: readonly CleanedFinding[],
+): readonly string[] | undefined | null {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return null
+  const listed = new Set<string>(blocking.map((entry) => entry.id))
+  const ids: unknown[] = [...value]
+  const named = ids.filter((id): id is string => typeof id === 'string' && listed.has(id))
+  return named.length === ids.length && new Set(named).size === named.length ? named : null
+}
+
 /**
  * The input tested field by field against its declared type, each field read once, or null. Nothing
  * else in `publish` runs before this, and nothing after it reads `given` again.
@@ -1331,6 +1349,8 @@ function readInput(given: PublishInput): ReadInput | null {
       groups.nits,
     ])
     if (foldedIn === null) return null
+    const requestingIn = readRequesting(findings.requesting, groups.blocking)
+    if (requestingIn === null) return null
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
       !groups.questions.every((f) => isAboveNit(f.severity)) ||
@@ -1354,6 +1374,7 @@ function readInput(given: PublishInput): ReadInput | null {
         dropped: groups.dropped,
         nits: groups.nits,
         ...(foldedIn === undefined ? {} : { folded: foldedIn }),
+        ...(requestingIn === undefined ? {} : { requesting: requestingIn }),
       },
       lensesRan: lenses,
       notOpened: skipped,

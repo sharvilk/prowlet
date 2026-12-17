@@ -599,6 +599,8 @@ export async function postSettingsNow(
       loweredHoldsApproval: settings.loweredHoldsApproval,
       noteAsideHoldsApproval: settings.noteAsideHoldsApproval,
       refutedHoldsApproval: settings.refutedHoldsApproval,
+      requestChanges: settings.requestChanges,
+      requestLevels: settings.requestLevels,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }

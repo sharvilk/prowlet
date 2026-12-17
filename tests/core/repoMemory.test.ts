@@ -489,6 +489,7 @@ describe('who is given the files', () => {
     body: 'It was wrong.',
     lens: 'correctness',
     claim: false,
+    verified: true,
     kind: 'blocking',
     deletedBefore: false,
   }

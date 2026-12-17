@@ -110,6 +110,7 @@ function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): Ke
   const { coverage } = panel
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
   return {
+    verdictsKept: true,
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered),
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),

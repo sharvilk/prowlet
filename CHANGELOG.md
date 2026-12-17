@@ -52,6 +52,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
   found and watched after the restart, like any other approval of its own.
+- A finding from an earlier review that the second check had never confirmed is no longer shown as "checked and
+  confirmed" in a later review of the same pull request: it keeps being shown as not double-checked. This holds for
+  reviews made from this version on; a finding carried from a review made by an earlier version is shown as not
+  double-checked too, because that review's record cannot say whether the second check confirmed it. It still counts
+  against an approval exactly as before.
 
 ## [0.1.0-beta.13] - 2026-12-16
 

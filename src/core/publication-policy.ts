@@ -196,6 +196,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.blockingSecurity) ||
     !count(v.blockingIntent) ||
     v.blockingMinors + v.blockingMajors + v.blockingSecurity + v.blockingIntent !== v.blocking ||
+    (v.requesting !== undefined && (!count(v.requesting) || v.requesting > v.blocking)) ||
     !count(v.dropped) ||
     !count(v.refutedTrace) ||
     v.refutedTrace > v.dropped ||
