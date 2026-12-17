@@ -223,7 +223,15 @@ export function repoFilesDocument(
     .map((f) => ({
       name: cleanText(f.path ?? KIND_NAMES[f.kind] ?? 'a file', FILE_NAME_MAX),
       words:
-        (FILE_WORDS[f.status] ?? 'Not used') +
+        (f.status === 'used' && typeof f.paragraphs === 'number' && f.paragraphs > 0
+          ? 'Used'
+          : (FILE_WORDS[f.status] ?? 'Not used')) +
+        (typeof f.paragraphs === 'number' && f.paragraphs > 0
+          ? `, ${f.paragraphs} ${f.paragraphs === 1 ? 'paragraph' : 'paragraphs'} left out by the scan` +
+            (Array.isArray(f.rules) && f.rules.length > 0
+              ? ` (${f.rules.map((r) => cleanText(String(r), 40)).join(', ')})`
+              : '')
+          : '') +
         (f.status === 'skipped-by-scan' && typeof f.rule === 'string'
           ? ` (${cleanText(f.rule, 40)})`
           : ''),

@@ -152,6 +152,23 @@ const isObject = (o: unknown): o is Record<string, unknown> =>
   typeof o === 'object' && o !== null && !Array.isArray(o)
 const stringOrNull = (s: unknown): boolean => s === null || typeof s === 'string'
 
+/** The places of hidden characters in added lines, as the scan reports them: a file, a line, a code point, and a count of the rest. */
+function wellFormedHidden(hidden: unknown): boolean {
+  if (!isObject(hidden) || !Array.isArray(hidden.places) || !count(hidden.more)) return false
+  return (hidden.places as unknown[]).every(
+    (place) =>
+      isObject(place) &&
+      text(place.path) &&
+      typeof place.line === 'number' &&
+      Number.isInteger(place.line) &&
+      place.line >= 1 &&
+      typeof place.cp === 'number' &&
+      Number.isInteger(place.cp) &&
+      place.cp >= 0 &&
+      place.cp <= 0x10ffff,
+  )
+}
+
 /** The facts, opt-in, labels, files and scan are all present and of the right type. */
 function wellFormedInput(input: PolicyInput): boolean {
   const { facts, optIn, labels, files, preTrust } = input
@@ -163,6 +180,7 @@ function wellFormedInput(input: PolicyInput): boolean {
     !Array.isArray(files)
   )
     return false
+  if (preTrust.hidden !== undefined && !wellFormedHidden(preTrust.hidden)) return false
   if (
     !files.every(
       (f) =>
@@ -385,6 +403,7 @@ function gatesOf(
     unreadHolds: approvalInput?.requireFullRead !== false && verdict.unreadFiles > 0,
     sensitiveKind: firstSensitiveKind(input.files),
     deletionsUnsearched: verdict.deletionsUnsearched,
+    hiddenInCode: input.preTrust.hidden !== undefined,
   })
 }
 
@@ -555,5 +574,7 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (posting) return { kind: 'comment', reason: 'no_blocking', notApproved: why }
   // Nits do not block approval; the publisher posts every one with it.
   if (verdict.nits > 0) return { kind: 'draft', reason: 'nits' }
+  // Hidden characters in the change's added lines are told to the owner in a draft even when there is nothing else to say.
+  if (input.preTrust.hidden !== undefined) return { kind: 'draft', reason: 'hidden_in_code' }
   return { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true }
 }

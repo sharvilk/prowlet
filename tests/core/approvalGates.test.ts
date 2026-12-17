@@ -43,6 +43,7 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   unreadHolds: false,
   sensitiveKind: null,
   deletionsUnsearched: false,
+  hiddenInCode: false,
   closed: false,
   reviewedBaseRef: 'main',
   reviewedHead: HEAD,
@@ -80,6 +81,7 @@ describe('the approval gates', () => {
       { deletionsUnsearched: true },
       'deletions_unsearched',
     ],
+    ['hidden characters in added lines', { hiddenInCode: true }, 'hidden_in_code'],
     ['the pull request is closed', { closed: true }, 'closed'],
     [
       'the pull request targets another base now',
@@ -203,6 +205,7 @@ describe('the approval gates', () => {
       labelBlocks: true,
       intentRan: false,
       unreadHolds: true,
+      hiddenInCode: true,
       closed: true,
       currentHead: 'b'.repeat(40),
       state: null,
@@ -217,7 +220,8 @@ describe('the approval gates', () => {
       [{ requested: true }, 'label'],
       [{ labelBlocks: false }, 'lens'],
       [{ intentRan: true }, 'unread'],
-      [{ unreadHolds: false }, 'closed'],
+      [{ unreadHolds: false }, 'hidden_in_code'],
+      [{ hiddenInCode: false }, 'closed'],
       [{ closed: false }, 'head_moved'],
       [{ currentHead: HEAD }, 'unreadable'],
     ]
