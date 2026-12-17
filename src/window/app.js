@@ -24,6 +24,7 @@ import {
   countWords,
   NeedsOpen,
   answeredBadly,
+  copyFindings,
   copyLink,
   copyTarget,
   canSelectTab,
@@ -33,6 +34,7 @@ import {
   comesNextView,
   FULL_READ_MS,
   fetchJson,
+  findingsToCopy,
   fitTabs,
   frameErrorView,
   hashAction,
@@ -773,6 +775,17 @@ function changeActivity(change) {
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
+  if (button.dataset.copy === 'findings') {
+    const at = location.hash
+    const clipboard = window.navigator.clipboard
+    const result = await copyFindings(
+      findingsToCopy(last?.data),
+      clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
+    )
+    if (location.hash !== at || !signedIn) return
+    showNotice(result.say, result.copied ? COPIED_LIFETIME_MS : null)
+    return
+  }
   const focusWas = document.activeElement
   const url = copyTarget(button.dataset)
   const at = location.hash

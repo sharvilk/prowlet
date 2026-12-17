@@ -11,6 +11,8 @@ import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
+import { reviewFacts, stopLines, todoOf } from './stopCard.js'
+import type { StopCard } from './stopCard.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
 import type { PullView } from './views.js'
@@ -32,6 +34,8 @@ export type PullStory = {
   pending: string | null
   /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
   held: string | null
+  /** What the "why it needs you" card adds about the review that stopped on this commit; null when no review was kept of it. */
+  stop: StopCard | null
   /** No review ran for the newest commit: PRowlet stopped before reading it (a fork, a sensitive or too big change). */
   notRun: boolean
   /** What happened last, in words; shown when nothing waits on the owner. */
@@ -231,6 +235,32 @@ function keptNoMore(
   return `${did} with ${word}; the review itself is no longer kept.${stands}`
 }
 
+/** The review is of the same commit as a job that is waiting or running now, which reads the same text. */
+const REVIEW_ON_ITS_WAY: ReadonlySet<string> = new Set(['queued', 'backlog', 'reviewing'])
+
+/** What the card says of a review that stopped on a commit: where the scan hit, what became of the findings, what to do. */
+function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | null): StopCard {
+  const { posted, gate } = reviewFacts(detail.postedKind, detail.gate, detail.counts)
+  const newest = view.jobs[0]
+  const sameCommit =
+    newest !== undefined &&
+    newest.id !== detail.jobId &&
+    REVIEW_ON_ITS_WAY.has(newest.state) &&
+    newest.headSha.toLowerCase() === detail.headSha.toLowerCase()
+  const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
+  return {
+    stopped: detail.scan === null ? [] : stopLines(detail.scan),
+    posted,
+    gate,
+    todo: detail.scan === null ? null : todoOf(detail.scan),
+    again:
+      sameCommit && onScan
+        ? 'The new review reads the same commit, so it will stop the same way.'
+        : null,
+    copy: detail.forAuthor !== null,
+  }
+}
+
 export function pullStory(
   view: PullView,
   detail: PullDetail | null,
@@ -361,6 +391,7 @@ export function pullStory(
     pending,
     held,
     notRun,
+    stop: detail === null || stopNotice === undefined ? null : stopCardOf(view, detail, whyNothing),
     review:
       detail === null
         ? null

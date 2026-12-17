@@ -267,7 +267,14 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     }
     lines.push(main)
     if (selected && item.why !== null) {
-      lines.push([span(`${lead}    ${safe(item.why)}`, 'normal')])
+      const why = `${lead}    ${safe(item.why)}`
+      // what stopped it, and where, follows the reason when the row has room for both
+      const stop =
+        item.repo === null || item.number === null
+          ? undefined
+          : state.snapshot.pulls[pullKey(item.repo, item.number)]?.findings?.stop
+      const both = stop === undefined ? why : `${why} ${safe(stop)}`
+      lines.push([span(widthOf(both) < width ? both : why, 'normal')])
       selectedLength = 2
     }
   }

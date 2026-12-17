@@ -44,8 +44,8 @@ import {
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
-import { scanPreTrust } from './pretrust.js'
-import type { HiddenInCode, PreTrustResult } from './pretrust.js'
+import { locateSignals, scanPreTrust } from './pretrust.js'
+import type { HiddenInCode, PreTrustResult, ScanStops } from './pretrust.js'
 import {
   NOT_APPROVED_SENTENCES,
   approvalBlock,
@@ -204,6 +204,8 @@ export type PublishStepResult = {
   moved?: true
   /** The body of the review this step had written (a draft, a Comment or an approval), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
   draftText?: string
+  /** Where the pre-trust scan hit, when it is what stopped the review. For the review record only. */
+  scan?: ScanStops
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -394,6 +396,8 @@ type Plan = {
   viewer: string | null
   /** The pull request's state at the reviewed head, read once for the decision; undefined when the decision did not need it. */
   state?: PrState | null
+  /** Where the pre-trust scan hit, when it is what stopped the review. */
+  scan?: ScanStops
 }
 
 const total = (f: PublishFindings): number =>
@@ -584,6 +588,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
+    ...(decision.kind === 'needs-you' && decision.reason === 'pretrust_hit'
+      ? { scan: locateSignals(input.diff, preTrust.signals) }
+      : {}),
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
@@ -1318,8 +1325,9 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
   const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
     const p = await plan(input)
-    if (input.dry) return dryEffect(input, p)
-    const step = await liveEffect(input, p, trace)
+    const found = p.scan === undefined ? {} : { scan: p.scan }
+    if (input.dry) return { ...dryEffect(input, p), ...found }
+    const step = { ...(await liveEffect(input, p, trace)), ...found }
     return trace.body === undefined ? step : { ...step, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)

@@ -12,6 +12,7 @@
 import { stripHidden } from './markup.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
 import type {
@@ -106,7 +107,28 @@ function refusedCoverage(panel: PanelResult): { noteRefused?: Record<string, num
   return { noteRefused: counts }
 }
 
-function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): KeptCoverage {
+/** The scan's stops as stored: each path cleaned like any stored text, the code point and line kept as numbers. */
+function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
+  if (scan === undefined) return {}
+  return {
+    scan: {
+      total: scan.total,
+      signals: scan.signals.map((s) => ({
+        source: s.source,
+        code: s.code,
+        ...(s.path === undefined ? {} : { path: cleanForRecord(s.path) }),
+        ...(s.line === undefined ? {} : { line: s.line }),
+        ...(s.cp === undefined ? {} : { cp: s.cp }),
+      })),
+    },
+  }
+}
+
+function coverageOf(
+  panel: PanelResult,
+  foldDuplicates: boolean | undefined,
+  scan: ScanStops | undefined,
+): KeptCoverage {
   const { coverage } = panel
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
   return {
@@ -120,6 +142,7 @@ function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): Ke
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
     ...refusedCoverage(panel),
+    ...scanOf(scan),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),
   }
 }
@@ -152,7 +175,7 @@ export type BuildRecordInput = {
   /** The runs the review used, in order (`PanelReviewResult.passUsage`). */
   passUsage: readonly { usage: RunUsage }[]
   /** What the publish step did: its outcome row and the review body it wrote, if any. */
-  step: { outcome?: NewOutcome; draftText?: string }
+  step: { outcome?: NewOutcome; draftText?: string; scan?: ScanStops }
   /** The `fold_duplicates` setting the review was written up with; kept in the record. */
   foldDuplicates?: boolean
   now: number
@@ -173,7 +196,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates),
+    coverage: coverageOf(panel, input.foldDuplicates, step.scan),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
     reviewId: step.outcome?.reviewId ?? null,

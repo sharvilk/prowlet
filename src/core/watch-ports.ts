@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { ScanStops } from './pretrust.js'
 import type { RepoMemoryRecord } from './repoMemory.js'
 import type {
   PendingCheck,
@@ -165,6 +166,8 @@ export type KeptCoverage = {
   noteRefused?: Record<string, number>
   /** The default branch's tip and what happened to each of the repository's own instruction files (status and rule code, never text). Absent when the review read none. */
   repoMemory?: RepoMemoryRecord
+  /** Where the pre-trust scan hit when it stopped the review: at most five signals (source, code, file, line and character, never the text that matched) and how many there were in all. Absent when the scan did not stop it, and on a record made before this was kept. */
+  scan?: ScanStops
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

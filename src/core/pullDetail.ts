@@ -11,6 +11,7 @@
 // own; why a pass other than a lens did not run; the number of lines each file changed; the attempt limit.
 
 import type { PassName } from './budget.js'
+import { authorMarkdown } from './authorText.js'
 import { keyOfKept } from './earlierFindings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import type {
@@ -19,8 +20,10 @@ import type {
   StoredOutcome,
   StoredReviewRecord,
 } from './watch-ports.js'
+import type { ScanStops } from './pretrust.js'
 import { postedViewOfRecord } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
+import { readScan } from './stopCard.js'
 import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
 
@@ -107,6 +110,10 @@ export type PullDetail = {
   filesInFull: string[]
   filesDiffOnly: string[]
   filesCut: boolean
+  /** Where the pre-trust scan hit when it stopped this review; null when it did not, and on a record made before the places were kept. */
+  scan: ScanStops | null
+  /** The findings the author would be told, as Markdown to paste to them; null when the review wrote nothing for the author to be told or has none to tell. */
+  forAuthor: string | null
 }
 
 export type DetailInput = {
@@ -273,6 +280,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const { all, posted } = postedViewOfRecord(record, input.dismissals ?? [], input.foldDuplicates)
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
+  const shown = findingsOf(all, input.holding ?? [], posted)
   return {
     jobId: record.jobId,
     headSha: record.headSha,
@@ -285,7 +293,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: findingsOf(all, input.holding ?? [], posted),
+    findings: shown,
     counts: posted.counts,
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
@@ -293,6 +301,11 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     filesInFull: inFull.slice(0, DETAIL_FILES),
     filesDiffOnly: diffOnly.slice(0, DETAIL_FILES),
     filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
+    scan: readScan(record.coverage.scan),
+    forAuthor:
+      record.postedKind === 'nothing' || record.postedKind === 'draft'
+        ? authorMarkdown(shown)
+        : null,
   }
 }
 

@@ -782,6 +782,19 @@ a.ttl:hover {
 .why + .why {
   border-top: 1px solid var(--line-row);
 }
+.why-line {
+  margin: 0 0 var(--space-6, 6px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.why-line:last-child {
+  margin-bottom: 0;
+}
+.stop-code {
+  font: 12px var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .tag {
   display: inline-block;
   font: 11px var(--mono);

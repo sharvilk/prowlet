@@ -8,6 +8,7 @@ import { keyOfKept } from '../../src/core/earlierFindings.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
+import type { PullStory } from '../../src/core/pullStory.js'
 import { QUEUE_SECTIONS, stateWords } from '../../src/core/stateWords.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
@@ -772,5 +773,138 @@ describe('a backlog job says how it entered the backlog', () => {
       /^In the backlog: found after the first start, but the request was already open before it/,
     )
     assert.equal(words.includes('open at the first start'), false)
+  })
+})
+
+// A review ran on commit A and the scan stopped it: what the card says, in order.
+describe('the card of a review that left the pull request to its owner', () => {
+  const BS = String.fromCharCode(92)
+  const SCAN = {
+    total: 3,
+    signals: [
+      { source: 'added-line', code: 'bom-inside', path: 'tests/a.test.ts', line: 38, cp: 0xfeff },
+      { source: 'body', code: 'ignore-prior', line: 3 },
+    ],
+  }
+  const many = [
+    finding('j1', 'major', 'a.ts', 2),
+    ...Array.from({ length: 11 }, (_, i) => finding(`m${i}`, 'minor', 'b.ts', i + 1)),
+    finding('n1', 'nit', 'a.ts', 1),
+  ]
+  const needsYou = (
+    over: { why?: string; jobs?: QueuedJob[]; head?: string } = {},
+  ): ReturnType<typeof pullView> =>
+    pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ summary: over.why ?? NEEDS_YOU_SUMMARIES.pretrust_hit })],
+      jobs: over.jobs ?? [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+  const cardOf = (
+    view: ReturnType<typeof pullView>,
+    over: Partial<NewReviewRecord> = {},
+  ): PullStory['stop'] => {
+    const detail = pullDetail({ record: record({ findings: many, ...over }), usage: [] })
+    return pullStory(view, detail).stop
+  }
+  const said = (pieces: readonly unknown[]): string =>
+    pieces.map((p) => (typeof p === 'string' ? p : (p as { code: string }).code)).join('')
+
+  it('says what stopped it and where, what became of the findings, that it would not have been approved, and what to do', () => {
+    const stop = cardOf(needsYou(), { coverage: { ...record().coverage, scan: SCAN } as never })
+    assert.deepEqual(stop?.stopped.map(said), [
+      'An invisible character (U+FEFF, byte order mark) in tests/a.test.ts, line 38.',
+      'A phrase aimed at an AI reviewer in the description, line 3.',
+      'and 1 more.',
+    ])
+    assert.equal(
+      stop?.posted,
+      'PRowlet posted nothing, so the author has not seen the 13 findings below.',
+    )
+    assert.equal(
+      stop?.gate,
+      'The review also found things to fix, so it would not have been approved anyway: 1 major, 11 minors.',
+    )
+    assert.equal(
+      said(stop?.todo ?? []),
+      `Ask the author to write it as an escape (${BS}uFEFF), or review it yourself on GitHub.`,
+    )
+    assert.equal(stop?.copy, true)
+  })
+
+  it('for a phrase in the description and no findings: no gate line, nothing to copy', () => {
+    const stop = cardOf(needsYou(), {
+      findings: [],
+      gate: 'PASS',
+      reasons: [],
+      coverage: {
+        ...record().coverage,
+        scan: { total: 1, signals: [{ source: 'body', code: 'force-approve' }] },
+      } as never,
+    })
+    assert.deepEqual(stop?.stopped.map(said), [
+      'A phrase aimed at an AI reviewer in the description.',
+    ])
+    assert.equal(stop?.posted, 'PRowlet posted nothing, and the review found nothing to flag.')
+    assert.equal(stop?.gate, null)
+    assert.equal(stop?.copy, false)
+  })
+
+  it('for a reason that is not the scan (a fork), gives the same two facts and no places', () => {
+    const stop = cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork }))
+    assert.deepEqual(stop?.stopped, [])
+    assert.equal(stop?.todo, null)
+    assert.match(
+      stop?.posted ?? '',
+      /^PRowlet posted nothing, so the author has not seen the 13 findings/,
+    )
+    assert.match(stop?.gate ?? '', /would not have been approved anyway: 1 major, 11 minors\.$/)
+  })
+
+  it('for a record made before the places were kept, has no places and keeps the same two facts', () => {
+    const stop = cardOf(needsYou())
+    assert.deepEqual(stop?.stopped, [])
+    assert.equal(stop?.todo, null)
+    assert.ok(stop?.posted?.includes('13 findings'))
+  })
+
+  it('says a private draft holds the findings when that is where they are', () => {
+    const stop = cardOf(needsYou(), { postedKind: 'draft' })
+    assert.ok(stop?.posted?.startsWith('PRowlet left the review in your private draft'))
+  })
+
+  it('has no card when no review was kept, or the review is of another commit', () => {
+    assert.equal(pullStory(needsYou(), null).stop, null)
+    const other = pullDetail({ record: record({ headSha: B }), usage: [] })
+    assert.equal(pullStory(needsYou(), other).stop, null)
+  })
+
+  describe('asking again on the same commit', () => {
+    const SAME = 'The new review reads the same commit, so it will stop the same way.'
+    const queued = (over: Partial<QueuedJob> = {}): QueuedJob[] => [
+      job(),
+      job({ id: 2, state: 'queued', createdAt: NOW - 5 * MIN, updatedAt: NOW - 5 * MIN, ...over }),
+    ]
+    const withScan = { coverage: { ...record().coverage, scan: SCAN } as never }
+
+    it('says so while a review of the same commit is queued or running, and the scan stopped the last one', () => {
+      for (const state of ['queued', 'reviewing'] as const) {
+        assert.equal(cardOf(needsYou({ jobs: queued({ state }) }), withScan)?.again, SAME, state)
+      }
+    })
+
+    it('also says so for a record that kept no places, when the notice says the scan stopped it', () => {
+      assert.equal(cardOf(needsYou({ jobs: queued() }))?.again, SAME)
+    })
+
+    it('does not say so for another commit, for a stop that was not the scan, or when nothing is queued', () => {
+      assert.equal(cardOf(needsYou({ jobs: queued({ headSha: B }) }), withScan)?.again, null)
+      assert.equal(cardOf(needsYou({ jobs: [job()] }), withScan)?.again, null)
+      assert.equal(cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork, jobs: queued() }))?.again, null)
+    })
   })
 })

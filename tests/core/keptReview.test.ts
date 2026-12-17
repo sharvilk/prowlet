@@ -243,4 +243,37 @@ describe('the record of a finished review', () => {
     assert.equal(rec.coverage.diffOnly.length, 2)
     assert.equal(rec.coverage.deleted.length + rec.coverage.binary.length, 2)
   })
+
+  it('keeps where the scan hit, with the path cleaned like any stored text, and nothing when it did not stop the review', () => {
+    const { panel } = panelRun({ kept: [finding('f1')] })
+    const scan = {
+      total: 7,
+      signals: [
+        {
+          source: 'added-line' as const,
+          code: 'bom-inside',
+          path: `${HOME}${ZERO_WIDTH}`,
+          line: 38,
+          cp: 0xfeff,
+        },
+        { source: 'body' as const, code: 'ignore-prior', line: 2 },
+      ],
+    }
+    const rec = buildReviewRecord({ job, panel, passUsage: [], step: { scan }, now: 1 })
+    assert.equal(rec.coverage.scan?.total, 7)
+    assert.deepEqual(rec.coverage.scan?.signals[1], {
+      source: 'body',
+      code: 'ignore-prior',
+      line: 2,
+    })
+    const first = rec.coverage.scan?.signals[0]
+    assert.deepEqual([first?.line, first?.cp], [38, 0xfeff])
+    assert.ok(
+      first?.path !== undefined &&
+        !first.path.includes('/Users/alice') &&
+        !first.path.includes(ZERO_WIDTH),
+    )
+    const none = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    assert.equal('scan' in none.coverage, false)
+  })
 })

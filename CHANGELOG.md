@@ -12,6 +12,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request that needs you now says why. The card names what stopped the review and where (an invisible character
+  with its code, the file and the line; a phrase aimed at an AI reviewer in the description), says that PRowlet posted
+  nothing so the author has not seen the findings, says when the review also found things to fix and would not have been
+  approved anyway, and says what to do (write the character as an escape, or review it yourself). The same two facts show
+  for every other reason that has a review. Reviews kept before this have no places, so their card keeps its old sentence.
+  The terminal shows the first line of it on the selected row when it fits.
+- "Copy findings for the author" copies the findings as plain Markdown (nits left out, questions as questions) when a
+  review stopped and nothing was posted. It writes nothing to GitHub.
+- Asking again for a review of a commit the safety scan already stopped says the new review reads the same commit and will
+  stop the same way; it is not blocked.
+- A finding card no longer repeats the file path the heading above it already shows.
 - The safety scan stops fewer ordinary texts. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme files now lose
   only the paragraph the scan flags (the next one too when an order is split between them; a fixed line marks the place),
   not the whole file; the history line and the Memory screen say how many paragraphs and which rules, never what they said.

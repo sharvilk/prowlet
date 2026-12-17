@@ -113,6 +113,14 @@ const lineText = (finding) => {
     : `${finding.file}:${finding.line}`
 }
 
+/** Where a finding is when the path stands as a heading above its card: the line alone; nothing for a whole-file finding. */
+const lineOnly = (finding) => {
+  if (!Number.isInteger(finding.line)) return null
+  return Number.isInteger(finding.endLine) && finding.endLine > finding.line
+    ? `lines ${finding.line}-${finding.endLine}`
+    : `line ${finding.line}`
+}
+
 /** The first sentence of an explanation (or its first line), for the card; the whole text stays behind "Show explanation". */
 export function firstSentence(text) {
   const line = String(text).split('\n')[0]
@@ -124,9 +132,10 @@ export function firstSentence(text) {
  * One finding as a card: the severity square and word, where it is, who found it and what the verifier said, then its
  * title and the first sentence of its explanation, the rest behind "Show explanation" (kept in the page, so the
  * browser's find reaches it). `hold` is given for a finding that holds the approval: its card carries Dismiss (or Undo
- * when it is dismissed) and what happened to a dismissal.
+ * when it is dismissed) and what happened to a dismissal. `pathAbove` is true when the path stands as a heading above the
+ * card, so the card gives only the line.
  */
-export function findingCard(finding, hold = null, repo = null) {
+export function findingCard(finding, hold = null, repo = null, pathAbove = false) {
   const shown = findingSeverity(finding)
   const severity = Object.hasOwn(SEVERITY_WORDS, shown) ? shown : 'nit'
   const refuted = isRefuted(finding)
@@ -157,7 +166,9 @@ export function findingCard(finding, hold = null, repo = null) {
       { class: 'finding-head' },
       h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
       h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
-      h('code', { class: 'where' }, lineText(finding)),
+      (pathAbove ? lineOnly(finding) : lineText(finding)) === null
+        ? null
+        : h('code', { class: 'where' }, pathAbove ? lineOnly(finding) : lineText(finding)),
       h(
         'span',
         { class: 'found-by' },
@@ -516,7 +527,7 @@ function fileGroups(findings, card) {
       file = f.file
       out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
     }
-    out.push(card(f))
+    out.push(card(f, many))
   }
   return out
 }
@@ -582,11 +593,12 @@ function reviewBlock(doc, detail, now, shown) {
   const setAside = detail.findings.filter((f) => isSetAside(f))
   const holds = new Map((doc.findings?.holding ?? []).map((f) => [f.id, f]))
   const head = doc.findings?.head
-  const card = (f) => {
+  const card = (f, pathAbove = false) => {
     const hold = f.holdId === null || f.holdId === undefined ? undefined : holds.get(f.holdId)
-    if (hold === undefined || typeof head !== 'string') return findingCard(f, null, doc.repo)
+    if (hold === undefined || typeof head !== 'string')
+      return findingCard(f, null, doc.repo, pathAbove)
     shown.add(hold.id)
-    return findingCard(f, { f: hold, doc, head, now }, doc.repo)
+    return findingCard(f, { f: hold, doc, head, now }, doc.repo, pathAbove)
   }
   const title = draft === null ? 'The review' : 'The draft review'
   // the findings come from the newest review record, the draft from the newest outcome; they can be two jobs
@@ -888,6 +900,62 @@ function emptyDraft(doc) {
   )
 }
 
+/** A sentence made of text and code pieces (a path is code, drawn as a text node in a code element). */
+const pieceNodes = (pieces) =>
+  pieces.map((p) => (typeof p === 'string' ? p : h('code', { class: 'stop-code' }, p.code)))
+
+/** The card of a review that left the pull request to its owner, for the waiting item of that review's commit; null for any other item. */
+function stopOf(doc, n) {
+  const stop = doc.story?.stop ?? null
+  return stop !== null && n.kind === 'needs_you' && n.commit === doc.detail?.headSha ? stop : null
+}
+
+/**
+ * What stopped a review and what to do, in the order the owner needs it: what stopped it (the scan's hits, or the
+ * notice's own sentence when the record kept no places), what became of the findings, whether the review would not
+ * have been approved anyway, what to do, and the button that copies the findings for the author.
+ */
+function stopItem(doc, n, stop, now, many) {
+  const lines = stop.stopped.length === 0 ? [[n.why ?? DEFAULT_WHY.needs_you]] : stop.stopped
+  const todo = stop.todo ?? [NEXT_STEP.needs_you]
+  return h(
+    'div',
+    { class: 'why has-stop' },
+    many ? [kindTag(n.kind, n.counts), ' '] : null,
+    lines.map((line) => h('p', { class: 'why-line' }, pieceNodes(line))),
+    stop.posted === null ? null : h('p', { class: 'why-line' }, stop.posted),
+    stop.gate === null ? null : h('p', { class: 'why-line' }, stop.gate),
+    stop.again === null ? null : h('p', { class: 'why-line' }, stop.again),
+    h('p', { class: 'why-line' }, pieceNodes(todo)),
+    h(
+      'p',
+      { class: 'why-line quiet' },
+      n.commit
+        ? `On commit ${short(n.commit)}${
+            doc.story?.head && doc.story.head !== n.commit ? ' (an earlier commit)' : ''
+          }. `
+        : null,
+      waitNode(n.at, now),
+    ),
+    stop.copy && typeof doc.detail?.forAuthor === 'string'
+      ? h(
+          'p',
+          { class: 'why-line' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn small',
+              'data-key': 'copy-findings',
+              'data-copy': 'findings',
+            },
+            'Copy findings for the author',
+          ),
+        )
+      : null,
+  )
+}
+
 /** What the owner does about an item that waits, by its kind. */
 const NEXT_STEP = {
   needs_you: 'Open it on GitHub and review it yourself.',
@@ -946,35 +1014,37 @@ function detailPanels(doc, now, empty, waiting) {
           waiting.length === 0
             ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
             : waiting.map((n) =>
-                h(
-                  'div',
-                  { class: 'why' },
-                  waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
-                  h(
-                    'span',
-                    {},
-                    n.why ??
-                      (zeroDraft && n.kind === 'draft_ready'
-                        ? EMPTY_DRAFT_WHY
-                        : (DEFAULT_WHY[n.kind] ?? '')),
-                  ),
-                  n.commit
-                    ? h(
+                stopOf(doc, n) !== null
+                  ? stopItem(doc, n, stopOf(doc, n), now, waiting.length > 1)
+                  : h(
+                      'div',
+                      { class: 'why' },
+                      waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
+                      h(
                         'span',
-                        { class: 'quiet' },
-                        ` On commit ${short(n.commit)}${
-                          doc.story?.head && doc.story.head !== n.commit
-                            ? ' (an earlier commit)'
-                            : ''
-                        }.`,
-                      )
-                    : null,
-                  nextStep(n, zeroDraft)
-                    ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
-                    : null,
-                  ' ',
-                  waitNode(n.at, now),
-                ),
+                        {},
+                        n.why ??
+                          (zeroDraft && n.kind === 'draft_ready'
+                            ? EMPTY_DRAFT_WHY
+                            : (DEFAULT_WHY[n.kind] ?? '')),
+                      ),
+                      n.commit
+                        ? h(
+                            'span',
+                            { class: 'quiet' },
+                            ` On commit ${short(n.commit)}${
+                              doc.story?.head && doc.story.head !== n.commit
+                                ? ' (an earlier commit)'
+                                : ''
+                            }.`,
+                          )
+                        : null,
+                      nextStep(n, zeroDraft)
+                        ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
+                        : null,
+                      ' ',
+                      waitNode(n.at, now),
+                    ),
               ),
         ),
         review,
