@@ -102,6 +102,32 @@ describe('the write-up of a review', () => {
     )
   })
 
+  it('keeps a question out of a set with a finding that stands, in either direction', () => {
+    const f = (id: string, severity: string, kept: boolean, sameAs?: string): KeptFinding =>
+      ({
+        id,
+        severity,
+        category: 'correctness',
+        file: 'a.ts',
+        line: 1,
+        endLine: null,
+        text: `${id}\nbody`,
+        kept,
+        lens: 'correctness',
+        verdict: kept ? 'confirmed' : 'unsure',
+        ...(sameAs === undefined ? {} : { sameAs }),
+      }) as KeptFinding
+    for (const list of [
+      [f('F1', 'minor', true), f('F2', 'major', false, 'F1')],
+      [f('F1', 'minor', true, 'F2'), f('F2', 'major', false)],
+    ]) {
+      const view = postedView(list, 'comment')
+      assert.deepEqual(view.counts, { minor: 1, question: 1 })
+      assert.equal(view.byId.get('F1')?.role, 'listed')
+      assert.equal(view.byId.get('F2')?.role, 'question')
+    }
+  })
+
   it('lists the highest severity of a linked set and folds the lower one into it', () => {
     const f = (id: string, severity: string, sameAs?: string): KeptFinding =>
       ({

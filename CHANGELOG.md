@@ -25,6 +25,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- When a review reports one problem several times (the same mistake in several files, say), the examiner that
+  weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
+  clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different
+  fix, is never linked. Two different problems on one line stay apart. The review text and the approval's count of
+  minors already fold what it links; a merged entry still counts as its most serious member.
+- A question (a finding the double-check could not settle) is always asked on its own: it is never merged into a finding
+  that stands, whichever way the examiner linked them, so it is no longer lost from the posted review. Two questions
+  about one problem can still be one.
 - Every nit in a Comment or approval PRowlet posts is now one line (its place and title) in a single closed
   `<details>` section at the end of the body, just before the footer, instead of an inline comment or a line in the open
   list; the author opens it if they want. The summary counts them ("4 nits"), a review with none has no section, and a
