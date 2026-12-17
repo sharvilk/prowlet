@@ -374,6 +374,23 @@ export async function listReviews(
 }
 
 /**
+ * Every review in the shape the head-move rules read, or null when a page could not be read or the list was cut (it ran
+ * past the pages read, or a next page could not be followed). A review not found in a cut list may still exist, so a look
+ * that must say "not there" reads this, never `listReviews`.
+ */
+export async function listAllReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<HeadMoveReview[] | null> {
+  const list = await readReviewList(http, repo, number)
+  if (list === null || !list.complete) return null
+  return list.entries.flatMap((e) =>
+    e.id === null ? [] : [{ id: e.id, authorLogin: e.login, state: e.state, body: e.body }],
+  )
+}
+
+/**
  * What the viewer's submitted reviews say about whether PRowlet may go on: whether one of their own (no PRowlet
  * marker: by hand, Request changes, Approve or Comment) came after `sinceMs`, and whether their latest submitted
  * review is PRowlet's own marked Comment for `head`, which is what a posted Comment leaves of the owner's request

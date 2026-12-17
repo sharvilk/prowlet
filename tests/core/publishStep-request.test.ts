@@ -13,7 +13,7 @@ import {
   HIDDEN_IN_CODE_NOTICE,
   NOT_REQUESTED_SUMMARIES,
   REQUEST_DISMISSED_SENTENCE,
-  REQUEST_REFUSED_KEPT_SUMMARY,
+  REQUEST_NOT_SENT_SENTENCE,
   REQUEST_REFUSED_SENTENCE,
   requestLook,
 } from '../../src/core/publishStep.js'
@@ -596,7 +596,7 @@ describe('an answer that was lost or refused', () => {
   })
 
   it('a clear refusal with no request among the reviews: the row is settled as never made and the Comment goes out, with one sentence for the owner', async () => {
-    for (const kind of ['auth', 'forbidden', 'not_found', 'rejected', 'bad_request'] as const) {
+    for (const kind of ['auth', 'forbidden', 'not_found', 'rejected'] as const) {
       const t = build({ ...ASKS, requestAnswer: { ok: false, kind, message: 'x' } })
       const step = await t.step()
       assert.equal(t.w.commented().length, 1, kind)
@@ -610,7 +610,15 @@ describe('an answer that was lost or refused', () => {
     }
   })
 
-  it('a rate limit allows no second write: the private draft, with the same sentence and the draft said', async () => {
+  it('says GitHub refused it only when GitHub did: a request the writer never sent says so', async () => {
+    const t = build({ ...ASKS, requestAnswer: { ok: false, kind: 'bad_request', message: 'x' } })
+    const step = await t.step()
+    assert.equal(t.w.commented().length, 1)
+    assert.equal(step.notification?.summary, REQUEST_NOT_SENT_SENTENCE)
+    assert.doesNotMatch(REQUEST_NOT_SENT_SENTENCE, /GitHub/)
+  })
+
+  it('a rate limit on the request is no limit on the Comment: it goes out the same way', async () => {
     const t = build({
       ...ASKS,
       requestAnswer: { ok: false, kind: 'rate_limited', message: 'x', retryAfterMs: 1000 },
@@ -618,25 +626,56 @@ describe('an answer that was lost or refused', () => {
     const step = await t.step()
     assert.deepEqual(
       [t.w.commented().length, t.w.created().length, t.notMades],
-      [0, 1, ['settled']],
+      [1, 0, ['settled']],
     )
-    assert.equal(step.notification?.kind, 'needs_you')
-    assert.equal(
-      step.notification?.summary,
-      `${REQUEST_REFUSED_SENTENCE} The review stays a private draft for you to send.`,
-    )
+    assert.equal(step.notification?.summary, REQUEST_REFUSED_SENTENCE)
   })
 
-  it('when the draft is refused too, its text is kept in the record and the notice says where to read it', async () => {
+  it('a Comment that is refused after the request was: no draft of the text and no second look, the failure says so', async () => {
     const t = build({
       ...ASKS,
-      requestAnswer: { ok: false, kind: 'rate_limited', message: 'x' },
+      requestAnswer: { ok: false, kind: 'forbidden', message: 'x' },
     })
-    t.w.createWith(() => ({ ok: false, kind: 'rate_limited', message: 'y' }))
+    t.w.commentWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 1000 }))
     const step = await t.step()
-    assert.equal(step.notification?.summary, REQUEST_REFUSED_KEPT_SUMMARY)
-    assert.ok((step.draftText ?? '').includes('title b1'), String(step.draftText))
-    assert.deepEqual(t.notMades, ['settled'])
+    assert.deepEqual([t.notMades, t.w.created().length], [['settled'], 0])
+    assert.equal(step.draftText, undefined)
+  })
+
+  it('the request is looked for twice, a wait between: one that shows up late is the request', async () => {
+    const own = {
+      id: 91,
+      state: 'CHANGES_REQUESTED',
+      user: { login: OWNER },
+      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+    }
+    const t = build({
+      ...ASKS,
+      reviews: [],
+      reviewsFinally: [own],
+      requestAnswer: { ok: false, kind: 'forbidden', message: 'x' },
+    })
+    const step = await t.step()
+    assert.deepEqual([t.recorded, t.notMades, step.requested], [[91], [], true])
+    assert.ok(t.sleeps.length >= 1, 'it waited between the two looks')
+  })
+
+  it('a reviews list that was cut is no answer: the request may be in the part not read, so the row is not settled', async () => {
+    const crowd = Array.from({ length: 100 }, (_, i) => ({
+      id: 1000 + i,
+      state: 'COMMENTED',
+      user: { login: 'someone' },
+      body: 'a comment',
+    }))
+    const t = build({
+      ...ASKS,
+      reviewsLater: crowd,
+      requestAnswer: { ok: false, kind: 'forbidden', message: 'x' },
+    })
+    const step = await t.step()
+    assert.deepEqual(t.notMades, [])
+    assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY)
+    assert.equal(t.w.commented().length, 0)
   })
 
   it('a refusal where the reviews do show the request is the request; where they cannot be read it may be live; a row that will not settle is the same', async () => {

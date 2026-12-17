@@ -391,7 +391,7 @@ describe('a request GitHub refused for certain', () => {
     return { ...t, settled, looks }
   }
 
-  it('looks once, settles the row as never made and posts the Comment the review would have been', async () => {
+  it('looks, settles the row as never made and posts the Comment the review would have been', async () => {
     for (const kind of [
       'auth',
       'forbidden',
@@ -399,7 +399,6 @@ describe('a request GitHub refused for certain', () => {
       'rejected',
       'pending_review_exists',
       'commit_not_in_pull_request',
-      'bad_request',
     ] as const) {
       const t = refused('none')
       t.answer(() => ({ ok: false, kind, message: 'x' }))
@@ -416,54 +415,52 @@ describe('a request GitHub refused for certain', () => {
     }
   })
 
-  it('a rate limit allows no second write: the review is the private draft, and the row is still settled', async () => {
+  it('a request the writer refused to send is not called a refusal of GitHub’s', async () => {
     const t = refused('none')
-    t.answer(() => ({ ok: false, kind: 'rate_limited', message: 'x', retryAfterMs: 5000 }))
+    t.answer(() => ({ ok: false, kind: 'bad_request', message: 'x' }))
     const result = await publish(t.input)
-    assert.equal(result.kind, 'request_failed')
-    assert.deepEqual(
-      result.kind === 'request_failed' ? [result.maybePosted, result.refused] : null,
-      [false, true],
-    )
-    assert.deepEqual([t.w.commented().length, t.w.created().length, t.settled.length], [0, 1, 1])
+    assert.equal(result.kind, 'posted')
+    assert.equal(result.kind === 'posted' ? result.notRequested : null, 'not_sent')
+    assert.deepEqual([t.settled.length, t.w.commented().length], [1, 1])
   })
 
-  it('a Comment the last look refuses leaves the draft', async () => {
+  it('the Comment is the ordinary one: a rate limit on it is a failed write to try again, with the row already settled', async () => {
+    const t = refused('none')
+    t.answer(() => ({ ok: false, kind: 'rate_limited', message: 'x', retryAfterMs: 5000 }))
+    t.w.commentWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 7000 }))
+    const result = await publish(t.input)
+    assert.equal(result.kind, 'write_failed')
+    assert.equal(result.kind === 'write_failed' ? result.retryAfterMs : null, 7000)
+    assert.deepEqual([t.settled.length, t.w.created().length], [1, 0])
+  })
+
+  it('a Comment the last look refuses is the private draft the Comment would have been', async () => {
     const t = refused('none')
     t.input.beforeSubmit = () => Promise.resolve('paused')
     t.answer(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     const result = await publish(t.input)
-    assert.equal(result.kind, 'request_failed')
-    assert.deepEqual([t.w.commented().length, t.w.created().length], [0, 1])
+    assert.equal(result.kind, 'kept_as_draft')
+    assert.deepEqual([t.w.commented().length, t.w.created().length, t.settled.length], [0, 1, 1])
   })
 
-  it('a Comment that is refused too falls to the draft; one whose answer is lost leaves no draft beside it', async () => {
-    const refusedToo = refused('none')
-    refusedToo.answer(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
-    refusedToo.w.commentWith(() => ({ ok: false, kind: 'forbidden', message: 'y' }))
-    const a = await publish(refusedToo.input)
-    assert.equal(a.kind, 'request_failed')
-    assert.equal(refusedToo.w.created().length, 1)
+  it('a Comment whose answer is lost is looked for, as for any Comment: found, it is posted; not found, it may be', async () => {
+    const found = refused('none')
+    found.answer(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    found.w.commentWith(() => ({ ok: false, kind: 'network', message: 'y' }))
+    found.input.lookUpPosted = () => Promise.resolve(4242)
+    const a = await publish(found.input)
+    assert.equal(a.kind, 'posted')
+    assert.equal(a.kind === 'posted' ? a.reviewId : null, 4242)
+    assert.equal(a.kind === 'posted' ? a.notRequested : null, 'refused')
 
     const lost = refused('none')
     lost.answer(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     lost.w.commentWith(() => ({ ok: false, kind: 'network', message: 'y' }))
+    lost.input.lookUpPosted = () => Promise.resolve(null)
     const b = await publish(lost.input)
     assert.equal(b.kind, 'write_failed')
     assert.equal(b.kind === 'write_failed' ? b.maybePosted : null, true)
     assert.equal(lost.w.created().length, 0, 'no draft beside a Comment that may be posted')
-  })
-
-  it('when the draft is refused too, the text of the review comes back for the record', async () => {
-    const t = refused('none')
-    t.answer(() => ({ ok: false, kind: 'rate_limited', message: 'x' }))
-    t.w.createWith(() => ({ ok: false, kind: 'rate_limited', message: 'y' }))
-    const result = await publish(t.input)
-    assert.equal(result.kind, 'write_failed')
-    assert.equal(result.kind === 'write_failed' ? result.maybePosted : null, undefined)
-    const body = result.kind === 'write_failed' ? result.refusedRequest?.body : undefined
-    assert.ok(body !== undefined && body.includes('title a'), `the review text is kept: ${body}`)
-    assert.ok(!body.includes(REQUEST_HEADLINE_PREFIX))
   })
 
   it('a look that finds the request means it was made after all', async () => {

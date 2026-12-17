@@ -1071,6 +1071,22 @@ describe('a request that may have landed', () => {
     }
   })
 
+  it('a reviews list that was cut cannot show the request is missing: the row is not given up, and a request found in the whole list is recorded', async () => {
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, crowd)
+    const id = request(1, { writing: true })
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'writing', 'still being looked for')
+    assert.equal(notices().filter((n) => n.episode === `request_lost:${id}`).length, 0)
+    const whole = rig()
+    whole.pulls.set(1, { head: NEW })
+    whole.reviews.set(1, [...crowd.slice(0, 50), requestReview()])
+    await headMovePass(whole.deps)
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
   it('the notice for a lost one says that a request that landed late is the owner’s to dismiss', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })

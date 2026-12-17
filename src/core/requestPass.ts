@@ -30,7 +30,7 @@ import {
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
-import { listReviews } from './publishFacts.js'
+import { listAllReviews } from './publishFacts.js'
 import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts } from './watch-types.js'
 
@@ -149,7 +149,8 @@ async function reconcile(
   row: StoredChangeRequest,
   pull: PullFacts,
 ): Promise<void> {
-  const reviews = await listReviews(env.http, row.repo, row.number)
+  // a cut list cannot show that the review is not there
+  const reviews = await listAllReviews(env.http, row.repo, row.number)
   if (reviews === null) return
   const id = findOwnRequestReview(reviews, env.login, row.headSha)
   const now = env.clock.now()

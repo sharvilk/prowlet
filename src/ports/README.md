@@ -115,8 +115,8 @@ three 422 cases of a create apart and is never repeated):
 | `pending_review_exists` | create, 422: this account already has a pending review on the pull request | `a pending review by this account already exists on the pull request` |
 | `line_not_in_diff` | create, 422: a comment line (or the start of a range) is not in the diff | `a comment is on a line that is not part of the pull request diff` |
 | `commit_not_in_pull_request` | create, 422: the commit is not one of the pull request's | `the commit is not part of the pull request` |
-| `rejected` | any other 422 or other 4xx | `GitHub rejected the request (<status>)`, with the status number |
-| `server` | 5xx | `GitHub had a problem; try again later` |
+| `rejected` | any other 422 or other 4xx, except 408, 409, 423, 425 and 499 | `GitHub rejected the request (<status>)`, with the status number |
+| `server` | 5xx, and 408, 409, 423, 425 and 499 (a timeout, a conflict, a lock: the write may have been made, so it is never read as a refusal) | `GitHub had a problem; try again later` |
 | `network` | the request failed or timed out | `could not reach GitHub; will try again` |
 | `bad_response` | a redirect, an over-large reply, or a reply without a review id and state (or a created review that is not `PENDING`, or whose `commit_id` is not the one sent) | `GitHub sent a reply that was not what was expected` |
 | `refused_after_stop` | not from GitHub: the stop gate (`core/stopGate.ts`, in front of the writer `app.approvalWriter` hands out) refused the call because a stop was asked for before the publish attempt's first step; nothing was sent | `PRowlet was asked to stop, so nothing was sent to GitHub` |

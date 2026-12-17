@@ -147,6 +147,7 @@ export type NotRequestedWhy =
   | 'not_logged'
   | 'hidden_in_code'
   | 'refused'
+  | 'not_sent'
 
 /** The pull request as GitHub shows it now. `null` from the reader means it no longer exists. */
 export type LivePull = Pick<
@@ -407,8 +408,6 @@ export type PublishOutcome =
       failure: WriteFailureKind
       /** The request may be on the pull request: true unless GitHub was never asked or refused it for certain. */
       maybePosted: boolean
-      /** GitHub (or the writer) refused the request, and the reviews showed it was not made. */
-      refused?: true
       sentence: string
     }
   | {
@@ -444,8 +443,6 @@ export type PublishOutcome =
       approving?: true
       /** With `maybePosted`: what may be on the pull request is a request for changes. */
       requesting?: true
-      /** The request was refused for certain, and so was the draft: the review's text, to keep in the record. */
-      refusedRequest?: { body: string }
       sentence: string
     }
   | { kind: 'bad_input'; sentence: string }
@@ -1731,7 +1728,11 @@ function readLive(answer: unknown): LivePull | null {
  * review is left as a private draft. An `approve` or `request-changes` decision is the same with its own last look and
  * its own record written first. Never a delete, never a dismissal.
  */
-export async function publish(given: PublishInput): Promise<PublishOutcome> {
+export async function publish(
+  given: PublishInput,
+  /** Set by the write itself, never by a caller: the request was refused for certain, nothing was made, and the review goes out as the Comment it would have been. */
+  afterRefusal?: 'refused' | 'not_sent',
+): Promise<PublishOutcome> {
   const input = readInput(given)
   if (input === null) return outcome('bad_input')
   switch (input.decision.kind) {
@@ -1796,8 +1797,8 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
 
   // A request for changes is written only when its own last look agrees, the body is known to fit, and its ledger row is
   // written first; when one of those does not hold, the review goes out as the Comment the policy would have chosen.
-  let requestWhy: NotRequestedWhy | null = null
-  if (input.changes !== null) {
+  let requestWhy: NotRequestedWhy | null = afterRefusal ?? null
+  if (input.changes !== null && afterRefusal === undefined) {
     try {
       requestWhy = await input.changes.before(live)
     } catch {
@@ -1927,9 +1928,10 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   if (requesting && input.comment !== null) {
     // A clear refusal is looked for once: when the reviews are read and show no request, nothing was made, the row is
     // settled as such, and the review goes out as the Comment it would have been (or the draft when the answer was a limit).
-    if (REFUSED.has(result.kind) && input.changes !== null) {
-      const refused = await refusedRequest(input, live, marker, result)
-      if (refused !== null) return refused
+    if (REFUSED.has(result.kind) && input.changes !== null && afterRefusal === undefined) {
+      const refused = await refusedRequest(input, result)
+      if (refused?.kind === 'found') return refused.outcome
+      if (refused !== null) return publish(given, refused.why)
     }
     const look = input.comment.lookUpPosted
     const found = await lookedUp(() => look(true))
@@ -2029,29 +2031,26 @@ const REFUSED: ReadonlySet<string> = new Set([
   'bad_request',
 ])
 
+/** The refusals the writer itself makes, before GitHub is asked: nothing was sent. */
+const NOT_SENT: ReadonlySet<string> = new Set(['bad_request'])
+
 /**
- * What follows a request that GitHub refused for certain: one look for the request's marker. Found: it was made after
- * all. Not found and the row settled as never made: the Comment when the answer allows another write (not a rate limit),
- * else the private draft, and when that is refused too the text goes back for the record. Anything unclear (the look
- * failed, the row would not settle, a Comment whose answer was lost) returns null, and the caller treats the request
- * as one that may be live.
+ * What follows a request that was refused for certain: the reviews are looked at (twice, a wait between, by the caller's
+ * own look) for the request's marker. Found: it was made after all. Not found and the row settled as never made: the
+ * review is a Comment from here on, and `why` says whether GitHub refused the request or the writer never sent it.
+ * Anything unclear (the look failed or was cut short, the row would not settle) returns null, and the caller treats the
+ * request as one that may be live.
  */
 async function refusedRequest(
   input: ReadInput,
-  live: LivePull,
-  marker: string,
   result: Extract<Written, { ok: false }>,
-): Promise<PublishOutcome | null> {
-  const { changes, comment } = input
-  if (
-    changes === null ||
-    comment === null ||
-    changes.lookUpOnce === null ||
-    changes.notMade === null
-  ) {
-    return null
-  }
-  const failure = result.kind === 'too_long' ? 'internal' : result.kind
+): Promise<
+  | { kind: 'found'; outcome: PublishOutcome }
+  | { kind: 'comment'; why: 'refused' | 'not_sent' }
+  | null
+> {
+  const { changes } = input
+  if (changes === null || changes.lookUpOnce === null || changes.notMade === null) return null
   let once: number | 'none' | 'unreadable'
   try {
     once = await changes.lookUpOnce()
@@ -2060,12 +2059,15 @@ async function refusedRequest(
   }
   if (typeof once === 'number') {
     return {
-      kind: 'requested',
-      reviewId: once,
-      inline: null,
-      inBody: null,
-      ...(result.sent === undefined ? {} : { body: result.sent }),
-      sentence: SENTENCES.requested,
+      kind: 'found',
+      outcome: {
+        kind: 'requested',
+        reviewId: once,
+        inline: null,
+        inBody: null,
+        ...(result.sent === undefined ? {} : { body: result.sent }),
+        sentence: SENTENCES.requested,
+      },
     }
   }
   if (once === 'unreadable') return null
@@ -2076,71 +2078,7 @@ async function refusedRequest(
     // a row that cannot be settled stays as it is: the request is treated as one that may be live
   }
   if (!settled) return null
-  if (result.kind !== 'rate_limited') {
-    let kept: NotPostedWhy | null
-    try {
-      kept = await comment.beforeSubmit(live)
-    } catch {
-      kept = 'unreadable'
-    }
-    if (kept === null) {
-      const asked: ReadInput = { ...input, headline: 'findings' }
-      const view: ReadInput = { ...asked, findings: { ...asked.findings, dropped: [] } }
-      let attempt = plan(view, false)
-      let wrote = await write(view, attempt, marker, { post: comment.post })
-      if (!wrote.ok && wrote.kind === 'line_not_in_diff' && attempt.comments.length > 0) {
-        attempt = plan(view, true)
-        wrote = await write(view, attempt, marker, { post: comment.post })
-      }
-      if (wrote.ok) {
-        return {
-          kind: 'posted',
-          reviewId: wrote.reviewId,
-          inline: attempt.comments.length,
-          inBody:
-            attempt.sections.requestingInBody.length +
-            attempt.sections.blocking.length +
-            attempt.sections.questions.length +
-            attempt.sections.dropped.length +
-            attempt.sections.nits.length,
-          body: wrote.body,
-          sentence: SENTENCES.posted,
-          notRequested: 'refused',
-        }
-      }
-      // A Comment whose answer was lost may be on the pull request: no draft beside it.
-      if (AMBIGUOUS.has(wrote.kind as WriteFailureKind)) {
-        return {
-          kind: 'write_failed',
-          failure: wrote.kind === 'too_long' ? 'internal' : wrote.kind,
-          maybePosted: true,
-          sentence: SENTENCES.write_failed,
-        }
-      }
-    }
-  }
-  const draft: ReadInput = whole({ ...input, headline: 'findings' })
-  const drafted = await write(draft, plan(draft, false), marker, null)
-  if (drafted.ok) {
-    return {
-      kind: 'request_failed',
-      reviewId: drafted.reviewId,
-      body: drafted.body,
-      failure,
-      maybePosted: false,
-      refused: true,
-      sentence: SENTENCES.request_failed,
-    }
-  }
-  const text = bodyFor(draft, plan(draft, true).sections, marker, false)
-  return {
-    kind: 'write_failed',
-    failure,
-    ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
-    // the record keeps the whole text, every finding in the body, whether or not the draft's own layout used inline comments
-    ...(text === null ? {} : { refusedRequest: { body: text } }),
-    sentence: SENTENCES.write_failed,
-  }
+  return { kind: 'comment', why: NOT_SENT.has(result.kind) ? 'not_sent' : 'refused' }
 }
 
 /** The reasons that are the request's own (the rest are the Comment's last look, which speaks for itself). */
@@ -2154,7 +2092,8 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'owner_dismissed_request' ||
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
-    why === 'refused'
+    why === 'refused' ||
+    why === 'not_sent'
   )
 }
 

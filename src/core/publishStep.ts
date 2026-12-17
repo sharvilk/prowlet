@@ -96,6 +96,7 @@ import {
   RETRY_AFTER_MS,
   findViewerReviews,
   listReviews,
+  listAllReviews,
   ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
@@ -322,16 +323,16 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   not_logged: 'PRowlet could not record the request before posting it',
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
+  not_sent: 'PRowlet could not send it',
 }
 /** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
 export const REQUEST_DISMISSED_SENTENCE =
   "You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes."
 /** Said when GitHub (or PRowlet's own writer) refused a request for changes and the reviews showed it was not made. */
 export const REQUEST_REFUSED_SENTENCE = 'PRowlet could not request changes: GitHub refused it.'
-/** The same, when the review went out as a private draft. */
-const REQUEST_REFUSED_DRAFT_SUMMARY = `${REQUEST_REFUSED_SENTENCE} The review stays a private draft for you to send.`
-/** The same, when the draft was refused too: the text is in the review record. */
-export const REQUEST_REFUSED_KEPT_SUMMARY = `${REQUEST_REFUSED_SENTENCE} It could not keep a draft either; the text of the review is kept in the review record (\`prowlet ask <owner/repo#N> "show me the review"\` reads it).`
+/** The same, when the request never left PRowlet (the writer refused to send it). */
+export const REQUEST_NOT_SENT_SENTENCE =
+  'PRowlet could not request changes: PRowlet could not send it.'
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'
 const NOT_OURS_SUMMARY =
@@ -1313,15 +1314,17 @@ function posted(
   const told = withRedactionClause(
     notRequested === 'refused'
       ? REQUEST_REFUSED_SENTENCE
-      : notRequested === 'owner_dismissed_request'
-        ? REQUEST_DISMISSED_SENTENCE
-        : notRequested !== undefined
-          ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
-          : decision.kind === 'comment' && decision.requestStands === true
-            ? standsSummary(input, p)
-            : notApprovedText === undefined
-              ? undefined
-              : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+      : notRequested === 'not_sent'
+        ? REQUEST_NOT_SENT_SENTENCE
+        : notRequested === 'owner_dismissed_request'
+          ? REQUEST_DISMISSED_SENTENCE
+          : notRequested !== undefined
+            ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+            : decision.kind === 'comment' && decision.requestStands === true
+              ? standsSummary(input, p)
+              : notApprovedText === undefined
+                ? undefined
+                : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1629,18 +1632,25 @@ async function liveEffect(
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
       commentLook(await look(live), live)
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
+    // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
       try {
-        const reviews = await listReviews(http, repo, job.number)
-        if (reviews === null) return 'unreadable'
-        return findOwnRequestReview(reviews, viewer, job.headSha) ?? 'none'
+        for (let look = 0; look < 2; look++) {
+          // GitHub can be slow to list a review it just made: look once more, after the wait the other look uses
+          if (look > 0) await input.sleep(RETRY_AFTER_MS)
+          const reviews = await listAllReviews(http, repo, job.number)
+          if (reviews === null) return 'unreadable'
+          const found = findOwnRequestReview(reviews, viewer, job.headSha)
+          if (found !== null) return found
+        }
+        return 'none'
       } catch {
         return 'unreadable'
       }
     }
     const lookUpRequested = async (): Promise<number | null> => {
       const find = async (): Promise<number | null> => {
-        const reviews = await listReviews(http, repo, job.number)
+        const reviews = await listAllReviews(http, repo, job.number)
         return reviews === null ? null : findOwnRequestReview(reviews, viewer, job.headSha)
       }
       const first = await find()
@@ -1714,11 +1724,7 @@ async function liveEffect(
         notification: reviewNotification(input, result.reviewId, {
           kind: 'needs_you',
           counts: countsOf(p.findings, false),
-          summary: result.maybePosted
-            ? MAYBE_REQUESTED_SUMMARY
-            : result.refused === true
-              ? REQUEST_REFUSED_DRAFT_SUMMARY
-              : REQUEST_FAILED_SUMMARY,
+          summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
         }),
         ...outcomeFor(input, p, 'needs_you', result.reviewId),
         note: `the request for changes could not be posted (${result.failure}); left a private draft as review ${result.reviewId}`,
@@ -1805,16 +1811,6 @@ async function liveEffect(
             result.why,
           )
         }
-      }
-      if (result.refusedRequest !== undefined) {
-        // The request was refused for certain and so was the draft: the text goes to the record, and the owner is told where.
-        trace.body = result.refusedRequest.body
-        return notice(
-          input,
-          p,
-          REQUEST_REFUSED_KEPT_SUMMARY,
-          `the request for changes was refused and the draft could not be written (${result.failure})`,
-        )
       }
       if (result.maybePosted === true) {
         const approving = result.approving === true
