@@ -33,7 +33,6 @@ import { isRecord } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
-import { THERE_BEFORE_SENTENCE } from './thereBefore.js'
 import type { Decision } from './publication-types.js'
 import type { StateNote } from './prState.js'
 import type {
@@ -108,11 +107,6 @@ export type PublishFindings = {
    * they point. Absent when nothing was absorbed.
    */
   folded?: Readonly<Record<string, readonly CleanedFinding[]>>
-  /**
-   * The ids of listed findings that are security findings whose problem the verifier showed was already there before the
-   * change: each is posted as it is, with one more sentence saying so. Absent when there are none.
-   */
-  before?: readonly string[]
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -516,12 +510,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
 }
 
 /** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
-type Detail = {
-  folded: Folded | undefined
-  diagrams: boolean
-  /** The ids of the findings whose problem was there before the change. */
-  before: ReadonlySet<string>
-}
+type Detail = { folded: Folded | undefined; diagrams: boolean }
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
 function diagramBlock(diagram: string): string {
@@ -539,7 +528,6 @@ function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
   return [
     `${lead}${inert(finding.body)}`,
     ...(also === null ? [] : [also]),
-    ...(detail.before.has(finding.id) ? [THERE_BEFORE_SENTENCE] : []),
     ...(diagram === null ? [] : [diagramBlock(diagram)]),
   ].join('\n\n')
 }
@@ -550,7 +538,6 @@ const bodyOf = (finding: CleanedFinding, kind: Kind, detail: Detail): string =>
 const detailOf = (input: ReadInput): Detail => ({
   folded: input.findings.folded,
   diagrams: input.diagrams,
-  before: new Set(input.findings.before ?? []),
 })
 
 /** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
@@ -1220,22 +1207,6 @@ function readFolded(
   return copy
 }
 
-/** A copy of the `before` list, or undefined when there is none, or null when it is malformed: not a list of the ids of listed findings above a nit. */
-function readBefore(
-  value: unknown,
-  blocking: readonly CleanedFinding[],
-): string[] | undefined | null {
-  if (value === undefined) return undefined
-  if (!Array.isArray(value)) return null
-  const listed = new Set(blocking.map((entry) => entry.id))
-  const ids: string[] = []
-  for (const id of value as unknown[]) {
-    if (typeof id !== 'string' || !listed.has(id)) return null
-    ids.push(id)
-  }
-  return ids
-}
-
 /**
  * The input tested field by field against its declared type, each field read once, or null. Nothing
  * else in `publish` runs before this, and nothing after it reads `given` again.
@@ -1360,8 +1331,6 @@ function readInput(given: PublishInput): ReadInput | null {
       groups.nits,
     ])
     if (foldedIn === null) return null
-    const beforeIn = readBefore(findings.before, groups.blocking)
-    if (beforeIn === null) return null
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
       !groups.questions.every((f) => isAboveNit(f.severity)) ||
@@ -1385,7 +1354,6 @@ function readInput(given: PublishInput): ReadInput | null {
         dropped: groups.dropped,
         nits: groups.nits,
         ...(foldedIn === undefined ? {} : { folded: foldedIn }),
-        ...(beforeIn === undefined ? {} : { before: beforeIn }),
       },
       lensesRan: lenses,
       notOpened: skipped,

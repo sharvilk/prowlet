@@ -38,8 +38,7 @@
 
 import { passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
-import { computeCoverage, filesRead, readWindows } from './coverage.js'
-import { THERE_BEFORE_ENABLED, beforeStands } from './thereBefore.js'
+import { computeCoverage, filesRead } from './coverage.js'
 import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
@@ -59,14 +58,7 @@ import type { DismissedFacts, EarlierFinding, ReviewLists } from './earlierFindi
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import {
-  NO_SIGNALS,
-  SEVERITIES,
-  addSignals,
-  isAboveNit,
-  isSecurityFinding,
-  withoutNote,
-} from './findings.js'
+import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit, withoutNote } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
@@ -130,8 +122,6 @@ export type PanelOptions = {
   tiebreakTimeoutMs?: number
   /** What happens to findings the lenses rated on both sides of the nit line; absent means a tie-break pass. */
   lensesDisagree?: LensesDisagree
-  /** Whether the verifier is asked if a security finding was there before the change, and its answer used; absent means `THERE_BEFORE_ENABLED`. */
-  thereBefore?: boolean
   /**
    * What one review may spend in all, in US dollars, shared out between the passes (see budget.ts);
    * null for no budget: no pass is given `--max-budget-usd` and each keeps only its time limit.
@@ -1096,7 +1086,6 @@ async function runPasses(
     }
   }
 
-  const askBefore = options.thereBefore ?? THERE_BEFORE_ENABLED
   const aboveNitItems = work.filter((item) => isAboveNit(item.finding.severity))
   // With a cap, the refuter is asked about the most severe findings (ties by id); the rest stay blocking, unverified.
   const toVerify =
@@ -1113,12 +1102,10 @@ async function runPasses(
     const findings = toVerify.map((item) => item.finding)
     // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-    const ran = await run(
+    const ran = await run('verifier', disprovePrompt(authorText, shown), options.verifyTimeoutMs, [
       'verifier',
-      disprovePrompt(authorText, shown, askBefore),
-      options.verifyTimeoutMs,
-      ['verifier', ...(splitCanForm(work.map((item) => item.finding)) ? tb : [])],
-    )
+      ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
+    ])
     if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
     const answer = parseVerdicts(ran.value.text, findings)
     if (!answer.ok) {
@@ -1130,7 +1117,6 @@ async function runPasses(
     }
     signals = addSignals(signals, answer.value.signals)
     const opened = filesRead(ran.value.toolCalls, spellings)
-    const windows = readWindows(ran.value.toolCalls, spellings)
     for (const [index, item] of toVerify.entries()) {
       const verdict = answer.value.verdicts[index]
       if (verdict === undefined)
@@ -1157,16 +1143,6 @@ async function runPasses(
       if (unfounded === null) {
         finding.verdict = verdict.verdict
         finding.verifierReason = verdict.reason
-        // A security finding the verifier confirmed is "there before" only on a citation read in this pass that the
-        // diff leaves alone; anything less leaves it caused by the pull request.
-        if (
-          askBefore &&
-          verdict.verdict === 'confirmed' &&
-          isSecurityFinding(finding.category, finding.lens) &&
-          beforeStands(verdict.before, windows, diff)
-        ) {
-          finding.thereBefore = true
-        }
         // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
         // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
         // `lowered_holds_approval` it holds an approval like a refutation.

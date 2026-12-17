@@ -64,7 +64,6 @@ describe('parseDiff', () => {
         modeChanged: false,
         modes: ['100644'],
         hunks: [],
-        removedAfter: [],
       },
     ])
   })
@@ -113,7 +112,6 @@ describe('parseDiff', () => {
         modeChanged: false,
         modes: ['100644', '100644'],
         hunks: [],
-        removedAfter: [],
       },
     ])
     const patch = parseDiff(
@@ -401,27 +399,6 @@ describe('parseDiff: modes, type changes and a hunk cut short', () => {
     )
     const gone = parse(['diff --git a/x b/x', 'deleted file mode 120000', 'index 1..0'])
     assert.deepEqual(gone?.modes, ['120000'])
-  })
-
-  it('notes where a hunk only removed lines, as the line before the removal', () => {
-    const parsed = parseDiff(
-      [
-        'diff --git a/a.ts b/a.ts',
-        'index 1..2 100644',
-        '--- a/a.ts',
-        '+++ b/a.ts',
-        '@@ -40,2 +39,0 @@',
-        '-x',
-        '-y',
-        '@@ -50 +47 @@',
-        '-p',
-        '+q',
-        '',
-      ].join('\n'),
-    )
-    const file = parsed.files[0]
-    assert.deepEqual(file?.removedAfter, [39])
-    assert.deepEqual(file?.hunks, [{ start: 47, end: 47 }])
   })
 
   it('gives a deleted file no mode', () => {

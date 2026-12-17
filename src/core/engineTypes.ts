@@ -2,7 +2,6 @@
 // model's answer into findings, are in findings.ts.
 
 import type { Finding, Severity } from './findings.js'
-import type { BeforeAnswer } from './thereBefore.js'
 import type { FailureTail } from './limitSignals.js'
 import type { ToolCall } from './streamRun.js'
 import type { RunUsage } from './usage.js'
@@ -16,8 +15,6 @@ export type FindingVerdict = {
   verdict: Verdict
   reason: string
   severity?: Severity
-  /** For a security finding: whether the verifier says the problem was there before the change, and where that shows. */
-  before?: BeforeAnswer
 }
 
 /** Why a run produced no usable result. Every one of these is a failure, never a pass. */

@@ -210,25 +210,6 @@ export function filesRead(
 }
 
 /**
- * The lines of each file that some Read opened successfully, as merged windows keyed by comparable path: what
- * `filesRead` says about which files, with the lines of each call's window (`windowOf`). A file no Read worked on has no entry.
- */
-export function readWindows(
-  toolCalls: readonly ToolCall[],
-  root: string | readonly string[],
-): Map<string, readonly { start: number; end: number }[]> {
-  const spans = new Map<string, Span[]>()
-  for (const call of toolCalls) {
-    if (call.tool !== 'Read' || call.path === null || call.path.endsWith('/')) continue
-    const inside = insideRoot(call.path, root)
-    if (inside === null || call.invalidWindow === true || call.ok !== true) continue
-    const key = comparablePath(inside)
-    spans.set(key, [...(spans.get(key) ?? []), windowOf(call)])
-  }
-  return new Map([...spans].map(([key, list]) => [key, merge(list)]))
-}
-
-/**
  * Media and fonts only: images, fonts, audio and video. These are the files that may count as reviewed
  * without being opened. Compiled code (.class, .jar, .wasm), native libraries (.so, .dylib, .dll, .exe),
  * archives and PDFs are not here: a change to one is never counted as reviewed unread, and always stops the

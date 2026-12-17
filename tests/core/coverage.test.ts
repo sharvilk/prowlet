@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DEFAULT_READ_LINES, computeCoverage, readWindows } from '../../src/core/coverage.js'
+import { DEFAULT_READ_LINES, computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
 
@@ -841,29 +841,5 @@ describe('computeCoverage with a checkout reached through a link', () => {
       root: linked,
     })
     assert.equal(c.readsOutsideRoot, 1)
-  })
-})
-
-describe('readWindows', () => {
-  it('merges the windows of the Reads that worked, per file, and skips the ones that did not', () => {
-    const windows = readWindows(
-      [
-        read('src/a.ts', { offset: 10, limit: 20 }),
-        read('src/a.ts', { offset: 25, limit: 20 }),
-        read('src/a.ts', { offset: 100, limit: 5 }),
-        read('src/a.ts', { offset: 500, limit: 5, ok: false }),
-        read('src/a.ts', { offset: 600, limit: 5, invalidWindow: true }),
-        read('src/b.ts'),
-        read('/elsewhere/c.ts'),
-        { ...read('src/d.ts'), tool: 'Grep' },
-      ],
-      ROOT,
-    )
-    assert.deepEqual(windows.get('src/a.ts'), [
-      { start: 10, end: 44 },
-      { start: 100, end: 104 },
-    ])
-    assert.deepEqual(windows.get('src/b.ts'), [{ start: 1, end: DEFAULT_READ_LINES }])
-    assert.deepEqual([...windows.keys()].sort(), ['src/a.ts', 'src/b.ts'])
   })
 })

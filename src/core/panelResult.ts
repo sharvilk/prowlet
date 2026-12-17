@@ -80,12 +80,6 @@ export type PanelFinding = Finding & {
   /** The verifier corrected it from above a nit to a nit, or the tie-break settled it as one: it is listed with the nits and, with the repository's `lowered_holds_approval`, holds an approval like a refuted finding. */
   lowered: boolean
   /**
-   * The verifier confirmed this security finding and showed that the problem was already there before the change, by a
-   * place the diff leaves alone in a file it opened (see thereBefore.ts). Only a minor one counts as an ordinary
-   * minor; absent or false means the pull request caused it, or PRowlet cannot tell.
-   */
-  thereBefore?: boolean
-  /**
    * What the tie-break settled this finding's unit as, and why; null when it did not settle one. The owner's record
    * keeps it; it is never posted.
    */
