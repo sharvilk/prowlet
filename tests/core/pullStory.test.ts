@@ -525,7 +525,7 @@ describe('a failed review', () => {
     const story = failed({ failure: 'engine:budget' }, [])
     assert.equal(
       story.pending,
-      'Why it failed: the review reached its spending cap. It was tried 2 times.',
+      'Why it failed: the review ran past its budget (review_budget_usd, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself. It was tried 2 times.',
     )
   })
 })

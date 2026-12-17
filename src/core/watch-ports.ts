@@ -887,6 +887,14 @@ export type WatchStore = NotificationStore & {
    * for the owner, and supersede one whose head moved.
    */
   requeueDryReviews(now: number): number
+  /**
+   * Puts back to `queued`, with attempts at 0, the newest job of each pull request that failed because its
+   * review ran past the review budget (a stored reason starting `engine:budget`) when the budget has been
+   * raised since (`current`, in dollars, is above the stored number) or removed (`current` is null). A job that
+   * failed under an equal or higher budget stays failed. A stored reason with no number (written before the
+   * number was kept) is put back too. Returns how many.
+   */
+  requeueBudgetFailures(current: number | null, now: number): number
   /** Jobs that ended `failed` while every notification about them was a dry run's (never sent), so the owner was never told. */
   countUnannouncedFailures(): number
   /** Reviews counted against the daily cap on one local day (`YYYY-MM-DD`); 0 for a day never counted. */

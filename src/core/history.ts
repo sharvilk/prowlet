@@ -33,7 +33,8 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'bad-envelope': 'Claude printed something that is not a review',
   'forbidden-tool': 'Claude used a tool the review sandbox does not allow',
   'engine-error': 'Claude reported an error',
-  budget: 'the review reached its spending cap',
+  budget:
+    'the review ran past its budget (`review_budget_usd`, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself',
   'usage-limit': 'the Claude usage limit was reached',
   throttle: 'Claude is rate-limiting requests',
   'admin-pause': 'Claude is switched off for this account by an administrator',
@@ -78,6 +79,18 @@ export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
 }
 
+/**
+ * The reason stored on a job whose review ran past its budget: `engine:budget:<dollars>` with the budget
+ * that was set, so the sentence can name it and a changed budget is told from the one that failed. No
+ * budget set (or a number that does not print as plain digits) stores `engine:budget`.
+ */
+export function budgetReason(budgetUsd: number | null): string {
+  const text = budgetUsd === null ? '' : String(budgetUsd)
+  return BUDGET_DOLLARS.test(text) ? `${engineReason('budget')}:${text}` : engineReason('budget')
+}
+
+const BUDGET_DOLLARS = /^\d+(\.\d+)?$/
+
 /** What `prowlet queue` says for a job's stored reason (a skip reason or an engine failure). */
 export function failureSentence(stored: string | null): string {
   if (stored === null) return GENERIC
@@ -86,11 +99,22 @@ export function failureSentence(stored: string | null): string {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
+  const budget = budgetSentence(stored)
+  if (budget !== null) return budget
   if (stored.startsWith(ENGINE_REASON)) {
     const kind = stored.slice(ENGINE_REASON.length)
     if (Object.hasOwn(ENGINE_SENTENCES, kind)) return ENGINE_SENTENCES[kind as EngineFailureKind]
   }
   return GENERIC
+}
+
+/** The budget sentence naming the stored budget, or null when the reason is not a budget one carrying a whole number. */
+function budgetSentence(stored: string): string | null {
+  const prefix = `${engineReason('budget')}:`
+  if (!stored.startsWith(prefix)) return null
+  const dollars = stored.slice(prefix.length)
+  if (!BUDGET_DOLLARS.test(dollars)) return null
+  return `the review ran past its budget (\`review_budget_usd\` = $${dollars}, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself`
 }
 
 /** The history row for a review the owner asked for that was dropped: a label and the reason's fixed sentence. */

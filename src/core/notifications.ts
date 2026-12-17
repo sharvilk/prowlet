@@ -13,7 +13,7 @@
 // when it is shown; the sentences PRowlet writes itself are fixed.
 
 import { accountMismatchSentence } from './account.js'
-import { engineReason, failureSentence } from './history.js'
+import { budgetReason, engineReason, failureSentence } from './history.js'
 import type { FailureKind as EngineFailureKind } from './engineTypes.js'
 import { headline } from './notifyEvent.js'
 import type { FindingCounts, NotifyEvent, NotifyKind } from './notifyEvent.js'
@@ -121,6 +121,21 @@ export function failedNotification(
     ...forJob('failed', job),
     ...base(now),
     summary: failureSentence(engineReason(reason)),
+    dry,
+  }
+}
+
+/** A review whose passes ran past the review budget: no review was made and none will be at this budget. The sentence is fixed and names the budget. */
+export function budgetNotification(
+  job: NotifiedJob,
+  budgetUsd: number | null,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('failed', job),
+    ...base(now),
+    summary: failureSentence(budgetReason(budgetUsd)),
     dry,
   }
 }

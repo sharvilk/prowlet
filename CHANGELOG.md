@@ -65,6 +65,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   own record and is not posted). It never asks for changes, and it holds an approval as any question does: a major,
   blocker, security or description question still stops one. A finding the code alone proves is unchanged, and so is one the verifier
   refutes.
+- A review that runs past `review_budget_usd` is no longer tried again at the same budget, and no longer counts toward
+  "reviews keep failing across pull requests", which paused every review for 15 minutes. A very large pull request
+  could use up twelve passes and about twenty dollars that way. The review now ends at once and says "the review ran
+  past its budget (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the
+  budget in config.toml, or review it yourself" in `prowlet status`, the window, the notice and the history. A new
+  commit, a raised or removed `review_budget_usd` or asking for a review again tries it again.
 
 ## [0.1.0-beta.14] - 2026-12-17
 

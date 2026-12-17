@@ -69,6 +69,7 @@ import {
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
+  requeueBudgetFailures,
   requeueDryReviews,
   underLock,
 } from './command-turn.js'
@@ -218,6 +219,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   forgetIdentity(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
+  requeueBudgetFailures(state, dry)
   // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the
   // process that recorded itself here: a one-off command that holds the lock runs no worker.
   const own = await app.lock.inspect()
