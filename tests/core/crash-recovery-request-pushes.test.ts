@@ -185,6 +185,31 @@ describe('a request whose problems are fixed over several pushes', () => {
     assert.equal(life.w.writes.createApprovalReview, 0)
   })
 
+  it('a Comment that fails between two pushes: what its follow-up answered fixed is kept, and the last push takes the request back', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1, f2])
+    const post = life.w.writer.createCommentReview.bind(life.w.writer)
+    let failures = 1
+    life.w.writer.createCommentReview = async (input) => {
+      if (failures > 0) {
+        failures--
+        life.w.writes.createCommentReview++
+        return { ok: false, kind: 'server', status: 502, message: 'x' } as never
+      }
+      return post(input)
+    }
+    // f1 is answered fixed, f2 still stands, and the Comment is not written
+    await life.push(follow([f2]))
+    assert.equal(failures, 0, 'the Comment was tried and failed')
+    assert.deepEqual(life.row?.fixedKeys, rests(f1), 'the fixed key is kept all the same')
+    // the next review is asked only about f2; f1 is not asked about again
+    await life.push(follow([]))
+    assert.equal(life.row, null, 'taken back with the push that fixes the last problem')
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createChangesReview, 1)
+    assert.equal(life.states[0], 'DISMISSED')
+  })
+
   it('three problems over three pushes with a reset between: the request is taken back with the last', async () => {
     const life = new Life(APPROVES)
     await life.begin([f1, f2, f9])

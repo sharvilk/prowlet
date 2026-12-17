@@ -1962,10 +1962,9 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     }
     if (input.dry) return dryEffect(input, p)
     const step = await liveEffect(input, p, trace, tookBack)
-    // What the review answered fixed is kept only when the review went out as a Comment or an approval: a review handed
-    // to the owner, kept as a draft or whose write failed leaves the row as it was.
-    const wentOut = step.outcome?.kind === 'posted' || step.outcome?.kind === 'approved'
-    if (!tookBack && wentOut && fixed.keep !== undefined) {
+    // What a checked review answered fixed is kept whether or not its Comment could be written: the next review is asked
+    // only about what this one still listed, so a key dropped here would never be asked about again.
+    if (!tookBack && fixed.keep !== undefined) {
       try {
         input.requests?.noteFixed(fixed.keep.row, fixed.keep.keys)
       } catch {

@@ -2736,9 +2736,10 @@ again and its absence must not lift the request. A request whose problems are fi
 the last one: a review is asked only about the findings the review before it still listed, so a problem fixed in one push is
 not asked about in the next. The ledger row therefore keeps, beside the keys it rests on, the ones already answered fixed
 (`fixed_keys`). A key enters from a review that went out on its findings and whose follow-up check answered it fixed with a
-founded citation; it is recorded only after the review's outcome is known (the publish step keeps it when the outcome is a
-posted Comment or an approval), so a review handed to the owner, kept as a draft, stopped or whose Comment failed adds
-nothing; it leaves when a later review shows the same finding again. `requestStandingFromPanel` and `requestStandingFromRecord` read these keys beside the current answers (the
+founded citation, whether or not that review's Comment was then written: the next review is asked only about what this one
+still listed, so a key dropped because the write failed would never be asked about again. A review that was stopped, or
+handed to the owner before it could take a request back, adds nothing; a key leaves when a later review shows the same
+finding again. `requestStandingFromPanel` and `requestStandingFromRecord` read these keys beside the current answers (the
 record's own `answeredFixed` still needs a checked later review). A finding that is still in the
 record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
 request; so does a record whose follow-up did not run and a request whose row has no keys. Lowering a level in the settings

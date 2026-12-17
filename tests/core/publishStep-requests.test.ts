@@ -198,7 +198,7 @@ describe('what a review that goes out on its findings keeps of the fixed problem
     assert.deepEqual(t.fixedNoted, [])
   })
 
-  it('keeps nothing when the Comment could not be posted: the keys are recorded only after the review went out', async () => {
+  it('keeps what a checked review answered fixed even when its Comment could not be posted', async () => {
     const t = build({
       publish: 'post',
       requestChanges: true,
@@ -208,7 +208,10 @@ describe('what a review that goes out on its findings keeps of the fixed problem
     t.w.commentWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     const step = await t.step()
     assert.equal(step.outcome?.kind, 'needs_you')
-    assert.deepEqual(t.fixedNoted, [])
+    assert.deepEqual(
+      t.fixedNoted.map((n) => [n.row.jobId, n.keys]),
+      [[9, [KEY]]],
+    )
   })
 
   it('keeps nothing from a review that stopped', async () => {
