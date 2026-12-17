@@ -516,7 +516,7 @@ budget would fail the same way and spend as much again. The job ends `failed` at
 circuit breaker does not count it (it is for failures that hit every review). You read "the review ran past its budget
 (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget in config.toml,
 or review it yourself" in `prowlet status`, the window, the notice and the history. A new commit, a changed
-`review_budget_usd` (the next `prowlet start` or `prowlet run` queues it again) or `prowlet review` tries again. A pull request that gets
+`review_budget_usd` raised or removed (the next `prowlet start` or `prowlet run` queues it again) or `prowlet review` tries again; a lowered budget does not. A pull request that gets
 new commits can be reviewed again, so a busy repository costs more. There is no spending cap by default. In
 `config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
 `max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.

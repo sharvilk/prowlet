@@ -1364,6 +1364,82 @@ describe('the circuit breaker', () => {
         [['done', null]],
       )
     })
+
+    const failUnderTen = async (r: ReturnType<typeof rig>): Promise<void> => {
+      r.state.config = `${CONFIG}review_budget_usd = 10\n`
+      enqueue(1)
+      r.state.reviewer = () => Promise.resolve(fail('budget'))
+      await r.run('run', '--once')
+      assert.equal(store.listJobs(['failed']).length, 1)
+      r.state.reviewer = () => Promise.resolve(ok(0))
+    }
+
+    it('is not tried again when review_budget_usd was lowered, by run or by start', async () => {
+      const r = rig()
+      await failUnderTen(r)
+      r.state.config = `${CONFIG}review_budget_usd = 5\n`
+      await r.run('run', '--once')
+      assert.equal(r.reviewed.length, 1)
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(r.reviewed.length, 1)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.failure]),
+        [['failed', 'engine:budget:10']],
+      )
+    })
+
+    it('is tried once more when review_budget_usd was removed', async () => {
+      const r = rig()
+      await failUnderTen(r)
+      r.state.config = CONFIG
+      await r.run('run', '--once')
+      assert.equal(r.reviewed.length, 2)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.failure]),
+        [['done', null]],
+      )
+    })
+
+    it('start puts a failure back when the budget was raised, as run does', async () => {
+      const r = rig()
+      await failUnderTen(r)
+      r.state.config = `${CONFIG}review_budget_usd = 25\n`
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(r.reviewed.length, 2)
+      assert.deepEqual(
+        store.listJobs().map((j) => j.state),
+        ['done'],
+      )
+    })
+
+    it('a dry run puts nothing back, even for a raised budget', async () => {
+      const r = rig()
+      await failUnderTen(r)
+      r.state.config = `${CONFIG}review_budget_usd = 25\n`
+      await r.run('run', '--once', '--dry')
+      assert.equal(r.reviewed.length, 1)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.failure]),
+        [['failed', 'engine:budget:10']],
+      )
+    })
+
+    it('a pull request closed since is dropped at the claim after the budget was raised, with nothing spent', async () => {
+      const r = rig()
+      await failUnderTen(r)
+      r.gh.on('/repos/acme/api/pulls/', (p) => {
+        if (p.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
+        if (p.includes('/reviews')) return json(200, [])
+        const n = Number(p.split('/').pop())
+        return json(200, pullJson({ number: n, head: sha(0xa0 + n), state: 'closed' }))
+      })
+      r.state.config = `${CONFIG}review_budget_usd = 25\n`
+      await r.run('run', '--once')
+      assert.equal(r.reviewed.length, 1)
+      assert.equal(store.listJobs()[0]?.state, 'dropped')
+    })
   })
 
   it('a too-big diff raises exactly one needs_you notification with the failure sentence', async () => {

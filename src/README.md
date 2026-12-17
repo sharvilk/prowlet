@@ -351,7 +351,7 @@ One watcher pass, then at most one review, then exit: the same work the service 
       ▼
  requeueDryReviews         without `--dry`: a pull request's newest job, when it finished `done` in a dry run, goes back to queued
       ▼
- requeueBudgetFailures      without `--dry`: a job that failed past the review budget goes back to queued when `review_budget_usd` changed
+ requeueBudgetFailures      without `--dry`: a job that failed past the review budget goes back to queued when `review_budget_usd` was raised or removed
       ▼
  watchOnce ─ failed? ─► "pass failed: GitHub rejected the login"                                              exit 1
       ▼

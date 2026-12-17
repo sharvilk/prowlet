@@ -601,10 +601,12 @@ hold stay as they were. The job's stored reason is `engine:budget:<dollars>` (`b
 past its budget (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget
 in config.toml, or review it yourself". It reaches the history line, the `failed` notice (`budgetNotification`), the
 line `run` prints, `prowlet queue` and the window. A stored number that is not plain digits is never printed. A new push
-makes a new job; `prowlet review` queues the job again; and a changed `review_budget_usd` does too: before the first
-watcher pass, `run` and `start` call `requeueBudgetFailures`, which puts back to `queued` (attempts 0) the newest job of
-each pull request whose stored reason is a budget reason other than the present budget's, and leaves one that failed
-under the present budget failed.
+makes a new job; `prowlet review` queues the job again; and a raised or removed `review_budget_usd` does too: before the
+first watcher pass, `run` and `start` (not a dry run) call `requeueBudgetFailures`, which puts back to `queued`
+(attempts 0) the newest job of each pull request whose stored budget reason names a number below the present budget, or
+when no budget is set any more. A lowered or equal budget leaves the job failed, because it would fail the same way. A
+reason with no number (written before the number was kept) is put back once; it then fails again with its number. A
+pull request closed in the meantime is dropped at the claim, with nothing spent.
 
 **Open sessions** (`interactive.ts`, with the port in [../ports/README.md](../ports/README.md#claudesessionsts)): from a
 process table, a `claude` that is not PRowlet's own (its process, a recorded process id or group, or a descendant of

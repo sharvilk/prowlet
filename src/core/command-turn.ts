@@ -491,16 +491,13 @@ export function forgetIdentity(state: State): void {
 
 /**
  * A pull request whose review ran past the review budget stays failed until something changes. When
- * `review_budget_usd` is no longer the number it failed under, its newest job goes back to queued so the
- * new budget gets a try. Call it once, under the lock, before the first watcher pass.
+ * `review_budget_usd` was raised above the number it failed under, or removed, its newest job goes back to
+ * queued so the new budget gets a try; a lowered or equal budget would fail the same way and leaves it failed. Call it once, under the lock, before the first watcher pass.
  */
 export function requeueBudgetFailures(state: State, dry: boolean): void {
   if (dry) return
   const { store, context, config } = state
-  store.requeueBudgetFailures(
-    budgetReason(config.schedule.reviewBudgetUsd),
-    context.ports.clock.now(),
-  )
+  store.requeueBudgetFailures(config.schedule.reviewBudgetUsd, context.ports.clock.now())
 }
 
 /**
