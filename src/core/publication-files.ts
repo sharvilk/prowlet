@@ -277,8 +277,57 @@ function addsPolicyDocument(path: string, changedLines: readonly string[] | null
   )
 }
 
+/** A path whose extension, exactly as written (no case folding), is `.md` or `.rst`: the only ones every tool that reads a folder skips. */
+const PROSE_EXTENSION = /\.(md|rst)$/
+
+const REGULAR_MODE = '100644'
+const EXECUTABLE_MODE = '100755'
+
+/** A Markdown, reStructuredText or AsciiDoc file by its name: a document, whatever folder it is in. */
+const isDocumentName = (name: string): boolean => /\.(md|markdown|rst|adoc|asciidoc)$/.test(name)
+
+/**
+ * A folder whose files a tool renders, copies or loads whatever their extension (a chart's `templates/` and `crds/`,
+ * Ansible's `templates/`, `files/` and `roles/`, a Terraform `.terraform/` cache, and a `.d` folder such as `conf.d/` or
+ * `logrotate.d/`, whose every file its tool reads as configuration): a document in one is not inert, so it keeps the
+ * folder's infrastructure rule. The allow-list in `isInertDocument` is the main rule; this is the second net under it, so
+ * a `docs/` folder or a readme file inside one of these folders is still held.
+ */
+const LOADED_FOLDER =
+  /(^|\/)(templates?|crds|files|roles|group_vars|host_vars|\.terraform|[^/]+\.d)\//
+
+/** Ansible folders whose files are read as inventory, modules or plugins whatever their extension, `docs/` included. */
+const ANSIBLE_LOADED_FOLDER =
+  /(^|\/)(inventory|inventories|library|module_utils|roles|group_vars|host_vars|[^/]*_plugins)\//
+
+/** Names a project keeps its prose under, with one of the document extensions. */
+const DOCUMENT_BASE_NAMES =
+  /^(readme|changelog|contributing|changes|history)\.(md|markdown|rst|adoc|asciidoc)$/
+
+/**
+ * True when a document in an infrastructure folder is inert prose that nothing loads: a readme, changelog, contributing,
+ * CHANGES or HISTORY file, or a document under a `docs` or `doc` folder. Never inside a folder a tool loads; and in a
+ * Helm chart only the readme at the chart's own root (a chart's `.Files` reads every other file in it).
+ */
+function isInertDocument(p: string, chartRoots: string[]): boolean {
+  const name = baseName(p)
+  if (!isDocumentName(name)) return false
+  if (LOADED_FOLDER.test(p) || ANSIBLE_LOADED_FOLDER.test(p)) return false
+  const folders = p.split('/').slice(0, -1)
+  const root = chartRoots.find((r) => p.startsWith(r))
+  if (root !== undefined) return p === `${root}${name}` && /^readme\./.test(name)
+  // A chart found only by its folder name: its root is the `helm` or `charts` folder or the one under it.
+  const chartsAt = folders.findIndex((f) => f === 'helm' || f === 'charts')
+  if (chartsAt !== -1) return folders.length - chartsAt <= 2 && /^readme\./.test(name)
+  return DOCUMENT_BASE_NAMES.test(name) || folders.includes('docs') || folders.includes('doc')
+}
+
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
-function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveKind> {
+function* matchingKinds(
+  raw: string,
+  chartRoots: string[],
+  documentsAreDocuments = true,
+): Generator<SensitiveKind> {
   const p = norm(raw)
   const name = baseName(p)
   if (
@@ -381,16 +430,19 @@ function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveK
     yield 'auto-run'
   }
   if (isAccessPolicyPath(p, name)) yield 'access-policy'
+  // A document in an infrastructure folder where documents are inert is a document: only the folder rules are lifted for it.
+  const folderMakesInfrastructure = !(documentsAreDocuments && isInertDocument(p, chartRoots))
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
     /^dockerfile\./.test(name) ||
     /\.dockerfile$/.test(name) ||
-    /(^|\/)(terraform|infrastructure|k8s|kubernetes|ansible|cloudformation|pulumi|\.terraform)\//.test(
-      p,
-    ) ||
-    /^(infra|helm|charts)\//.test(p) ||
-    chartRoots.some((root) => p.startsWith(root))
+    (folderMakesInfrastructure &&
+      (/(^|\/)(terraform|infrastructure|k8s|kubernetes|ansible|cloudformation|pulumi|\.terraform)\//.test(
+        p,
+      ) ||
+        /^(infra|helm|charts)\//.test(p) ||
+        chartRoots.some((root) => p.startsWith(root))))
   ) {
     yield 'infrastructure'
   }
@@ -401,8 +453,12 @@ function* matchingKinds(raw: string, chartRoots: string[]): Generator<SensitiveK
  * The sensitive kind a path carries: the first rule that matches, or null. The scrutiny lens and the media
  * exemption read it through `classifyPath`.
  */
-export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKind | null {
-  const first = matchingKinds(raw, chartRoots).next()
+export function kindOfPath(
+  raw: string,
+  chartRoots: string[] = [],
+  documentsAreDocuments = true,
+): SensitiveKind | null {
+  const first = matchingKinds(raw, chartRoots, documentsAreDocuments).next()
   return first.done === true ? null : first.value
 }
 
@@ -430,8 +486,19 @@ export function chartRootsOf(files: ChangedFile[]): string[] {
  * either side is sensitive. A lockfile counts unless the change is only hashes (see `isHashesOnly`).
  */
 export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): SensitiveKind | null {
-  const now = kindOfPath(file.path, chartRoots)
-  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots)
+  // A file is judged as a document only when every side of the change is a regular file written as `.md` or `.rst`; a
+  // rename between a document and anything else, and a file whose mode on any side is unknown or is not a regular file's
+  // (a script, a link, a submodule), is judged by the folder rules as if it were not one.
+  const regular =
+    file.modes !== undefined && file.modes.length > 0 && file.modes.every((m) => m === REGULAR_MODE)
+  // Ansible skips only a lower-case `.md`, `.rst` or `.txt` in an inventory or module folder it reads, and it reads
+  // folders `ansible.cfg` names, so the extension is checked as written in the diff, before any case folding.
+  const writtenAsProse = [file.path, file.oldPath].every(
+    (p) => p === null || PROSE_EXTENSION.test(p),
+  )
+  const asDocument = regular && writtenAsProse
+  const now = kindOfPath(file.path, chartRoots, asDocument)
+  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots, asDocument)
   if (now === 'lockfile' || before === 'lockfile') {
     if (
       file.oldPath === null &&
@@ -443,6 +510,14 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
     return 'lockfile'
   }
   const found = now ?? before
+  // A document-named file that is executable runs as a script wherever it is kept.
+  if (
+    found === null &&
+    file.modes?.includes(EXECUTABLE_MODE) === true &&
+    [file.path, file.oldPath].some((p) => p !== null && isDocumentName(baseName(norm(p))))
+  ) {
+    return 'auto-run'
+  }
   // An infrastructure file (a CloudFormation `template.yaml`) that adds a policy is named for the policy.
   if (
     (found === null || found === 'infrastructure') &&

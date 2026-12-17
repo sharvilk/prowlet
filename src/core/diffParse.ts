@@ -29,6 +29,11 @@ export type DiffFile = {
   mode: string | null
   /** The mode or the type changed: an old mode and a new mode line, or a deletion and an addition of one path. */
   modeChanged: boolean
+  /**
+   * The git mode of every side of the change the diff shows: the old side of a deletion, the new side of an addition, both
+   * of a modification or rename, and both sections of a type change. A side whose mode no line gave is null.
+   */
+  modes: (string | null)[]
   /** New-side line ranges, in order, one per hunk. Empty for deleted and binary files. */
   hunks: DiffHunk[]
 }
@@ -182,6 +187,11 @@ function finish(draft: Draft): DiffFile | null {
     mode: removed ? null : draft.newMode,
     modeChanged:
       draft.oldMode !== null && draft.newMode !== null && draft.oldMode !== draft.newMode,
+    modes: removed
+      ? [draft.oldMode]
+      : draft.created
+        ? [draft.newMode]
+        : [draft.oldMode, draft.newMode],
     hunks: removed ? [] : draft.hunks,
   }
 }
@@ -194,6 +204,7 @@ function addFile(files: DiffFile[], file: DiffFile): void {
     return
   }
   same.hunks = [...same.hunks, ...file.hunks].sort((a, b) => a.start - b.start)
+  same.modes = [...same.modes, ...file.modes]
   if (same.status === 'deleted') {
     // A type change (a file replaced by a link, a link by a file): the later section is what is there now.
     same.status = file.status

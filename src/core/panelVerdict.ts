@@ -359,6 +359,9 @@ export function panelVerdict(
           !isQuestion(finding) && finding.lens === 'trace' && finding.verdict === 'refuted',
       ).length,
       questions: questions.length,
+      questionMinors: panel.dropped.filter(
+        (finding) => isQuestion(finding) && weightOf(finding) === 'minor',
+      ).length,
       nits: nits.length,
       earlierFixed: counts.fixed,
       earlierStill: counts.still,
