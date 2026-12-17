@@ -114,15 +114,44 @@ const baseHome = () => ({
     today: { reviews: 9, costUsd: 12.345, partial: false, dailyCap: null },
   } as Kpis,
   growing: null as null | { arrived: number; reviewed: number; hours: number },
-  outcomes24h: { commented: 11, approved: 7, noFindings: 3, failed: 1 },
-  finished: {
-    commented: [] as unknown[],
-    approved: [] as unknown[],
-    noFindings: [] as unknown[],
-    failed: [] as unknown[],
+  outcomes24h: { commented: 11, requested: 0, approved: 7, noFindings: 3, failed: 1 } as {
+    commented: number
+    requested?: number
+    approved: number
+    noFindings: number
+    failed: number
   },
-  doneToday: { commented: 4, approved: 3, draftsLeft: 1, noFindings: 1, yourCall: 2, failed: 0 },
-  endedToday: { commented: 4, approved: 3, draftsLeft: 1, noFindings: 1, yourCall: 2, failed: 0 },
+  finished: {
+    commented: [],
+    requested: [],
+    approved: [],
+    noFindings: [],
+    failed: [],
+  } as {
+    commented: unknown[]
+    requested?: unknown[]
+    approved: unknown[]
+    noFindings: unknown[]
+    failed: unknown[]
+  },
+  doneToday: {
+    commented: 4,
+    requested: 0,
+    approved: 3,
+    draftsLeft: 1,
+    noFindings: 1,
+    yourCall: 2,
+    failed: 0,
+  },
+  endedToday: {
+    commented: 4,
+    requested: 0,
+    approved: 3,
+    draftsLeft: 1,
+    noFindings: 1,
+    yourCall: 2,
+    failed: 0,
+  },
   repos: [] as unknown[],
   reposMore: 0,
   groups: [group('blockers', 3, [row(1), row(2)])],
@@ -410,7 +439,34 @@ describe('the lists panel', () => {
       ['none', 'No findings3'],
       ['failed', 'Failed1'],
     ])
-    assert.deepEqual(render.HOME_LISTS, ['needs', 'changes', 'approved', 'none', 'failed'])
+    assert.deepEqual(render.HOME_LISTS, [
+      'needs',
+      'changes',
+      'requested',
+      'approved',
+      'none',
+      'failed',
+    ])
+  })
+
+  it('adds a Requested changes tab with its own count only when a request finished in the last 24 hours', () => {
+    const data = inbox(
+      {},
+      { outcomes24h: { commented: 11, requested: 3, approved: 7, noFindings: 3, failed: 1 } },
+    )
+    assert.deepEqual(
+      labels(data).map(([list, text]) => [list, text]),
+      [
+        ['needs', 'Needs you5'],
+        ['changes', 'Commented11'],
+        ['requested', 'Requested changes3'],
+        ['approved', 'Approved7'],
+        ['none', 'No findings3'],
+        ['failed', 'Failed1'],
+      ],
+    )
+    // the Commented count has no request in it, and no tab says so when none finished
+    assert.ok(!labels(inbox()).some(([list]) => list === 'requested'))
   })
 
   it('shows a plus on Needs you when its list was cut, and marks the list on show', () => {
@@ -934,8 +990,43 @@ describe('done today', () => {
     ])
   })
 
+  it('adds a Requested changes row, apart from Commented, only when a request ended today', () => {
+    const asked = {
+      commented: 4,
+      requested: 2,
+      approved: 3,
+      draftsLeft: 1,
+      noFindings: 1,
+      yourCall: 2,
+      failed: 0,
+    }
+    const view = render.homeView(inbox({}, { endedToday: asked }), NOW)
+    const rows = byClass(view, 'done-row').map((r) =>
+      (r.children as Node[]).map(textOf).filter((t) => t !== ''),
+    )
+    assert.deepEqual(rows.slice(0, 3), [
+      ['Commented', '4'],
+      ['Requested changes', '2'],
+      ['Approved', '3'],
+    ])
+    assert.match(words(view), /Ended today · 13/)
+    // and none when no request ended
+    const plain = byClass(render.homeView(inbox(), NOW), 'done-row').map((r) =>
+      (r.children as Node[]).map(textOf).filter((t) => t !== ''),
+    )
+    assert.ok(!plain.some((r) => r[0] === 'Requested changes'))
+  })
+
   it('says nothing ended today when every count is zero', () => {
-    const zero = { commented: 0, approved: 0, draftsLeft: 0, noFindings: 0, yourCall: 0, failed: 0 }
+    const zero = {
+      commented: 0,
+      requested: 0,
+      approved: 0,
+      draftsLeft: 0,
+      noFindings: 0,
+      yourCall: 0,
+      failed: 0,
+    }
     const view = render.homeView(inbox({}, { endedToday: zero }), NOW)
     assert.equal(byClass(view, 'done-row').length, 0)
     assert.match(words(view), /Ended today · 0/)

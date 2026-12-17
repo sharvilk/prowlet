@@ -7,6 +7,7 @@
 
 import type { PullDetail } from './pullDetail.js'
 import { shortSha } from './history.js'
+import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
@@ -205,7 +206,7 @@ function nextOf(
  */
 function keptNoMore(
   job: PullView['jobs'][number],
-  notice: { kind: string } | undefined,
+  notice: { kind: string; why?: string | null } | undefined,
   seen: PullSeen | null,
 ): string {
   const n = job.findings
@@ -219,7 +220,9 @@ function keptNoMore(
     notice.kind === 'approved'
       ? 'Approved'
       : notice.kind === 'posted'
-        ? 'Posted a Comment'
+        ? isRequestSummary(notice.why)
+          ? 'Requested changes'
+          : 'Posted a Comment'
         : notice.kind === 'draft_ready'
           ? 'Left a private draft'
           : 'Left it for you to review'
@@ -332,17 +335,28 @@ export function pullStory(
       const did =
         finishedNotice === undefined
           ? ''
-          : ` and ${DID_OF_NOTICE[finishedNotice.kind] ?? 'finished'}`
+          : finishedNotice.kind === 'posted' && isRequestSummary(finishedNotice.why)
+            ? ' and requested changes'
+            : ` and ${DID_OF_NOTICE[finishedNotice.kind] ?? 'finished'}`
       return `PRowlet reviewed commit ${shortSha(newest.headSha)}${did}.${thenEnded}`
     }
     return newest === undefined
       ? 'PRowlet has not looked at it yet.'
       : 'PRowlet has not reviewed it yet.'
   }
+  // a job's outcome is `posted` for a Comment and for a request alike: the review's own notice says which
+  const happenedOf = (outcome: { kind: string; headSha: string }): string =>
+    outcome.kind === 'posted' &&
+    view.notifications.some(
+      (n) =>
+        n.kind === 'posted' && !n.dry && n.commit === outcome.headSha && isRequestSummary(n.why),
+    )
+      ? 'PRowlet requested changes on'
+      : (OUTCOME_HAPPENED[outcome.kind] ?? 'PRowlet did something on')
   const happened =
     last === undefined
       ? happenedWithoutOutcome()
-      : `${OUTCOME_HAPPENED[last.kind] ?? 'PRowlet did something on'} commit ${shortSha(last.headSha)}.`
+      : `${happenedOf(last)} commit ${shortSha(last.headSha)}.`
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
   // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
   const reasonOf = (text: string): string => cap(text.replace(/`/g, '').replace(/\.$/, ''))
@@ -395,7 +409,12 @@ export function pullStory(
     detail === null
       ? null
       : (view.notifications.find(
-          (n) => n.kind === 'posted' && n.commit === detail.headSha && !n.dry && n.why !== null,
+          (n) =>
+            n.kind === 'posted' &&
+            n.commit === detail.headSha &&
+            !n.dry &&
+            n.why !== null &&
+            !isRequestSummary(n.why),
         )?.why ?? null)
   return {
     head,

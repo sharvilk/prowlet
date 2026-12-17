@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { main } from '../../src/core/cli.js'
 import { FINDING_DISMISSED_LOG, FINDING_UNDISMISSED_LOG } from '../../src/core/command-findings.js'
 import { windowActions } from '../../src/core/command-window.js'
+import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import { REASON_MAX, refOf } from '../../src/core/findingDismissals.js'
 import type { Ports } from '../../src/core/ports.js'
 import type {
@@ -1003,5 +1004,59 @@ describe('an undo settles the approval held back for the review that set the fin
       out,
       /acme\/api#412 is being reviewed now; that review started before this change and does not use it/,
     )
+  })
+})
+
+describe('a standing request for changes', () => {
+  const standingOnF1 = (seeded = false): void => {
+    if (!seeded) seedPull()
+    const claimed = store.claimNext(T0 - 4 * 60_000)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 3 * 60_000, 0, false, undefined, undefined)
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: 'acme/api',
+      number: 412,
+      headSha: HEAD,
+      repositoryId: '5001',
+      now: T0 - 2 * 60_000,
+      findingKeys: [fingerprintOf('src/a.ts', 'correctness', 'The loop skips the last row')],
+    })
+    store.recordChangeRequest(claimed.id, 901, T0 - 60_000)
+  }
+
+  it('marks the finding it rests on, and no other', async () => {
+    standingOnF1()
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(
+      out,
+      /F1 {2}major {2}src\/a\.ts {2}The loop skips the last row\n {6}requests changes: PRowlet's request for changes on this pull request rests on it\n/,
+    )
+    assert.doesNotMatch(out.split('F2')[1] ?? '', /requests changes/)
+  })
+
+  it('marks nothing when no request stands, or once it is taken back', async () => {
+    seedPull()
+    assert.doesNotMatch((await run('findings', 'acme/api#412')).out, /requests changes/)
+    standingOnF1(true)
+    const row = store.liveChangeRequest('acme/api', 412)
+    assert.ok(row)
+    store.settleChangeRequest(row.jobId, 'fixed', T0)
+    assert.doesNotMatch((await run('findings', 'acme/api#412')).out, /requests changes/)
+  })
+
+  it('says a dismissal of that finding also ends the request on it, and a dismissal of another does not', async () => {
+    standingOnF1()
+    const rests = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'by design')
+    assert.match(rests.out, /will not hold the approval or request changes on it/)
+    const [event] = store.listEvents(10).filter((e) => e.kind === 'finding_dismissed')
+    assert.equal(event?.detail, FINDING_DISMISSED_LOG('F1', true))
+    assert.match(
+      event?.detail ?? '',
+      /no longer holds the approval and no longer requests changes$/,
+    )
+    const other = await run('dismiss-finding', 'acme/api#412', 'F2', '--reason', 'by design')
+    assert.doesNotMatch(other.out, /request changes/)
+    assert.equal(FINDING_DISMISSED_LOG('F2').includes('requests changes'), false)
   })
 })

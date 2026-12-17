@@ -29,6 +29,7 @@ import type {
   StoredNotification,
   WaitingNotification,
 } from '../core/notifications.js'
+import { REQUEST_PREFIX } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
 import { CHANGE_REQUEST_SETTLED, REQUEST_ADOPTED_EPISODE } from '../core/watch-ports.js'
 import type {
@@ -813,18 +814,24 @@ export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
 export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revived_at, created_at) AS requested, asked, promoted
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
-export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
+/**
+ * A posted review whose summary starts with the words of a request for changes is told apart in SQL: a request is its
+ * own kind in a count, never a Comment (`requested`).
+ */
+const IS_REQUEST_SQL = `(kind = 'posted' AND summary IS NOT NULL AND substr(summary, 1, ${REQUEST_PREFIX.length}) = '${REQUEST_PREFIX}')`
+const COUNTED_KIND_SQL = `CASE WHEN ${IS_REQUEST_SQL} THEN 'requested' ELSE kind END`
+export const COUNT_NOTIFICATIONS_SQL = `SELECT ${COUNTED_KIND_SQL} AS kind, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY 1`
 /** The statement behind `countReviewsEndedSince`: the notices a review's own end raised (a notice raised later about the same review, such as a held approval or a push, carries an episode and is left out); exported so a test can read its query plan. */
-export const COUNT_REVIEWS_ENDED_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' GROUP BY kind`
+export const COUNT_REVIEWS_ENDED_SQL = `SELECT ${COUNTED_KIND_SQL} AS kind, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' GROUP BY 1`
 /** The statement behind `countFinishedByRepoSince`; exported so a test can read its query plan. The index is named because left alone the planner walks the whole repository index to avoid the GROUP BY's sort. */
 export const COUNT_FINISHED_BY_REPO_SQL = `SELECT repo, COUNT(*) AS n FROM notifications INDEXED BY notifications_by_time
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind IN ('approved', 'posted', 'no_findings', 'failed')
   GROUP BY repo`
-/** The statement behind `listNotificationsOfKindSince`; exported so a test can read its query plan. */
+/** The statement behind `listNotificationsOfKindSince`; its third value is 1 for the rows of requests for changes and 0 for every other row of the kind; exported so a test can read its query plan. */
 export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ?
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = ? AND ${IS_REQUEST_SQL} = ?
   ORDER BY created_at DESC, id DESC LIMIT ?`
 
 /** The statement behind `getLatestRepoMemory`: a repository's newest record, by its `(repo, ...)` index prefix; exported so a test can read its query plan. */
@@ -1226,6 +1233,8 @@ export type StateReader = {
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The pinned repository ids; none when the file predates the table. */
   listPins(): RepoPin[]
+  /** The requests for changes that stand or are being written, oldest first; none when the file predates the request ledger. */
+  listStandingChangeRequests(): StoredChangeRequest[]
   /** The notes ever given to a review, with when and how often; none when the file predates the table. */
   listNoteUse(): NoteUse[]
   /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
@@ -1293,6 +1302,21 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         ).map(toPin)
       } catch (error) {
         // A file from before version 9 has no such table: no pins, not a failure.
+        if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listStandingChangeRequests() {
+      try {
+        return (
+          db
+            .prepare(
+              `SELECT ${REQUEST_COLUMNS} FROM change_requests WHERE ${LIVE_REQUEST} ORDER BY logged_at, job_id`,
+            )
+            .all() as Row[]
+        ).map(requestOf)
+      } catch (error) {
+        // A file from before the request ledger has no such table: nothing stands.
         if (/no such table/i.test((error as Error).message)) return []
         throw new StoreError('the state database could not be read')
       }
@@ -1371,6 +1395,7 @@ function countByKind(rows: readonly Row[]): NotificationCounts {
     no_findings: 0,
     approved: 0,
     posted: 0,
+    requested: 0,
     failed: 0,
   }
   for (const row of rows) {
@@ -2087,6 +2112,18 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkNumber(number)
       const row = get(
         `SELECT ${REQUEST_COLUMNS} FROM change_requests WHERE repo = ? AND number = ? AND ${LIVE_REQUEST}`,
+        repo.toLowerCase(),
+        number,
+      )
+      return row === undefined ? null : requestOf(row)
+    },
+
+    newestChangeRequest(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      const row = get(
+        `SELECT ${REQUEST_COLUMNS} FROM change_requests WHERE repo = ? AND number = ?
+         ORDER BY logged_at DESC, job_id DESC LIMIT 1`,
         repo.toLowerCase(),
         number,
       )
@@ -3439,9 +3476,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listNotificationsOfKindSince(kind, since, limit) {
-      return all(LIST_KIND_SINCE_SQL, since, kind, Math.max(0, Math.floor(limit))).map(
-        toNotification,
-      )
+      const request = kind === 'requested'
+      return all(
+        LIST_KIND_SINCE_SQL,
+        since,
+        request ? 'posted' : kind,
+        request ? 1 : 0,
+        Math.max(0, Math.floor(limit)),
+      ).map(toNotification)
     },
 
     listEvents(limit: number): StoredEvent[] {

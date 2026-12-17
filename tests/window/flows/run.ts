@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { startChrome } from './chrome.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
-import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, headOf } from './seed.js'
+import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
 import { startServer } from './server.js'
 import type { Server } from './server.js'
 
@@ -2936,6 +2936,108 @@ flow(
   },
   true,
 )
+
+// Runs last: it adds its own pull requests, which no other flow's counts or tabs expect.
+flow('requests for changes', async ({ page, server }, step) => {
+  const commentedTab = (): Promise<string> =>
+    page.eval<string>(`document.querySelector('[data-list="changes"]')?.innerText ?? ''`)
+  let commentedBefore = ''
+  await step('before any request, Home has no Requested changes tab', async () => {
+    await page.viewport(1400, 900)
+    await go(page, '#/', title('Home'))
+    commentedBefore = await commentedTab()
+    assert.ok(commentedBefore.includes('Commented'), commentedBefore)
+    assert.equal(
+      await page.eval<boolean>(`document.querySelector('[data-list="requested"]') === null`),
+      true,
+    )
+    await hasNot(page, 'Requested changes')
+  })
+  await step('two requests are seeded', async () => {
+    seedRequests(server.store, Date.now())
+    await page.eval('location.reload()')
+    await page.waitFor(
+      title('Home') + ' && document.querySelector(\'[data-list="requested"]\') !== null',
+      'the Requested changes tab',
+    )
+  })
+  for (const width of [1400, 420]) {
+    await step(
+      `${width}: Home shows the tab apart from Commented, and the sidebar the row`,
+      async () => {
+        await page.viewport(width, 900)
+        await go(page, '#/', title('Home'))
+        assert.equal(await commentedTab(), commentedBefore, 'a request was counted as a Comment')
+        const tab = await page.eval<string>(
+          `document.querySelector('[data-list="requested"]').innerText`,
+        )
+        assert.match(tab.replace(/\s+/g, ''), /Requestedchanges2/)
+        await page.click('button[data-key="list-requested"]')
+        await page.waitFor(
+          `document.querySelector('#screen .recent-row') !== null && document.querySelector('#screen').innerText.includes('Guard the token refresh')`,
+          'the requested rows',
+        )
+        await has(page, 'Requested changes')
+        await hasNot(page, 'Comment posted')
+      },
+    )
+    await step(`${width}: the list says which request stands`, async () => {
+      await page.viewport(width, 900)
+      await go(page, '#/posted/requested', title('Requested changes'))
+      await page.waitFor(
+        `document.querySelector('#screen').innerText.includes('Request stands')`,
+        'the ledger words',
+      )
+      await has(page, 'Request stands')
+      await has(page, 'Request taken back')
+      await has(page, 'Guard the token refresh')
+      await hasNot(page, 'Comment posted')
+      assert.equal(
+        await page.eval<number>(
+          `[...document.querySelectorAll('#screen li')].filter((r) => r.scrollWidth > r.clientWidth + 1).length`,
+        ),
+        0,
+        'a row overflows',
+      )
+    })
+    await step(
+      `${width}: the pull request's page says the request stands and marks its finding`,
+      async () => {
+        await page.viewport(width, 900)
+        await go(
+          page,
+          `#/pull/acme/api/${REQUEST_PULLS.standing}`,
+          title('Guard the token refresh'),
+        )
+        await page.waitFor(`document.body.innerText.includes('Request stands')`, 'the request line')
+        await has(page, 'Request stands')
+        await has(page, 'Requested changes')
+        assert.equal(
+          await page.eval<number>(
+            `[...document.querySelectorAll('#screen .finding-note')].filter((n) => n.innerText.includes('request for changes on this pull request rests on this finding')).length`,
+          ),
+          1,
+          'exactly the blocker is marked',
+        )
+      },
+    )
+  }
+  await step('a request taken back says so, and why', async () => {
+    await page.viewport(1400, 900)
+    await go(page, `#/pull/acme/api/${REQUEST_PULLS.takenBack}`, title('Tighten the retry loop'))
+    await page.waitFor(
+      `document.body.innerText.includes('Request taken back')`,
+      'the taken-back line',
+    )
+    await has(page, 'no longer in the pull request')
+    assert.equal(
+      await page.eval<number>(
+        `[...document.querySelectorAll('#screen .finding-note')].filter((n) => n.innerText.includes('request for changes on this pull request rests on this finding')).length`,
+      ),
+      0,
+    )
+  })
+})
 
 // ---------------------------------------------------------------------------------------------------------------------
 

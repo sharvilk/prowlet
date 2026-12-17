@@ -121,7 +121,7 @@ export function webhookPayload(event: NotifyEvent): WebhookPayload {
   const counts = describeCounts(event.counts)
 
   const first = [
-    `PRowlet: ${headline(event.kind)}: ${repo}${number === null ? '' : `#${number}`}`,
+    `PRowlet: ${headline(event.kind, event.summary)}: ${repo}${number === null ? '' : `#${number}`}`,
     counts,
     summary,
   ]

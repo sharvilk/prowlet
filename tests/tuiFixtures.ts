@@ -33,7 +33,7 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
 export const dashboard = (over: Partial<DashboardData> = {}): DashboardData => ({
   reviewing: [{ repo: 'acme/api', number: 77, since: NOW - 4 * MIN }],
   dailyCap: 20,
-  outcomes: { approved: 3, comment: 2, noFindings: 1, failed: 1 },
+  outcomes: { approved: 3, comment: 2, requested: 0, noFindings: 1, failed: 1 },
   outcomesPartial: false,
   hours: [
     ...Array.from({ length: 9 }, () => ({ arrived: 0, reviewed: 0 })),
@@ -178,7 +178,7 @@ export function snapshot(
         arrivedAt: [],
         reviewed: [],
         outcomes24h: NO_NOTIFICATIONS,
-        finished: { commented: [], approved: [], noFindings: [], failed: [] },
+        finished: { commented: [], requested: [], approved: [], noFindings: [], failed: [] },
         finishedByRepo: [],
         watched: [],
         today: NO_NOTIFICATIONS,
@@ -295,6 +295,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       siblings: [],
       sameProblemWith: [],
       sameProblemAs: null,
+      restsRequest: false,
     },
     {
       id: 'F2',
@@ -314,6 +315,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       siblings: [],
       sameProblemWith: [],
       sameProblemAs: null,
+      restsRequest: false,
     },
   ],
   gone: [

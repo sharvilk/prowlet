@@ -217,6 +217,7 @@ const KIND_WORDS = {
   approved: 'Approved',
   no_findings: 'No findings',
   posted: 'Comment posted',
+  requested: 'Requested changes',
   failed: 'Review failed',
   reminder: 'Reminder',
 }
@@ -226,6 +227,7 @@ const KIND_CLASS = {
   approved: 't-ok',
   no_findings: 't-ok',
   posted: 't-ok',
+  requested: 't-req',
   failed: 't-warn',
   reminder: 't-neu',
 }
@@ -245,8 +247,17 @@ export function findingWords(counts) {
   return `${plural(total, 'finding', 'findings')} (${parts.join(', ')})`
 }
 
+/** What the summary of a request for changes starts with; the one test the window uses to tell a request from a Comment. */
+export const REQUEST_SUMMARY_PREFIX = 'Requested changes: '
+
+/** The kind a screen shows for a notice: a posted review whose summary says it is a request for changes is `requested`, never a Comment. */
+export const shownKind = (kind, why) =>
+  kind === 'posted' && typeof why === 'string' && why.startsWith(REQUEST_SUMMARY_PREFIX)
+    ? 'requested'
+    : kind
+
 /** A notification's kind in words, as plain text. */
-export const kindWords = (kind) => KIND_WORDS[kind] ?? 'Update'
+export const kindWords = (kind, why) => KIND_WORDS[shownKind(kind, why)] ?? 'Update'
 
 const SEVERITY_ORDER = ['blocker', 'major', 'minor', 'nit', 'question']
 export const SEVERITY_MARKER = {
@@ -271,12 +282,13 @@ export function severityParts(counts) {
 }
 
 /** The tag of a notification: its words, and for a draft how many findings it holds. */
-export function kindTag(kind, counts) {
-  const words = KIND_WORDS[kind] ?? 'Update'
+export function kindTag(kind, counts, why = null) {
+  const shown = shownKind(kind, why)
+  const words = KIND_WORDS[shown] ?? 'Update'
   const findings = kind === 'draft_ready' ? findingWords(counts) : null
   return h(
     'span',
-    { class: `tag ${KIND_CLASS[kind] ?? 't-neu'}` },
+    { class: `tag ${KIND_CLASS[shown] ?? 't-neu'}` },
     findings === null ? words : `${words} · ${findings}`,
   )
 }
@@ -1103,7 +1115,7 @@ export function replacedLine(count) {
 }
 
 /** The lists of the lists panel, in order. */
-export const HOME_LISTS = ['needs', 'changes', 'approved', 'none', 'failed']
+export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed']
 /** The groups of Needs you, in the order Home lists them. */
 export const HOME_GROUPS = [
   'blockers',
@@ -1338,6 +1350,7 @@ export function sideCounts(inbox) {
     backlog: inbox.home.kpis.queue.backlog,
     approved: day.approved,
     commented: day.commented,
+    requested: day.requested,
     noFindings: day.noFindings,
     failed: day.failed,
     repos: inbox.home.repos,
@@ -1394,6 +1407,7 @@ export const LIST_HREF = {
   call: '#/needs-you/your-call',
   approved: '#/posted/approved',
   changes: '#/posted/comments',
+  requested: '#/posted/requested',
   none: '#/posted/no-findings',
   failed: '#/posted/failed',
   backlog: '#/backlog',
@@ -1452,6 +1466,20 @@ export function sidebarView(inbox, hash = '') {
       row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
         marker: 'blue',
       }),
+      ...(c.requested > 0
+        ? [
+            row(
+              'side-requested',
+              LIST_HREF.requested,
+              'Requested changes',
+              String(c.requested),
+              0,
+              {
+                marker: 'purple',
+              },
+            ),
+          ]
+        : []),
       row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
       row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, { marker: 'coral' }),
     ),
@@ -1807,6 +1835,7 @@ export const GROUP_TITLES = {
 export const FINISHED_ROUTES = {
   approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
   comments: { api: 'changes', title: 'Commented', tone: 'blue', outcome: 'commented' },
+  requested: { api: 'requested', title: 'Requested changes', tone: 'purple', outcome: 'requested' },
   'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
   failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }

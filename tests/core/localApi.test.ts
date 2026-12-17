@@ -1288,6 +1288,7 @@ describe('the endpoints', () => {
       JSON.stringify({
         ...pullDocument(expected),
         author: 'sam',
+        request: null,
         detail: null,
         story: pullStory(expected, null),
         draft: null,
@@ -1806,8 +1807,8 @@ describe('the list cache', () => {
     await get(r, NEEDS)
     await get(r, '/api/lists/needs-you/majors')
     await get(r, FAILED)
-    // the inbox behind Needs you reads the newest rows of each of the four kinds, and the failed list reads its own once
-    assert.equal(times(r, 'listNotificationsOfKindSince'), 5)
+    // the inbox behind Needs you reads the newest rows of each of the five kinds, and the failed list reads its own once
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 6)
     const scans = times(r, 'listInboxCandidates')
     await get(r, NEEDS)
     await get(r, '/api/lists/needs-you/majors')
@@ -1816,13 +1817,13 @@ describe('the list cache', () => {
 
     r.setZone('Asia/Tokyo')
     await get(r, FAILED)
-    assert.equal(times(r, 'listNotificationsOfKindSince'), 6, 'another zone is another answer')
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 7, 'another zone is another answer')
 
     const other = await openWatchStore(':memory:')
     try {
       r.setStore(other)
       await get(r, FAILED)
-      assert.equal(times(r, 'listNotificationsOfKindSince'), 7, 'another store is another answer')
+      assert.equal(times(r, 'listNotificationsOfKindSince'), 8, 'another store is another answer')
     } finally {
       other.close()
     }
@@ -1920,7 +1921,7 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
     seed()
     const { inbox, lists } = await bothSides(rig())
     const day = inbox.home.outcomes24h
-    assert.deepEqual(day, { commented: 3, approved: 12, noFindings: 0, failed: 1 })
+    assert.deepEqual(day, { commented: 3, requested: 0, approved: 12, noFindings: 0, failed: 1 })
     assert.equal(lists['changes']?.total, day.commented)
     assert.equal(lists['approved']?.total, day.approved)
     assert.equal(lists['no-findings']?.total, day.noFindings)
@@ -1987,7 +1988,15 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
     const day = inbox.home.doneToday
     assert.deepEqual(
       { ...day },
-      { commented: 1, approved: 1, draftsLeft: 1, noFindings: 0, yourCall: 1, failed: 0 },
+      {
+        commented: 1,
+        requested: 0,
+        approved: 1,
+        draftsLeft: 1,
+        noFindings: 0,
+        yourCall: 1,
+        failed: 0,
+      },
     )
     assert.equal(inbox.home.kpis.needsYou.total, 1, 'the merged one no longer waits')
     assert.equal(
@@ -2021,7 +2030,15 @@ describe('one number, one meaning: both sides of each pair come from one seeded 
     assert.equal(inbox.home.doneToday.yourCall, 3)
     assert.deepEqual(
       { ...inbox.home.endedToday },
-      { commented: 1, approved: 1, draftsLeft: 0, noFindings: 0, yourCall: 1, failed: 0 },
+      {
+        commented: 1,
+        requested: 0,
+        approved: 1,
+        draftsLeft: 0,
+        noFindings: 0,
+        yourCall: 1,
+        failed: 0,
+      },
     )
   })
 

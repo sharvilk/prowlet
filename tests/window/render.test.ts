@@ -32,7 +32,8 @@ type Render = {
   absoluteTime(iso: unknown, options?: { zone?: string; withZoneName?: boolean }): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number, ui?: unknown): Node[]
-  kindTag(kind: string, counts: unknown): Node
+  kindTag(kind: string, counts: unknown, why?: string | null): Node
+  shownKind(kind: string, why?: string | null): string
   reviewWords(review: unknown): string | null
   OLDER_NOT_SHOWN: string
   ALERT_BUTTON_KEY: string
@@ -117,6 +118,7 @@ type Render = {
     yourCall: number
     approved: number
     commented: number
+    requested: number
     noFindings: number
     failed: number
     repos: { repo: string; count: number }[]
@@ -605,6 +607,19 @@ describe('words, not glyphs', () => {
     assert.equal(tag('failed', null), 'Review failed')
     assert.equal(tag('no_findings', null), 'No findings')
     assert.equal(tag('posted', null), 'Comment posted')
+    const told = (why: string | null) =>
+      build([render.kindTag('posted', null, why) as unknown as Node]).texts.join('')
+    assert.equal(told('Requested changes: 1 blocker.'), 'Requested changes')
+    assert.equal(told('Not approved because: a check is failing.'), 'Comment posted')
+    assert.equal(told('Not requested because: requests are turned off.'), 'Comment posted')
+    assert.equal(
+      build([
+        render.kindTag('approved', null, 'Requested changes: x') as unknown as Node,
+      ]).texts.join(''),
+      'Approved',
+    )
+    assert.equal(render.shownKind('posted', 'Requested changes: 1 major.'), 'requested')
+    assert.equal(render.shownKind('posted', null), 'posted')
     const listed = (list: string) =>
       build(
         render.homeView(
@@ -2131,7 +2146,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   }
   const mixed = inbox({
     home: {
-      outcomes24h: { commented: 17, approved: 42, noFindings: 8, failed: 3 },
+      outcomes24h: { commented: 17, requested: 0, approved: 42, noFindings: 8, failed: 3 },
       repos: [
         { repo: 'acme/api', waiting: 2, finished: 1 },
         { repo: 'acme/web', waiting: 2, finished: 0 },
@@ -2156,6 +2171,22 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   })
 
   describe('the sidebar', () => {
+    it('adds a Requested changes row to the sidebar, with its own count, only when a request finished', () => {
+      const rowsOf = (data: unknown): string[] =>
+        build(render.sidebarView(data))
+          .elements.filter((e) => e.name === 'a')
+          .map((e) => String(e.attrs['href']))
+      assert.ok(!rowsOf(mixed).includes('#/posted/requested'))
+      const asked = inbox({
+        home: {
+          outcomes24h: { commented: 17, requested: 2, approved: 42, noFindings: 8, failed: 3 },
+        },
+      })
+      assert.ok(rowsOf(asked).includes('#/posted/requested'))
+      assert.equal(render.sideCounts(asked).requested, 2)
+      assert.equal(render.sideCounts(asked).commented, 17)
+    })
+
     it('counts each row from the inbox: waiting items split by kind and blockers, the last day by its true counts, repositories by waiting items', () => {
       assert.deepEqual(render.sideCounts(mixed), {
         needsYou: 4,
@@ -2165,6 +2196,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         backlog: 0,
         approved: 42,
         commented: 17,
+        requested: 0,
         noFindings: 8,
         failed: 3,
         repos: [

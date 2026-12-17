@@ -34,6 +34,7 @@ export const ALERT_BUTTON_KEY = 'action-alert'
 const LIST_WORDS = {
   needs: 'Needs you',
   changes: 'Commented',
+  requested: 'Requested changes',
   approved: 'Approved',
   none: 'No findings',
   failed: 'Failed',
@@ -41,6 +42,7 @@ const LIST_WORDS = {
 const LIST_MARKER = {
   needs: 'amber',
   changes: 'blue',
+  requested: 'purple',
   approved: 'green',
   none: 'grey',
   failed: 'coral',
@@ -48,6 +50,7 @@ const LIST_MARKER = {
 /** Where each finished list's rows are in `home.finished`. */
 const LIST_ROWS = {
   changes: 'commented',
+  requested: 'requested',
   approved: 'approved',
   none: 'noFindings',
   failed: 'failed',
@@ -408,7 +411,7 @@ function finishedRow(item, now, menu) {
     { class: 'recent-row' },
     pullTag(item.repo, item.number),
     h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
-    h('span', { class: 'kind-cell' }, kindTag(item.kind, item.counts), severities),
+    h('span', { class: 'kind-cell' }, kindTag(item.kind, item.counts, item.why), severities),
     h('span', { class: 'when' }, when),
     rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
     again === null ? null : h('span', { class: 'again-line' }, again),
@@ -442,6 +445,7 @@ function listCount(inbox, name) {
   const n = {
     needs: inbox.home.kpis.needsYou.total,
     changes: c.commented,
+    requested: c.requested,
     approved: c.approved,
     none: c.noFindings,
     failed: c.failed,
@@ -466,7 +470,9 @@ function listsPanel(inbox, now, ui) {
           'aria-label':
             'Lists. Needs you counts what waits on you now; the others count reviews that finished in the last 24 hours',
         },
-        HOME_LISTS.map((name) =>
+        HOME_LISTS.filter(
+          (name) => name !== 'requested' || name === list || inbox.home.outcomes24h.requested > 0,
+        ).map((name) =>
           h(
             'button',
             {
@@ -624,6 +630,7 @@ function chartPanel(inbox) {
 
 const DONE_ROWS = [
   ['commented', 'Commented', 'blue'],
+  ['requested', 'Requested changes', 'purple'],
   ['approved', 'Approved', 'green'],
   ['noFindings', 'No findings', 'grey'],
   ['failed', 'Failed', 'coral'],
@@ -639,7 +646,9 @@ function donePanel(inbox) {
   const done = inbox.home.endedToday
   const waiting = inbox.home.kpis.needsYou
   const rows = [
-    ...DONE_ROWS.map(([key, words, tone]) => [words, tone, done[key]]),
+    ...DONE_ROWS.filter(([key]) => key !== 'requested' || done.requested > 0).map(
+      ([key, words, tone]) => [words, tone, done[key]],
+    ),
     ['Left to you', 'amber', done.draftsLeft + done.yourCall],
   ]
   const total = rows.reduce((sum, [, , n]) => sum + n, 0)
