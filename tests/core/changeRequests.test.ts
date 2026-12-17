@@ -275,12 +275,42 @@ describe('which findings a request rests on are settled, by the newest stored re
   const secDismissal = (f: KeptFinding, over: Partial<StoredDismissal> = {}) =>
     dismissal(f, { security: true, ...over })
   const b = kept('B', { file: 'src/b.ts' })
-  const later = (findings: KeptFinding[], ran = true) =>
-    record(findings, { jobId: 8, lenses: [followup(ran)] })
+  const answered = (...fixed: KeptFinding[]) => ({
+    readInFull: [],
+    diffOnly: [],
+    deleted: [],
+    binary: [],
+    answeredFixed: fixed.map(keyOf),
+  })
+  const later = (findings: KeptFinding[], ran = true, ...fixed: KeptFinding[]) =>
+    record(findings, {
+      jobId: 8,
+      lenses: [followup(ran)],
+      ...(fixed.length === 0 ? {} : { coverage: answered(...fixed) }),
+    })
 
   it('a finding gone from a later review whose follow-up ran was answered fixed; one still there is open', () => {
-    assert.deepEqual(requestStandingFromRecord(own(a, b), later([b]), []), { open: 1, fixed: 1 })
-    assert.deepEqual(requestStandingFromRecord(own(a, b), later([]), []), { open: 0, fixed: 2 })
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([b], true, a), []), {
+      open: 1,
+      fixed: 1,
+    })
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([], true, a, b), []), {
+      open: 0,
+      fixed: 2,
+    })
+  })
+
+  it('a finding that merely stops appearing keeps the request: only the record’s own follow-up answers settle it', () => {
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([]), []), { open: 2, fixed: 0 })
+    assert.deepEqual(requestStandingFromRecord(own(a, b), later([], true, b), []), {
+      open: 1,
+      fixed: 1,
+    })
+    assert.deepEqual(
+      requestStandingFromRecord(own(a), later([], false, a), []),
+      { open: 1, fixed: 0 },
+      'an answer in a record whose follow-up did not run is not evidence',
+    )
   })
 
   it('a finding that is still in the record keeps the request, whatever its verdict (the review’s proof)', () => {
@@ -308,7 +338,7 @@ describe('which findings a request rests on are settled, by the newest stored re
   })
 
   it('every finding must be settled: one open finding keeps the request', () => {
-    const standing = requestStandingFromRecord(own(a, b), later([b]), [])
+    const standing = requestStandingFromRecord(own(a, b), later([b], true, a), [])
     assert.equal(standing?.open, 1)
   })
 
@@ -370,7 +400,7 @@ describe('which findings a request rests on are settled, by the newest stored re
       { open: 1, fixed: 0 },
       'the dismissal’s reach cannot be checked against a finding that is not there',
     )
-    assert.deepEqual(requestStandingFromRecord(own(a), later([]), [secDismissal(a)]), {
+    assert.deepEqual(requestStandingFromRecord(own(a), later([], true, a), [secDismissal(a)]), {
       open: 0,
       fixed: 1,
     })
@@ -378,17 +408,14 @@ describe('which findings a request rests on are settled, by the newest stored re
 
   it('a record of a review handed to the owner is no evidence, whatever it holds', () => {
     const handed = {
-      ...later([]),
-      coverage: {
-        handedOver: true as const,
-        readInFull: [],
-        diffOnly: [],
-        deleted: [],
-        binary: [],
-      },
+      ...later([], true, a),
+      coverage: { ...answered(a), handedOver: true as const },
     }
     assert.equal(requestStandingFromRecord(own(a), handed, []), null)
-    assert.deepEqual(requestStandingFromRecord(own(a), later([]), []), { open: 0, fixed: 1 })
+    assert.deepEqual(requestStandingFromRecord(own(a), later([], true, a), []), {
+      open: 0,
+      fixed: 1,
+    })
   })
 
   it('says nothing for a request that rests on no findings, and for a record that cannot say', () => {

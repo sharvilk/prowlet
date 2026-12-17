@@ -167,6 +167,8 @@ export type KeptCoverage = {
   repoMemory?: RepoMemoryRecord
   /** Set when the review ended by being handed to the owner unread, or on a notice that it needs them (a safety-scan hit, text aimed at the model, a failed write): it is no evidence that a problem is gone. */
   handedOver?: true
+  /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
+  answeredFixed?: string[]
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

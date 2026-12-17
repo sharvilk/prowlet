@@ -199,6 +199,31 @@ describe('the record of a finished review', () => {
     )
   })
 
+  it('keeps the keys its own follow-up answered fixed, and only those', () => {
+    const entry = (key: string, status: 'fixed' | 'still' | 'unsure') => ({
+      key,
+      title: 't',
+      path: 'p',
+      severity: 'major' as const,
+      status,
+      cited: status === 'fixed' ? 'src/a.ts:1' : '',
+    })
+    const withEntries = (entries: ReturnType<typeof entry>[]) =>
+      buildReviewRecord({
+        job,
+        panel: panelRun({ earlier: { entries } }).panel,
+        passUsage: [],
+        step: {},
+        now: 1,
+      }).coverage.answeredFixed
+    assert.deepEqual(
+      withEntries([entry('k1', 'fixed'), entry('k2', 'still'), entry('k3', 'unsure')]),
+      ['k1'],
+    )
+    assert.equal(withEntries([entry('k2', 'still')]), undefined)
+    assert.equal(withEntries([]), undefined)
+  })
+
   it('stores no raw token, home path or hidden character, in a finding, the coverage or the draft', () => {
     const { panel } = panelRun({
       kept: [

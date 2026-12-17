@@ -8,12 +8,13 @@
 //   createChangesReview                 + the publisher (the one request for changes) and the port that hands it out; no
 //                                       other file: not the ledger, the head-move pass, the publish step or the draft post
 //   requestWriter                       the port type and the port: the separate object that carries the request call,
-//                                       which no holder of the approval path's writer can reach. The publisher does not
-//                                       name it today. When it is handed the writer, the one file that builds the
-//                                       publisher's inputs is added here (the file that already names `approvalWriter` for
-//                                       it), and `publishStep.ts` is never added: the publisher is handed the writer by
-//                                       that one file, and `publishStep.ts` never carries it under another name (for
-//                                       example `deps.w`), which this lint cannot see, so the review of that change checks
+//                                       which no holder of the approval path's writer can reach. Nothing else names it
+//                                       today. `publish()` is called only from `publishStep.ts`, which is handed its
+//                                       approval writer by command-turn.ts (the file that names `approvalWriter`), so
+//                                       whoever writes the request through the publisher either hands it down through
+//                                       command-turn.ts and the publish step's input, adding those names here on purpose,
+//                                       or builds it in the publisher's caller. This lint cannot see the writer carried
+//                                       under another name (for example `deps.w`), so the review of that change checks it
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
 //   submitPendingReview                 the writer and its type, the port that hands it out, and the window's post
 //                                       action (core/postDraft.ts)

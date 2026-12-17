@@ -197,6 +197,7 @@ export const CLEAR_STATE: PrState = {
 export function build(over: Setup = {}) {
   const gh = new FakeGithub()
   const cleared: { row: StoredChangeRequest; why: ClearWhy }[] = []
+  const tookBackLines: string[] = []
   let gone = false
   const w = fakeWriter()
   const built = { writers: 0 }
@@ -313,6 +314,9 @@ export function build(over: Setup = {}) {
       ? {}
       : {
           requests: {
+            tookBack: (event: string) => {
+              tookBackLines.push(event)
+            },
             live: () => {
               if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
               return gone ? null : over.requestRow === undefined ? null : over.requestRow
@@ -388,7 +392,17 @@ export function build(over: Setup = {}) {
       return Promise.resolve()
     },
   }
-  return { input, gh, w, built, sleeps, logs, cleared, step: () => publishStep(input) }
+  return {
+    input,
+    gh,
+    w,
+    built,
+    sleeps,
+    logs,
+    cleared,
+    tookBackLines,
+    step: () => publishStep(input),
+  }
 }
 
 export const reasonOf = (step: PublishStepResult): string | undefined =>

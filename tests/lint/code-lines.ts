@@ -129,7 +129,8 @@ export function stripComments(source: string): string {
       out += word
       i = j
       afterValue = !REGEX_KEYWORDS.has(word)
-      prevWord = property ? '' : word
+      // `for await (...)` is a `for` condition too
+      prevWord = property ? '' : word === 'await' && prevWord === 'for' ? 'for' : word
     } else if (c === '{') {
       braces.push('block')
       out += c

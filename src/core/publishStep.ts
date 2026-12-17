@@ -31,6 +31,7 @@
 import { changedFilesOf } from './changedFiles.js'
 import { requestStandingFromPanel } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
+import { fingerprintOf } from './earlierFindings.js'
 import { countFindings } from './notifyEvent.js'
 import type { FindingCounts } from './notifyEvent.js'
 import {
@@ -141,6 +142,8 @@ export type RequestStepInput = {
   ids: () => readonly number[]
   /** Takes the request back (`clearRequest`): the reviews are read, the row proved, the dismissal sent and the row settled. */
   clear: (row: StoredChangeRequest, why: ClearWhy) => Promise<ClearResult>
+  /** Writes the history line of a request just taken back, at once, so a crash before the review is posted does not lose it. */
+  tookBack: (event: string) => void
 }
 
 export type PublishStepInput = {
@@ -771,9 +774,47 @@ function goesOutOnItsFindings(decision: Decision): boolean {
 }
 
 /**
+ * Whether what set the request's findings aside still stands right now. The review read the owner's dismissals and notes
+ * when it began; the take-back looks again, as the approval's last look does: a dismissal undone, or a note removed,
+ * while the review ran, or either one unreadable, leaves the request standing. Findings answered fixed need neither.
+ */
+async function asideStillStands(
+  input: PublishStepInput,
+  requestKeys: readonly string[],
+): Promise<boolean> {
+  const { panel } = input
+  const keyOf = (one: { finding: { path: string; category: string; title: string } }): string =>
+    fingerprintOf(one.finding.path, one.finding.category, one.finding.title)
+  const fixed = new Set(
+    (panel.earlier?.entries ?? []).filter((e) => e.status === 'fixed').map((e) => e.key),
+  )
+  const rests = (one: Parameters<typeof keyOf>[0]): boolean =>
+    requestKeys.includes(keyOf(one)) && !fixed.has(keyOf(one))
+  if ((panel.dismissed ?? []).some(rests)) {
+    try {
+      if (input.dismissalsStandNow?.() !== true) return false
+    } catch {
+      return false
+    }
+  }
+  const notes = (panel.noteAside ?? []).filter(rests).map((one) => one.noteId)
+  if (notes.length > 0) {
+    try {
+      const present = (await input.noteIdsNow?.()) ?? null
+      if (present === null || notes.some((id) => !present.has(id))) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
  * Takes PRowlet's own standing request back when this very review shows its problems gone: the request is dismissed
- * once the review is decided to go out on its findings (never when it is handed to the owner, on a safety-scan hit or
- * any other ground), and the review is then decided again so it can approve in the same breath. It happens only for a live run, with the
+ * once the review is first decided to go out on its findings (never when it is first decided to go to the owner, on a
+ * safety-scan hit or any other ground), and the review is then decided again so it can approve in the same breath.
+ * The take-back stands whatever the second decision is: its evidence is real, so if the review is then handed to the
+ * owner on some other ground, the request stays taken back and the owner is told through that notice. It happens only for a live run, with the
  * repository still asking for requests, PRowlet not paused, the pull request open and still at the reviewed head, a
  * review that finished, and nothing in it that still asks for changes. Anything else leaves the request standing (the
  * approval waits and the review goes out as the Comment it is). Returns whether a request was taken back.
@@ -795,15 +836,23 @@ async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
     // not enough that nothing confirmed asks now: every finding the request rests on must be settled by this review
     const standing = requestStandingFromPanel(row, input.panel)
     if (standing === null || standing.open > 0) return false
+    if (!(await asideStillStands(input, row.findingKeys))) return false
     const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
     const live = await readLivePull(input.http, repo, job.number, input.sleep)
     if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
       return false
     }
-    return (
+    const done =
       (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
       'cleared'
-    )
+    if (done) {
+      try {
+        requests.tookBack(TOOK_BACK_EVENT)
+      } catch {
+        // the history line is a record, not a gate: the request is already taken back
+      }
+    }
+    return done
   } catch {
     return false
   }
@@ -1371,8 +1420,7 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     }
     if (input.dry) return dryEffect(input, p)
     const step = await liveEffect(input, p, trace, tookBack)
-    const told = tookBack ? { ...step, events: [...step.events, TOOK_BACK_EVENT] } : step
-    return trace.body === undefined ? told : { ...told, draftText: trace.body }
+    return trace.body === undefined ? step : { ...step, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }

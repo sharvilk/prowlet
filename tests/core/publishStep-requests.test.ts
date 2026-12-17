@@ -1,6 +1,7 @@
 // The publish step with the request ledger: an approval waits while a request for changes of PRowlet's own stands (at the
 // decision and again at the last look, and an unreadable ledger holds it too), and a review that shows the problems gone
-// takes the request back before it is decided, so it can approve in the same breath. Each rule is shown both ways.
+// takes the request back once the review is first decided to go out on its findings, and the review is then decided
+// again, so it can approve in the same breath. Each rule is shown both ways.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -137,7 +138,8 @@ describe('a review that shows the problems gone takes the request back first', (
     assert.ok(approval, 'approved in the same review')
     assert.ok(approval.body.startsWith(TOOK_BACK_LINE), approval.body)
     assert.ok(approval.body.includes(APPROVED_HEADLINE), approval.body)
-    assert.ok(step.events.some((e) => e.includes('took back its request for changes')))
+    assert.ok(t.tookBackLines.some((e) => e.includes('took back its request for changes')))
+    assert.ok(!step.events.some((e) => e.includes('took back its request for changes')))
   })
 
   it('a Comment that is not an approval says so too', async () => {
@@ -195,6 +197,7 @@ describe('a review that shows the problems gone takes the request back first', (
       assert.deepEqual(t.w.approved(), [], answer.kind)
       assert.equal(t.w.commented().length, 1, answer.kind)
       assert.ok(!(t.w.commented()[0]?.body ?? '').includes(TOOK_BACK_LINE), answer.kind)
+      assert.deepEqual(t.tookBackLines, [], answer.kind)
       assert.ok(!step.events.some((e) => e.includes('took back')), answer.kind)
     }
   })
@@ -267,29 +270,125 @@ describe('a review that shows the problems gone takes the request back first', (
     )
   })
 
+  const DISMISSED = outcomeOf({
+    dismissed: [
+      {
+        finding: {
+          ...blocker(),
+          path: 'src/a.ts',
+          category: 'correctness',
+          title: 'The old problem',
+        },
+        at: 1,
+      },
+    ],
+  })
+  const NOTED = outcomeOf({
+    noteAside: [
+      {
+        finding: {
+          ...blocker(),
+          path: 'src/a.ts',
+          category: 'correctness',
+          title: 'The old problem',
+        },
+        noteId: 'm-3f9a1c20',
+      },
+    ],
+  })
+
   it('a finding the owner dismissed settles it too, and the reason is the owner’s', async () => {
-    const t = build({
-      ...APPROVE,
-      requestRow: ROW,
-      outcome: outcomeOf({
-        dismissed: [
-          {
-            finding: {
-              ...blocker(),
-              path: 'src/a.ts',
-              category: 'correctness',
-              title: 'The old problem',
-            },
-            at: 1,
-          },
-        ],
-      }),
-    })
+    const t = build({ ...APPROVE, requestRow: ROW, outcome: DISMISSED, dismissalsStand: true })
     await t.step()
     assert.deepEqual(
       t.cleared.map((c) => c.why),
       ['owner_dismissed'],
     )
+  })
+
+  it('a dismissal undone or unreadable while the review ran takes nothing back, as for the approval', async () => {
+    for (const dismissalsStand of [false, 'throws' as const, undefined]) {
+      const t = build({
+        ...APPROVE,
+        requestRow: ROW,
+        outcome: DISMISSED,
+        ...(dismissalsStand === undefined ? {} : { dismissalsStand }),
+      })
+      await t.step()
+      assert.deepEqual(t.cleared, [], String(dismissalsStand))
+      assert.deepEqual(t.tookBackLines, [], String(dismissalsStand))
+      assert.deepEqual(t.w.approved(), [], String(dismissalsStand))
+    }
+  })
+
+  it('a note that set the finding aside and is gone or unreadable takes nothing back; one still there does', async () => {
+    const asNote = { ...APPROVE, noteAsideHoldsApproval: false }
+    for (const noteIds of [[], null, 'throws' as const, ['m-00000001']]) {
+      const t = build({ ...asNote, requestRow: ROW, outcome: NOTED, noteIds })
+      await t.step()
+      assert.deepEqual(t.cleared, [], JSON.stringify(noteIds))
+    }
+    const present = build({ ...asNote, requestRow: ROW, outcome: NOTED })
+    await present.step()
+    assert.deepEqual(
+      present.cleared.map((c) => c.why),
+      ['owner_dismissed'],
+    )
+  })
+
+  it('a dismissal that is undone does not matter for a finding answered fixed', async () => {
+    const t = build({
+      ...APPROVE,
+      requestRow: ROW,
+      outcome: outcomeOf({
+        earlier: { entries: [entry(KEY, 'fixed')] },
+        dismissed: DISMISSED.panel.dismissed ?? [],
+      }),
+      dismissalsStand: false,
+    })
+    await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => c.why),
+      ['fixed'],
+    )
+  })
+
+  it('the history line is written at the take-back itself, before anything is posted', async () => {
+    const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED })
+    let postedBefore: number | null = null
+    const real = t.input.requests?.tookBack
+    assert.ok(real)
+    t.input.requests = {
+      ...t.input.requests,
+      tookBack: (event) => {
+        postedBefore = t.w.approved().length + t.w.commented().length
+        real(event)
+      },
+    } as NonNullable<typeof t.input.requests>
+    await t.step()
+    assert.equal(postedBefore, 0)
+    assert.equal(t.tookBackLines.length, 1)
+  })
+
+  it('a review handed to the owner on another ground after the take-back leaves the request taken back, with its line', async () => {
+    const outcome = outcomeOf({
+      earlier: { entries: [entry(KEY, 'fixed')] },
+      noteAside: [
+        {
+          finding: { ...blocker(), path: 'src/z.ts', category: 'correctness', title: 'Other' },
+          noteId: 'm-3f9a1c20',
+        },
+      ],
+    })
+    const t = build({ ...APPROVE, requestRow: ROW, outcome, noteAsideHoldsApproval: true })
+    const step = await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => c.why),
+      ['fixed'],
+    )
+    assert.equal(t.tookBackLines.length, 1)
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.deepEqual(t.w.approved(), [])
   })
 
   it('the sentences the owner reads for a request are fixed words', () => {

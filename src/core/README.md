@@ -2485,7 +2485,7 @@ with a fixed message and settles the row. It is called from two places:
 
 | Where | When |
 | --- | --- |
-| the publish step, before the review is decided | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. |
+| the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
 ```text
@@ -2500,8 +2500,8 @@ with a fixed message and settles the row. It is called from two places:
               ├─ every finding the request rests on is settled in the newest review record of the pull request
               │     all by the owner's dismissal that is live now and still reaches the finding, or a note the owner still has
               │       and a review is given (the request's own record or a later one) ─► clear (owner_dismissed)
-              │     a later review, of the commit the pull request is at, whose follow-up check ran,
-              │       no longer lists one of them (it was answered fixed with a cited fix)          ─► clear (fixed)
+              │     a later review, of the commit the pull request is at, whose follow-up check ran and whose own
+              │       answers name every one of them still unlisted as fixed (`answeredFixed`)       ─► clear (fixed)
               │     any finding still in the record (confirmed, unverified, a question, refuted), a record whose follow-up
               │       did not run, a request that rests on no findings                                ─► keep
               │     no record, an unreadable one, a review that stopped, a review handed to the owner unread or on a notice
@@ -2514,8 +2514,11 @@ with a fixed message and settles the row. It is called from two places:
 A push alone clears nothing, and nothing is cleared on a guess. A request rests on named findings: the ledger row keeps their keys
 (the fingerprints the owner's dismissals use, written with the row). It is taken back only when every one of them is settled by
 positive evidence: the owner's dismissal covers it now (a record's own mark of "dismissed" counts for nothing once the dismissal is undone), a note that still exists and that a review is given set it aside (a mark of a removed note, or of notes that cannot be read, counts for nothing), or a later review of the head the pull request is at
-ran its follow-up check and no longer lists it (that check asks about every finding that held and carries every one it
-cannot cite a fix for, so a finding that is gone was answered fixed with a founded citation). A finding that is still in the
+ran its follow-up check, no longer lists it, and records it among the findings its own follow-up answered fixed with a
+founded citation (`answeredFixed` in the record's coverage). A finding that merely stops appearing, because a review never
+asked about it, counts for nothing: a review that was steered into answering "fixed" and was then handed to the owner is no
+evidence itself, and the next review takes its earlier findings from that record, so the finding is never asked about
+again and its absence must not lift the request. A finding that is still in the
 record, whatever its verdict (a verifier that did not confirm it, a question, a refutation that did not hold), keeps the
 request; so does a record whose follow-up did not run and a request whose row has no keys. Lowering a level in the settings
 does not take a request back by itself: the finding is still in force, so the owner dismisses it or the repository is told to

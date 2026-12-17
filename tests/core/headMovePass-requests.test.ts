@@ -129,6 +129,17 @@ const keyOf = (f: KeptFinding): string => fingerprintOf(f.file, f.category, `Tit
 
 const FOLLOWUP = [{ lens: 'followup', ran: true, findings: null, why: null }]
 
+/** The coverage of a review whose own follow-up answered the given findings fixed (`handedOver` for one handed to the owner). */
+const answeredFixed = (keys: string[], handedOver = false): NewReviewRecord['coverage'] => ({
+  verdictsKept: true,
+  ...(handedOver ? { handedOver: true as const } : {}),
+  answeredFixed: keys,
+  readInFull: [],
+  diffOnly: [],
+  deleted: [],
+  binary: [],
+})
+
 const recordOf = (
   jobId: number,
   n: number,
@@ -411,7 +422,11 @@ describe('what the newest stored review shows', () => {
     request(1, { head: OLD })
     const later = finished(1, NEW, T0 - 20_000)
     store.saveReviewRecord(
-      recordOf(later, 1, NEW, [], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+      recordOf(later, 1, NEW, [], {
+        createdAt: T0 - 10_000,
+        lenses: FOLLOWUP,
+        coverage: answeredFixed([keyOf(kept('F1'))]),
+      }),
     )
     const report = await headMovePass(r.deps)
     assert.deepEqual(
@@ -419,6 +434,51 @@ describe('what the newest stored review shows', () => {
       [[REVIEW, REQUEST_WITHDRAW_MESSAGES.request_fixed]],
     )
     assert.equal(report.cleared, 1)
+  })
+
+  it('a finding that merely stops appearing in a later checked review keeps the request: nothing answered it fixed', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1, { head: OLD })
+    const later = finished(1, NEW, T0 - 20_000)
+    store.saveReviewRecord(
+      recordOf(later, 1, NEW, [], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+    )
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.notEqual(rowOf(1), null)
+  })
+
+  it('text aimed at the model cannot lift the request one review later: the steered answer is not carried', async () => {
+    const r = rig()
+    const mid = sha(0xd4)
+    r.pulls.set(1, { head: mid })
+    r.reviews.set(1, [requestReview(OLD)])
+    const f1 = kept('F1')
+    const g1 = kept('G1', { file: 'src/g.ts' })
+    request(1, { head: OLD, findings: [f1, g1] })
+    // review 2 was steered to answer F1 fixed and was handed to the owner: it is no evidence by itself
+    const second = finished(1, mid, T0 - 25_000, 'needs_you')
+    store.saveReviewRecord(
+      recordOf(second, 1, mid, [g1], {
+        createdAt: T0 - 20_000,
+        lenses: FOLLOWUP,
+        postedKind: 'nothing',
+        coverage: answeredFixed([keyOf(f1)], true),
+      }),
+    )
+    await headMovePass({ ...r.deps, quietMinutes: 0 })
+    assert.deepEqual(dismissals(r), [])
+    // review 3 on a new head takes its earlier findings from review 2, so it never asks about F1 and lists only G1
+    r.pulls.set(1, { head: NEW })
+    const third = finished(1, NEW, T0 - 15_000)
+    store.saveReviewRecord(
+      recordOf(third, 1, NEW, [g1], { createdAt: T0 - 10_000, lenses: FOLLOWUP }),
+    )
+    await headMovePass({ ...r.deps, quietMinutes: 0 })
+    assert.deepEqual(dismissals(r), [], 'F1 vanishing from a record is not an answer')
+    assert.notEqual(rowOf(1), null)
   })
 
   const keeps: [string, () => void][] = [
@@ -618,6 +678,7 @@ describe('what the newest stored review shows', () => {
         recordOf(later, 1, NEW, listed.length === 0 ? [] : [b], {
           createdAt: T0 - 10_000,
           lenses: FOLLOWUP,
+          coverage: answeredFixed(listed.length === 0 ? [keyOf(a), keyOf(b)] : [keyOf(a)]),
         }),
       )
       await headMovePass({ ...r.deps, quietMinutes: 0 })

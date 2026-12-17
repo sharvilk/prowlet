@@ -71,6 +71,7 @@ describe('the shared comment stripper', () => {
       'if (url) /\\//.test(url) && writer.createChangesReview(x)',
       'while (url) /\\/*/.test(url) && writer.createChangesReview(x)',
       'for (;;) /[/*]/.test(url) && writer.createChangesReview(x)',
+      'for await (const x of y) /\\//.test(x) && writer.createChangesReview(x)',
     ]) {
       assert.equal(namesForbiddenCall(O, code).length, 1, code)
     }

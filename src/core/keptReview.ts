@@ -107,6 +107,14 @@ function refusedCoverage(panel: PanelResult): { noteRefused?: Record<string, num
   return { noteRefused: counts }
 }
 
+/** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
+function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
+  const keys = (panel.earlier?.entries ?? [])
+    .filter((entry) => entry.status === 'fixed')
+    .map((entry) => entry.key)
+  return keys.length === 0 ? {} : { answeredFixed: keys }
+}
+
 function coverageOf(
   panel: PanelResult,
   foldDuplicates: boolean | undefined,
@@ -117,6 +125,7 @@ function coverageOf(
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
+    ...answeredFixedOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered),
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),

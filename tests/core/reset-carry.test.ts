@@ -473,6 +473,9 @@ describe('the requests for changes that still stand keep being watched', () => {
         s2.saveReviewRecord(record(requested(s2, 4), 4))
         s2.dismissFinding(dismissal(4))
         s2.dismissFinding(dismissal(9))
+        // a pull request carried for its standing approval alone: its dismissal has no request to serve
+        approve(s2, 1)
+        s2.dismissFinding(dismissal(1))
         s2.revokeDismissal(REPO, 4, KEY, T0 - 10_000)
         s2.dismissFinding({ ...dismissal(4), fingerprint: 'src/b.ts|correctness|other' })
         // a record of a settled request's job is not carried
@@ -490,14 +493,16 @@ describe('the requests for changes that still stand keep being watched', () => {
     )
     assert.deepEqual(store.listReviewRecords(REPO, 5), [])
     assert.deepEqual(
-      store
-        .listDismissals(REPO, 4)
-        .filter((d) => d.revokedAt === null)
-        .map((d) => d.fingerprint),
-      ['src/b.ts|correctness|other'],
-      'only the live dismissals of that pull request',
+      store.listDismissals(REPO, 4).map((d) => [d.fingerprint, d.revokedAt]),
+      [['src/b.ts|correctness|other', null]],
+      'only the live dismissals of that pull request: the revoked one is left behind',
     )
     assert.deepEqual(store.listDismissals(REPO, 9), [])
+    assert.deepEqual(
+      store.listDismissals(REPO, 1),
+      [],
+      'a pull request with a standing approval but no live request carries no dismissals',
+    )
     store.close()
   })
 

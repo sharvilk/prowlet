@@ -970,6 +970,7 @@ export async function claimAndReview(
         },
       },
       requests: {
+        tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
         live: () => store.liveChangeRequest(target.repo, job.number),
         ids: () => store.changeRequestIds(target.repo, job.number),
         clear: (row, why) => {
