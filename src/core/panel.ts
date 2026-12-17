@@ -1132,6 +1132,20 @@ async function runPasses(
       // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
       // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
       const finding = item.finding
+      if (verdict.outside === true) {
+        // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
+        finding.verdict = 'unsure'
+        finding.verifierReason = verdict.reason
+        // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
+        if (
+          verdict.severity !== undefined &&
+          opened.has(comparablePath(finding.path)) &&
+          SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
+        ) {
+          finding.severity = verdict.severity
+        }
+        continue
+      }
       const unfounded =
         verdict.verdict === 'confirmed' && verdict.severity === undefined
           ? null

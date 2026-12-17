@@ -162,6 +162,7 @@ export async function scriptedReview(
                 verdicts: shownIn(prompt).map((f) => ({
                   id: f.id,
                   verdict: script.verdict?.(f.title) ?? 'confirmed',
+                  rests_on: 'code',
                   reason: 'looked at the code',
                 })),
               }),

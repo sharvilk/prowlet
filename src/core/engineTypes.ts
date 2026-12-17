@@ -15,6 +15,8 @@ export type FindingVerdict = {
   verdict: Verdict
   reason: string
   severity?: Severity
+  /** Set when the refuter confirmed the finding but it rests on something the checkout does not show: it is then "unsure". */
+  outside?: true
 }
 
 /** Why a run produced no usable result. Every one of these is a failure, never a pass. */
