@@ -10,6 +10,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.14] - 2026-12-17
+
+### Added
+
+- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
+  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
+  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
+  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
+  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
+  shows your reason again. A note never sets a security finding aside.
+- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
+  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
+  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
+  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
+
 ### Changed
 
 - A pull request that needs you now says why, in labelled rows: "Stopped by" (an invisible character with its code, the
@@ -52,22 +67,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   selectors 17 to 256. The scan does not read context lines, removed lines, hunk headers or files git treats as binary.
   A hidden character in the title, description, a commit message, a file name or `REVIEW.md` stops the review, and so
   does one that is part of an order (`ig<U+200B>nore previous instructions`), with nothing posted.
-
-### Added
-
-- You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
-  page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
-  (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps
-  your reason as a note for the repository (`prowlet dismiss-finding --remember`). A text over the limit is never cut: the
-  page says by how much it is too long. If the finding was dismissed but the note could not be kept, the page says so and
-  shows your reason again. A note never sets a security finding aside.
-- The window has a Memory screen (`#/memory`): your notes for each repository, each with how it was kept, when it was
-  written, when and how often a review was given it, how many findings it set aside and what it may set aside. It shows the
-  same figures as `prowlet memory`, the entries in a notes file that PRowlet does not use and why, and which of the
-  repository's own files the last review used. The note that set a finding aside on a pull request's page links to it.
-
-### Changed
-
 - A question PRowlet could not settle, rated minor, that is not a security finding and not about whether the pull request
   does what it says, no longer stops an approval by itself: it counts as one minor toward the repository's
   `approval_mode` (up to 5 minors in all under `balanced`, any number under `lenient`, none under `strict`), and the approval
