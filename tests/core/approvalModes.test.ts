@@ -17,7 +17,7 @@ import type {
   PolicyInput,
   ReviewVerdict,
 } from '../../src/core/publication-types.js'
-import { clearState, openApproval } from '../approvalFixtures.js'
+import { clearState, openApproval, standing } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 
@@ -489,7 +489,7 @@ describe('approval modes', () => {
     })
 
     it('another reviewer’s standing request for changes holds it back, and the Comment says so', () => {
-      const state = clearState(HEAD, { changeRequestedBy: ['quinn-reviewer'] })
+      const state = clearState(HEAD, { changeRequestedBy: [standing('quinn-reviewer')] })
       assert.deepEqual(decide({ minors: 1 }, { state }), refusedBy('others_changes_requested'))
       assert.deepEqual(decide({ minors: 1 }, { state, holdForOthers: false }), WITH_COMMENTS)
     })

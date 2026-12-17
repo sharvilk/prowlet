@@ -215,6 +215,7 @@ export function world(folder: string) {
       if (hit('after-approval')) return hang()
       return { ok: true, reviewId: id }
     },
+    createChangesReview: () => Promise.reject(new Error('the crash rig never requests changes')),
     async dismissReview(input) {
       writes.dismissReview++
       const review = reviews.find((r) => r.id === input.reviewId)
@@ -332,6 +333,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     forgetToken: () => undefined,
     github: () => http,
     approvalWriter: () => writer,
+    requestWriter: () => writer,
     submitWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),

@@ -28,7 +28,7 @@ import type {
 } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
-import { clearState } from '../approvalFixtures.js'
+import { clearState, standing } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha } from '../fixtures/github.js'
@@ -824,7 +824,7 @@ describe('re-deciding a review held back by the state alone', () => {
 
     it('another reviewer’s request for changes that is later dismissed: the same, the owner is told once when it clears', async () => {
       const r = held(SETTINGS, new Set([NOTE]))
-      r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+      r.mutable.state = clearState(OLD, { changeRequestedBy: [standing('quinn-reviewer')] })
       await headMovePass(r.deps)
       assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 1)
       assert.equal(notices().length, 0)
@@ -999,7 +999,7 @@ describe('re-deciding a review held back by the state alone', () => {
   it("another reviewer's standing request for changes holds the approval; once it is gone the hold approves", async () => {
     const r = rig()
     hold()
-    r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    r.mutable.state = clearState(OLD, { changeRequestedBy: [standing('quinn-reviewer')] })
     for (let i = 0; i < 2; i++) {
       const wait = await headMovePass(r.deps)
       assert.equal(wait.approved, 0)
@@ -1017,19 +1017,27 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.ok(!/quinn|checks|merge conflict|behind/i.test(body), body)
   })
 
-  it('a request from the author or the owner does not hold, and the setting off approves over another reviewer', async () => {
+  it('a request from the author does not hold, and the setting off approves over another reviewer', async () => {
     const own = rig()
     hold(31)
-    own.mutable.state = clearState(OLD, { changeRequestedBy: ['sam-author', OWNER] })
+    own.mutable.state = clearState(OLD, { changeRequestedBy: [standing('sam-author', 8)] })
     await headMovePass(own.deps)
     assert.equal(own.w.approved().length, 1)
 
     const off = rig()
     hold(32)
-    off.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    off.mutable.state = clearState(OLD, { changeRequestedBy: [standing('quinn-reviewer')] })
     off.mutable.settings = { ...SETTINGS, holdForOthers: false }
     await headMovePass(off.deps)
     assert.equal(off.w.approved().length, 1)
+  })
+
+  it('a request the owner made by hand holds the approval, whatever its review id', async () => {
+    const byHand = rig()
+    hold(34)
+    byHand.mutable.state = clearState(OLD, { changeRequestedBy: [standing(OWNER, 9)] })
+    await headMovePass(byHand.deps)
+    assert.deepEqual(byHand.w.approved(), [], 'the owner’s own request by hand holds the approval')
   })
 
   it('reviews that cannot be read keep the hold waiting', async () => {

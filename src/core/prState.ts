@@ -15,7 +15,7 @@ import type { CheckEntry, Listing, Outcome } from './prStateChecks.js'
 import type { ApprovalFlags, ClassicFacts, RequiredCheck, RulesFacts } from './prStateBranch.js'
 import type { PullHead, PullMergeFacts } from './prStatePull.js'
 import { standingChangeRequests } from './prStateReviews.js'
-import type { ReviewOpinion } from './prStateReviews.js'
+import type { ReviewOpinion, StandingRequest } from './prStateReviews.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
@@ -43,9 +43,9 @@ export type PrState = PullHead & {
   staleApprovalRule: StaleApprovalRule
   /**
    * The reviewers (lower-case logins) whose latest review is a request for changes that has not been
-   * dismissed, the author's and the owner's included; null when the reviews could not be read.
+   * dismissed, with that review's id, the author's and the owner's included; null when the reviews could not be read.
    */
-  changeRequestedBy: string[] | null
+  changeRequestedBy: StandingRequest[] | null
 }
 
 /** Classic branch protection as read: its facts, `none` when the branch has none, `unreadable` when not an admin or the read failed. */

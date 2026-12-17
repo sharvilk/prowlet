@@ -230,8 +230,141 @@ describe('createApprovalReview', () => {
   })
 })
 
-describe('no input produces REQUEST_CHANGES', () => {
-  it('whatever any call is given, the only events ever sent are COMMENT and APPROVE', async () => {
+const changesBody = { ...pendingBody, state: 'CHANGES_REQUESTED' }
+
+describe('createChangesReview', () => {
+  it('posts one request to the reviews path whose event is REQUEST_CHANGES, with the commit, the text and the comments', async () => {
+    const { writer, seen } = setup(reply(200, changesBody))
+    const r = await writer.createChangesReview({
+      ...create,
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'a bug' }],
+    })
+    assert.deepEqual(r, { ok: true, reviewId: 80 })
+    assert.equal(seen.length, 1)
+    const { url, init } = seen[0] as Seen
+    assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews')
+    assert.equal(init.method, 'POST')
+    assert.equal(headersOf(init)['authorization'], `Bearer ${SECRET}`)
+    assert.deepEqual(JSON.parse(init.body as string), {
+      commit_id: SHA,
+      body: 'Looks fine.',
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'a bug' }],
+      event: 'REQUEST_CHANGES',
+    })
+  })
+
+  it('takes no event from its input: whatever an input says, REQUEST_CHANGES is what is sent', async () => {
+    for (const event of [
+      'COMMENT',
+      'APPROVE',
+      'REQUEST_CHANGES',
+      undefined,
+      7,
+      null,
+      ['COMMENT'],
+    ]) {
+      const { writer, seen } = setup(reply(200, changesBody))
+      await writer.createChangesReview({ ...create, event } as never)
+      const sent = JSON.parse((seen[0] as Seen).init.body as string) as { event: string }
+      assert.equal(sent.event, 'REQUEST_CHANGES', String(event))
+    }
+  })
+
+  it('succeeds only when GitHub says the review is CHANGES_REQUESTED and names the commit that was sent', async () => {
+    for (const state of [
+      'APPROVED',
+      'COMMENTED',
+      'PENDING',
+      'DISMISSED',
+      'changes_requested',
+      '',
+    ]) {
+      const odd = setup(reply(200, { ...changesBody, state }))
+      const f = assertFailure(await odd.writer.createChangesReview(create), 'bad_response')
+      assert.equal(f.reviewId, 80, 'the caller is told a review exists')
+    }
+    const moved = setup(reply(200, { ...changesBody, commit_id: 'b'.repeat(40) }))
+    assertFailure(await moved.writer.createChangesReview(create), 'bad_response')
+    const noCommit = setup(reply(200, { id: 80, state: 'CHANGES_REQUESTED' }))
+    assertFailure(await noCommit.writer.createChangesReview(create), 'bad_response')
+    const upper = setup(reply(200, { ...changesBody, commit_id: SHA.toUpperCase() }))
+    assert.deepEqual(await upper.writer.createChangesReview(create), { ok: true, reviewId: 80 })
+  })
+
+  it('refuses an empty or blank text before sending anything, because GitHub requires one for this event', async () => {
+    const { writer, seen } = setup(reply(200, changesBody))
+    for (const body of ['', '   ', '\n\t\n', '\u200b', ' \u200b\u200d\u2060\ufeff \u00a0']) {
+      const f = assertFailure(await writer.createChangesReview({ ...create, body }), 'bad_request')
+      assert.ok(f.message.includes('the review text is empty'), f.message)
+    }
+    assert.equal(seen.length, 0)
+    // the other creates still take an empty text
+    const comment = setup(reply(200, commentedBody))
+    assert.equal((await comment.writer.createCommentReview({ ...create, body: '' })).ok, true)
+  })
+
+  it('only the request’s own text must show something: an inline comment or a dismissal message of invisible characters is judged as before', async () => {
+    const invisible = '\u200b\ufeff'
+    const withComment = setup(reply(200, commentedBody))
+    const made = await withComment.writer.createCommentReview({
+      ...create,
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: invisible }],
+    })
+    assert.equal(made.ok, true, 'an inline comment that shows nothing is the publisher’s to avoid')
+    const dismissal = setup(reply(200, { id: 80, state: 'DISMISSED' }))
+    const dismissed = await dismissal.writer.dismissReview({
+      repo: 'octo/hello-world',
+      number: 12,
+      reviewId: 80,
+      message: invisible,
+    })
+    assert.equal(dismissed.ok, true)
+    const blank = setup(reply(200, commentedBody))
+    assertFailure(
+      await blank.writer.createCommentReview({
+        ...create,
+        comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: '  ' }],
+      }),
+      'bad_request',
+    )
+  })
+
+  it('refuses the same bad input as the other creates, before sending anything', async () => {
+    const { writer, seen } = setup(reply(200, changesBody))
+    for (const input of [
+      { ...create, commitId: 'abc' },
+      { ...create, repo: 'nope' },
+      { ...create, number: 0 },
+      { ...create, comments: 'x' },
+      { ...create, body: 'x'.repeat(65_537) },
+      { ...create, body: 7 },
+    ]) {
+      assertFailure(await writer.createChangesReview(input as never), 'bad_request')
+    }
+    assert.equal(seen.length, 0)
+  })
+
+  it('maps GitHub’s refusals like the other creates, and never throws', async () => {
+    assertFailure(await setup(reply(403, {})).writer.createChangesReview(create), 'forbidden')
+    assertFailure(await setup(reply(401, {})).writer.createChangesReview(create), 'auth')
+    assertFailure(await setup(reply(404, {})).writer.createChangesReview(create), 'not_found')
+    assertFailure(await setup(reply(500, {})).writer.createChangesReview(create), 'server')
+    assertFailure(
+      await setup(reply(422, { message: 'x' })).writer.createChangesReview(create),
+      'rejected',
+    )
+    const down = githubWriter({
+      tokens: tokens(),
+      fetchImpl: () => Promise.reject(new Error('no route')),
+    })
+    assertFailure(await down.createChangesReview(create), 'network')
+    const noToken = setup(reply(200, changesBody), tokens(true))
+    assertFailure(await noToken.writer.createChangesReview(create), 'token_unavailable')
+  })
+})
+
+describe('each event is sent only by its own call', () => {
+  it('whatever any call is given, an event is only ever sent by the one call that fixes it', async () => {
     let seed = 7
     const rnd = (n: number): number => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff
@@ -252,9 +385,10 @@ describe('no input produces REQUEST_CHANGES', () => {
       { toString: () => 'REQUEST_CHANGES' },
     ]
     const pick = (): unknown => junk[rnd(junk.length)]
-    const bodies: string[] = []
+    let current = ''
+    const sentBy: { call: string; body: string }[] = []
     const fetchImpl: FetchLike = (_url, init) => {
-      bodies.push(typeof init.body === 'string' ? init.body : '')
+      sentBy.push({ call: current, body: typeof init.body === 'string' ? init.body : '' })
       return Promise.resolve(
         new Response(JSON.stringify({ id: 80, state: 'APPROVED', commit_id: SHA }), {
           status: 200,
@@ -262,6 +396,15 @@ describe('no input produces REQUEST_CHANGES', () => {
       )
     }
     const writer = githubWriter({ tokens: tokens(), fetchImpl })
+    const calls = [
+      'createPendingReview',
+      'createCommentReview',
+      'createApprovalReview',
+      'createChangesReview',
+      'dismissReview',
+      'deletePendingReview',
+      'submitPendingReview',
+    ] as const
     for (let n = 0; n < 1500; n++) {
       const input = {
         ...create,
@@ -273,27 +416,36 @@ describe('no input produces REQUEST_CHANGES', () => {
         reviewId: 80,
         message: 'm',
       } as never
-      await writer.createPendingReview(input)
-      await writer.createCommentReview(input)
-      await writer.createApprovalReview(input)
-      await writer.dismissReview(input)
-      await writer.deletePendingReview(input)
-      await writer.submitPendingReview(input)
+      for (const call of calls) {
+        current = call
+        await writer[call](input)
+      }
     }
-    assert.ok(bodies.length > 1000, 'requests were really made')
-    for (const body of bodies) {
-      assert.ok(!body.includes('REQUEST_CHANGES'), body)
+    assert.ok(sentBy.length > 1000, 'requests were really made')
+    const only: Record<string, string | undefined> = {
+      createPendingReview: undefined,
+      createCommentReview: 'COMMENT',
+      createApprovalReview: 'APPROVE',
+      createChangesReview: 'REQUEST_CHANGES',
+      dismissReview: undefined,
+      deletePendingReview: undefined,
+      submitPendingReview: 'COMMENT',
+    }
+    for (const { call, body } of sentBy) {
       if (body === '') continue
       const sent = JSON.parse(body) as { event?: string }
-      assert.ok(
-        sent.event === undefined || sent.event === 'COMMENT' || sent.event === 'APPROVE',
-        body,
-      )
+      assert.equal(sent.event, only[call], `${call}: ${body}`)
+      if (call !== 'createChangesReview') assert.ok(!body.includes('REQUEST_CHANGES'), body)
     }
-    const events = new Set(
-      bodies.filter((b) => b !== '').map((b) => (JSON.parse(b) as { event?: string }).event),
-    )
-    assert.ok(events.has('APPROVE') && events.has('COMMENT') && events.has(undefined))
+    for (const call of calls) {
+      const events = new Set(
+        sentBy
+          .filter((b) => b.call === call && b.body !== '')
+          .map((b) => (JSON.parse(b.body) as { event?: string }).event),
+      )
+      if (call === 'createChangesReview' || call === 'createApprovalReview')
+        assert.deepEqual([...events], [only[call]], call)
+    }
   })
 })
 

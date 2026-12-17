@@ -143,6 +143,10 @@ export type ApprovalInput = {
   holdForOthers: boolean
   /** The owner's `prowlet approvals` switch. */
   ownerSwitch: boolean
+  /** A request for changes of PRowlet's own stands on the pull request: an approval waits until it is taken back. Absent counts as none. */
+  ownRequestStands?: boolean
+  /** The review ids of PRowlet's own requests on the pull request, so the owner's own request by hand is told from them. Absent counts as none. */
+  ownRequestIds?: readonly number[]
   /** The branch the pull request targeted when the review read it; the state must still say so. */
   reviewedBaseRef: string
   /** The repository's `approve_requires_full_read`; absent counts as true. */

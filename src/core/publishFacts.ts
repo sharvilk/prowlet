@@ -385,7 +385,7 @@ export type ViewerHistory =
       kind: 'read'
       byHandSince: boolean
       latestIsProwletComment: boolean
-      /** The latest submitted review is one of PRowlet's own (its marker, any head): a Comment, an approval or a dismissed approval. */
+      /** The latest submitted review is one of PRowlet's own (its marker, any head): a Comment, an approval, a request for changes or a dismissed one. */
       latestIsProwletReview: boolean
     }
 
@@ -425,11 +425,16 @@ export async function viewerHistory(
   }
 }
 
-const PROWLET_REVIEW_STATES: ReadonlySet<string> = new Set(['COMMENTED', 'APPROVED', 'DISMISSED'])
+const PROWLET_REVIEW_STATES: ReadonlySet<string> = new Set([
+  'COMMENTED',
+  'APPROVED',
+  'CHANGES_REQUESTED',
+  'DISMISSED',
+])
 
 /**
  * Whether a follow-up may stand on the earlier request although GitHub no longer lists the owner: the owner's latest
- * submitted review is PRowlet's own Comment or approval (a dismissed approval counts), so nothing of theirs came after
+ * submitted review is PRowlet's own Comment, approval or request for changes (a dismissed one counts), so nothing of theirs came after
  * it. A review the owner wrote by hand, of any kind, ends it. Null when the reviews could not be read.
  */
 export async function ownerHasNotReviewedSince(

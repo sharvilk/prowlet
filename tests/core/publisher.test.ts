@@ -73,6 +73,7 @@ function fakeWriter(
     },
     createCommentReview: refuse('createCommentReview'),
     createApprovalReview: refuse('createApprovalReview'),
+    createChangesReview: refuse('createChangesReview'),
     dismissReview: refuse('dismissReview'),
     deletePendingReview: refuse('deletePendingReview'),
     submitPendingReview: refuse('submitPendingReview'),

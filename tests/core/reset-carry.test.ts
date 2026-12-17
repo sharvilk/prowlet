@@ -324,6 +324,263 @@ describe('the approvals that still stand keep being watched', () => {
   })
 })
 
+/** PRowlet requested changes on pull request `n` at OLD: a finished job with a posted outcome and a ledger row (standing, or settled). */
+function requested(store: WatchStore, n: number, settled = false): number {
+  const job: NewJob = {
+    repo: REPO,
+    number: n,
+    headSha: OLD,
+    baseSha: sha(0xb1),
+    baseRef: 'main',
+    title: `pull ${n}`,
+    author: 'sam-author',
+    via: 'user',
+    state: 'queued',
+    source: 'notification',
+  }
+  store.saveCheck(
+    {
+      repo: REPO,
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: T0 - 60_000,
+      fingerprint: null,
+      detail: null,
+    },
+    job,
+  )
+  const claimed = store.claimNext(T0 - 50_000)
+  assert.ok(claimed)
+  store.finish(claimed.id, 'done', T0 - 40_000, 0, false, undefined, {
+    kind: 'posted',
+    reviewId: 8000 + n,
+    postedHead: OLD,
+    repositoryId: '5001',
+  })
+  store.noteHeadSeen(REPO, n, OLD, T0 - 40_000)
+  assert.equal(
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: REPO,
+      number: n,
+      headSha: OLD,
+      repositoryId: '5001',
+      now: T0 - 40_000,
+    }),
+    'logged',
+  )
+  store.recordChangeRequest(claimed.id, 8000 + n, T0 - 40_000)
+  if (settled) store.settleChangeRequest(claimed.id, 'fixed', T0 - 30_000)
+  return claimed.id
+}
+
+describe('the requests for changes that still stand keep being watched', () => {
+  const seedRequests = {
+    plain: true,
+    write: (s: WatchStore) => {
+      s.patchState(OWNER_LOGIN)
+      s.pinRepository(REPO, '5001', T0)
+      approve(s, 1)
+      requested(s, 4)
+      requested(s, 5, true)
+    },
+  }
+
+  it('a standing request is copied with its job and head record, a settled one is not, and the output counts them apart from approvals', async () => {
+    await seedFolder(seedRequests)
+    const m = await machine()
+    const { code, out, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('approvals  kept watching 1 approval PRowlet posted'), out)
+    assert.ok(out.includes('requests   kept watching 1 request for changes PRowlet made'), out)
+    const store = await freshState()
+    assert.deepEqual(
+      store
+        .listJobs()
+        .map((j) => j.number)
+        .sort(),
+      [1, 4],
+      'the standing approval’s and the standing request’s jobs came across; the settled request’s did not',
+    )
+    const row = store.liveChangeRequest(REPO, 4)
+    assert.deepEqual([row?.state, row?.reviewId, row?.headSha], ['standing', 8004, OLD])
+    assert.equal(store.liveChangeRequest(REPO, 5), null)
+    assert.equal(store.headSeenAt(REPO, 4, OLD), T0 - 40_000, 'its head record came with it')
+    assert.deepEqual(
+      store.listStandingChangeRequests().map((r) => r.number),
+      [4],
+    )
+    store.close()
+  })
+
+  it('the request’s review record and the live dismissals of its pull request come with it, and no other pull request’s', async () => {
+    const KEY = 'src/a.ts|correctness|the old problem'
+    const kept = {
+      id: 'F1',
+      severity: 'blocker' as const,
+      category: 'correctness',
+      file: 'src/a.ts',
+      line: 3,
+      endLine: null,
+      text: 'The old problem\nbody',
+      kept: true,
+      lens: 'correctness',
+      verdict: 'confirmed',
+    }
+    const record = (jobId: number, number: number) => ({
+      jobId,
+      repo: REPO,
+      number,
+      headSha: OLD,
+      baseSha: sha(0xb1),
+      gate: 'REVISE' as const,
+      reasons: [],
+      findingsText: '',
+      findings: [kept],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'comment' as const,
+      reviewId: 8000 + number,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 35_000,
+    })
+    const dismissal = (number: number) => ({
+      repo: REPO,
+      number,
+      fingerprint: KEY,
+      title: 'The old problem',
+      reason: 'fine',
+      severity: 'blocker' as const,
+      security: false,
+      headSha: OLD,
+      now: T0 - 20_000,
+    })
+    await seedFolder({
+      plain: true,
+      write: (s2: WatchStore) => {
+        s2.patchState(OWNER_LOGIN)
+        s2.pinRepository(REPO, '5001', T0)
+        s2.saveReviewRecord(record(requested(s2, 4), 4))
+        s2.dismissFinding(dismissal(4))
+        s2.dismissFinding(dismissal(9))
+        // a pull request carried for its standing approval alone: its dismissal has no request to serve
+        approve(s2, 1)
+        s2.dismissFinding(dismissal(1))
+        s2.revokeDismissal(REPO, 4, KEY, T0 - 10_000)
+        s2.dismissFinding({ ...dismissal(4), fingerprint: 'src/b.ts|correctness|other' })
+        // a record of a settled request's job is not carried
+        s2.saveReviewRecord(record(requested(s2, 5, true), 5))
+      },
+    })
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    const store = await freshState()
+    assert.deepEqual(
+      store.listReviewRecords(REPO, 4).map((r) => r.findings.length),
+      [1],
+      'the request job’s record',
+    )
+    assert.deepEqual(store.listReviewRecords(REPO, 5), [])
+    assert.deepEqual(
+      store.listDismissals(REPO, 4).map((d) => [d.fingerprint, d.revokedAt]),
+      [['src/b.ts|correctness|other', null]],
+      'only the live dismissals of that pull request: the revoked one is left behind',
+    )
+    assert.deepEqual(store.listDismissals(REPO, 9), [])
+    assert.deepEqual(
+      store.listDismissals(REPO, 1),
+      [],
+      'a pull request with a standing approval but no live request carries no dismissals',
+    )
+    store.close()
+  })
+
+  it('a request alone makes no approval count: only requests stand', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        requested(s, 4)
+      },
+    })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    assert.ok(out.includes("none of PRowlet's approvals was standing"), out)
+    assert.ok(out.includes('requests   kept watching 1 request for changes'), out)
+  })
+
+  it('no request standing prints no request line', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        approve(s, 1)
+        requested(s, 5, true)
+      },
+    })
+    const m = await machine()
+    const { out } = await m.prowlet('reset', '--yes')
+    assert.ok(!out.includes('request for changes PRowlet made'), out)
+  })
+
+  it('the pass over the fresh history still takes the carried request back when its pull request closes', async () => {
+    await seedFolder(seedRequests)
+    const m = await machine()
+    await m.prowlet('reset', '--yes')
+    const store = await freshState()
+    const gh = new FakeGithub()
+    const w = fakeWriter()
+    gh.on('/repos/acme/api/pulls/', (p) => {
+      const n = Number(p.split('/')[5])
+      if (p.includes('/reviews')) {
+        return json(200, [
+          {
+            id: 8000 + n,
+            state: 'CHANGES_REQUESTED',
+            user: { login: OWNER },
+            body: `PRowlet, an automated reviewer working for @${OWNER} found 1 problem it double-checked and requests changes.\n\n${markerFor(OLD)}`,
+          },
+        ])
+      }
+      return json(200, pullJson({ number: n, head: OLD, state: 'closed', users: [OWNER] }))
+    })
+    const report = await headMovePass({
+      http: gh,
+      store,
+      clock: fixedClock(T0),
+      dry: false,
+      account: OWNER,
+      limits: NO_LIMITS,
+      approval: {
+        writer: () => w.writer,
+        readState: () => Promise.resolve(clearState(OLD)),
+        readSettings: () => Promise.resolve({ ...SETTINGS, requestChanges: true }),
+        readNoteIds: () => Promise.resolve(new Set<string>()),
+        sleep: () => Promise.resolve(),
+      },
+    })
+    assert.equal(report.cleared, 1)
+    assert.deepEqual(
+      w.dismissed().map((d) => [d.number, d.reviewId]),
+      [[4, 8004]],
+    )
+    store.close()
+  })
+})
+
 describe('a database that cannot be read does not block a reset', () => {
   const cases: [string, 'corrupt' | 'empty' | 'newer', () => Promise<void>][] = [
     ['corrupt', 'corrupt', () => writeFile(at('state.db'), 'this is not a database')],
@@ -348,7 +605,12 @@ describe('a database that cannot be read does not block a reset', () => {
       const { code, out, err } = await m.prowlet('reset', '--yes')
       assert.equal(code, 0, err)
       assert.ok(out.includes(`could not be read (${why})`), out)
-      assert.ok(out.includes('no approval of PRowlet’s is being watched'.replace('’', "'")), out)
+      assert.ok(
+        out.includes(
+          'no approval or request for changes of PRowlet’s is being watched'.replace('’', "'"),
+        ),
+        out,
+      )
       assert.ok(out.includes('backups/reset-'), out)
       const store = await freshState()
       assert.equal(store.getState().paused, true)

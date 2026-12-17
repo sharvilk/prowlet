@@ -24,7 +24,7 @@ import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/cor
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { changedFilesOf } from '../../src/core/changedFiles.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
-import { clearState, openApproval } from '../approvalFixtures.js'
+import { clearState, openApproval, standing as requestBy } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 const CLEAN_SCAN = { hit: false, signals: [] }
@@ -1329,7 +1329,7 @@ describe('property: approve only when every precondition holds', () => {
             ...state,
             changeRequestedBy: pickReview([
               ...Array.from({ length: 6 }, () => []),
-              ['other'],
+              [requestBy('other')],
               null,
             ]),
           }

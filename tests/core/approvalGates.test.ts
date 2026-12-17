@@ -13,13 +13,17 @@ import {
   NOT_APPROVED_VOICE,
   NO_APPROVE_LABEL,
   approvalBlock,
+  changeApprovalBlock,
   isOwnApprovalBody,
+  localApprovalBlock,
   notApprovedSentence,
   publicNotApprovedSentence,
   publicStateLines,
 } from '../../src/core/approvalGates.js'
+import { TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
-import { stateNotes } from '../../src/core/prState.js'
+import { stateBlocks, stateNotes } from '../../src/core/prState.js'
+import { UNNAMED_REVIEWER, othersRequestChanges } from '../../src/core/prStateReviews.js'
 import type { StateNote } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
 
@@ -32,6 +36,7 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   posting: true,
   paused: false,
   skipped: false,
+  ownRequestStands: false,
   requested: true,
   labelBlocks: false,
   intentRan: true,
@@ -422,6 +427,185 @@ describe('the public wording of state notes, from hand-built notes', () => {
   })
 })
 
+describe('a request for changes of PRowlet’s own standing', () => {
+  const standing = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts =>
+    open({ ownRequestStands: true, ...over })
+
+  it('holds the approval with its own reason when every other gate holds', () => {
+    assert.equal(approvalBlock(standing()), 'request_standing')
+    assert.equal(approvalBlock(open()), null, 'and does not when none stands')
+  })
+
+  it('holds whatever hold_for_others says: it is PRowlet’s own and is never a setting', () => {
+    assert.equal(approvalBlock(standing({ holdForOthers: false })), 'request_standing')
+    assert.equal(
+      approvalBlock(standing({ holdForOthers: true, othersRequestChanges: true })),
+      'request_standing',
+    )
+  })
+
+  it('sits after the stale-approval rule and before another reviewer’s request and the state', () => {
+    assert.equal(
+      approvalBlock(standing({ state: clearState(HEAD, { staleApprovalRule: 'off' }) })),
+      'stale_rule',
+    )
+    assert.equal(
+      approvalBlock(
+        standing({
+          state: clearState(HEAD, { staleApprovalRule: 'off' }),
+          staleAcknowledged: true,
+        }),
+      ),
+      'request_standing',
+    )
+    assert.equal(
+      approvalBlock(
+        standing({ othersRequestChanges: true, state: clearState(HEAD, { checks: 'failing' }) }),
+      ),
+      'request_standing',
+    )
+  })
+
+  it('never hides an earlier gate: the switches, the label, a moved head and an unreadable state still come first', () => {
+    const earlier: [Partial<ApprovalGateFacts>, NotApprovedWhy][] = [
+      [{ codeSwitch: false }, 'switch_off'],
+      [{ paused: true }, 'paused'],
+      [{ skipped: true }, 'skipped'],
+      [{ requested: false }, 'not_requested'],
+      [{ labelBlocks: true }, 'label'],
+      [{ closed: true }, 'closed'],
+      [{ currentHead: 'b'.repeat(40) }, 'head_moved'],
+      [{ state: null }, 'unreadable'],
+    ]
+    for (const [over, why] of earlier) assert.equal(approvalBlock(standing(over)), why, why)
+  })
+
+  it('is worded for the owner and for the pull request’s author, who can act on it', () => {
+    assert.match(NOT_APPROVED_SENTENCES.request_standing, /request for changes/)
+    assert.equal(
+      publicNotApprovedSentence('request_standing', []),
+      NOT_APPROVED_SENTENCES.request_standing,
+    )
+  })
+})
+
+/** The approval gates as they were before the request ledger, kept here whole so a change to them shows. */
+function approvalBlockBefore(f: ApprovalGateFacts): NotApprovedWhy | null {
+  const local = localApprovalBlock(f)
+  if (local !== null) return local
+  if (f.skipped) return 'skipped'
+  if (!f.requested) return 'not_requested'
+  const change = changeApprovalBlock(f)
+  if (change !== null) return change
+  if (f.closed) return 'closed'
+  if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
+  if (f.currentHead !== f.reviewedHead) return 'head_moved'
+  if (f.state === null) return 'unreadable'
+  if (f.state.headSha !== f.reviewedHead) return 'head_moved'
+  if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
+  if (f.holdForOthers) {
+    if (f.othersRequestChanges === null) return 'unreadable'
+    if (f.othersRequestChanges) return 'others_changes_requested'
+  }
+  if (stateBlocks(f.state).length > 0) return 'state'
+  return null
+}
+
+/** The requests that held an approval before: any reviewer's but the author's and the viewer's, an unnamed one included. */
+function othersRequestChangesBefore(
+  requesters: readonly string[],
+  excluded: { author: string | null; viewer: string | null },
+): boolean {
+  const skip = [excluded.author, excluded.viewer]
+    .filter((l): l is string => l !== null && l !== '')
+    .map((l) => l.toLowerCase())
+  return requesters.some(
+    (login) => login.startsWith(UNNAMED_REVIEWER) || !skip.includes(login.toLowerCase()),
+  )
+}
+
+describe('an approval with no request of PRowlet’s own anywhere is decided exactly as before', () => {
+  it('over a few thousand combinations of every gate', () => {
+    let seed = 12345
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      return (seed >>> 8) % n
+    }
+    const bool = (): boolean => next(2) === 0
+    let compared = 0
+    let blocked = 0
+    for (let i = 0; i < 4000; i++) {
+      const rule = (['on', 'off', 'unreadable'] as const)[next(3)] ?? 'on'
+      const checks = (['passing', 'failing', 'pending'] as const)[next(3)] ?? 'passing'
+      const rare = (): boolean => next(40) === 0
+      const state =
+        next(40) === 0
+          ? null
+          : clearState(rare() ? 'c'.repeat(40) : HEAD, {
+              staleApprovalRule: next(3) === 0 ? rule : 'on',
+              checks: next(6) === 0 ? checks : 'passing',
+              baseRef: rare() ? 'other' : 'main',
+              behind: rare(),
+              conflicts: rare() ? 'conflicting' : 'clean',
+            })
+      const facts = open({
+        codeSwitch: !rare(),
+        ownerSwitch: !rare(),
+        optedIn: !rare(),
+        posting: !rare(),
+        paused: rare(),
+        skipped: rare(),
+        requested: !rare(),
+        labelBlocks: rare(),
+        intentRan: !rare(),
+        unreadHolds: rare(),
+        sensitiveKind: rare() ? 'ci-workflow' : null,
+        deletionsUnsearched: rare(),
+        closed: rare(),
+        currentHead: rare() ? 'd'.repeat(40) : HEAD,
+        state,
+        staleAcknowledged: bool(),
+        holdForOthers: next(4) !== 0,
+        othersRequestChanges: next(8) === 0 ? ([true, null][next(2)] ?? false) : false,
+      })
+      const before = approvalBlockBefore(facts)
+      assert.equal(approvalBlock(facts), before, JSON.stringify(facts))
+      assert.equal(approvalBlock({ ...facts, ownRequestStands: false }), before)
+      compared++
+      if (before !== null) blocked++
+    }
+    assert.equal(compared, 4000)
+    assert.ok(blocked > 300 && blocked < 3000, `a spread of outcomes (${blocked} blocked)`)
+  })
+
+  it('and whose request holds is as before whenever none of the requests is the viewer’s own', () => {
+    const pool = ['sam-author', 'quinn', 'review-bot[bot]', `${UNNAMED_REVIEWER}5`]
+    const people = [
+      { author: 'sam-author', viewer: 'riley-owner' },
+      { author: 'Sam-Author', viewer: 'RILEY-owner' },
+      { author: null, viewer: 'riley-owner' },
+      { author: 'sam-author', viewer: null },
+      { author: null, viewer: null },
+    ]
+    let cases = 0
+    for (let mask = 0; mask < 2 ** pool.length; mask++) {
+      const requesters = pool.filter((_, at) => (mask >> at) & 1)
+      for (const who of people) {
+        const asRead = requesters.map((login, at) => ({ login, reviewId: at + 1 }))
+        for (const ownIds of [[], [1, 2, 3, 4], [99]]) {
+          assert.equal(
+            othersRequestChanges(asRead, { ...who, ownIds }),
+            othersRequestChangesBefore(requesters, who),
+            `${requesters.join(',')} ${JSON.stringify(who)} ${JSON.stringify(ownIds)}`,
+          )
+          cases++
+        }
+      }
+    }
+    assert.equal(cases, 16 * 5 * 3)
+  })
+})
+
 describe('which review bodies are the approval of PRowlet itself', () => {
   const marker = '<!-- prowlet:reviewed-head=' + HEAD + ' -->'
   for (const headline of [APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE]) {
@@ -430,6 +614,33 @@ describe('which review bodies are the approval of PRowlet itself', () => {
       assert.equal(isOwnApprovalBody(`${AGAIN_LINE}\n\n${headline}\n\nmore\n\n${marker}`), true)
     })
   }
+
+  for (const headline of [APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE]) {
+    it(`recognises "${headline}" after the line that says an earlier request was taken back`, () => {
+      assert.equal(isOwnApprovalBody(`${TOOK_BACK_LINE}\n\n${headline}\n\nmore\n\n${marker}`), true)
+    })
+    it(`recognises "${headline}" after both first lines, in either order`, () => {
+      assert.equal(
+        isOwnApprovalBody(`${TOOK_BACK_LINE}\n\n${AGAIN_LINE}\n\n${headline}\n\n${marker}`),
+        true,
+      )
+      assert.equal(
+        isOwnApprovalBody(`${AGAIN_LINE}\n\n${TOOK_BACK_LINE}\n\n${headline}\n\n${marker}`),
+        true,
+      )
+    })
+  }
+
+  it('does not recognise a taken-back line over a review the owner wrote by hand', () => {
+    for (const body of [
+      `${TOOK_BACK_LINE}\n\nLooks good to me.`,
+      `${TOOK_BACK_LINE}\n\n${TOOK_BACK_LINE}\n\n${APPROVED_HEADLINE}`,
+      `${TOOK_BACK_LINE}${APPROVED_HEADLINE}`,
+      `Thanks.\n\n${TOOK_BACK_LINE}\n\n${APPROVED_HEADLINE}`,
+    ]) {
+      assert.equal(isOwnApprovalBody(body), false, JSON.stringify(body))
+    }
+  })
 
   it('does not recognise a review the owner wrote by hand', () => {
     for (const body of [

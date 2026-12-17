@@ -74,6 +74,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
   named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the
   something else.
+- An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
+  GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
+  account. It now keeps a record of the requests for changes it makes (it cannot make one yet) and tells yours from its
+  own by that record. Yours holds the approval like another reviewer's, and `hold_for_others = false` in the
+  repository's entry approves over it; PRowlet never takes back a request you made. `prowlet pause` and `prowlet status`
+  list the requests of its own that still stand, none of which exists yet. The state database moves to version 26 (a
+  table for that record); an older PRowlet will not open it.
 - When a review reports one problem several times (the same mistake in several files, say), the examiner that
   weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
   clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different

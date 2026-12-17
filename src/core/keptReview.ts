@@ -10,6 +10,7 @@
 // saving one never changes what the review decided or did.
 
 import { stripHidden } from './markup.js'
+import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
 import type { RunUsage } from './usage.js'
@@ -106,11 +107,25 @@ function refusedCoverage(panel: PanelResult): { noteRefused?: Record<string, num
   return { noteRefused: counts }
 }
 
-function coverageOf(panel: PanelResult, foldDuplicates: boolean | undefined): KeptCoverage {
+/** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
+function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
+  const keys = (panel.earlier?.entries ?? [])
+    .filter((entry) => entry.status === 'fixed')
+    .map((entry) => entry.key)
+  return keys.length === 0 ? {} : { answeredFixed: keys }
+}
+
+function coverageOf(
+  panel: PanelResult,
+  foldDuplicates: boolean | undefined,
+  handedOver: boolean,
+): KeptCoverage {
   const { coverage } = panel
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
   return {
     verdictsKept: true,
+    ...(handedOver ? { handedOver: true as const } : {}),
+    ...answeredFixedOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered),
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),
@@ -146,13 +161,20 @@ function postedKindOf(outcome: NewOutcome | undefined, wroteBody: boolean): Post
   return KIND_OF_OUTCOME[outcome.kind]
 }
 
+/** Whether the review ended with a needs-you notice: handed to the owner, on whatever ground, so nothing in it is evidence. */
+function handedToOwner(step: BuildRecordInput['step']): boolean {
+  return step.outcome === undefined
+    ? step.notification?.kind === 'needs_you'
+    : step.outcome.kind === 'needs_you'
+}
+
 export type BuildRecordInput = {
   job: ReviewJob
   panel: PanelResult
   /** The runs the review used, in order (`PanelReviewResult.passUsage`). */
   passUsage: readonly { usage: RunUsage }[]
   /** What the publish step did: its outcome row and the review body it wrote, if any. */
-  step: { outcome?: NewOutcome; draftText?: string }
+  step: { outcome?: NewOutcome; draftText?: string; notification?: Pick<NewNotification, 'kind'> }
   /** The `fold_duplicates` setting the review was written up with; kept in the record. */
   foldDuplicates?: boolean
   now: number
@@ -173,7 +195,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates),
+    coverage: coverageOf(panel, input.foldDuplicates, handedToOwner(step)),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
     reviewId: step.outcome?.reviewId ?? null,
