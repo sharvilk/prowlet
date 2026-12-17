@@ -823,7 +823,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     ])
     assert.equal(
       stop?.author,
-      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here.',
+      'This review was not posted, so the author has not seen it. It found 1 major, 11 minors, 1 nit.',
     )
     assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
     assert.equal(
@@ -846,10 +846,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.deepEqual(stop?.stopped.map(said), [
       'A phrase aimed at an AI reviewer is in the description.',
     ])
-    assert.equal(
-      stop?.author,
-      'PRowlet posted nothing on this commit, and the review found nothing to flag.',
-    )
+    assert.equal(stop?.author, 'This review was not posted, and it found nothing to flag.')
     assert.equal(stop?.approval, null)
     assert.equal(stop?.copy, false)
   })
@@ -860,7 +857,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.equal(stop?.todo, null)
     assert.match(
       stop?.author ?? '',
-      /^PRowlet posted nothing on this commit\. Its findings \(1 major, 11 minors, 1 nit\)/,
+      /^This review was not posted, .*It found 1 major, 11 minors, 1 nit\.$/,
     )
     assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
   })
@@ -876,7 +873,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     const stop = cardOf(needsYou(), { postedKind: 'draft' })
     assert.equal(
       stop?.author,
-      'The findings (1 major, 11 minors, 1 nit) are in your private draft; the author has not seen it.',
+      'This review is in your private draft, so the author has not seen it. It found 1 major, 11 minors, 1 nit.',
     )
   })
 
@@ -886,7 +883,7 @@ describe('the card of a review that left the pull request to its owner', () => {
       gate: 'REVISE',
     })
     assert.equal(stop?.approval, null)
-    assert.match(stop?.author ?? '', /\(2 minors\)/)
+    assert.match(stop?.author ?? '', /It found 2 minors\.$/)
   })
 
   it('counts a question of major rating as stopping an approval, and a refuted blocker as nothing', () => {
@@ -896,7 +893,7 @@ describe('the card of a review that left the pull request to its owner', () => {
       findings: [unsure, refuted, finding('b', 'blocker', 'a.ts', 3)],
     })
     assert.equal(stop?.approval, 'The 1 blocker and 1 major would have stopped an approval too.')
-    assert.match(stop?.author ?? '', /\(1 blocker, 1 question\)/)
+    assert.match(stop?.author ?? '', /It found 1 blocker, 1 question\.$/)
     const onlyRefuted = cardOf(needsYou(), { findings: [refuted] })
     assert.equal(onlyRefuted?.approval, null)
     assert.match(onlyRefuted?.author ?? '', /found nothing to flag/)
@@ -915,14 +912,14 @@ describe('the card of a review that left the pull request to its owner', () => {
       'Not approved: 1 blocker. Kept as a private draft with 1 finding',
     )
     assert.equal(story.stop?.approval, 'The 1 blocker would have stopped an approval too.')
-    assert.match(story.stop?.author ?? '', /\(1 blocker\)/)
+    assert.match(story.stop?.author ?? '', /It found 1 blocker\.$/)
   })
 
   it('leaves a finding the owner dismissed since out of the counts and the approval row, and says so', () => {
     const gone = { ...finding('d', 'major', 'a.ts', 1), dismissed: true as const }
     const stop = cardOf(needsYou(), { findings: [gone, finding('m', 'minor', 'a.ts', 2)] })
     assert.equal(stop?.approval, null)
-    assert.match(stop?.author ?? '', /\(1 minor; 1 dismissed since\)/)
+    assert.match(stop?.author ?? '', /It found 1 minor \(1 more dismissed since\)\.$/)
   })
 
   it('leaves a finding the owner dismissed after the review out of every count, the header strip and the text for the author too', () => {
@@ -940,7 +937,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.ok(!detail?.forAuthor?.includes('d title'), detail?.forAuthor ?? '')
     const stop = pullStory(needsYou(), detail).stop
     assert.equal(stop?.approval, null)
-    assert.match(stop?.author ?? '', /\(1 minor; 1 dismissed since\)/)
+    assert.match(stop?.author ?? '', /It found 1 minor \(1 more dismissed since\)\.$/)
     const live = pullDetail({
       record: rec,
       usage: [],
@@ -979,7 +976,7 @@ describe('the card of a review that left the pull request to its owner', () => {
       state: INITIAL_WATCH_STATE,
       now: NOW,
     })
-    assert.match(cardOf(view)?.author ?? '', /Its earlier review, on commit bbbbbbb, was posted\.$/)
+    assert.match(cardOf(view)?.author ?? '', /An earlier review, on commit bbbbbbb, was posted\.$/)
     assert.doesNotMatch(cardOf(needsYou())?.author ?? '', /earlier review/)
   })
 
@@ -1011,21 +1008,10 @@ describe('the card of a review that left the pull request to its owner', () => {
       })
     const detailWith = () => pullDetail({ record: record({ findings: many }), usage: [] })
 
-    it('on the same commit: says a review was posted, that this newer one posted nothing and that the author has not seen it', () => {
-      const story = pullStory(viewOf(outcome({})), detailWith())
-      assert.equal(
-        story.stop?.author,
-        'PRowlet posted a review on this commit earlier; this newer one posted nothing. The author has not seen this newer review.',
-      )
-    })
-
-    it('does not say so when the posted review is of another commit, or came later', () => {
-      for (const o of [outcome({ postedHead: B }), outcome({ outcomeAt: NOW - 1 * MIN })]) {
-        assert.doesNotMatch(
-          pullStory(viewOf(o), detailWith()).stop?.author ?? '',
-          /posted a review on this commit earlier/,
-        )
-      }
+    it('says nothing of a review posted on the same commit, which the store no longer tells apart', () => {
+      const author = pullStory(viewOf(outcome({})), detailWith()).stop?.author ?? ''
+      assert.match(author, /^This review was not posted, so the author has not seen it\./)
+      assert.doesNotMatch(author, /earlier|this commit/)
     })
 
     it('names an earlier review only when it is older than the record', () => {
@@ -1037,7 +1023,7 @@ describe('the card of a review that left the pull request to its owner', () => {
       const older = outcome({ postedHead: B })
       assert.match(
         pullStory(viewOf(older), detailWith()).stop?.author ?? '',
-        /Its earlier review, on commit bbbbbbb, was posted\.$/,
+        /An earlier review, on commit bbbbbbb, was posted\.$/,
       )
     })
 
@@ -1050,7 +1036,7 @@ describe('the card of a review that left the pull request to its owner', () => {
         approvalSettled: true,
       })
       const author = pullStory(viewOf(second, first), detailWith()).stop?.author ?? ''
-      assert.match(author, /Its earlier approval, on commit ccccccc, was withdrawn\.$/)
+      assert.match(author, /An earlier approval, on commit ccccccc, was withdrawn\.$/)
       assert.doesNotMatch(author, /bbbbbbb/)
     })
   })

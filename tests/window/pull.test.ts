@@ -1366,7 +1366,7 @@ describe('the card of a review that left the pull request to its owner', () => {
       ],
       ['The scan found 2 more places.'],
     ],
-    author: 'PRowlet posted nothing on this commit. Its findings (1 major, 1 minor) are only here.',
+    author: 'This review was not posted, so the author has not seen it. It found 1 major, 1 minor.',
     approval: 'The 1 major would have stopped an approval too.',
     todo: [
       'Ask the author to write it as an escape (',
@@ -1488,7 +1488,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     const d = pullDetail({ record: rec as never, usage: [] })
     assert.ok(d)
     const strip = pull.summaryLine(d)
-    const inside = /\((.*)\)/.exec(authorSentence('draft', d.counts, 0) ?? '')?.[1]
+    const inside = /It found (.*)\.$/.exec(authorSentence('draft', d.counts, 0) ?? '')?.[1]
     assert.equal(inside, '1 major, 2 minors, 1 nit')
     assert.ok(strip.startsWith(inside?.replaceAll(', ', ' \u00b7 ') ?? 'x'), strip)
     assert.ok(!strip.includes('blocker'), strip)

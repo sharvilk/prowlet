@@ -238,7 +238,6 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   const before = view.outcomes.filter(
     (o) => (o.kind === 'posted' || o.kind === 'approved') && o.at < recordAt,
   )
-  const same = before.some((o) => o.headSha.toLowerCase() === detail.headSha.toLowerCase())
   const other = before.find((o) => o.headSha.toLowerCase() !== detail.headSha.toLowerCase())
   const newest = view.jobs[0]
   const sameCommit =
@@ -249,17 +248,18 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
   return {
     stopped: detail.scan === null ? [] : stopLines(detail.scan),
-    author: authorSentence(detail.postedKind, detail.counts, detail.dismissed, {
-      sameCommit: same,
-      other:
-        other === undefined
-          ? null
-          : {
-              commit: other.headSha,
-              kind: other.kind === 'approved' ? 'approved' : 'posted',
-              withdrawn: other.withdrawn,
-            },
-    }),
+    author: authorSentence(
+      detail.postedKind,
+      detail.counts,
+      detail.dismissed,
+      other === undefined
+        ? null
+        : {
+            commit: other.headSha,
+            kind: other.kind === 'approved' ? 'approved' : 'posted',
+            withdrawn: other.withdrawn,
+          },
+    ),
     approval: approvalSentence(detail.blocking),
     todo: detail.scan === null ? null : todoOf(detail.scan),
     again:

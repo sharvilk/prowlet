@@ -6,7 +6,6 @@ import { describe, it } from 'node:test'
 
 import type { ScanStops } from '../../src/core/pretrust.js'
 import {
-  NO_EARLIER,
   approvalSentence,
   authorSentence,
   countsPhrase,
@@ -147,10 +146,10 @@ describe('what to do', () => {
 
 describe('the author row', () => {
   const COUNTS = { major: 1, minor: 11, nit: 1 }
-  it('says nothing was posted on this commit and gives the counts as the header strip does, nits included', () => {
+  it('says this review was not posted and gives the counts as the header strip does, nits included', () => {
     assert.equal(
       authorSentence('nothing', COUNTS, 0),
-      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here.',
+      'This review was not posted, so the author has not seen it. It found 1 major, 11 minors, 1 nit.',
     )
     assert.equal(
       countsPhrase({ blocker: 1, question: 2, nit: 1, minor: 1 }),
@@ -161,28 +160,39 @@ describe('the author row', () => {
   it('adds the earlier posted review, with its commit', () => {
     assert.equal(
       authorSentence('nothing', COUNTS, 0, {
-        ...NO_EARLIER,
-        other: { commit: 'abc1234def', kind: 'posted', withdrawn: false },
+        commit: 'abc1234def',
+        kind: 'posted',
+        withdrawn: false,
       }),
-      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here. Its earlier review, on commit abc1234, was posted.',
+      'This review was not posted, so the author has not seen it. It found 1 major, 11 minors, 1 nit. An earlier review, on commit abc1234, was posted.',
     )
   })
 
   it('says the findings are in the private draft and the author has not seen it', () => {
     assert.equal(
       authorSentence('draft', { minor: 1 }, 0),
-      'The findings (1 minor) are in your private draft; the author has not seen it.',
+      'This review is in your private draft, so the author has not seen it. It found 1 minor.',
     )
+  })
+
+  it('never speaks for the commit: a review posted on it before this one is not known', () => {
+    for (const kind of ['nothing', 'draft'])
+      for (const counts of [COUNTS, {}])
+        for (const dismissed of [0, 1])
+          assert.doesNotMatch(
+            authorSentence(kind, counts, dismissed) ?? '',
+            /commit|PRowlet posted|only here/,
+          )
   })
 
   it('says a dismissal after the counts, and when every finding was dismissed', () => {
     assert.equal(
       authorSentence('nothing', { minor: 1 }, 2),
-      'PRowlet posted nothing on this commit. Its findings (1 minor; 2 dismissed since) are only here.',
+      'This review was not posted, so the author has not seen it. It found 1 minor (2 more dismissed since).',
     )
     assert.equal(
       authorSentence('nothing', {}, 1),
-      'PRowlet posted nothing on this commit, and its findings were all dismissed since.',
+      'This review was not posted, and its findings were all dismissed since.',
     )
   })
 

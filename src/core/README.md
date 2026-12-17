@@ -5538,14 +5538,12 @@ What to do   todo                by what stopped it
 "A phrase aimed at an AI reviewer is in the description."), at most five, every sentence with a verb; it is empty for a record that kept no
 places, and the page then shows the notice's own sentence. `readScan` treats the record as untrusted: it keeps five signals, shows a hidden or
 bidirectional character in a path as its mark (`<U+202E>`, so the name stays true and cannot reorder the text), and keeps a code point only when
-the scan's own table (`hiddenCodeOf`) counts that character under the signal's code. `author` is "PRowlet posted nothing on this commit. Its
-findings (1 major, 11 minors, 1 nit) are only here." (with "; 2 dismissed since" inside the brackets when the owner dismissed some). Two things
-PRowlet did earlier can follow, each only when it is older than the record by time. A review posted on this same commit turns the sentence into
-"PRowlet posted a review on this commit earlier; this newer one posted nothing. The author has not seen this newer review." (PRowlet keeps one
-review record per commit, so what the posted review held cannot be told, and no "findings only here" count is made). A review or approval posted on another commit (the newest of the older ones) adds "Its earlier
-review, on commit abc1234, was posted." or, for an approval PRowlet has since taken back, "Its earlier approval, on commit abc1234, was
-withdrawn."; an outcome newer than the record is never called earlier. A draft reads "The findings
-(...) are in your private draft; the author has not seen it.", and null after a posted Comment. The counts are `detail.counts`:
+the scan's own table (`hiddenCodeOf`) counts that character under the signal's code. `author` is "This review was not posted, so the
+author has not seen it. It found 1 major, 11 minors, 1 nit." (with "(2 more dismissed since)" when the owner dismissed some), or the same with
+"This review is in your private draft". It speaks of this review, never of the commit: PRowlet keeps one record for a commit, so a review it
+posted on the same commit before this one is no longer known. The newest review or approval it posted on another commit, older than the record by
+time, adds "An earlier review, on commit abc1234, was posted." or, for an approval PRowlet has since taken back, "An earlier approval, on commit
+abc1234, was withdrawn."; an outcome newer than the record is never called earlier. It is null after a posted Comment. The counts are `detail.counts`:
 the findings that stand (folded ones once, a question as a question, a refuted or dismissed finding never), the same numbers as the header strip
 and the outcome line, which both read them, and as every other count of a review's findings (home, lists, the terminal, the menu bar, notices
 and the webhook): `countsOf` in the publish step leaves a refuted finding out for every kind of review; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) feeds
