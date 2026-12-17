@@ -36,7 +36,7 @@ function standing(state: State, paused: boolean): string[] {
     .filter((row) => row.refusedAt !== null)
     .map(
       (row) =>
-        `${row.repo}#${row.number}: GitHub refused the dismissal ${formatAge(now - (row.refusedAt ?? now))} ago; PRowlet tries again ${row.nextCheckAt > now ? `in ${formatAge(row.nextCheckAt - now)}` : 'at the next pass'}, at most once a day`,
+        `${row.repo}#${row.number}: GitHub refused the dismissal ${formatAge(now - (row.refusedAt ?? now))} ago; PRowlet tries again ${row.nextCheckAt > now ? `in ${formatAge(row.nextCheckAt - now)}` : 'at the next pass'}, less and less often, down to once a day`,
     )
   return [standingSentence(rows, paused), ...refused]
 }

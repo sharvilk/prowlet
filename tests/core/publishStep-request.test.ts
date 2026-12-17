@@ -436,7 +436,7 @@ describe('the ledger', () => {
     assert.ok(body.startsWith("PRowlet's request for changes still stands:"), body)
     assert.equal(
       step.notification?.summary,
-      'A request for changes of yours from c3c3c3c still stands: 1 problem is still in this commit.'.replace(
+      'A request for changes of yours from c3c3c3c still stands: 1 problem is in this commit.'.replace(
         'c3c3c3c',
         ROW.headSha.slice(0, 7),
       ),

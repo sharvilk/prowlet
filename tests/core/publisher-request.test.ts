@@ -517,7 +517,7 @@ describe('what the request says', () => {
         '',
         '  body g',
         '',
-        `This request goes away when the code no longer has these problems: PRowlet takes it back after it has reviewed the new commit, and @${OWNER} can also dismiss it.`,
+        `This request goes away once a PRowlet review of a new commit confirms that each of these problems is fixed, and @${OWNER} can also dismiss it.`,
         '',
         `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
         'Lenses that ran: `correctness`.',

@@ -117,14 +117,21 @@ export function proveOwnRequest(
   return { kind: 'clearable', reviewId: id }
 }
 
-/** The viewer's request for changes of PRowlet's own on `head` that the ledger vouches for, from the reviews listed: its id, or null when none is there. */
+/**
+ * The viewer's request for changes of PRowlet's own on `head` that the ledger vouches for, from the reviews listed: its
+ * id, or null when none is there or more than one cannot be told apart. `earlier` are the review ids of PRowlet's earlier
+ * requests on the pull request (a request settled by the owner's own review stays listed as a request on the same head),
+ * which are never the one looked for.
+ */
 export function findOwnRequestReview(
   reviews: readonly HeadMoveReview[],
   viewer: string,
   head: string,
+  earlier: readonly number[] = [],
 ): number | null {
   const found = reviews.filter(
     (review) =>
+      !earlier.includes(review.id) &&
       review.state === 'CHANGES_REQUESTED' &&
       review.authorLogin !== null &&
       asciiLower(review.authorLogin) === asciiLower(viewer) &&
@@ -490,7 +497,7 @@ export const REQUEST_NOTICES = {
   failed:
     'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again at the next pass.',
   refused:
-    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again later, at most once a day. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
+    'PRowlet could not take back its request for changes on this pull request, so check it yourself; it tries again less and less often, down to once a day. GitHub refused the dismissal; your account may not be allowed to dismiss reviews on this branch. PRowlet requests no more changes in this repository until this one is gone.',
   unsure:
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',

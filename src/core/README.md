@@ -1741,7 +1741,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   13    state read for that head      unreadable                approving is left to the reviewer                      the pull request's state could not be read
   14    stale-approval rule on, or    stale_rule                approval is held by the reviewer's settings            the base branch does not dismiss approvals on new commits and this
         accepted by the repository                                                                                     repository has not accepted that
-  14b   no request of PRowlet's own   request_standing          the exact sentence (it is about the pull request)      PRowlet's own request for changes on this pull request still stands, and an approval waits until it is taken back
+  14b   no request of PRowlet's own   request_standing          the exact sentence (it is about the pull request)      PRowlet's own request for changes on this pull request still stands (the owner's notice adds ", and an approval waits until it is taken back" only when the Comment left a hold)
         standing (the ledger says)
   15    no other reviewer's request   others_changes_requested  approving is left to the reviewer                      another reviewer's request for changes still stands (`hold_for_others = false` in this
         for changes standing, or                                                                                       repository's entry of config.toml lets PRowlet approve over it); a request the owner wrote by
@@ -2583,7 +2583,7 @@ owner's notice says why.
 | `unreadable`, `paused`, `setting_changed`, `skipped`, `not_requested` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
 | `owner_switch_off` | `prowlet request-changes off` since the review began | `Not requested because: requests for changes are turned off (`prowlet request-changes on` turns them back on).` |
 | `not_opted_in` | the entry no longer asks, or no longer posts | `... requesting changes is not turned on for this repository.` |
-| `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... the findings that would have requested changes are dismissed.` |
+| `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... what you set aside, or the levels, changed while the review ran.` |
 | `request_standing` | a ledger row appeared | `... a request for changes of PRowlet's own already stands on this pull request.` |
 | `request_refused_before` | a request in this repository could not be taken back | `... an earlier request for changes in this repository could not be taken back.` |
 | `owner_dismissed_request` | the owner dismissed PRowlet's request on GitHub by hand and has not asked for a review of the pull request since (`hasOwnerDismissedRequest`) | `You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes.` |
@@ -2630,9 +2630,9 @@ changes.` (a count and the owner's login; nothing from the pull request or the m
 `isOwnRequestBody` tests, after at most the lines "Reviewed again at your request." and "PRowlet took back its earlier request
 for changes..." once each, in either order), the usual findings line, **What needs a fix** (every finding the request rests on:
 an inline one by its place and title, the rest in full, and the last to be shortened when the body is long), a closing
-paragraph that says what takes the request back, then the sections every review has, the footer and the marker as the last
+paragraph that says what takes the request back ("This request goes away once a PRowlet review of a new commit confirms that each of these problems is fixed, and @owner can also dismiss it."), then the sections every review has, the footer and the marker as the last
 line. A Comment that says a request still stands opens with "PRowlet's request for changes still stands: the problems below
-are still in this commit." and lists what still asks under the same heading.
+are in this commit." and lists what still asks under the same heading.
 
 ### The command
 
@@ -2742,7 +2742,7 @@ head's one review is queued in the same step. The pause is read again right befo
 `prowlet pause` set while the reviews were read still stops it. A refused dismissal (`forbidden`, `rejected`, `not_found`, or an
 answer that is not `DISMISSED`) is first checked once more: when the review now reads as dismissed (another path dismissed it
 first) the row settles as already dismissed with no notice and no mark. Otherwise it marks the row (`refused_at`), tells the owner
-once (one history line, too), is tried again at every pass, and blocks a new request in that repository until the row settles; a fault that passes (the network, a server error, a rate limit) marks nothing and says nothing,
+once (one history line, too), is tried again after a wait that grows with the age of the refusal (ten minutes first, then about as long as the refusal is old, never more than a day), and blocks a new request in that repository until the row settles; a fault that passes (the network, a server error, a rate limit) marks nothing and says nothing,
 and a rate limit or network fault ends the pass. The review's ledger rows are not pruned.
 
 **A request dismissed on GitHub is noticed.** The owner can dismiss PRowlet's request on the pull request by hand, or replace
@@ -2764,7 +2764,7 @@ more"); `status` shows them as their own line in both cases (with the paused wor
 
 **What a pass costs.** With no live row the pass reads nothing it did not read before: the ledger is a local query. One live row
 adds one pull request read per pass while it is kept (every pass for an hour, then every 30 minutes), plus one read of the
-reviews' list (one page for up to 100 reviews) in a pass that reconciles, takes it back or finds it unprovable. A row listed in
+reviews' list (one page for up to 100 reviews) in a pass that reconciles, takes it back or finds it unprovable, and in every pass that finds a standing row due on an open pull request, to see that the request is still there (`settleIfGone`). A row listed in
 the pass counts as standing for the request reserve, like an unsettled approval: it is read through the unguarded port.
 
 **`prowlet reset`.** A live row, the job it points at and the pull request's head record are carried with the standing approvals

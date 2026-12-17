@@ -6,7 +6,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { APPROVED_HEADLINE, NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import {
+  APPROVED_HEADLINE,
+  NOT_APPROVED_SENTENCES,
+  REQUEST_STANDING_WAIT_CLAUSE,
+} from '../../src/core/approvalGates.js'
 import { REQUEST_NOTICES } from '../../src/core/changeRequests.js'
 import { TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
@@ -65,9 +69,28 @@ describe('an approval while a request of PRowlet’s own stands', () => {
     assert.match(t.w.commented()[0]?.body ?? '', /still stands/)
     assert.equal(
       step.notification?.summary,
-      `Not approved because: ${NOT_APPROVED_SENTENCES.request_standing}.`,
+      `Not approved because: ${NOT_APPROVED_SENTENCES.request_standing}${REQUEST_STANDING_WAIT_CLAUSE}.`,
     )
     assert.equal(step.outcome?.kind, 'posted')
+    assert.equal(step.outcome?.holdsApproval, true)
+  })
+
+  it('does not say an approval waits when no hold was left: a review the owner asked for again leaves none', async () => {
+    const t = build({
+      ...APPROVE,
+      requestChanges: false,
+      requestRow: ROW,
+      asked: 1,
+      outcome: outcomeOf({ kept: [nit()] }),
+    })
+    const step = await t.step()
+    assert.notEqual(step.outcome?.holdsApproval, true)
+    assert.equal(
+      step.notification?.summary,
+      `Not approved because: ${NOT_APPROVED_SENTENCES.request_standing}.`,
+    )
+    assert.doesNotMatch(step.notification?.summary ?? '', /waits/)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /waits/)
   })
 
   it('a clean review with no request standing approves as it always did', async () => {

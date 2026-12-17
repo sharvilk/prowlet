@@ -1698,7 +1698,7 @@ describe('prowlet request-changes', () => {
     const out = (await h.run('request-changes', 'status')).out
     assert.match(
       out,
-      /acme\/api#3: GitHub refused the dismissal 3 h ago; PRowlet tries again in 5 h, at most once a day\n/,
+      /acme\/api#3: GitHub refused the dismissal 3 h ago; PRowlet tries again in 5 h, less and less often, down to once a day\n/,
     )
   })
 

@@ -224,6 +224,15 @@ describe('finding the request a writing row left on GitHub', () => {
       'two are no proof of which one is the row’s',
     )
   })
+
+  it('does not take an earlier request of PRowlet’s on the same head for the row’s: the second one is found', () => {
+    const two = [review(100, 'CHANGES_REQUESTED'), review(101, 'CHANGES_REQUESTED')]
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [100]), 101)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [101]), 100)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [100, 101]), null)
+    assert.equal(findOwnRequestReview(two, OWNER, HEAD, [7]), null, 'no earlier one among them')
+    assert.equal(findOwnRequestReview([review(100, 'CHANGES_REQUESTED')], OWNER, HEAD, [100]), null)
+  })
 })
 
 const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({

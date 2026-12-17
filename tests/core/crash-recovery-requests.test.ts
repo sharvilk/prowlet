@@ -87,6 +87,11 @@ describe('a request for changes, end to end', () => {
     assert.equal(w.writes.createChangesReview, 0)
     assert.equal(w.writes.createCommentReview, 1)
     assert.equal(second.store.liveChangeRequest('acme/api', 1), null)
+    // a repository that never asked is not told about a request that was never decided: the policy was never asked to request
+    assert.ok(
+      !w.sent.some((e) => e.summary?.includes('Not requested because')),
+      JSON.stringify(w.sent.map((e) => e.summary)),
+    )
   })
 
   it('with the owner’s switch off it is a Comment, and nothing is logged', async () => {

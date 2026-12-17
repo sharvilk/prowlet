@@ -48,6 +48,7 @@ export type RequestPassEnv = {
     | 'settleChangeRequest'
     | 'refuseChangeRequest'
     | 'markOwnDismissal'
+    | 'changeRequestIds'
     | 'deferChangeRequest'
     | 'raiseNotification'
   >
@@ -152,7 +153,8 @@ async function reconcile(
   // a cut list cannot show that the review is not there
   const reviews = await listAllReviews(env.http, row.repo, row.number)
   if (reviews === null) return
-  const id = findOwnRequestReview(reviews, env.login, row.headSha)
+  const earlier = env.store.changeRequestIds(row.repo, row.number)
+  const id = findOwnRequestReview(reviews, env.login, row.headSha, earlier)
   const now = env.clock.now()
   if (id !== null) {
     if (env.dry) return

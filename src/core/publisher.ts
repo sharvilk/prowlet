@@ -852,11 +852,11 @@ export const REQUEST_GROUP = 'What needs a fix'
 
 /** What the first line of a Comment says while PRowlet's own request for changes still stands. */
 export const REQUEST_STANDS_LINE =
-  "PRowlet's request for changes still stands: the problems below are still in this commit."
+  "PRowlet's request for changes still stands: the problems below are in this commit."
 
 /** The paragraph after the problems a request lists: what takes it back, in the author's terms. */
 const requestGoesAwayLine = (ownerLogin: string): string =>
-  `This request goes away when the code no longer has these problems: PRowlet takes it back after it has reviewed the new commit, and @${ownerLogin} can also dismiss it.`
+  `This request goes away once a PRowlet review of a new commit confirms that each of these problems is fixed, and @${ownerLogin} can also dismiss it.`
 
 /** The headline of a request for changes. Only a count is put in it: never text from the pull request or the model. */
 export const requestHeadline = (ownerLogin: string, problems: number): string =>
@@ -1984,7 +1984,13 @@ export async function publish(
       }
       return approving
         ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...notApprovedOutcome }
+        : {
+            kind: 'posted',
+            ...posted,
+            sentence: SENTENCES.posted,
+            ...notApprovedOutcome,
+            ...notRequestedNow,
+          }
     }
     maybePosted = true
   }

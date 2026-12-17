@@ -50,14 +50,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   look right before the request cannot read, or does not like, leaves the review as the Comment it would have been, and
   GitHub's refusals have not been tried against a real repository, so an answer PRowlet did not expect (a timeout, a
   server error, a lost answer) is never taken for "no request was made": the review is kept as your private draft and you
-  are told the request may be live. A clear refusal (401, 403, 404, 422, 429) is looked for once; when no request of
-  PRowlet's is among the reviews, you are told "PRowlet could not request changes: GitHub refused it." and the review goes
-  out as the Comment it would have been (a private draft after a rate limit, and when even that is refused the text is
-  kept in the review record). A change that hides characters in the code it adds is never requested on, as it is never
-  approved. A request GitHub will not let PRowlet dismiss is tried again with a growing wait, at most once a day, and
-  `prowlet request-changes status` shows it. The author reads that the request goes away when the code no longer has the
-  problems, that PRowlet takes it back after it has reviewed the new commit, and that you can also dismiss it. `status` and
-  `off` say "standing requests: none", or that the list could not be read, instead of staying silent.
+  are told the request may be live; that holds for a timeout, a conflict, a lock (408, 409, 423, 425, 499) as for a server
+  error. A clear refusal (401, 403, 404, 422, 429 or another 4xx) is looked for in the whole list of reviews, twice, a
+  wait between (a list that was cut is no answer); when no request of PRowlet's is among them, you are told "PRowlet
+  could not request changes: GitHub refused it." (or, for a request PRowlet never sent, "PRowlet could not request
+  changes: PRowlet could not send it.") and the review goes out as the Comment it would have been. A request whose
+  problems are fixed over several pushes is taken back with the last one. If you dismiss PRowlet's request on GitHub
+  yourself, PRowlet notices, no longer lists it as standing and no longer holds an approval for it; it does not request
+  changes on that pull request again by itself ("You dismissed PRowlet's request for changes here, so this review is a
+  Comment. Ask for a review again to let it request changes."), and does again once you ask for a review of it
+  (`prowlet review`, or Review again). A change that hides characters in the code it adds is never requested on, as it is
+  never approved. A request GitHub will not let PRowlet dismiss is tried again less and less often, down to once a day,
+  and `prowlet request-changes status` shows it. The author reads that the request goes away once a PRowlet review of a
+  new commit confirms that each of these problems is fixed, and that you can also dismiss it. `status` and `off` say
+  "standing requests: none", or that the list could not be read, instead of staying silent.
 - You can keep and remove a repository's notes in the window, with the same checks as the terminal. A repository's Memory
   page has a field to keep a note (`prowlet remember`) and a button on each note to remove it, which asks first
   (`prowlet memory remove`). On a pull request's page, **Remember this** beside Dismiss dismisses the finding and keeps

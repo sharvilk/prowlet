@@ -62,6 +62,7 @@ import { scanPreTrust } from './pretrust.js'
 import type { HiddenInCode, PreTrustResult } from './pretrust.js'
 import {
   NOT_APPROVED_SENTENCES,
+  REQUEST_STANDING_WAIT_CLAUSE,
   approvalBlock,
   approvalFactsNow,
   onSkipList,
@@ -315,7 +316,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   owner_switch_off:
     'requests for changes are turned off (`prowlet request-changes on` turns them back on)',
   not_opted_in: 'requesting changes is not turned on for this repository',
-  dismissed: 'the findings that would have requested changes are dismissed',
+  dismissed: 'what you set aside, or the levels, changed while the review ran',
   request_standing: "a request for changes of PRowlet's own already stands on this pull request",
   request_refused_before:
     'an earlier request for changes in this repository could not be taken back',
@@ -927,6 +928,18 @@ function ownRequestOf(
   }
 }
 
+/**
+ * The review ids of PRowlet's earlier requests on this pull request, settled rows included, except `keep`: a marked request
+ * on the head that one of them wrote is not the one being looked for. None when the ledger cannot be read.
+ */
+function earlierRequestIds(input: PublishStepInput, keep: number | null = null): readonly number[] {
+  try {
+    return (input.requests?.ids() ?? []).filter((id) => id !== keep)
+  } catch {
+    return []
+  }
+}
+
 /** The entries of a plan that ask for changes. */
 const requestingOf = (p: Pick<Plan, 'findings'>): PublishFindings['blocking'] => {
   const asks = new Set(p.findings.requesting ?? [])
@@ -1324,7 +1337,7 @@ function posted(
               ? standsSummary(input, p)
               : notApprovedText === undefined
                 ? undefined
-                : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+                : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1356,7 +1369,7 @@ function standsSummary(input: PublishStepInput, p: Plan): string {
     // the commit is only a detail
   }
   const n = requestingOf(p).length
-  return `A request for changes of yours${from} still stands: ${n} ${n === 1 ? 'problem is' : 'problems are'} still in this commit.`
+  return `A request for changes of yours${from} still stands: ${n} ${n === 1 ? 'problem is' : 'problems are'} in this commit.`
 }
 
 /**
@@ -1420,7 +1433,11 @@ async function adoptedRequest(
     return null
   }
   const reviews = await listReviews(input.http, repo, job.number)
-  if (reviews === null || findOwnRequestReview(reviews, viewer, job.headSha) !== reviewId) {
+  const earlier = earlierRequestIds(input, reviewId)
+  if (
+    reviews === null ||
+    findOwnRequestReview(reviews, viewer, job.headSha, earlier) !== reviewId
+  ) {
     return null
   }
   return requested(input, p, reviewId, 'found its request already posted and recorded it')
@@ -1640,7 +1657,7 @@ async function liveEffect(
           if (look > 0) await input.sleep(RETRY_AFTER_MS)
           const reviews = await listAllReviews(http, repo, job.number)
           if (reviews === null) return 'unreadable'
-          const found = findOwnRequestReview(reviews, viewer, job.headSha)
+          const found = findOwnRequestReview(reviews, viewer, job.headSha, earlierRequestIds(input))
           if (found !== null) return found
         }
         return 'none'
@@ -1651,7 +1668,9 @@ async function liveEffect(
     const lookUpRequested = async (): Promise<number | null> => {
       const find = async (): Promise<number | null> => {
         const reviews = await listAllReviews(http, repo, job.number)
-        return reviews === null ? null : findOwnRequestReview(reviews, viewer, job.headSha)
+        return reviews === null
+          ? null
+          : findOwnRequestReview(reviews, viewer, job.headSha, earlierRequestIds(input))
       }
       const first = await find()
       if (first !== null) return first

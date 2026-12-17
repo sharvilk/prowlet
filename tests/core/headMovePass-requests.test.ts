@@ -1087,6 +1087,34 @@ describe('a request that may have landed', () => {
     assert.equal(rowOf(1)?.state, 'standing')
   })
 
+  it('a second request on the same head, after the first was replaced by the owner’s own review, is found and recorded, not given up as lost', async () => {
+    const r = rig()
+    const id = request(1)
+    // the first request was settled when the owner reviewed by hand; it is still listed as a request on this head
+    assert.equal(store.settleChangeRequest(id, 'superseded', T0 + 1), true)
+    r.reviews.set(1, [
+      requestReview(OLD, 'CHANGES_REQUESTED', 100),
+      requestReview(OLD, 'CHANGES_REQUESTED', 101),
+    ])
+    assert.equal(
+      store.logChangeRequest({
+        jobId: id,
+        repo: REPO,
+        number: 1,
+        headSha: OLD,
+        repositoryId: '5001',
+        now: T0,
+        findingKeys: [keyOf(kept('F1'))],
+      }),
+      'logged',
+    )
+    assert.equal(rowOf(1)?.state, 'writing')
+    await headMovePass(r.deps)
+    assert.equal(rowOf(1)?.state, 'standing')
+    assert.equal(rowOf(1)?.reviewId, 101)
+    assert.equal(notices().filter((n) => n.episode?.startsWith('request_lost') === true).length, 0)
+  })
+
   it('the notice for a lost one says that a request that landed late is the owner’s to dismiss', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })
