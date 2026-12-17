@@ -69,3 +69,37 @@ describe('GitHub limits the writes', () => {
     )
   })
 })
+
+describe('a pull request with more reviews than PRowlet reads', () => {
+  const SENTENCE =
+    'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.'
+
+  it('the owner is told once that no request is made on it; every review is an ordinary Comment', async () => {
+    const w = world(folder)
+    worlds.push(w)
+    for (let i = 1; i <= 500; i++) {
+      w.reviews.push({
+        id: i,
+        state: 'DISMISSED',
+        user: { login: 'someone' },
+        body: 'a comment',
+        commit_id: 'c0'.padStart(40, '0'),
+      })
+    }
+    const seed = await boot(w, { reviewer: bad })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    const first = await boot(w, { reviewer: bad })
+    await first.start(REQUESTS, 2)
+    assert.equal(w.writes.createChangesReview, 0, 'no request is made')
+    assert.equal(w.writes.createCommentReview, 1)
+    assert.equal(w.sent.filter((e) => e.summary === SENTENCE).length, 1, 'told once')
+    w.state.head = 'c1'.padStart(40, '0')
+    w.clock.set(w.clock.now() + 60 * MIN)
+    const second = await boot(w, { reviewer: bad, advance: () => 6 * MIN })
+    await second.start(REQUESTS, 12)
+    assert.equal(w.writes.createChangesReview, 0)
+    assert.equal(w.writes.createCommentReview, 2, 'the second review is a Comment too')
+    assert.equal(w.sent.filter((e) => e.summary === SENTENCE).length, 1, 'not told again')
+  })
+})

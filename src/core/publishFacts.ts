@@ -383,8 +383,19 @@ export async function listAllReviews(
   repo: RepoKey,
   number: number,
 ): Promise<HeadMoveReview[] | null> {
+  const all = await lookAllReviews(http, repo, number)
+  return all === 'cut' ? null : all
+}
+
+/** `listAllReviews`, telling a list that was cut (`cut`) from one that could not be read (null). */
+export async function lookAllReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<HeadMoveReview[] | 'cut' | null> {
   const list = await readReviewList(http, repo, number)
-  if (list === null || !list.complete) return null
+  if (list === null) return null
+  if (!list.complete) return 'cut'
   return list.entries.flatMap((e) =>
     e.id === null ? [] : [{ id: e.id, authorLogin: e.login, state: e.state, body: e.body }],
   )

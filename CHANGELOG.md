@@ -62,7 +62,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reads the whole list of reviews once: a request of its own that no record has is taken as the live request and no second
   one is made (a list that was cut or cannot be read means no request), and a request it gave up as never made in the
   last day is looked for again on every pass and tracked if it is there ("PRowlet's request for changes did land on GitHub
-  after all; it is now tracked and will be taken back like any other."). A request whose problems are fixed over several
+  after all; it is now tracked and will be taken back like any other.", a notice that raises no reminder). On a pull
+  request with more reviews than PRowlet reads it makes no request, and the first Comment there says "PRowlet does not
+  request changes on a pull request with more than 500 reviews: it cannot read them all." A request whose problems are fixed over several
   pushes is taken back with the last one. If you dismiss PRowlet's request on GitHub yourself, PRowlet notices, no longer
   lists it as standing and no longer holds an approval for it; it does not request changes on that pull request again by
   itself ("PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again

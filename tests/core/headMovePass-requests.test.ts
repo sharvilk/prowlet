@@ -22,6 +22,7 @@ import { NO_LIMITS } from '../../src/core/limits.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { PrState } from '../../src/core/prState.js'
 import { createReserve } from '../../src/core/reserve.js'
+import { shouldRemind } from '../../src/core/reminder.js'
 import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import type {
@@ -1213,14 +1214,18 @@ describe('a request given up as never made that stands on GitHub after all', () 
     r.reviews.set(1, [requestReview(OLD, 'CHANGES_REQUESTED', 321)])
     await headMovePass(r.deps)
     assert.deepEqual([rowOf(1)?.state, rowOf(1)?.reviewId, rowOf(1)?.jobId], ['standing', 321, id])
+    const told = store.listRecent(50).filter((n) => n.episode === `request_adopted:${id}`)
+    assert.equal(told.length, 1, 'the owner is told once')
+    assert.equal(told[0]?.summary, REQUEST_NOTICES.adopted)
+    assert.equal(told[0]?.kind, 'posted', 'a notice, not an item that needs the owner')
+    assert.equal(notices().length, 0)
     assert.equal(
-      notices().filter((n) => n.episode === `request_adopted:${id}`).length,
-      1,
-      'the owner is told once',
-    )
-    assert.ok(
-      notices().some((n) => JSON.stringify(n).includes(REQUEST_NOTICES.adopted)),
-      JSON.stringify(notices()),
+      shouldRemind(
+        { kind: 'posted', notifiedAt: T0, lastTouchedAt: null, reminded: false },
+        T0 + 24 * 60 * 60_000,
+      ),
+      false,
+      'no reminder follows',
     )
     assert.equal(
       REQUEST_NOTICES.adopted,
@@ -1252,7 +1257,8 @@ describe('a request given up as never made that stands on GitHub after all', () 
       await headMovePass(r.deps)
       assert.equal(rowOf(1), null, name)
       assert.equal(
-        notices().filter((n) => n.episode?.startsWith('request_adopted') === true).length,
+        store.listRecent(50).filter((n) => n.episode?.startsWith('request_adopted') === true)
+          .length,
         0,
         name,
       )

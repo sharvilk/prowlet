@@ -104,6 +104,7 @@ import {
   findViewerReviews,
   listReviews,
   listAllReviews,
+  lookAllReviews,
   ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
@@ -198,6 +199,8 @@ export type RequestStepInput = {
   dismissedByOwner: () => boolean
   /** Lifts that block: a review the owner asked for is starting. */
   forgetDismissal: () => void
+  /** Whether the owner was already told, on this pull request, that PRowlet does not request changes on one with more reviews than it reads. */
+  reviewsCutToldBefore?: () => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -326,6 +329,9 @@ export const REQUEST_RESTART_SUMMARY =
 /** Said when the request could not be posted for a reason that proves GitHub was never asked. */
 const REQUEST_FAILED_SUMMARY =
   'The request for changes could not be posted, so the review stays a private draft for you to send.'
+/** Said once per pull request when PRowlet cannot look through its reviews for a request of its own, so it makes none. */
+export const REQUEST_TOO_MANY_REVIEWS_SENTENCE =
+  'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.'
 /** Why a decided request went out as a Comment; the Comment's own last look speaks for itself. */
 export const NOT_REQUESTED_SUMMARIES: Readonly<
   Record<Exclude<NotRequestedWhy, NotPostedWhy>, string>
@@ -338,6 +344,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   request_refused_before:
     'an earlier request for changes in this repository could not be taken back',
   owner_dismissed_request: "PRowlet's request for changes here was dismissed on GitHub",
+  reviews_cut: REQUEST_TOO_MANY_REVIEWS_SENTENCE.slice(0, -1),
   not_logged: 'PRowlet could not record the request before posting it',
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
@@ -1355,13 +1362,17 @@ function posted(
         ? REQUEST_NOT_SENT_SENTENCE
         : notRequested === 'owner_dismissed_request'
           ? REQUEST_DISMISSED_SENTENCE
-          : notRequested !== undefined
-            ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
-            : decision.kind === 'comment' && decision.requestStands === true
-              ? standsSummary(input, p)
-              : notApprovedText === undefined
-                ? undefined
-                : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
+          : notRequested === 'reviews_cut'
+            ? toldBefore(input)
+              ? undefined
+              : REQUEST_TOO_MANY_REVIEWS_SENTENCE
+            : notRequested !== undefined
+              ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+              : decision.kind === 'comment' && decision.requestStands === true
+                ? standsSummary(input, p)
+                : notApprovedText === undefined
+                  ? undefined
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1380,6 +1391,15 @@ function posted(
     note: `${note} as review ${reviewId}`,
     events: [],
     reviewId,
+  }
+}
+
+/** Whether the owner already has the "more reviews than are read" sentence for this pull request; a ledger that cannot be read counts as not told. */
+function toldBefore(input: PublishStepInput): boolean {
+  try {
+    return input.requests?.reviewsCutToldBefore?.() === true
+  } catch {
+    return false
   }
 }
 
@@ -1725,10 +1745,11 @@ async function liveEffect(
         lookUpOnce: lookUpRequestOnce,
         notMade: requests.notMade,
         waitRetry: (ms) => input.sleep(ms),
-        adoptOrphan: async (keys) => {
+        adoptOrphan: async (keys): Promise<'adopted' | 'none' | 'cut' | 'unreadable'> => {
           try {
-            const reviews = await listAllReviews(http, repo, job.number)
+            const reviews = await lookAllReviews(http, repo, job.number)
             if (reviews === null) return 'unreadable'
+            if (reviews === 'cut') return 'cut'
             const look = findOrphanRequest(reviews, viewer, requests.ids())
             if (look.kind === 'none') return 'none'
             const logged = requests.log({

@@ -370,10 +370,12 @@ words after the colon in the first sentence are left out when GitHub gave anothe
 **One request, even when GitHub's answers disagree.** Right before it writes a request, PRowlet reads the whole list of
 reviews once. A request of PRowlet's own (its marker and headline) that is your latest opinion and that no record has is
 taken as the live request, and no new one is made: the review is a Comment, and the request is taken back like any other
-when its problems are gone. When the list was cut or could not be read, no request is made. Every pass also looks once more,
+when its problems are gone. When the list could not be read, no request is made. When the pull request has more reviews than PRowlet reads, it makes
+none on it and tells you once, in the first Comment: "PRowlet does not request changes on a pull request with more than 500
+reviews: it cannot read them all." Every pass also looks once more,
 in the whole list, at each request it gave up as not made during the last day, and takes one that turns out to be there the
 same way; you are then told "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken
-back like any other." A request whose pull request has more reviews than PRowlet reads is looked for for three days, and
+back like any other." (a notice, not an item that waits on you, so no reminder follows). A request whose pull request has more reviews than PRowlet reads is looked for for three days, and
 then given up with a notice that tells you to check the pull request yourself.
 
 ### Earlier findings, new commits and asking again

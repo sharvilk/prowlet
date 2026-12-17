@@ -32,7 +32,7 @@ import {
   settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
-import { needsYouNotification } from './notifications.js'
+import { needsYouNotification, publisherNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import { listAllReviews } from './publishFacts.js'
 import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
@@ -406,17 +406,22 @@ export async function adoptLostRequests(
         if (look.kind !== 'found') continue
         if (!env.store.adoptLostChangeRequest(row.jobId, look.reviewId, env.clock.now())) continue
         env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: ADOPTED_LINE })
-        const base = needsYouNotification(
+        // told as a posted review, not as something that needs the owner: nothing waits on them, so no reminder follows
+        const base = publisherNotification(
           {
-            jobId: row.jobId,
-            repo: row.repo,
-            number: row.number,
-            headSha: row.headSha,
-            title: `${row.repo}#${row.number}`,
+            kind: 'posted',
+            job: {
+              jobId: row.jobId,
+              repo: row.repo,
+              number: row.number,
+              headSha: row.headSha,
+              title: `${row.repo}#${row.number}`,
+            },
+            reviewId: String(look.reviewId),
+            summary: REQUEST_NOTICES.adopted,
+            dry: false,
           },
-          REQUEST_NOTICES.adopted,
           env.clock.now(),
-          false,
         )
         if (
           env.store.raiseNotification({ ...base, episode: `request_adopted:${row.jobId}` }) !== null

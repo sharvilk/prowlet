@@ -144,6 +144,7 @@ export type NotRequestedWhy =
   | 'request_standing'
   | 'request_refused_before'
   | 'owner_dismissed_request'
+  | 'reviews_cut'
   | 'not_logged'
   | 'hidden_in_code'
   | 'refused'
@@ -352,10 +353,13 @@ export type ChangesInput = Shared & {
   /**
    * Asked right before the request is written, with the keys of the findings it would rest on: reads the whole reviews
    * list once. `adopted` when a request of PRowlet's own that no ledger row knew of stands on the pull request (it is now
-   * tracked as the live request, and no new one is made), `none` when the list was read and there is none, `unreadable`
-   * when the list was cut or could not be read (no request is made). Absent counts as `none`.
+   * tracked as the live request, and no new one is made), `none` when the list was read and there is none, `cut` when the
+   * pull request has more reviews than are read (no request is ever made on it), `unreadable` when a page could not be
+   * read or the record could not be written (no request is made now). Absent counts as `none`.
    */
-  adoptOrphan?: (findingKeys: readonly string[]) => Promise<'adopted' | 'none' | 'unreadable'>
+  adoptOrphan?: (
+    findingKeys: readonly string[],
+  ) => Promise<'adopted' | 'none' | 'cut' | 'unreadable'>
 }
 
 export type PublishInput = DraftInput | CommentInput | ApproveInput | ChangesInput
@@ -1843,13 +1847,14 @@ export async function publish(
       if (!fits) return outcome('review_too_long')
       // A request of PRowlet's own that stands although no ledger row has it is the request: no second one is made.
       if (input.changes.adoptOrphan !== null) {
-        let orphan: 'adopted' | 'none' | 'unreadable' = 'unreadable'
+        let orphan: 'adopted' | 'none' | 'cut' | 'unreadable' = 'unreadable'
         try {
           orphan = await input.changes.adoptOrphan(keys)
         } catch {
           // a look that failed is a no
         }
         if (orphan === 'adopted') return publish(given, 'request_standing')
+        if (orphan === 'cut') requestWhy = 'reviews_cut'
         if (orphan === 'unreadable') requestWhy = 'unreadable'
       }
       if (requestWhy === null) {
@@ -2146,6 +2151,7 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'request_standing' ||
     why === 'request_refused_before' ||
     why === 'owner_dismissed_request' ||
+    why === 'reviews_cut' ||
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
     why === 'refused' ||

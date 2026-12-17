@@ -721,13 +721,14 @@ describe('an answer that was lost or refused', () => {
       assert.ok(t.tookBackLines.length === 1, 'the history says it was found')
     })
 
+    const crowd = Array.from({ length: 100 }, (_, i) => ({
+      id: 1000 + i,
+      state: 'COMMENTED',
+      user: { login: 'someone' },
+      body: 'a comment',
+    }))
+
     it('a list that was cut, or cannot be read, means no request at all: the ordinary Comment, and no row is written', async () => {
-      const crowd = Array.from({ length: 100 }, (_, i) => ({
-        id: 1000 + i,
-        state: 'COMMENTED',
-        user: { login: 'someone' },
-        body: 'a comment',
-      }))
       for (const reviews of [crowd, 'not a list']) {
         const t = build({ ...ASKS, reviewsAtOrphanLook: reviews })
         const step = await t.step()
@@ -735,6 +736,18 @@ describe('an answer that was lost or refused', () => {
         assert.equal(t.w.commented().length, 1)
         assert.equal(step.notification?.kind, 'posted')
       }
+    })
+
+    it('a cut list tells the owner once per pull request that PRowlet does not request on one with more reviews than it reads; a list that cannot be read says nothing of the kind', async () => {
+      const first = build({ ...ASKS, reviewsAtOrphanLook: crowd })
+      assert.equal(
+        (await first.step()).notification?.summary,
+        'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.',
+      )
+      const again = build({ ...ASKS, reviewsAtOrphanLook: crowd, cutToldBefore: true })
+      assert.equal((await again.step()).notification?.summary ?? null, null, 'told already')
+      const unread = build({ ...ASKS, reviewsAtOrphanLook: 'not a list' })
+      assert.equal((await unread.step()).notification?.summary ?? null, null)
     })
 
     it('one a row already has, a hand-made review, and one the owner replaced do not stop the request', async () => {
