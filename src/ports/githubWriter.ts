@@ -1,8 +1,8 @@
 // The one place PRowlet writes to GitHub: review calls over the owner's token. A review is
-// created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`
-// or `createApprovalReview`, created and submitted in the one request with the event fixed to COMMENT or
-// APPROVE, or an existing pending review is submitted through `submitPendingReview` with the event fixed to
-// COMMENT. No call takes an event from its caller and none can request changes. Each operation returns a
+// created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`,
+// `createApprovalReview` or `createChangesReview`, created and submitted in the one request with the event fixed
+// by the call (a Comment, an approval, a request for changes), or an existing pending review is submitted through
+// `submitPendingReview` with the event fixed to COMMENT. No call takes an event from its caller. Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.
@@ -98,6 +98,18 @@ const refuse = (detail: string): WriteFailure => fail('bad_request', {}, detail)
 const isId = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0
 const COMMIT = /^[0-9a-f]{40}$/i
 
+/**
+ * Each event a create call may send, paired with the state GitHub must answer and whether the text may be empty. The
+ * pair is one value, so a call cannot send one event and expect another's state, and a call can only pass a value
+ * from this table: the type of `createReview`'s second argument is the table's own.
+ */
+const FIXED = {
+  comment: { event: 'COMMENT', state: 'COMMENTED', textRequired: false },
+  approval: { event: 'APPROVE', state: 'APPROVED', textRequired: false },
+  changes: { event: 'REQUEST_CHANGES', state: 'CHANGES_REQUESTED', textRequired: true },
+} as const
+type FixedEvent = (typeof FIXED)[keyof typeof FIXED]
+
 /** The `owner/name` of a repository that passes the repository-name rules, else null. */
 function checkedRepo(repo: unknown): string | null {
   if (typeof repo !== 'string') return null
@@ -124,8 +136,18 @@ function checkedIds(input: {
 
 const isFailure = (x: Ids | WriteFailure): x is WriteFailure => 'ok' in x
 
-const text = (s: unknown, allowEmpty: boolean): s is string =>
-  typeof s === 'string' && s.length <= MAX_TEXT_CHARS && (allowEmpty || s.trim() !== '')
+/** Nothing a reader can see: white space and the invisible format characters (zero-width space, joiners, BOM). */
+const NOTHING_VISIBLE = /^[\p{White_Space}\p{Cf}]*$/u
+
+/**
+ * A text within the length limit that, unless `allowEmpty`, is not blank. Blank means white space only, except for a
+ * text that must show something (`visible`: the request for changes' own text), where invisible format characters
+ * count as nothing too. The other calls keep the plain white-space test.
+ */
+const text = (s: unknown, allowEmpty: boolean, visible = false): s is string =>
+  typeof s === 'string' &&
+  s.length <= MAX_TEXT_CHARS &&
+  (allowEmpty || !(visible ? NOTHING_VISIBLE.test(s) : s.trim() === ''))
 
 const isLine = (n: unknown): n is number => isId(n) && n <= MAX_LINE
 
@@ -313,13 +335,13 @@ export function githubWriter(options: {
   const notAnObject = (input: unknown): boolean => typeof input !== 'object' || input === null
 
   /**
-   * One create request. No `event` leaves the review pending (a draft); `COMMENT` or `APPROVE` submits it
-   * in the same request, so nothing is left pending. The reply must say the state that was asked for
-   * (PENDING, COMMENTED or APPROVED) and the commit that was sent.
+   * One create request. No `event` leaves the review pending (a draft); a fixed event submits it in the same
+   * request, so nothing is left pending. The reply must say the state that event produces and the commit that
+   * was sent. The event and its state are written by the calls below, never taken from the input.
    */
   function createReview(
     input: CreatePendingReview,
-    event: 'COMMENT' | 'APPROVE' | null,
+    fixed: FixedEvent | null,
   ): Promise<WriteResult<{ reviewId: number }>> {
     return guarded(async () => {
       if (notAnObject(input)) return refuse('the request is not an object')
@@ -327,6 +349,12 @@ export function githubWriter(options: {
       if (isFailure(ids)) return ids
       if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
         return refuse('the commit id is not 40 hex digits')
+      if (
+        fixed?.textRequired === true &&
+        typeof input.body === 'string' &&
+        !text(input.body, false, true)
+      )
+        return refuse('the review text is empty')
       if (!text(input.body, true)) return refuse('the review text is too long')
       if (!Array.isArray(input.comments)) return refuse('the comments are not a list')
       if (input.comments.length > MAX_COMMENTS) return refuse('there are more than 100 comments')
@@ -341,12 +369,12 @@ export function githubWriter(options: {
         commit_id: commitId,
         body: input.body,
         comments,
-        ...(event === null ? {} : { event }),
+        ...(fixed === null ? {} : { event: fixed.event }),
       })
       if (!sent.ok) return sent
       const review = reviewOf(sent.body)
       if (review === null) return fail('bad_response')
-      const state = event === null ? 'PENDING' : event === 'COMMENT' ? 'COMMENTED' : 'APPROVED'
+      const state = fixed === null ? 'PENDING' : fixed.state
       if (review.state !== state || review.commitId.toLowerCase() !== commitId)
         return fail('bad_response', { reviewId: review.id })
       return { ok: true, reviewId: review.id }
@@ -356,9 +384,11 @@ export function githubWriter(options: {
   return {
     createPendingReview: (input) => createReview(input, null),
 
-    createCommentReview: (input) => createReview(input, 'COMMENT'),
+    createCommentReview: (input) => createReview(input, FIXED.comment),
 
-    createApprovalReview: (input) => createReview(input, 'APPROVE'),
+    createApprovalReview: (input) => createReview(input, FIXED.approval),
+
+    createChangesReview: (input) => createReview(input, FIXED.changes),
 
     dismissReview: (input: DismissReview) =>
       guarded(async () => {

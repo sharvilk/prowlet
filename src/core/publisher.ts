@@ -36,6 +36,7 @@ import type { HiddenInCode } from './pretrust.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
+import { TOOK_BACK_LINE } from './reviewLines.js'
 import type { StateNote } from './prState.js'
 import type {
   ApprovalWriter,
@@ -192,6 +193,8 @@ type Shared = {
   reviewedHead: string
   /** How many times the owner has asked for a review of this head again (0 or absent: the first review); the marker carries it and the body says it is a second look. */
   again?: number
+  /** PRowlet took back its own earlier request for changes just before this review: the body says so first. */
+  tookBack?: true
   job: { repo: string; number: number; head: string }
   findings: PublishFindings
   lensesRan: readonly string[]
@@ -932,6 +935,7 @@ function render(
   // The closed nits section, last before the footer and the marker.
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
+  if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
   const hiddenSection = hiddenLines(input.hidden)
   if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
   if (input.since !== undefined) {
@@ -1276,6 +1280,7 @@ function readInput(given: PublishInput): ReadInput | null {
       decision,
       reviewedHead,
       again,
+      tookBack,
       job,
       findings,
       lensesRan,
@@ -1310,6 +1315,7 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(repo) || !isCount(number) || !isText(head)) return null
     const asks = again === undefined ? 0 : again
     if (typeof asks !== 'number') return null
+    if (tookBack !== undefined && tookBack !== true) return null
     if (!isText(reviewedHead) || markerFor(reviewedHead, asks) === null) return null
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
@@ -1410,6 +1416,7 @@ function readInput(given: PublishInput): ReadInput | null {
       },
       reviewedHead,
       again: asks,
+      ...(tookBack === true ? { tookBack: true as const } : {}),
       job: { repo, number, head },
       findings: {
         blocking: groups.blocking,

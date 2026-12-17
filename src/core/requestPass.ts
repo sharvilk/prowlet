@@ -1,0 +1,306 @@
+// What the head-move pass does for one pull request that has a live request for changes of PRowlet's own: it reads the
+// pull request, decides one step (`decideRequestStep`), and applies it. A request is only ever taken back here or in the
+// publish step, and only after `proveOwnRequest` shows the review is PRowlet's own; a fact that cannot be read means the
+// request stays, the owner is told once, and the next pass tries again.
+//
+//   live row + the pull request read ─► settings ─► the newest stored review ─► decideRequestStep ─► apply
+//
+//   reconcile    read the reviews (no write): the marked review is the request (`standing`), or the row is given up (`lost`)
+//   clear        the reviews are read once, the row proved, the request dismissed with a fixed message, the row settled
+//   re_review    one queued review of the new head (never twice for a head, never for a draft)
+//   settle       merged: the row is settled, nothing is written
+//
+// A paused PRowlet writes nothing here; a refused dismissal blocks new requests in that repository (the row keeps
+// `refused_at`) and raises one needs-you notice; a rate limit or a network fault ends the pass so it is not repeated.
+
+import { onSkipList } from './approvalGates.js'
+import { nextHoldCheck } from './approvalHolds.js'
+import type { ApprovalPassDeps } from './approvalHolds.js'
+import {
+  CLEARED_LINES,
+  REQUEST_NOTICES,
+  clearRequest,
+  decideRequestStep,
+  findOwnRequestReview,
+  givesUp,
+  requestStandingFromRecord,
+} from './changeRequests.js'
+import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
+import { needsYouNotification } from './notifications.js'
+import type { Clock } from './ports.js'
+import { listReviews } from './publishFacts.js'
+import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
+import type { HistoryEvent, PullFacts } from './watch-types.js'
+
+/** The counters of the pass report this step adds to. */
+export type RequestCounts = { cleared: number; wouldClear: number; notified: number }
+
+export type RequestPassEnv = {
+  http: GithubHttp
+  store: Pick<
+    WatchStore,
+    | 'getState'
+    | 'getLatestReviewRecord'
+    | 'listDismissals'
+    | 'recordChangeRequest'
+    | 'settleChangeRequest'
+    | 'refuseChangeRequest'
+    | 'deferChangeRequest'
+    | 'raiseNotification'
+  >
+  clock: Clock
+  dry: boolean
+  /** The signed-in account. */
+  login: string
+  approval: ApprovalPassDeps
+  /** The pull request's head has been its head for the quiet wait. */
+  headSettled: boolean
+  counts: RequestCounts
+  log: (event: Omit<HistoryEvent, 'kind'>) => void
+  /** Queues the one re-review of the pull request's current head (the pass's own rules decide whether it is allowed). */
+  queueReReview: (row: StoredChangeRequest) => Promise<void>
+}
+
+/** Failures after which the next read or write would fail the same way: the pass ends. */
+const SHARED_FAULT: ReadonlySet<string> = new Set([
+  'network',
+  'auth',
+  'token_unavailable',
+  'rate_limited',
+])
+
+const LOST_LINE =
+  'PRowlet found no request for changes on the pull request for the one it logged: nothing stands from it'
+const RECONCILED_LINE =
+  'PRowlet found its request for changes on the pull request and is watching it'
+const CANNOT_TAKE_BACK_LINE =
+  'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
+
+/**
+ * What the newest stored review shows of the request: nothing it can rely on, or whether any finding the request rests on
+ * is still in force. `own` is true when no finding was settled by a cited fix (the owner's dismissals alone settled it).
+ */
+async function evidenceOf(
+  env: RequestPassEnv,
+  row: StoredChangeRequest,
+  pull: PullFacts,
+): Promise<RequestStepFacts['evidence']> {
+  try {
+    const record = env.store.getLatestReviewRecord(row.repo, row.number)
+    if (record === null) return 'none'
+    // a later review counts only when it read the commit the pull request is at now: another commit proves nothing
+    if (
+      record.jobId !== row.jobId &&
+      !(record.jobId > row.jobId && record.headSha === pull.headSha)
+    ) {
+      return 'none'
+    }
+    // a note counts only while it still exists and a review is given it; unreadable notes count for nothing
+    const noted = record.findings.some((finding) => finding.noteAside !== undefined)
+    const noteIds = noted ? await env.approval.readNoteIds(row.repo) : null
+    const standing = requestStandingFromRecord(
+      row,
+      record,
+      env.store.listDismissals(row.repo, row.number),
+      noteIds,
+    )
+    return standing === null ? 'none' : { requesting: standing.open > 0, own: standing.fixed === 0 }
+  } catch {
+    return 'none'
+  }
+}
+
+function notice(
+  env: RequestPassEnv,
+  row: StoredChangeRequest,
+  pull: PullFacts,
+  sentence: string,
+  episode: string,
+): boolean {
+  const base = needsYouNotification(
+    {
+      jobId: row.jobId,
+      repo: row.repo,
+      number: row.number,
+      headSha: row.headSha,
+      title: pull.title,
+    },
+    sentence,
+    env.clock.now(),
+    false,
+  )
+  const raised = env.store.raiseNotification({ ...base, episode }) !== null
+  if (raised) env.counts.notified++
+  return raised
+}
+
+/** Reads what a `writing` row can be found by: its marked review. Found: it stands. Not found: it is given up once it can no longer land. */
+async function reconcile(
+  env: RequestPassEnv,
+  row: StoredChangeRequest,
+  pull: PullFacts,
+): Promise<void> {
+  const reviews = await listReviews(env.http, row.repo, row.number)
+  if (reviews === null) return
+  const id = findOwnRequestReview(reviews, env.login, row.headSha)
+  const now = env.clock.now()
+  if (id !== null) {
+    if (env.dry) return
+    if (env.store.recordChangeRequest(row.jobId, id, now)) {
+      env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: RECONCILED_LINE })
+    }
+    return
+  }
+  const lost = givesUp({
+    now,
+    loggedAt: row.loggedAt,
+    headMoved: pull.headSha !== row.headSha,
+    closed: pull.state !== 'open',
+  })
+  if (!lost || env.dry) return
+  if (env.store.settleChangeRequest(row.jobId, 'not_found', now)) {
+    env.log({ repo: row.repo, number: row.number, headSha: row.headSha, detail: LOST_LINE })
+    notice(env, row, pull, REQUEST_NOTICES.lost, `request_lost:${row.jobId}`)
+  }
+}
+
+/**
+ * Takes the request back for `why`. A dry run only counts it. Returns `stop` when the failure says every other read and
+ * write would fail too (a rate limit, the network, the sign-in).
+ */
+async function clear(
+  env: RequestPassEnv,
+  row: StoredChangeRequest,
+  pull: PullFacts,
+  why: ClearWhy,
+  reReviewAfter: boolean,
+): Promise<'done' | 'stop'> {
+  if (env.dry) {
+    env.counts.wouldClear++
+    return 'done'
+  }
+  const result = await clearRequest(
+    {
+      http: env.http,
+      writer: env.approval.writer,
+      store: env.store,
+      now: env.clock.now(),
+      viewer: env.login,
+      pausedNow: () => env.store.getState().paused,
+    },
+    row,
+    why,
+  )
+  switch (result.kind) {
+    case 'cleared':
+      env.counts.cleared++
+      env.log({ repo: row.repo, number: row.number, headSha: null, detail: CLEARED_LINES[why] })
+      if (reReviewAfter) await env.queueReReview(row)
+      return 'done'
+    case 'settled':
+    case 'unreadable':
+    case 'paused':
+      return 'done'
+    case 'unsure':
+      notice(env, row, pull, REQUEST_NOTICES.unsure, `request_unsure:${row.jobId}`)
+      // not provable now: look again at the slow pace, not on every pass
+      env.store.deferChangeRequest(
+        row.jobId,
+        nextHoldCheck({ heldAt: row.loggedAt }, env.clock.now()),
+      )
+      return 'done'
+    case 'failed':
+      if (result.refused) {
+        // the owner is told once, and the history says it once
+        if (notice(env, row, pull, REQUEST_NOTICES.refused, `request_refused:${row.jobId}`)) {
+          env.log({
+            repo: row.repo,
+            number: row.number,
+            headSha: null,
+            detail: CANNOT_TAKE_BACK_LINE,
+          })
+        }
+        return 'done'
+      }
+      env.log({ repo: row.repo, number: row.number, headSha: null, detail: CANNOT_TAKE_BACK_LINE })
+      if (SHARED_FAULT.has(result.failure)) return 'stop'
+      return 'done'
+  }
+}
+
+/**
+ * One live row of one pull request: decides and applies its step. `got` is the pull request as read this pass. Never
+ * throws; `stop` says the rest of the pass would fail the same way.
+ */
+export async function stepRequest(
+  env: RequestPassEnv,
+  row: StoredChangeRequest,
+  pull: PullFacts,
+): Promise<'done' | 'stop'> {
+  try {
+    let paused: boolean
+    try {
+      paused = env.store.getState().paused
+    } catch {
+      return 'done'
+    }
+    const open = pull.state === 'open' && !pull.merged
+    const state = pull.merged ? 'merged' : pull.state
+    const settings =
+      row.state === 'standing' && open ? await env.approval.readSettings(row.repo) : null
+    const facts: RequestStepFacts = {
+      row,
+      paused,
+      pull: {
+        state,
+        headSha: pull.headSha,
+        draft: pull.draft,
+        repositoryId: pull.repositoryId ?? '',
+      },
+      settings:
+        settings === null
+          ? 'unreadable'
+          : {
+              stop:
+                !settings.requestChanges ||
+                settings.publish !== 'post' ||
+                onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login }),
+            },
+      evidence: settings !== null && !paused && open ? await evidenceOf(env, row, pull) : 'none',
+      headSettled: env.headSettled,
+    }
+    // closed and merged need no settings: the decision reads them only for an open pull request
+    if (!open) facts.settings = { stop: false }
+    const step = decideRequestStep(facts)
+    switch (step.kind) {
+      case 'reconcile':
+        await reconcile(env, row, pull)
+        return 'done'
+      case 'unprovable':
+        if (!env.dry) {
+          notice(env, row, pull, REQUEST_NOTICES.unprovable, `request_unprovable:${row.jobId}`)
+        }
+        return 'done'
+      case 'settle':
+        if (!env.dry) env.store.settleChangeRequest(row.jobId, step.why, env.clock.now())
+        return 'done'
+      case 'clear':
+        return await clear(env, row, pull, step.why, step.reReviewAfter)
+      case 're_review':
+        if (!env.dry) await env.queueReReview(row)
+        return 'done'
+      case 'keep':
+        if (!env.dry) {
+          env.store.deferChangeRequest(
+            row.jobId,
+            nextHoldCheck({ heldAt: row.loggedAt }, env.clock.now()),
+          )
+        }
+        return 'done'
+      case 'wait':
+        return 'done'
+    }
+  } catch {
+    return 'done'
+  }
+}

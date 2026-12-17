@@ -59,6 +59,7 @@ import type {
   HeadMoveReview,
 } from './headMoves.js'
 import type { Limits } from './limits.js'
+import { stepRequest } from './requestPass.js'
 import { asciiLower } from './marker.js'
 import { findViewerReviews, listReviews, ownerHasNotReviewedSince } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
@@ -67,7 +68,13 @@ import type { PostSettings } from './watch-scope.js'
 import type { WithdrawWriter } from './review-writer-types.js'
 import { withdrawApproval } from './withdraw.js'
 import type { WithdrawReason } from './withdraw.js'
-import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
+import type {
+  GithubHttp,
+  StoredApprovalHold,
+  StoredChangeRequest,
+  StoredOutcome,
+  WatchStore,
+} from './watch-ports.js'
 import type { HistoryEvent, PullFacts, QueuedJob } from './watch-types.js'
 
 /** How often `start` runs the pass. */
@@ -95,6 +102,13 @@ export type HeadMovePassDeps = {
     | 'touchJobNotifications'
     | 'logApproval'
     | 'approvalLogged'
+    | 'listLiveChangeRequests'
+    | 'liveChangeRequest'
+    | 'changeRequestIds'
+    | 'recordChangeRequest'
+    | 'settleChangeRequest'
+    | 'refuseChangeRequest'
+    | 'deferChangeRequest'
     | 'getPin'
     | 'getLatestReviewRecord'
     | 'listDismissals'
@@ -163,6 +177,9 @@ export type HeadMovePassReport = {
   /** In a dry run: the dismissals and approvals it would have made. */
   wouldWithdraw: number
   wouldApprove: number
+  /** Requests for changes of PRowlet's own taken back, and in a dry run the ones it would take back. */
+  cleared: number
+  wouldClear: number
 }
 
 const OWNER_REVIEW = 'so it needs your own review.'
@@ -193,11 +210,15 @@ function sentenceFor(reason: HeadMoveNeedsYouReason | HeadMoveMalformedReason): 
 }
 
 const DRY_LINE = (report: HeadMovePassReport, reasons: string[]): string => {
-  const { wouldQueue: queue, wouldNotify: notify, wouldWithdraw, wouldApprove } = report
-  const approvals =
-    wouldWithdraw + wouldApprove === 0
+  const { wouldQueue: queue, wouldNotify: notify, wouldWithdraw, wouldApprove, wouldClear } = report
+  const takeBack =
+    wouldClear === 0
       ? ''
-      : `, dismiss ${wouldWithdraw} ${wouldWithdraw === 1 ? 'approval' : 'approvals'} and post ${wouldApprove} held ${wouldApprove === 1 ? 'approval' : 'approvals'}`
+      : `, take back ${wouldClear} ${wouldClear === 1 ? 'request' : 'requests'} for changes`
+  const approvals =
+    wouldWithdraw + wouldApprove + wouldClear === 0
+      ? ''
+      : `, dismiss ${wouldWithdraw} ${wouldWithdraw === 1 ? 'approval' : 'approvals'}${takeBack} and post ${wouldApprove} held ${wouldApprove === 1 ? 'approval' : 'approvals'}`
   return `head moves (dry run): would queue ${queue} ${queue === 1 ? 're-review' : 're-reviews'} and raise ${notify} ${notify === 1 ? 'needs-you notice' : 'needs-you notices'}${approvals}${
     reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
   }; nothing was queued or raised${approvals === '' ? '' : ' or written'}`
@@ -363,7 +384,16 @@ function logOnce(c: PullContext, head: string, detail: string, tag = ''): void {
   c.log({ repo: c.repo, number: c.number, headSha: head, detail })
 }
 
-async function queueReReview(c: PullContext, head: string, record: HeadMoveRecord): Promise<void> {
+/**
+ * `own` is a request for changes of PRowlet's own that stands: the job that wrote it is the one this follows, and the
+ * follow-up is made whatever `[rereview] on_new_commits` says, since the request itself took the owner off the reviewers.
+ */
+async function queueReReview(
+  c: PullContext,
+  head: string,
+  record: HeadMoveRecord,
+  own?: { jobId: number },
+): Promise<void> {
   const { store, clock } = c.deps
   const { repo, number, pull } = c
   const existing = c.allJobs()
@@ -377,7 +407,7 @@ async function queueReReview(c: PullContext, head: string, record: HeadMoveRecor
   }
   if (!(await reReviewAllowed(c, record, head))) return
   // The job the record came from (never a superseded one; a record whose job is gone proves nothing).
-  const earlierId = jobIdOf(c, record)
+  const earlierId = own?.jobId ?? jobIdOf(c, record)
   const earlier = existing.find((j) => j.id === earlierId && j.state !== 'superseded')
   const proven = earlier !== undefined && (earlier.ownerRequested || earlier.asked > 0)
   // A Comment or an approval took the owner off the requested reviewers, and a follow-up that ended as a draft or a
@@ -385,7 +415,7 @@ async function queueReReview(c: PullContext, head: string, record: HeadMoveRecor
   // earlier review was, and only while the owner has not reviewed by hand since PRowlet's last review of theirs.
   const spent =
     record.kind === 'posted' || record.kind === 'approved' || earlier?.requestSpent === true
-  if (c.onNewCommits && spent && !stillAsked(c)) {
+  if ((c.onNewCommits || own !== undefined) && spent && !stillAsked(c)) {
     // without a stand-in the review could not post: it would be paid for for nothing
     const standsIn = proven
       ? await ownerHasNotReviewedSince(c.deps.http, repo, number, c.login, pull.headSha)
@@ -434,7 +464,12 @@ async function queueReReview(c: PullContext, head: string, record: HeadMoveRecor
   )
   if (saved.job !== 'inserted') return
   c.report.queued++
-  c.log({ repo, number, headSha: head, detail: c.onNewCommits ? FOLLOW_UP_LINE : QUEUED_LINE })
+  c.log({
+    repo,
+    number,
+    headSha: head,
+    detail: c.onNewCommits || own !== undefined ? FOLLOW_UP_LINE : QUEUED_LINE,
+  })
 }
 
 function raiseNeedsYou(
@@ -653,17 +688,44 @@ function withFollowUpFacts(
   const seen = deps.dry
     ? (deps.store.headSeenAt(repo, pull.number, pull.headSha) ?? now)
     : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now, facts.state)
-  if (deps.onNewCommits !== true) return facts
-  return {
-    ...facts,
-    onNewCommits: true,
-    headSettled: now - seen >= (deps.quietMinutes ?? 0) * 60_000,
-  }
+  // the quiet wait is told always: a standing request is re-reviewed after it whatever `on_new_commits` says
+  const headSettled = now - seen >= (deps.quietMinutes ?? 0) * 60_000
+  return deps.onNewCommits === true
+    ? { ...facts, onNewCommits: true, headSettled }
+    : { ...facts, headSettled }
 }
 
 /** The deps of a pull request that stands approved: its reads bypass the request reserve. */
 function withoutReserve(deps: HeadMovePassDeps, http: GithubHttp): HeadMovePassDeps {
   return { ...deps, http }
+}
+
+/** The context `queueReReview` needs for a pull request that has a request for changes standing, built before the pass has decided its outcomes. */
+function requestContext(
+  deps: HeadMovePassDeps,
+  report: HeadMovePassReport,
+  repo: string,
+  number: number,
+  pull: PullFacts,
+  outcomes: StoredOutcome[],
+  login: string,
+  allJobs: () => QueuedJob[],
+  log: PullContext['log'],
+  shared: Pick<PullContext, 'reasons' | 'unread' | 'waiting' | 'onNewCommits'>,
+): PullContext {
+  return {
+    deps,
+    report,
+    repo,
+    number,
+    pull,
+    outcomes,
+    records: outcomes.map(toRecord),
+    login,
+    allJobs,
+    log,
+    ...shared,
+  }
 }
 
 /** Runs one pass. It never throws: a fault ends as one fixed history line, and the pull request waits for the next pass. */
@@ -680,6 +742,8 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     approved: 0,
     wouldWithdraw: 0,
     wouldApprove: 0,
+    cleared: 0,
+    wouldClear: 0,
   }
   const onNewCommits = deps.onNewCommits === true
   const { store, clock } = deps
@@ -693,6 +757,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   let pulls: { repo: string; number: number }[]
   let login: string | null
   let holds: StoredApprovalHold[] = []
+  let requestRows: StoredChangeRequest[] = []
   try {
     login = store.getState().login
     const { pullsPerPass, reservedNonApprovalPulls, holdsPerPass } = deps.limits
@@ -708,6 +773,13 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
           pulls.push({ repo: hold.repo, number: hold.number })
         }
       }
+      // a pull request with a live request for changes of PRowlet's own is looked at too, and first: it must never wait
+      requestRows = store.listLiveChangeRequests(pullsPerPass, clock.now())
+      const have = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
+      const fresh = requestRows
+        .filter((row) => !have.has(`${asciiLower(row.repo)}#${row.number}`))
+        .map((row) => ({ repo: row.repo, number: row.number }))
+      pulls = [...fresh, ...pulls]
     }
   } catch {
     return report
@@ -745,13 +817,16 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     report.pulls++
     try {
       const outcomes = store.listOutcomes(repo, number)
+      const requestRow = requestRows.find(
+        (row) => asciiLower(row.repo) === asciiLower(repo) && row.number === number,
+      )
       const pullHolds = holds.filter(
         (h) => asciiLower(h.repo) === asciiLower(repo) && h.number === number,
       )
       if (outcomes.length === 0) {
         // a hold whose outcome was forgotten has nothing left to approve
         for (const hold of pullHolds) store.settleApprovalHold(hold.jobId, clock.now())
-        continue
+        if (requestRow === undefined) continue
       }
       // An approval of PRowlet's own that is not yet settled, or one that may be live (a write that was not confirmed, or
       // a held approval whose head already has its record), is a safety matter: its reads never wait for the request
@@ -760,7 +835,8 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       const heldUntil = deps.reserve?.heldUntil() ?? null
       const holding = heldUntil !== null
       const mayBeLive = (h: StoredApprovalHold): boolean => holdMayBeLive(store, h)
-      const standing = outcomes.some(outcomeStands) || pullHolds.some(mayBeLive)
+      const standing =
+        outcomes.some(outcomeStands) || pullHolds.some(mayBeLive) || requestRow !== undefined
       const passDeps =
         standing && deps.reserve !== undefined
           ? withoutReserve(deps, deps.reserve.approvedHttp)
@@ -785,7 +861,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
           o.kind === 'needs_you' ||
           (onNewCommits && (o.kind === 'posted' || o.kind === 'draft')),
       )
-      if (!decidesOutcomes && readHolds.length === 0) continue
+      if (!decidesOutcomes && readHolds.length === 0 && requestRow === undefined) continue
       if (holding && !standing) {
         if (!deps.dry) for (const hold of readHolds) store.deferApprovalHold(hold.jobId, heldUntil)
         unread.push(`${repo}#${number}`)
@@ -809,6 +885,61 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
           break
         }
         continue
+      }
+      // A request for changes of PRowlet's own is decided before anything else on the pull request: a request that is
+      // gone must not leave an approval waiting a pass longer.
+      if (requestRow !== undefined && passDeps.approval !== undefined) {
+        const outcome = await stepRequest(
+          {
+            http: passDeps.http,
+            store,
+            clock,
+            dry: deps.dry,
+            login,
+            approval: passDeps.approval,
+            headSettled: facts.headSettled === true,
+            counts: report,
+            log,
+            queueReReview: (row) =>
+              queueReReview(
+                requestContext(
+                  passDeps,
+                  report,
+                  repo,
+                  number,
+                  got.pull,
+                  outcomes,
+                  login,
+                  allJobs,
+                  log,
+                  {
+                    reasons,
+                    unread,
+                    waiting,
+                    onNewCommits,
+                  },
+                ),
+                got.pull.headSha,
+                {
+                  repositoryId: row.repositoryId,
+                  repo,
+                  number,
+                  kind: 'posted',
+                  reviewId: row.reviewId,
+                  postedHead: row.headSha,
+                  postedAt: new Date(row.loggedAt).toISOString(),
+                },
+                { jobId: row.jobId },
+              ),
+          },
+          requestRow,
+          got.pull,
+        )
+        if (outcome === 'stop') {
+          unread.push(`${repo}#${number}`)
+          for (const rest of pulls.slice(at + 1)) unread.push(`${rest.repo}#${rest.number}`)
+          break
+        }
       }
       // A hold whose approval may be live (an unconfirmed write, or a held approval whose head already has its record from
       // an attempt that ended between the record and the outcome) is looked for before the outcomes are decided: an
@@ -887,7 +1018,12 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   if (memory !== undefined) memory.wait = waitLine
   if (deps.dry) {
     const line =
-      report.wouldQueue + report.wouldNotify + report.wouldWithdraw + report.wouldApprove === 0
+      report.wouldQueue +
+        report.wouldNotify +
+        report.wouldWithdraw +
+        report.wouldApprove +
+        report.wouldClear ===
+      0
         ? ''
         : DRY_LINE(report, [...reasons].sort())
     if (line !== '' && (memory === undefined || memory.dry !== line)) {

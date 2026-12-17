@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
 import type {
   ApprovalWriter,
+  RequestWriter,
   ReviewWriter,
   SubmitWriter,
   WithdrawWriter,
@@ -110,6 +111,7 @@ export function nodeApp(deps: {
   }
   let http: ReturnType<typeof githubHttp> | undefined
   let approvalWriter: (ApprovalWriter & WithdrawWriter) | undefined
+  let requestWriter: RequestWriter | undefined
   let submitWriter: SubmitWriter | undefined
   let fullWriter: ReviewWriter | undefined
   const builtWriter = (): ReviewWriter => {
@@ -194,6 +196,13 @@ export function nodeApp(deps: {
         }
       }
       return gateWriter(approvalWriter, gate)
+    },
+
+    requestWriter(gate) {
+      requestWriter ??= {
+        createChangesReview: (...args) => builtWriter().createChangesReview(...args),
+      }
+      return gateWriter(requestWriter, gate)
     },
 
     submitWriter(gate) {

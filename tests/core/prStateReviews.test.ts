@@ -19,33 +19,50 @@ const review = (login: string | null, state: string, id: number | null = null) =
   id,
 })
 
+/** Only who stands, when the test is about who. */
+const standingLogins = (reviews: Parameters<typeof standingChangeRequests>[0]): string[] =>
+  standingChangeRequests(reviews).map((request) => request.login)
+
+/** Whose request counts, for requests that carry no review id unless a test gives one. */
+const others = (
+  logins: readonly string[],
+  excluded: { author: string | null; viewer: string | null; ownIds?: readonly number[] },
+): boolean =>
+  othersRequestChanges(
+    logins.map((login) => ({ login, reviewId: null })),
+    { ownIds: [], ...excluded },
+  )
+
+const loginsOf = (list: { login: string }[] | null): string[] | null =>
+  list === null ? null : list.map((request) => request.login)
+
 describe('standing change requests', () => {
   it('a reviewer whose latest review requests changes stands', () => {
-    assert.deepEqual(standingChangeRequests([review('Quinn', 'CHANGES_REQUESTED')]), ['quinn'])
+    assert.deepEqual(standingLogins([review('Quinn', 'CHANGES_REQUESTED')]), ['quinn'])
   })
 
   it('a later approval by the same reviewer clears it, an earlier one does not', () => {
     assert.deepEqual(
-      standingChangeRequests([review('quinn', 'CHANGES_REQUESTED'), review('quinn', 'APPROVED')]),
+      standingLogins([review('quinn', 'CHANGES_REQUESTED'), review('quinn', 'APPROVED')]),
       [],
     )
     assert.deepEqual(
-      standingChangeRequests([review('quinn', 'APPROVED'), review('quinn', 'CHANGES_REQUESTED')]),
+      standingLogins([review('quinn', 'APPROVED'), review('quinn', 'CHANGES_REQUESTED')]),
       ['quinn'],
     )
   })
 
   it('a dismissed review clears it', () => {
-    assert.deepEqual(standingChangeRequests([review('quinn', 'DISMISSED')]), [])
+    assert.deepEqual(standingLogins([review('quinn', 'DISMISSED')]), [])
     assert.deepEqual(
-      standingChangeRequests([review('quinn', 'CHANGES_REQUESTED'), review('quinn', 'DISMISSED')]),
+      standingLogins([review('quinn', 'CHANGES_REQUESTED'), review('quinn', 'DISMISSED')]),
       [],
     )
   })
 
   it('a comment or pending review after it changes nothing: the request stands', () => {
     assert.deepEqual(
-      standingChangeRequests([
+      standingLogins([
         review('quinn', 'CHANGES_REQUESTED'),
         review('quinn', 'COMMENTED'),
         review('quinn', 'PENDING'),
@@ -56,7 +73,7 @@ describe('standing change requests', () => {
 
   it('each reviewer is judged on their own, and an unnamed reviewer is kept apart from the named', () => {
     assert.deepEqual(
-      standingChangeRequests([
+      standingLogins([
         review('quinn', 'CHANGES_REQUESTED', 1),
         review('robin', 'APPROVED', 2),
         review(null, 'CHANGES_REQUESTED', 3),
@@ -68,12 +85,12 @@ describe('standing change requests', () => {
 
   it('two unnamed reviewers are two reviewers: one’s approval never clears the other’s request', () => {
     assert.deepEqual(
-      standingChangeRequests([review(null, 'CHANGES_REQUESTED', 1), review(null, 'APPROVED', 2)]),
+      standingLogins([review(null, 'CHANGES_REQUESTED', 1), review(null, 'APPROVED', 2)]),
       [`${UNNAMED_REVIEWER}1`],
     )
     // only that same review being dismissed clears it
     assert.deepEqual(
-      standingChangeRequests([
+      standingLogins([
         review(null, 'CHANGES_REQUESTED', 1),
         review(null, 'APPROVED', 2),
         review(null, 'DISMISSED', 1),
@@ -84,27 +101,18 @@ describe('standing change requests', () => {
 
   it('reviews are folded in id order: the later id wins, whatever order the list came in', () => {
     assert.deepEqual(
-      standingChangeRequests([
-        review('quinn', 'APPROVED', 9),
-        review('quinn', 'CHANGES_REQUESTED', 4),
-      ]),
+      standingLogins([review('quinn', 'APPROVED', 9), review('quinn', 'CHANGES_REQUESTED', 4)]),
       [],
     )
     assert.deepEqual(
-      standingChangeRequests([
-        review('quinn', 'CHANGES_REQUESTED', 9),
-        review('quinn', 'APPROVED', 4),
-      ]),
+      standingLogins([review('quinn', 'CHANGES_REQUESTED', 9), review('quinn', 'APPROVED', 4)]),
       ['quinn'],
     )
   })
 
   it('with an id missing the list order stands', () => {
     assert.deepEqual(
-      standingChangeRequests([
-        review('quinn', 'APPROVED', 9),
-        review('quinn', 'CHANGES_REQUESTED'),
-      ]),
+      standingLogins([review('quinn', 'APPROVED', 9), review('quinn', 'CHANGES_REQUESTED')]),
       ['quinn'],
     )
   })
@@ -113,22 +121,36 @@ describe('standing change requests', () => {
 describe('whose request counts', () => {
   const who = { author: 'sam-author', viewer: 'riley-owner' }
 
-  it('the author’s and the owner’s do not, in any letter case', () => {
-    assert.equal(othersRequestChanges(['sam-author'], who), false)
-    assert.equal(othersRequestChanges(['riley-owner'], who), false)
-    assert.equal(othersRequestChanges(['sam-author'], { ...who, author: 'Sam-Author' }), false)
+  it('the author’s does not, in any letter case', () => {
+    assert.equal(others(['sam-author'], who), false)
+    assert.equal(others(['sam-author'], { ...who, author: 'Sam-Author' }), false)
+  })
+
+  it('the owner’s own request holds, unless its review id is one of PRowlet’s own', () => {
+    assert.equal(others(['riley-owner'], who), true, 'no id: it cannot be shown to be PRowlet’s')
+    const mine = (reviewId: number | null, ownIds: number[]): boolean =>
+      othersRequestChanges([{ login: 'riley-owner', reviewId }], { ...who, ownIds })
+    assert.equal(mine(41, []), true, 'an id the ledger does not hold is the owner’s own')
+    assert.equal(mine(41, [40, 42]), true)
+    assert.equal(mine(41, [41]), false, 'PRowlet’s own request does not count as another’s')
+    assert.equal(
+      othersRequestChanges([{ login: 'Riley-Owner', reviewId: 41 }], { ...who, ownIds: [41] }),
+      false,
+      'in any letter case',
+    )
+    assert.equal(mine(null, [41]), true)
   })
 
   it('another reviewer’s, a bot’s and an unnamed one’s do', () => {
-    assert.equal(othersRequestChanges(['quinn'], who), true)
-    assert.equal(othersRequestChanges(['review-bot[bot]'], who), true)
-    assert.equal(othersRequestChanges([`${UNNAMED_REVIEWER}5`], who), true)
-    assert.equal(othersRequestChanges(['sam-author', 'quinn'], who), true)
+    assert.equal(others(['quinn'], who), true)
+    assert.equal(others(['review-bot[bot]'], who), true)
+    assert.equal(others([`${UNNAMED_REVIEWER}5`], who), true)
+    assert.equal(others(['sam-author', 'quinn'], who), true)
   })
 
   it('an unknown viewer or author excludes no one; none standing is false', () => {
-    assert.equal(othersRequestChanges(['riley-owner'], { author: null, viewer: null }), true)
-    assert.equal(othersRequestChanges([], who), false)
+    assert.equal(others(['riley-owner'], { author: null, viewer: null }), true)
+    assert.equal(others([], who), false)
   })
 })
 
@@ -151,11 +173,11 @@ describe('the state reader’s review read', () => {
         entry('robin', 'APPROVED'),
       ]),
     )
-    assert.deepEqual(state.changeRequestedBy, ['quinn'])
+    assert.deepEqual(loginsOf(state.changeRequestedBy), ['quinn'])
   })
 
   it('is empty when nobody asked for changes', async () => {
-    assert.deepEqual((await read(ok([entry('quinn', 'APPROVED')]))).changeRequestedBy, [])
+    assert.deepEqual(loginsOf((await read(ok([entry('quinn', 'APPROVED')]))).changeRequestedBy), [])
   })
 
   it('is null, never empty, when the reviews could not be read', async () => {
@@ -167,11 +189,11 @@ describe('the state reader’s review read', () => {
     const state = await read(
       ok([entry('quinn', 'CHANGES_REQUESTED', 1), entry('quinn', 'APPROVED', 2)]),
     )
-    assert.deepEqual(state.changeRequestedBy, [])
+    assert.deepEqual(loginsOf(state.changeRequestedBy), [])
     const reversed = await read(
       ok([entry('quinn', 'APPROVED', 2), entry('quinn', 'CHANGES_REQUESTED', 1)]),
     )
-    assert.deepEqual(reversed.changeRequestedBy, [])
+    assert.deepEqual(loginsOf(reversed.changeRequestedBy), [])
   })
 
   describe('the page limit', () => {
@@ -199,7 +221,7 @@ describe('the state reader’s review read', () => {
         REPO,
         NUMBER,
       )
-      assert.deepEqual(state.changeRequestedBy, ['quinn'])
+      assert.deepEqual(loginsOf(state.changeRequestedBy), ['quinn'])
     })
   })
 
@@ -213,7 +235,7 @@ describe('the state reader’s review read', () => {
       waits.push(ms)
       return Promise.resolve()
     })
-    assert.deepEqual(state.changeRequestedBy, [])
+    assert.deepEqual(loginsOf(state.changeRequestedBy), [])
     assert.equal(waits.length, 1)
   })
 })

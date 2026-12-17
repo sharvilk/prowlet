@@ -85,6 +85,12 @@ export type ReviewWriter = {
    */
   createApprovalReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
   /**
+   * Posts a review in one request, submitted as a request for changes (the event is fixed). The text must not be
+   * empty, as GitHub requires it. It succeeds only when GitHub answers that the review is a standing request for
+   * changes and names the commit that was sent.
+   */
+  createChangesReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
+  /**
    * Submits a pending review that already exists as a Comment (the event is fixed). It succeeds only when GitHub
    * answers that this review is now commented, on the commit the caller named.
    */
@@ -110,6 +116,13 @@ export type ApprovalWriter = Pick<
   ReviewWriter,
   'createPendingReview' | 'createCommentReview' | 'createApprovalReview'
 >
+
+/**
+ * What the request path may call: the one fixed-event request for changes and nothing else. It is a separate object
+ * from the approval path's writer, made for the publisher alone, so the publish step, the head-move pass and the
+ * approval commands never hold the call.
+ */
+export type RequestWriter = Pick<ReviewWriter, 'createChangesReview'>
 
 /** The one call that takes an approval back: PRowlet's own approval, dismissed with a fixed message. */
 export type WithdrawWriter = Pick<ReviewWriter, 'dismissReview'>

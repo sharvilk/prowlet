@@ -28,6 +28,7 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
+import { standingSentence } from './changeRequests.js'
 import { describeLinks, describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize, watchFailureDetail } from './history.js'
@@ -317,6 +318,12 @@ async function report({ config, store, context }: State): Promise<number> {
           : `by you${since}; \`prowlet resume\` starts reviewing again`,
       ),
     )
+  }
+  try {
+    const sentence = standingSentence(store.listStandingChangeRequests(), health.paused !== null)
+    if (sentence !== '') lines.push(row('requests', sentence))
+  } catch {
+    // a file that predates the ledger has none to show
   }
   if (health.interrupted) {
     lines.push(
