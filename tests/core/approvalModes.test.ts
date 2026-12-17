@@ -597,7 +597,7 @@ describe('approval modes', () => {
 })
 
 // A seeded property test over verdicts and modes. The oracle restates the rule field by field: an approval with
-// comments needs a minor, no major, security or intent finding, no question, no dropped finding that holds, and (balanced) at
+// comments needs a minor (a minor question is one), no major, security or intent finding, no question that is not a minor, no dropped finding that holds, and (balanced) at
 // most five minors.
 describe('approval modes, over random verdicts', () => {
   function prng(seed: number): () => number {
@@ -625,11 +625,12 @@ describe('approval modes, over random verdicts', () => {
         intent: pick([0, 0, 0, 0, 1]),
       }
       const over: Partial<ReviewVerdict> = {
-        questions: pick([0, 0, 0, 1]),
+        questions: pick([0, 0, 0, 1, 2]),
         dropped: pick([0, 0, 0, 2]),
         nits: pick([0, 0, 3]),
         lowered: pick([0, 0, 1]),
       }
+      over.questionMinors = Math.min(over.questions ?? 0, pick([0, 0, 1, 2]))
       over.refutedTrace = Math.min(over.dropped ?? 0, pick([0, 0, 1, 2]))
       const mode = pick(MODES)
       const refuted = pick(['lens', 'lens', 'all'] as const)
@@ -645,19 +646,21 @@ describe('approval modes, over random verdicts', () => {
       const holdingDropped =
         (over.dropped ?? 0) - (refuted === 'lens' ? (over.refutedTrace ?? 0) : 0)
       const loweredHeld = (over.lowered ?? 0) > 0 && loweredHolds
-      const quiet = (over.questions ?? 0) === 0 && holdingDropped === 0 && !loweredHeld
+      const minorQuestions = over.questionMinors ?? 0
+      const quiet = (over.questions ?? 0) === minorQuestions && holdingDropped === 0 && !loweredHeld
       const effective = mode === undefined ? 'balanced' : mode
       const blocking = minors + majors + security + intent
 
+      const carried = minors + minorQuestions
       let expected: Decision['kind'] | 'approve-with-comments'
-      if (blocking === 0) expected = quiet ? 'approve' : 'comment'
+      if (blocking === 0 && minorQuestions === 0) expected = quiet ? 'approve' : 'comment'
       else if (
         quiet &&
-        minors > 0 &&
+        carried > 0 &&
         majors === 0 &&
         security === 0 &&
         intent === 0 &&
-        (effective === 'lenient' || (effective === 'balanced' && minors <= 5))
+        (effective === 'lenient' || (effective === 'balanced' && carried <= 5))
       ) {
         expected = 'approve-with-comments'
       } else expected = 'comment'
@@ -667,20 +670,24 @@ describe('approval modes, over random verdicts', () => {
           ? 'approve-with-comments'
           : d.kind
       assert.equal(got, expected, JSON.stringify({ counts, over, approval }))
-      if (d.kind === 'approve' && blocking > 0) {
+      if (d.kind === 'approve' && carried > 0) {
         assert.equal(
           majors + security + intent,
           0,
           'an approval beside a major, security or intent finding',
         )
-        assert.equal(over.questions, 0, 'an approval beside a question')
+        assert.equal(
+          over.questions,
+          minorQuestions,
+          'an approval beside a question that is not a minor',
+        )
         assert.equal(holdingDropped, 0, 'an approval beside a dropped finding that holds')
         assert.ok(
           effective === 'balanced' || effective === 'lenient',
           `an approval in ${effective}`,
         )
         if (effective === 'balanced')
-          assert.ok(minors <= 5, 'an approval beside more than 5 minors')
+          assert.ok(carried <= 5, 'an approval beside more than 5 minors, the questions among them')
       }
       if (got === 'approve-with-comments') withComments++
       if (got === 'approve') clean++

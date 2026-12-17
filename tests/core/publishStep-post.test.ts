@@ -159,7 +159,11 @@ describe('a repository that posts', () => {
     const body = t.w.created()[0]?.body ?? ''
     assert.ok(body.includes('**Refuted (major): title refuted**'), body)
     assert.equal(step.notification?.kind, 'draft_ready')
-    assert.deepEqual(step.notification?.counts, { major: 1 })
+    assert.deepEqual(
+      step.notification?.counts,
+      {},
+      'a refuted finding is in the draft but in no count',
+    )
   })
 
   it('nothing above a nit: a short Comment, approval not turned on for the repository, nits in the closed section', async () => {

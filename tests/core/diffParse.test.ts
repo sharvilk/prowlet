@@ -62,6 +62,7 @@ describe('parseDiff', () => {
         binary: false,
         mode: null,
         modeChanged: false,
+        modes: ['100644'],
         hunks: [],
       },
     ])
@@ -109,6 +110,7 @@ describe('parseDiff', () => {
         binary: true,
         mode: '100644',
         modeChanged: false,
+        modes: ['100644', '100644'],
         hunks: [],
       },
     ])
@@ -391,6 +393,12 @@ describe('parseDiff: modes, type changes and a hunk cut short', () => {
       'rename to y',
     ])
     assert.deepEqual([none?.mode, none?.modeChanged], [null, false])
+    assert.deepEqual(
+      [added?.modes, chmod?.modes, bump?.modes, plain?.modes, none?.modes],
+      [['100755'], ['100644', '100755'], ['160000', '160000'], ['100644', '100644'], [null, null]],
+    )
+    const gone = parse(['diff --git a/x b/x', 'deleted file mode 120000', 'index 1..0'])
+    assert.deepEqual(gone?.modes, ['120000'])
   })
 
   it('gives a deleted file no mode', () => {

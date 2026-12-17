@@ -119,7 +119,12 @@ const pull = (repo: string, number: number, title: string): PullView => ({
     },
   ],
   outcomes: [
-    { kind: 'draft', headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', at: NOW - 2 * HOUR },
+    {
+      kind: 'draft',
+      headSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+      at: NOW - 2 * HOUR,
+      withdrawn: false,
+    },
   ],
   notifications: [],
   activity: [
@@ -281,6 +286,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       title: 'The loop skips the last row',
       kind: 'blocking',
       security: false,
+      countsAsMinor: false,
       ref: refOf('src/a.ts|correctness|the loop skips the last row', 'major', false),
       dismissed: null,
       raised: null,
@@ -299,6 +305,7 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       title: 'The retry charges twice',
       kind: 'blocking',
       security: false,
+      countsAsMinor: false,
       ref: refOf('src/b.ts|correctness|the retry charges twice', 'minor', false),
       dismissed: { reason: 'the retry is idempotent', at: NOW - 30 * 60_000 },
       raised: null,

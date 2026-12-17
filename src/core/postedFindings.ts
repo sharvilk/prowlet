@@ -33,6 +33,12 @@ export type PostedView = {
   counts: Record<string, number>
   /** The number of entries listed (the sum of `counts`). */
   total: number
+  /** The findings that stand, by severity (an unsure one as `question`): `counts` without the refuted ones a draft lists. The page's strip, its outcome line and the "why it needs you" card all read this. */
+  standing: Record<string, number>
+  /** How many standing findings stop an approval in every mode: a blocker or a major, a question of that rating included. */
+  blocking: { blocker: number; major: number }
+  /** How many findings the owner dismissed since the review. */
+  dismissed: number
   byId: ReadonlyMap<string, PostedFinding>
 }
 
@@ -121,12 +127,20 @@ export function postedView(
   }
   for (const item of [...result.lists.blocking, ...result.lists.nits]) count(item.severity)
   for (let i = 0; i < result.lists.questions.length; i++) count('question')
+  const standingCounts = { ...counts }
   if (kind === 'draft' || kind === 'nothing') {
     for (const item of result.lists.dropped) count(item.severity)
   }
+  const stops = [...result.lists.blocking, ...result.lists.questions]
   return {
     counts,
     total: Object.values(counts).reduce((a, b) => a + b, 0),
+    standing: standingCounts,
+    blocking: {
+      blocker: stops.filter((i) => i.severity === 'blocker').length,
+      major: stops.filter((i) => i.severity === 'major').length,
+    },
+    dismissed: gone.filter((f) => f.dismissed === true).length,
     byId,
   }
 }

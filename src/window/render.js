@@ -82,7 +82,7 @@ export function toDom(doc, node) {
     if (name === 'type' && text !== 'button') continue
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
-    if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'data-copy' && text !== 'link' && text !== 'findings') continue
     if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
@@ -1719,6 +1719,32 @@ export async function copyLink(url, writeText) {
     }
   }
   return { copied: false, say: COPY_FAILED }
+}
+
+export const COPIED_FINDINGS = 'Copied the findings. Nothing was sent to GitHub.'
+export const COPY_FINDINGS_FAILED =
+  'Could not copy the findings: the browser refused the clipboard. Allow it and try again.'
+
+/** The findings to copy for the author, from the pull request document; null when it holds none to copy. */
+export function findingsToCopy(doc) {
+  const text = doc?.detail?.forAuthor
+  return typeof text === 'string' && text !== '' ? text : null
+}
+
+/**
+ * Copies the findings text with `writeText`; nothing is sent anywhere. When the clipboard is missing or refuses,
+ * `copied` is false and the page says so.
+ */
+export async function copyFindings(text, writeText) {
+  if (typeof text === 'string' && typeof writeText === 'function') {
+    try {
+      await writeText(text)
+      return { copied: true, say: COPIED_FINDINGS }
+    } catch {
+      // The clipboard refused: say so.
+    }
+  }
+  return { copied: false, say: COPY_FINDINGS_FAILED }
 }
 
 /** The mascot's illustrations the window ships, by the word the stylesheet names them with. */

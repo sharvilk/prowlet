@@ -95,6 +95,13 @@ type Render = {
   ASK_SOON: string
   COPIED: string
   COPY_FAILED: string
+  COPIED_FINDINGS: string
+  COPY_FINDINGS_FAILED: string
+  findingsToCopy(doc: unknown): string | null
+  copyFindings(
+    text: unknown,
+    writeText: ((text: string) => Promise<void>) | undefined,
+  ): Promise<{ copied: boolean; say: string }>
   parseTab(name: unknown): string
   nextTab(current: string, key: string): string | null
   copyTarget(data: unknown): string | null
@@ -2060,12 +2067,50 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.equal(called, false)
   })
 
+  it('copies the findings for the author with the clipboard and says nothing was sent to GitHub', async () => {
+    const written: string[] = []
+    const result = await render.copyFindings('**Major: x**', async (text) => {
+      written.push(text)
+    })
+    assert.deepEqual(result, { copied: true, say: render.COPIED_FINDINGS })
+    assert.match(render.COPIED_FINDINGS, /Nothing was sent to GitHub/)
+    assert.deepEqual(written, ['**Major: x**'])
+  })
+
+  it('says it could not copy the findings when the clipboard refuses or is missing, or there is no text', async () => {
+    const refused = await render.copyFindings('x', async () => {
+      throw new Error('denied')
+    })
+    assert.deepEqual(refused, { copied: false, say: render.COPY_FINDINGS_FAILED })
+    assert.equal((await render.copyFindings('x', undefined)).copied, false)
+    let called = false
+    const none = await render.copyFindings(null, async () => {
+      called = true
+    })
+    assert.equal(none.copied, false)
+    assert.equal(called, false)
+  })
+
+  it('takes the findings to copy from the document only when it holds some', () => {
+    assert.equal(render.findingsToCopy({ detail: { forAuthor: 'text' } }), 'text')
+    for (const bad of [
+      null,
+      {},
+      { detail: null },
+      { detail: { forAuthor: '' } },
+      { detail: { forAuthor: 5 } },
+    ]) {
+      assert.equal(render.findingsToCopy(bad), null, JSON.stringify(bad))
+    }
+  })
+
   it('builds a tab, copy or selected attribute only with a known value', () => {
     const built = (attrs: Record<string, unknown>) =>
       render.toDom(doc, render.h('button', attrs, 'x')) as Fake
     assert.equal(built({ 'data-tab': 'ask' }).attrs['data-tab'], 'ask')
     assert.equal(built({ 'data-tab': 'x" onclick="y' }).attrs['data-tab'], undefined)
     assert.equal(built({ 'data-copy': 'link' }).attrs['data-copy'], 'link')
+    assert.equal(built({ 'data-copy': 'findings' }).attrs['data-copy'], 'findings')
     assert.equal(built({ 'data-copy': 'https://evil.example' }).attrs['data-copy'], undefined)
     assert.equal(built({ 'aria-selected': 'true' }).attrs['aria-selected'], 'true')
     assert.equal(built({ 'aria-selected': 'maybe' }).attrs['aria-selected'], undefined)

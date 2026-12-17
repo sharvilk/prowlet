@@ -634,6 +634,31 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /dismissed by you 2 h ago: test code/)
   })
 
+  it('shows a minor question as counted toward the limit, with the strict note', () => {
+    const state = detail(']')
+    const pull = state.snapshot.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const holding = pull.findings.holding.map((f) =>
+      f.id === 'F2' ? { ...f, kind: 'question' as const, countsAsMinor: true } : f,
+    )
+    const shown = text({
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        pulls: {
+          ...state.snapshot.pulls,
+          'acme/api#412': { ...pull, findings: { ...pull.findings, holding } },
+        },
+      },
+    })
+    assert.match(shown, /F2 minor src\/b\.ts The retry charges twice$/m)
+    assert.match(
+      shown,
+      /a question: it counts as one minor toward the limit of the approval mode \(under strict, any\s+minor holds the approval\)/,
+    )
+    assert.equal(shown.match(/it counts as one minor/g)?.length, 1)
+  })
+
   it('shows a finding an owner’s note set aside with the note that did it', () => {
     const state = detail()
     const pull = state.snapshot.pulls['acme/api#412']
@@ -769,5 +794,40 @@ describe('the findings on the detail screen', () => {
       },
     }
     assert.equal(hasControl(strip(text(rigged))), false)
+  })
+})
+
+describe('what stopped a review, on the inbox row', () => {
+  const STOP = 'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.'
+  const HIDDEN_WHY =
+    'The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.'
+  const withStop = (stop: string | undefined): UiState => {
+    const base = snapshot({ needsYou: [item({ id: 60, why: HIDDEN_WHY })], recent: [] })
+    const pull = base.pulls['acme/api#412']
+    assert.ok(pull)
+    const findings = {
+      head: 'a'.repeat(40),
+      holding: [],
+      gone: [],
+      ...(stop === undefined ? {} : { stop }),
+    }
+    return initialState({
+      ...base,
+      pulls: { ...base.pulls, 'acme/api#412': { ...pull, findings } },
+    })
+  }
+  const rows = (state: UiState, columns: number): string[] => render(state, plainView(columns, 17))
+
+  it('follows the reason on the selected row when the row has room for both', () => {
+    const line = rows(withStop(STOP), 200).find((l) => l.includes(HIDDEN_WHY))
+    assert.ok(line?.trim().endsWith(STOP), line)
+  })
+
+  it('leaves the reason alone when the row is too narrow, or the record kept no place', () => {
+    const narrow = rows(withStop(STOP), 120).find((l) => l.includes('hidden characters or phrases'))
+    assert.ok(narrow !== undefined && !narrow.includes('An invisible'), narrow)
+    assert.ok(narrow.trim().endsWith('own review.'), narrow)
+    const none = rows(withStop(undefined), 200).find((l) => l.includes(HIDDEN_WHY))
+    assert.equal(none?.trim(), HIDDEN_WHY)
   })
 })
