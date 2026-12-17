@@ -31,6 +31,11 @@ export type ReviewVerdict = {
   /** Of `blocking`, the findings from the intent lens (the pull request does not do what it says) that are not security findings. */
   blockingIntent: number
   /**
+   * Of `blocking`, the entries that may ask for changes under the repository's levels: a confirmed finding of a kind
+   * and severity that reaches its level. Absent counts as none; it is never more than `blocking`.
+   */
+  requesting?: number
+  /**
    * Findings above a nit that the verifier dropped (refuted) and that are not questions: shown
    * in a draft, never posted in a Comment.
    */

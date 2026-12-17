@@ -136,6 +136,12 @@ unusual_files = "post"               # "post" (default): a change to a file that
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
+# This version cannot request changes, so `request_changes = true` is refused (see "Which findings may request
+# changes" below). The keys are read and checked, and a level is kept, so a file written now stays valid.
+request_changes = false              # default false; true (an exact entry, with publish = "post" in the same entry) is refused for now
+request_changes_security = "major"   # "major" (default) | "blocker" | "never"
+request_changes_intent = "blocker"   # "blocker" (default) | "major" | "never"
+request_changes_other = "blocker"    # "blocker" (default) | "major" | "never"
 
 [skip]
 labels = ["wip"]                     # added to the always-on "no-ai-review"
@@ -1270,6 +1276,49 @@ holds the same private draft and notice whatever `publish` says, and a fork or a
 draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
 like any other, posted with its severity.
 
+### Which findings may request changes (`changeRequest.ts`)
+
+Nothing in this version writes a review that requests changes: no writer call, no outcome and no setting turns it on, and
+`request_changes = true` is refused by the configuration reader (`REQUEST_CHANGES_AVAILABLE` in `watch-scope.ts` is
+`false`, the one switch for that refusal). What exists is the decision of which findings could, and the verdict's count
+of them.
+
+```
+  finding ──kindOf──► security  (category security, or the security lens)          first
+                      intent    (the intent lens, or tagged as an unmet claim)     second
+                      other                                                         the rest
+     │
+     └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
+                          AND  severity is at least the level
+```
+
+Levels are per repository and per kind: `request_changes_security` (default `major`), `request_changes_intent` and
+`request_changes_other` (default `blocker`), each `major`, `blocker` or `never`. A level below major is refused by the
+reader, and a minor or a nit never requests whatever the level says; `never` is the way to switch a kind off. A request
+needs the verifier's own `confirmed`: a finding that was never put to the verifier (`unverified`, past
+`max_verified_findings` or with a refutation that was not founded), one it was unsure of, one it refuted, one with a
+verdict or category this version does not know, and one with an unknown severity do not count. This is deliberately
+stricter than `blocking`, which holds confirmed and unverified findings alike so that an approval stays as hard to get as
+before.
+
+The settings, in `config.toml` (exact `owner/name` entry only):
+
+| Key | Accepts | Refused when |
+| --- | --- | --- |
+| `request_changes` | `true` or `false` (default `false`) | not a boolean (`'repos.<entry>.request_changes' must be true or false`); `true` on an `owner/*` entry (`... is not allowed on an owner/* entry: requesting changes is a choice for one named repository`); `true` with `publish` not `"post"` in the same entry (`'repos.<entry>.request_changes' = true needs publish = "post" in the same entry`); `true` while this version cannot request changes (`'repos.<entry>.request_changes' cannot be true yet: this version of PRowlet cannot request changes`). `false` is accepted on an `owner/*` entry |
+| `request_changes_security`, `request_changes_intent`, `request_changes_other` | `"major"`, `"blocker"`, `"never"` | any other value, including `"minor"`, `"nit"`, `"MAJOR"`, a number or a boolean (`... must be "major", "blocker" or "never": a level below major is not allowed`); any of them on an `owner/*` entry, because an exact entry replaces a wildcard whole and a wildcard level could never apply |
+
+A level key is accepted and kept while `request_changes` is false or absent, so switching it off keeps the levels. The
+reader's refusals show in `prowlet doctor` and at start like every other configuration problem.
+
+`panelVerdict(panel, { requestLevels })` turns the levels into `findings.requesting` (the ids of the listed standing
+entries that request) and `verdict.requesting` (their number, never more than `blocking`; a verdict where it is more
+is malformed). Each finding is judged by its own verdict, kind and severity as the panel kept it; an entry that
+absorbed others (folded duplicates) requests when it or any member does, each by its own kind and level, so a
+confirmed security major folded into a minor requests at the security level, and an unverified one does not. The
+owner's dismissed findings and the findings a note set aside are in no list that is judged. The publisher checks the ids
+are listed standing entries and renders nothing from them; with no levels given the verdict says nothing about requesting.
+
 ### Approval modes (`publication-policy.ts`, `panelVerdict.ts`, `panelResult.ts`)
 
 The repository's `approval_mode` says how much a review may still carry and be approved. It sits after every other
@@ -2149,11 +2198,25 @@ entry per linked set.
              (the count line, the title-only notice and the notification counts count the shorter lists)
 ```
 
+The examiner links findings before the verifier rules, so it cannot know which finding will end as a question (verdict
+`unsure`). A link between a question and a finding that stands (blocking or a nit) therefore joins nothing, whichever way
+it points, and a chain through such a finding does not join the questions on either side of it: question, finding,
+question stay three entries. Questions with direct links to each other still fold, and a refuted finding still follows its
+first link silently. The rule lives in one place, `linkedSets` in `foldDuplicates.ts`, which both callers use:
+`panelVerdict` calls `foldDuplicates` (the verdict's counts, the posted Comment or draft, and the notification all read
+its lists) and `postedView` calls `foldLists` (the window and the stored record's numbers). A review with no question is
+folded exactly as before; when a question was merged into a finding before, the finding's severity is no longer raised
+by the question's and the question is a separate, open one.
+
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
 another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
 other's id (either direction), wherever they are: the same range, the same file or different files. Links join
 transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
-A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. The examiner is asked to point every
+finding of one problem at the lowest-numbered one (so a set of six is six pointers, not a chain of luck), to count the
+same mistake in several files as one problem when one sentence and one fix, or the same fix repeated at each place,
+clears them all, never to link a finding that is a question or that needs a different fix, to leave two different problems apart even on one line, and to separate when in doubt; the fold below
+is unchanged and is what makes a wrong pointer cost a merged-away place rather than a lost count. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
 into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
 The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
@@ -2164,9 +2227,9 @@ towards posting more.
 
 **Which one stays.** Within a linked set the entry that ranks first stays: its section (blocking, then questions, then
 nits, then refuted), its severity (highest first), an inline anchor with a line over a general one, then the lowest
-F-number. So a member only ever folds into an equal or higher section: a question linked to a blocking finding is
-absorbed (the problem is confirmed, so the question is moot) and a nit into a blocking finding or a question. The
-kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
+F-number. So a member only ever folds into an equal or higher section: a nit into a blocking finding, and a
+question into another question. A question and a finding that stands never share a set (see above), so a question is
+never absorbed by a blocking finding or a nit. The kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
 posted; the kept record has it. A refuted member is folded silently and never named, in a draft too; a set that is all
 refuted is one refuted entry (a draft lists it, with no sentence). Unlinked refuted members stay under the refuted
 findings in a draft and never appear in a Comment.
@@ -5874,6 +5937,22 @@ stays open. Everything else leaves it open:
 | `still`, or no answer | a question | `unsure` | a question |
 | `unsure` | a finding or a question | `unsure` | a question |
 
+A carried finding keeps the verdict it was written with, when the record can vouch for it. The record stores each
+finding's verdict, and every record made from this version on says so with `coverage.verdictsKept` (the way
+`coverage.foldDuplicates` says how a record was folded). `EarlierFinding.verified` is true only for a stored `confirmed`
+in such a record: a carried standing finding comes back `confirmed` when it was, and `unverified` when it was not (past
+the verification cap, or with an unfounded refutation) or when its record has no `verdictsKept` (a record made by an
+earlier version may hold `confirmed` for a finding the verifier never confirmed, and nothing tells them apart). The next
+record stores the word it was carried with, so being carried again never turns a finding into a verifier-confirmed one;
+only a verifier in a new review does that. `verdictsKept` changes nothing else: where a finding lands, and so every
+approval, is the same. Where it lands does not
+change: a standing finding is in `blocking` and counts against an approval either way (`carryEarlier` puts both words
+there), so no approval gets easier. Joined findings count as confirmed only when each was. What reads the word: the
+window's per-finding line says "checked and confirmed" for `confirmed` and "not double-checked" for `unverified` (a carried
+unverified finding, and one carried from a record without `verdictsKept`, used to read confirmed), `prowlet findings` and the chat's facts say only whether a finding stood
+and so do not change, the posted review never shows a verdict, and the decision of which findings may request changes
+(above) reads it, so a carried finding requests only if it was confirmed.
+
 A carried finding keeps its lens, category and unmet-claim tag, so it weighs as it did (a security or intent finding
 counts as one, `blockingIntent` for a claim). It has no line (its old line has moved) and is listed in the body, not
 inline. One with the same fingerprint and the same body (whitespace aside) as a blocking finding of this review is
@@ -5939,6 +6018,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
+| `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes"; this version cannot request changes) |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |

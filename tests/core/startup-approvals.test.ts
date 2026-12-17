@@ -2,6 +2,7 @@
 // job must end as an approval the head-move pass watches (and withdraws when the head moves), never go back in the queue
 // with nothing looking for it. Real store in memory; the head-move pass is the real one.
 
+import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -49,6 +50,8 @@ const SETTINGS: PostSettings = {
   loweredHoldsApproval: false,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
+  requestChanges: false,
+  requestLevels: DEFAULT_REQUEST_LEVELS,
   skipLabels: [],
   skipAuthors: [],
 }
