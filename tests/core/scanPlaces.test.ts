@@ -66,7 +66,10 @@ describe('the places of the scan on the page', () => {
 describe('the places of the scan on the terminal', () => {
   it('give the findings view one line saying what stopped it and where', () => {
     const view = findingsViewOf(record({ ...base, scan: SCAN }), {}, [])
-    assert.equal(view?.stop, 'An invisible character (U+FEFF, byte order mark) in a.ts, line 38.')
+    assert.equal(
+      view?.stop,
+      'An invisible character (U+FEFF, byte order mark) is in a.ts, line 38.',
+    )
   })
 
   it('give it none for a record that kept no places', () => {

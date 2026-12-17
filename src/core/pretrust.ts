@@ -508,6 +508,22 @@ function markLine(text: string, bomOk: boolean): { text: string; cps: number[]; 
   return cps.length === 0 ? { text, cps, stops } : { text: out + text.slice(from), cps, stops }
 }
 
+/** The code the scan gives a character standing alone, or null when it does not count it as hidden. */
+export function hiddenCodeOf(cp: number): string | null {
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return null
+  let found: string | null = null
+  eachHidden(String.fromCodePoint(cp), false, false, (_at, _width, _cp, code) => {
+    found = code
+    return false
+  })
+  return found
+}
+
+/** A text with each hidden character the scan counts shown as its visible mark (`<U+202E>`), so a name stays true. */
+export function markHidden(text: string): string {
+  return markLine(text, false).text
+}
+
 // ---------------------------------------------------------------------------------------------
 // Steering phrases
 // ---------------------------------------------------------------------------------------------

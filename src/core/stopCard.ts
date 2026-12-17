@@ -1,17 +1,28 @@
 // What the pull request page's "why it needs you" card says about a review that ran and still left the pull request to
-// its owner: what stopped it (the scan's hits, with where), what happened to the findings, whether the review would have
-// been approved anyway, and what to do. Words only, from what the review record kept; a path is a code piece, never
-// markup, and no text that matched the scan is ever kept or shown.
+// its owner, as four labelled rows, a row left out when nothing true can be said in it:
 //
-//   record.coverage.scan ─► stopLines ───────────────┐
-//   record counts, posted kind, gate ─► facts ───────┼─► StopCard { stopped, posted, gate, todo, again, copy }
-//   queued job on the same commit ─► again ──────────┘
+//   Stopped by   the scan's hits, with where (or the reason's own sentence), and that a new review stops the same way
+//   The author   what the author has seen of this commit, and the findings that stand (the page's own counts)
+//   Approval     only when a standing blocker or major would have stopped an approval in every mode
+//   What to do   by what stopped it
 //
-// A record from before the scan's places were kept has none: `stopped` is empty and the page shows the notice's own
-// sentence. The same two facts (posted, gate) are given for every reason that has a review.
+//   record.coverage.scan ─► readScan (untrusted) ─► stopLines ─┐
+//   record's standing counts, posted kind, dismissals ─► authorSentence ─┼─► StopCard
+//   record's blocking findings ─► approvalSentence ───────────┤
+//   queued job on the same commit ─► again ───────────────────┘
+//
+// Words only, from what the review record kept, which is read as untrusted: a path is a code piece, never markup, a
+// hidden character in it is shown as its mark, and no text that matched the scan is ever kept or shown. A record from
+// before the scan's places were kept has none: `stopped` is empty and the page shows the notice's own sentence.
 
 import type { ScanStop, ScanStops, SignalSource } from './pretrust.js'
-import { PRETRUST_CODES, codePointLabel } from './pretrust.js'
+import {
+  MAX_SCAN_STOPS,
+  PRETRUST_CODES,
+  codePointLabel,
+  hiddenCodeOf,
+  markHidden,
+} from './pretrust.js'
 
 const SOURCES: readonly string[] = [
   'title',
@@ -26,7 +37,11 @@ const MAX_PATH = 300
 const naturalNumber = (n: unknown): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 0
 
-/** The scan places a record kept, each read again as untrusted: an unknown source or code, or a number that is not one, is dropped. */
+/**
+ * The scan places a record kept, each read again as untrusted: an unknown source or code, or a number that is not one,
+ * is dropped; at most five are kept; a hidden character in a path shows as its mark; and a code point stays only for
+ * a character the scan's own table counts under the same code.
+ */
 export function readScan(kept: unknown): ScanStops | null {
   if (typeof kept !== 'object' || kept === null) return null
   const { signals, total } = kept as { signals?: unknown; total?: unknown }
@@ -41,26 +56,27 @@ export function readScan(kept: unknown): ScanStops | null {
       source: s['source'] as SignalSource,
       code: s['code'],
       ...(typeof s['path'] === 'string' && s['path'] !== ''
-        ? { path: s['path'].replace(/[\r\n]+/g, ' ').slice(0, MAX_PATH) }
+        ? { path: markHidden(s['path'].slice(0, MAX_PATH)).replace(/[\r\n\t]+/g, ' ') }
         : {}),
       ...(naturalNumber(s['line']) && s['line'] > 0 ? { line: s['line'] } : {}),
-      ...(naturalNumber(s['cp']) && s['cp'] <= 0x10ffff ? { cp: s['cp'] } : {}),
+      ...(naturalNumber(s['cp']) && hiddenCodeOf(s['cp']) === s['code'] ? { cp: s['cp'] } : {}),
     })
   }
-  return places.length === 0 ? null : { signals: places, total: Math.max(total, places.length) }
+  const listed = places.slice(0, MAX_SCAN_STOPS)
+  return listed.length === 0 ? null : { signals: listed, total: Math.max(total, places.length) }
 }
 
 /** A piece of a sentence: plain text, or a path or code that the page draws as code. */
 export type Piece = string | { code: string }
 
 export type StopCard = {
-  /** One line per signal that stopped the review, then "and N more"; empty when the record kept no places. */
+  /** "Stopped by": one line per signal that stopped the review (at most five), then how many more the scan found; empty when the record kept no places. */
   stopped: Piece[][]
-  /** What happened to the review, and so what the author has seen; null when a Comment was posted. */
-  posted: string | null
-  /** Whether the review would have been approved anyway; null unless the stored gate already says no. */
-  gate: string | null
-  /** What to do about the stop; null when the page's usual step stands. */
+  /** "The author": what the author has seen of this commit and the findings that stand; null when a Comment was posted. */
+  author: string | null
+  /** "Approval": the standing blockers and majors that stop an approval in every mode; null when none stands. */
+  approval: string | null
+  /** "What to do": null when the page's usual step stands. */
   todo: Piece[] | null
   /** A new review of the same commit is on its way and will stop the same way. */
   again: string | null
@@ -127,15 +143,19 @@ function whereOf(s: ScanStop): Piece[] {
   return [`in ${place}${s.line === undefined || s.line < 2 ? '' : `, line ${s.line}`}`]
 }
 
-/** What one signal says, by what kind of code it is. */
+/** What one signal says, by what kind of code it is; every sentence has a verb. */
 function lineOf(s: ScanStop): Piece[] {
   const kind = kindOf(s.code)
   const where = whereOf(s)
   if (kind === 'invisible' || kind === 'bidi') {
     const what = kind === 'bidi' ? 'A text-direction control character' : 'An invisible character'
-    return [s.cp === undefined ? `${what} ` : `${what} (${characterLabel(s.cp)}) `, ...where, '.']
+    return [
+      s.cp === undefined ? `${what} is ` : `${what} (${characterLabel(s.cp)}) is `,
+      ...where,
+      '.',
+    ]
   }
-  if (kind === 'steering') return ['A phrase aimed at an AI reviewer ', ...where, '.']
+  if (kind === 'steering') return ['A phrase aimed at an AI reviewer is ', ...where, '.']
   if (s.code === 'scan-truncated')
     return [sentenceCase(`${PLACES[s.source] ?? 'the text'} is longer than PRowlet can scan.`)]
   if (s.code === 'scan-error')
@@ -151,17 +171,22 @@ const kindOf = (code: string): string =>
 export function stopLines(scan: ScanStops): Piece[][] {
   const lines = scan.signals.map(lineOf)
   const more = scan.total - scan.signals.length
-  return more > 0 ? [...lines, [`and ${more} more.`]] : lines
+  return more > 0
+    ? [...lines, [`The scan found ${more} more ${more === 1 ? 'place' : 'places'}.`]]
+    : lines
 }
 
 /** The text of a sentence with its code pieces as they are, for a terminal. */
 export const plainOf = (pieces: readonly Piece[]): string =>
   pieces.map((p) => (typeof p === 'string' ? p : p.code)).join('')
 
-/** What to do, from what stopped the review: null for a scan that stopped on its size or on an error. */
+/**
+ * What to do, from what stopped the review: an escape only for a hidden character in a source line (the only place one
+ * can be written as an escape); null for a scan that stopped on its size or on an error.
+ */
 export function todoOf(scan: ScanStops): Piece[] | null {
   const first = scan.signals.find((s) => ['invisible', 'bidi'].includes(kindOf(s.code)))
-  if (first?.cp !== undefined) {
+  if (first?.cp !== undefined && first.source === 'added-line') {
     return [
       'Ask the author to write it as an escape (',
       { code: escapeOf(first.cp) },
@@ -175,42 +200,67 @@ export function todoOf(scan: ScanStops): Piece[] | null {
   return null
 }
 
-const COUNT_WORDS: readonly [string, string][] = [
-  ['blocker', 'blockers'],
-  ['major', 'majors'],
-  ['minor', 'minors'],
+const COUNT_WORDS: readonly [string, string, string][] = [
+  ['blocker', 'blocker', 'blockers'],
+  ['major', 'major', 'majors'],
+  ['minor', 'minor', 'minors'],
+  ['question', 'question', 'questions'],
+  ['nit', 'nit', 'nits'],
 ]
 
+/** "1 major, 11 minors, 1 nit": the findings that stand, by severity, worst first. */
+export function countsPhrase(counts: Readonly<Record<string, number>>): string {
+  return COUNT_WORDS.flatMap(([key, one, many]) => {
+    const n = counts[key] ?? 0
+    return n === 0 ? [] : [`${n} ${n === 1 ? one : many}`]
+  }).join(', ')
+}
+
+const shortSha = (sha: string): string => sha.slice(0, 7)
+
 /**
- * The facts every card gives for a review: what happened to its findings, and whether it would not have been approved
- * anyway. `counts` are the write-up's (folded findings once). It never says the review would have been approved.
+ * What the author has seen of this commit, and the findings that stand: `counts` are the page's own (what the header
+ * strip shows). Null after a posted Comment or approval. `earlier` is the commit of an earlier review PRowlet did post.
  */
-export function reviewFacts(
+export function authorSentence(
   postedKind: string,
-  gate: string,
   counts: Readonly<Record<string, number>>,
-): { posted: string | null; gate: string | null } {
+  dismissed: number,
+  earlier: string | null,
+): string | null {
+  if (postedKind !== 'nothing' && postedKind !== 'draft') return null
   const all = Object.values(counts).reduce((a, b) => a + b, 0)
-  const findings = `${all} ${all === 1 ? 'finding' : 'findings'}`
-  const posted =
-    postedKind === 'nothing'
-      ? all === 0
-        ? 'PRowlet posted nothing, and the review found nothing to flag.'
-        : `PRowlet posted nothing, so the author has not seen the ${findings} below.`
-      : postedKind === 'draft'
-        ? all === 0
-          ? 'PRowlet left a private draft with no findings, so the author has seen nothing.'
-          : `PRowlet left the review in your private draft, so the author has not seen the ${findings} below.`
-        : null
-  const problems = COUNT_WORDS.map(([one, many]) => {
-    const n = counts[one] ?? 0
-    return n === 0 ? null : `${n} ${n === 1 ? one : many}`
-  }).filter((x) => x !== null)
-  return {
-    posted,
-    gate:
-      gate === 'REVISE' && problems.length > 0
-        ? `The review also found things to fix, so it would not have been approved anyway: ${problems.join(', ')}.`
-        : null,
-  }
+  const inside = [countsPhrase(counts), dismissed > 0 ? `${dismissed} dismissed since` : '']
+    .filter((x) => x !== '')
+    .join('; ')
+  const draft = postedKind === 'draft'
+  const first = draft
+    ? all === 0
+      ? dismissed > 0
+        ? `The findings were all dismissed since; the author has not seen the private draft.`
+        : 'The private draft holds no findings; the author has seen nothing.'
+      : `The findings (${inside}) are in your private draft; the author has not seen it.`
+    : all === 0
+      ? dismissed > 0
+        ? 'PRowlet posted nothing on this commit, and its findings were all dismissed since.'
+        : 'PRowlet posted nothing on this commit, and the review found nothing to flag.'
+      : `PRowlet posted nothing on this commit. Its findings (${inside}) are only here.`
+  const before =
+    earlier === null
+      ? null
+      : `${draft ? 'PRowlet\u2019s' : 'Its'} earlier review, on commit ${shortSha(earlier)}, was posted.`
+  return before === null ? first : `${first} ${before}`
+}
+
+/** "The 1 major would have stopped an approval too.": only the findings that stop an approval in every mode; null when none stands. */
+export function approvalSentence(blocking: { blocker: number; major: number }): string | null {
+  const parts = [
+    blocking.blocker > 0
+      ? `${blocking.blocker} ${blocking.blocker === 1 ? 'blocker' : 'blockers'}`
+      : null,
+    blocking.major > 0 ? `${blocking.major} ${blocking.major === 1 ? 'major' : 'majors'}` : null,
+  ].filter((x) => x !== null)
+  return parts.length === 0
+    ? null
+    : `The ${parts.join(' and ')} would have stopped an approval too.`
 }

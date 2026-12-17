@@ -11,7 +11,7 @@ import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
-import { reviewFacts, stopLines, todoOf } from './stopCard.js'
+import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
 import type { StopCard } from './stopCard.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
@@ -102,14 +102,7 @@ export function reviewLine(
   // the posted Comment say the same numbers
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
   // only a blocker that stands holds the approval; a refuted one a draft lists does not
-  const blockers = detail.findings.filter(
-    (f) =>
-      f.posted !== 'refuted' &&
-      f.posted !== 'folded' &&
-      f.posted !== 'dismissed' &&
-      f.posted !== 'set-aside' &&
-      f.postedSeverity === 'blocker',
-  ).length
+  const blockers = detail.blocking.blocker
   const notApproved =
     blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
   const findings = count(keptAll, 'finding', 'findings')
@@ -240,7 +233,11 @@ const REVIEW_ON_ITS_WAY: ReadonlySet<string> = new Set(['queued', 'backlog', 're
 
 /** What the card says of a review that stopped on a commit: where the scan hit, what became of the findings, what to do. */
 function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | null): StopCard {
-  const { posted, gate } = reviewFacts(detail.postedKind, detail.gate, detail.counts)
+  const earlier = view.outcomes.find(
+    (o) =>
+      (o.kind === 'posted' || o.kind === 'approved') &&
+      o.headSha.toLowerCase() !== detail.headSha.toLowerCase(),
+  )
   const newest = view.jobs[0]
   const sameCommit =
     newest !== undefined &&
@@ -250,12 +247,17 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
   return {
     stopped: detail.scan === null ? [] : stopLines(detail.scan),
-    posted,
-    gate,
+    author: authorSentence(
+      detail.postedKind,
+      detail.counts,
+      detail.dismissed,
+      earlier?.headSha ?? null,
+    ),
+    approval: approvalSentence(detail.blocking),
     todo: detail.scan === null ? null : todoOf(detail.scan),
     again:
       sameCommit && onScan
-        ? 'The new review reads the same commit, so it will stop the same way.'
+        ? 'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
         : null,
     copy: detail.forAuthor !== null,
   }

@@ -139,3 +139,145 @@ describe('the reset’s standing-approval SQL and the head-move pass agree', () 
     }
   })
 })
+
+describe('the reset’s standing SQL and the ledger agree on which requests for changes stand', () => {
+  it('in every state a request can be in', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-parity-requests-'))
+    const path = join(folder, 'state.db')
+    const store = await openWatchStore(path)
+    const states: [string, (s: WatchStore, id: number, n: number) => void][] = [
+      ['no row', () => undefined],
+      [
+        'writing',
+        (s, id, n) =>
+          void s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: n,
+            headSha: HEAD,
+            repositoryId: '5001',
+            now: T0,
+          }),
+      ],
+      [
+        'standing',
+        (s, id, n) => {
+          s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: n,
+            headSha: HEAD,
+            repositoryId: '5001',
+            now: T0,
+          })
+          s.recordChangeRequest(id, 7001, T0)
+        },
+      ],
+      [
+        'cleared',
+        (s, id, n) => {
+          s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: n,
+            headSha: HEAD,
+            repositoryId: '5001',
+            now: T0,
+          })
+          s.recordChangeRequest(id, 7001, T0)
+          s.settleChangeRequest(id, 'fixed', T0)
+        },
+      ],
+      [
+        'lost',
+        (s, id, n) => {
+          s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: n,
+            headSha: HEAD,
+            repositoryId: '5001',
+            now: T0,
+          })
+          s.settleChangeRequest(id, 'not_found', T0)
+        },
+      ],
+      [
+        'standing, its outcome forgotten',
+        (s, id, n) => {
+          s.logChangeRequest({
+            jobId: id,
+            repo: REPO,
+            number: n,
+            headSha: HEAD,
+            repositoryId: '5001',
+            now: T0,
+          })
+          s.recordChangeRequest(id, 7001, T0)
+          s.forgetOutcomes(REPO, n, T0)
+        },
+      ],
+    ]
+    try {
+      for (const [i, [name, then]] of states.entries()) {
+        const number = i + 1
+        store.saveCheck(
+          {
+            repo: REPO,
+            number,
+            seenUpdatedAt: null,
+            verdict: 'accepted',
+            reason: null,
+            baseline: false,
+            checkedAt: T0 - 60_000,
+            fingerprint: null,
+            detail: null,
+          },
+          {
+            repo: REPO,
+            number,
+            headSha: HEAD,
+            baseSha: sha(0xb1),
+            baseRef: 'main',
+            title: name,
+            author: 'sam-author',
+            via: 'user',
+            state: 'queued',
+            source: 'notification',
+          },
+        )
+        const claimed = store.claimNext(T0 - 50_000)
+        assert.ok(claimed)
+        store.finish(claimed.id, 'done', T0 - 40_000, 0, false, undefined, {
+          kind: 'posted',
+          reviewId: 13,
+          postedHead: HEAD,
+          repositoryId: '5001',
+        })
+        then(store, claimed.id, number)
+      }
+      const sqlite = await loadSqlite()
+      const db = new sqlite.DatabaseSync(path)
+      let bySql: number[]
+      try {
+        bySql = (db.prepare(STANDING_SQL).all() as { number: number }[]).map((r) => r.number)
+      } finally {
+        db.close()
+      }
+      const byLedger = store.listStandingChangeRequests().map((r) => r.number)
+      assert.deepEqual(
+        bySql.sort((a, b) => a - b),
+        byLedger.sort((a, b) => a - b),
+        states.map(([name], i) => `${i + 1}: ${name}`).join('; '),
+      )
+      assert.deepEqual(
+        byLedger,
+        [2, 3, 6],
+        'writing and standing stand; cleared and lost do not; a forgotten outcome changes nothing',
+      )
+    } finally {
+      store.close()
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})

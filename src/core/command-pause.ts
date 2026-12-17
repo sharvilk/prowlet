@@ -2,10 +2,23 @@
 // scheduler starts no review; the watcher keeps finding and queueing requests, so nothing is lost.
 // It survives restarts and applies to every process that uses the state folder.
 
+import { standingSentence } from './changeRequests.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { readUsagePause } from './usageLimit.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
+
+/** The line about the requests for changes that still stand while PRowlet is paused; empty when none does or the ledger cannot be read. */
+function standingLine(store: {
+  listStandingChangeRequests(): { repo: string; number: number }[]
+}): string {
+  try {
+    const sentence = standingSentence(store.listStandingChangeRequests(), true)
+    return sentence === '' ? '' : `${sentence}\n`
+  } catch {
+    return ''
+  }
+}
 
 export async function pauseCommand(context: CommandContext): Promise<number> {
   if (context.args.length > 0) return usage(context, 'pause')
@@ -15,7 +28,7 @@ export async function pauseCommand(context: CommandContext): Promise<number> {
     if (state.paused) {
       const since = state.pausedAt === null ? '' : ` ${formatAge(now - state.pausedAt)} ago`
       context.io.out(
-        `already paused (since${since || ' earlier'}); \`prowlet resume\` starts reviewing again\n`,
+        `already paused (since${since || ' earlier'}); \`prowlet resume\` starts reviewing again\n${standingLine(store)}`,
       )
       return EXIT_OK
     }
@@ -25,7 +38,7 @@ export async function pauseCommand(context: CommandContext): Promise<number> {
       now,
     )
     context.io.out(
-      'paused: no review starts until `prowlet resume`; requests are still found and queued\n',
+      `paused: no review starts until \`prowlet resume\`; requests are still found and queued\n${standingLine(store)}`,
     )
     return EXIT_OK
   })

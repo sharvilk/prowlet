@@ -773,7 +773,7 @@ describe('the findings on the detail screen', () => {
 })
 
 describe('what stopped a review, on the inbox row', () => {
-  const STOP = 'An invisible character (U+FEFF, byte order mark) in tests/a.test.ts, line 38.'
+  const STOP = 'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.'
   const HIDDEN_WHY =
     'The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.'
   const withStop = (stop: string | undefined): UiState => {

@@ -21,7 +21,7 @@ import type {
   StoredReviewRecord,
 } from './watch-ports.js'
 import type { ScanStops } from './pretrust.js'
-import { postedViewOfRecord } from './postedFindings.js'
+import { postedView, postedViewOfRecord } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { readScan } from './stopCard.js'
 import { splitFirstLine } from './views.js'
@@ -101,8 +101,12 @@ export type PullDetail = {
   /** The attempt the passes belong to, counting every attempt of the job; null when no pass was recorded. */
   attempt: number | null
   findings: DetailFinding[]
-  /** The severity counts of the write-up: what the owner's notice and the posted Comment say, over every finding kept, not only those shown. */
+  /** The severity counts of the findings that stand (folded ones once, a refuted one never), over every finding kept, not only those shown. The header strip, the outcome line and the "why it needs you" card all read these. */
   counts: Record<string, number>
+  /** The standing findings that stop an approval in every mode: blockers and majors, a question of that rating included. */
+  blocking: { blocker: number; major: number }
+  /** How many findings the owner has dismissed since the review. */
+  dismissed: number
   findingsCut: boolean
   passes: DetailPass[]
   /** The sum of the passes' own durations; null when none was recorded. */
@@ -121,7 +125,13 @@ export type DetailInput = {
   /** Pass rows that may belong to the record's job; others are ignored. */
   usage: readonly StoredPassUsage[]
   /** The findings that hold the approval, with their fingerprints, to tell which card carries Dismiss. */
-  holding?: readonly { id: string; key: string; storedIds?: readonly string[] }[]
+  holding?: readonly {
+    id: string
+    key: string
+    storedIds?: readonly string[]
+    /** The owner dismissed it (the record may be older than the dismissal). */
+    dismissed?: boolean
+  }[]
   /** The `fold_duplicates` setting as it is now (on unless it says otherwise); used only for a record that did not keep the one it was written with. */
   foldDuplicates?: boolean
   /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
@@ -280,7 +290,26 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   const { all, posted } = postedViewOfRecord(record, input.dismissals ?? [], input.foldDuplicates)
   const inFull = record.coverage.readInFull
   const diffOnly = record.coverage.diffOnly
-  const shown = findingsOf(all, input.holding ?? [], posted)
+  const listed = findingsOf(all, input.holding ?? [], posted)
+  // a finding the owner dismissed after the review was kept still stands in the record, but it holds nothing now: it is
+  // in no count, and not in the text for the author
+  const dismissedNow = new Set(
+    (input.holding ?? []).filter((h) => h.dismissed === true).map((h) => h.id),
+  )
+  const since = new Set(
+    listed
+      .filter((f) => f.holdId !== null && dismissedNow.has(f.holdId) && f.posted !== 'dismissed')
+      .map((f) => f.id),
+  )
+  const standing =
+    since.size === 0
+      ? posted
+      : postedView(
+          all.map((f) => (since.has(f.id) ? { ...f, dismissed: true as const } : f)),
+          record.postedKind,
+          record.coverage.foldDuplicates ?? input.foldDuplicates ?? true,
+        )
+  const shown = listed.filter((f) => !since.has(f.id))
   return {
     jobId: record.jobId,
     headSha: record.headSha,
@@ -293,8 +322,10 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     costPartial: record.costPartial,
     outputTokens: record.outputTokens,
     attempt,
-    findings: shown,
-    counts: posted.counts,
+    findings: listed,
+    counts: standing.standing,
+    blocking: standing.blocking,
+    dismissed: standing.dismissed,
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,
     totalMs: sum(passes.map((p) => p.durationMs)),

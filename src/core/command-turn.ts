@@ -23,6 +23,7 @@
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import { sameLogin } from './account.js'
+import { clearRequest } from './changeRequests.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
@@ -966,6 +967,28 @@ export async function claimAndReview(
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
           if (!gate.admit()) throw new Error('a stop was requested')
           return approval.logApproval()
+        },
+      },
+      requests: {
+        tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
+        live: () => store.liveChangeRequest(target.repo, job.number),
+        ids: () => store.changeRequestIds(target.repo, job.number),
+        clear: (row, why) => {
+          const viewer = store.getState().login
+          return viewer === null
+            ? Promise.resolve({ kind: 'unreadable' as const })
+            : clearRequest(
+                {
+                  http: publishHttp,
+                  writer: () => app.approvalWriter(gate),
+                  store,
+                  now: clock.now(),
+                  viewer,
+                  pausedNow: () => pausedNow(store),
+                },
+                row,
+                why,
+              )
         },
       },
       readState: (repo, number) =>

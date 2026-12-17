@@ -259,6 +259,7 @@ function rig() {
       state.writerBuilt++
       return gateWriter(writerDouble.writer, gate)
     },
+    requestWriter: (gate) => gateWriter(writerDouble.writer, gate),
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),

@@ -12,16 +12,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A pull request that needs you now says why. The card names what stopped the review and where (an invisible character
-  with its code, the file and the line; a phrase aimed at an AI reviewer in the description), says that PRowlet posted
-  nothing so the author has not seen the findings, says when the review also found things to fix and would not have been
-  approved anyway, and says what to do (write the character as an escape, or review it yourself). The same two facts show
-  for every other reason that has a review. Reviews kept before this have no places, so their card keeps its old sentence.
-  The terminal shows the first line of it on the selected row when it fits.
+- A pull request that needs you now says why, in labelled rows: "Stopped by" (an invisible character with its code, the
+  file and the line; a phrase aimed at an AI reviewer in the description; at most five places, then how many more the
+  scan found), "The author" (that PRowlet posted nothing on this commit, the findings that stand with the same counts as
+  the page's header, how many you dismissed since, and an earlier review that was posted), "Approval" (only when a
+  standing blocker or major would have stopped an approval too) and "What to do" (write the character as an escape, ask
+  for it to be removed or reworded, or review it yourself). A row with nothing true to say is left out. Reviews kept
+  before this have no places, so their first row keeps the old sentence. The terminal shows the first line of it on the
+  selected row when it fits.
+- A refuted finding is no longer counted among a review's findings on the page: the header counts, the outcome line and
+  the card agree.
 - "Copy findings for the author" copies the findings as plain Markdown (nits left out, questions as questions) when a
-  review stopped and nothing was posted. It writes nothing to GitHub.
-- Asking again for a review of a commit the safety scan already stopped says the new review reads the same commit and will
-  stop the same way; it is not blocked.
+  review stopped and nothing was posted. The text is cleaned again when it is made, whatever the store holds (no live
+  mention, no hidden link, no bare link, no open code fence, no hidden character). It writes nothing to GitHub.
+- Asking again for a review of a commit the safety scan already stopped says the new review reads the same commit, so to
+  expect the same stop unless PRowlet was updated since; it is not blocked.
 - A finding card no longer repeats the file path the heading above it already shows.
 - The safety scan stops fewer ordinary texts. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme files now lose
   only the paragraph the scan flags (the next one too when an order is split between them; a fixed line marks the place),
@@ -61,6 +66,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
+  GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
+  account. It now keeps a record of the requests for changes it makes (it cannot make one yet) and tells yours from its
+  own by that record. Yours holds the approval like another reviewer's, and `hold_for_others = false` in the
+  repository's entry approves over it; PRowlet never takes back a request you made. `prowlet pause` and `prowlet status`
+  list the requests of its own that still stand, none of which exists yet. The state database moves to version 26 (a
+  table for that record); an older PRowlet will not open it.
 - When a review reports one problem several times (the same mistake in several files, say), the examiner that
   weighs the findings is now asked to count the repeats as one: findings are one problem when one sentence and one fix
   clear them all, every repeat points at the lowest-numbered one, and a question, or a finding that needs a different

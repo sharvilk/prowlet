@@ -910,10 +910,19 @@ function stopOf(doc, n) {
   return stop !== null && n.kind === 'needs_you' && n.commit === doc.detail?.headSha ? stop : null
 }
 
+/** One labelled row of the card: a quiet label, then what is true under it. */
+const stopRow = (label, ...parts) =>
+  h(
+    'div',
+    { class: 'stop-row' },
+    h('dt', { class: 'stop-label' }, label),
+    h('dd', { class: 'stop-text' }, parts),
+  )
+
 /**
- * What stopped a review and what to do, in the order the owner needs it: what stopped it (the scan's hits, or the
- * notice's own sentence when the record kept no places), what became of the findings, whether the review would not
- * have been approved anyway, what to do, and the button that copies the findings for the author.
+ * What stopped a review, in four labelled rows (Stopped by, The author, Approval, What to do); a row with nothing true
+ * to say is not drawn. The words are the story's: the page adds none of its own except the labels and, for a record
+ * that kept no places, the notice's own sentence. The button copies the findings for the author.
  */
 function stopItem(doc, n, stop, now, many) {
   const lines = stop.stopped.length === 0 ? [[n.why ?? DEFAULT_WHY.needs_you]] : stop.stopped
@@ -922,11 +931,18 @@ function stopItem(doc, n, stop, now, many) {
     'div',
     { class: 'why has-stop' },
     many ? [kindTag(n.kind, n.counts), ' '] : null,
-    lines.map((line) => h('p', { class: 'why-line' }, pieceNodes(line))),
-    stop.posted === null ? null : h('p', { class: 'why-line' }, stop.posted),
-    stop.gate === null ? null : h('p', { class: 'why-line' }, stop.gate),
-    stop.again === null ? null : h('p', { class: 'why-line' }, stop.again),
-    h('p', { class: 'why-line' }, pieceNodes(todo)),
+    h(
+      'dl',
+      { class: 'stop-rows' },
+      stopRow(
+        'Stopped by',
+        lines.map((line) => h('span', { class: 'stop-line' }, pieceNodes(line))),
+        stop.again === null ? null : h('span', { class: 'stop-line' }, stop.again),
+      ),
+      stop.author === null ? null : stopRow('The author', stop.author),
+      stop.approval === null ? null : stopRow('Approval', stop.approval),
+      stopRow('What to do', pieceNodes(todo)),
+    ),
     h(
       'p',
       { class: 'why-line quiet' },

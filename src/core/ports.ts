@@ -10,7 +10,12 @@ import type { OpenLinksWith } from './openLinks.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
 import type { AttemptGate } from './stopGate.js'
-import type { ApprovalWriter, SubmitWriter, WithdrawWriter } from './review-writer-types.js'
+import type {
+  ApprovalWriter,
+  RequestWriter,
+  SubmitWriter,
+  WithdrawWriter,
+} from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
@@ -147,7 +152,15 @@ export type CarryPart = {
 /** Everything a reset copies into the fresh database: the rows, and for each standing pull request how many approvals stand. */
 export type CarryData = {
   parts: CarryPart[]
-  pulls: { repo: string; number: number; approved: number }[]
+  pulls: {
+    repo: string
+    number: number
+    approved: number
+    /** How many live requests for changes of PRowlet's own the pull request has. */
+    requests: number
+    /** An approval or an approval hold that may be live stands on it (a pull request with only a request does not). */
+    watchesApproval: boolean
+  }[]
 }
 
 /** A job the start-up recovery could not turn into a watched approval: `closed` when it was ended as failed, false when it stayed claimed. */
@@ -196,12 +209,12 @@ export type HistoryPort = {
    */
   moveAside(stamp: string): Promise<MovedAside>
   /**
-   * Copies what `readOld` read (the rows that keep each standing approval watched: its outcome rows, its unconfirmed
-   * holds, its approval log and its head record; and the repository pins) into the fresh database, in one
+   * Copies what `readOld` read (the rows that keep each standing approval or request for changes watched: its outcome
+   * rows, its unconfirmed holds, its approval log, its ledger row and its head record; and the repository pins) into the fresh database, in one
    * transaction, and checks every standing approval came across. Rejects with `CarryError` when anything cannot be
    * copied whole.
    */
-  carryOver(carry: CarryData): Promise<{ approvals: number; pins: number }>
+  carryOver(carry: CarryData): Promise<{ approvals: number; requests: number; pins: number }>
 }
 
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */
@@ -257,6 +270,12 @@ export type AppPorts = {
    * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
   approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
+  /**
+   * The request path's writer: the one fixed-event request for changes and nothing else, made for the publisher alone.
+   * Built on first use from the same writer and token source, then the same instance; behind the attempt's gate like
+   * `approvalWriter`. It is a different object from `approvalWriter`'s, so no holder of that one can reach the call.
+   */
+  requestWriter(gate: AttemptGate): RequestWriter
   /**
    * The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the gate it is given;
    * the same token source. The window's confirmed action is not part of a review attempt, so it passes a gate that

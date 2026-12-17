@@ -180,6 +180,7 @@ function harness(
     forgetToken: () => void forgets++,
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
+    requestWriter: () => writerDouble.writer,
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
@@ -1444,6 +1445,104 @@ describe('prowlet pause and resume', () => {
       store.listEvents(9).map((e) => e.kind),
       ['paused', 'resumed'],
     )
+  })
+})
+
+describe('the requests for changes that stand, in pause and status', () => {
+  /** A finished job on pull request `n`, and a standing ledger row for it. */
+  function standing(n: number): void {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: n,
+        headSha: HEAD,
+        baseSha: sha(0xb1),
+        baseRef: 'main',
+        title: `pull ${n}`,
+        author: 'sam-author',
+        via: 'user',
+        state: 'queued',
+        source: 'notification',
+      },
+    )
+    const claimed = store.claimNext(T0)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 11,
+      postedHead: HEAD,
+      repositoryId: '5001',
+    })
+    store.logChangeRequest({
+      jobId: claimed.id,
+      repo: 'acme/api',
+      number: n,
+      headSha: HEAD,
+      repositoryId: '5001',
+      now: T0,
+    })
+    store.recordChangeRequest(claimed.id, 7000 + n, T0)
+  }
+
+  it('pause lists them, in its own line, whether it pauses or finds it already paused', async () => {
+    const h = harness()
+    standing(3)
+    standing(4)
+    const paused = await h.run('pause')
+    assert.equal(
+      paused.out,
+      'paused: no review starts until `prowlet resume`; requests are still found and queued\n' +
+        '2 requests for changes of yours still stand and are not taken back while PRowlet is paused: acme/api#3, acme/api#4\n',
+    )
+    h.clock.set(T0 + 5 * MIN)
+    assert.equal(
+      (await h.run('pause')).out,
+      'already paused (since 5 min ago); `prowlet resume` starts reviewing again\n' +
+        '2 requests for changes of yours still stand and are not taken back while PRowlet is paused: acme/api#3, acme/api#4\n',
+    )
+  })
+
+  it('pause says nothing more when none stands, and one that was settled is not listed', async () => {
+    const h = harness()
+    assert.equal(
+      (await h.run('pause')).out,
+      'paused: no review starts until `prowlet resume`; requests are still found and queued\n',
+    )
+    standing(3)
+    const row = store.liveChangeRequest('acme/api', 3)
+    assert.ok(row)
+    store.settleChangeRequest(row.jobId, 'closed', T0)
+    h.clock.set(T0 + MIN)
+    assert.ok(!(await h.run('pause')).out.includes('request'))
+  })
+
+  it('status shows them as their own line when PRowlet is not paused, and under the pause when it is', async () => {
+    const h = harness()
+    standing(3)
+    const running = await h.run('status')
+    assert.match(running.out, /requests +standing requests for changes: acme\/api#3\n/)
+    await h.run('pause')
+    const paused = await h.run('status')
+    assert.match(
+      paused.out,
+      /requests +1 request for changes of yours still stands and is not taken back while PRowlet is paused: acme\/api#3\n/,
+    )
+  })
+
+  it('status has no such line when none stands', async () => {
+    const h = harness()
+    assert.ok(!(await h.run('status')).out.includes('requests for changes'))
   })
 })
 

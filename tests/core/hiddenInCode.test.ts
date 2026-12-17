@@ -488,6 +488,7 @@ describe('the decision for a pull request with hidden characters in added lines'
       staleAcknowledged: false,
       holdForOthers: true,
       othersRequestChanges: false,
+      ownRequestStands: false,
     } as const
     assert.equal(approvalBlock(facts), 'hidden_in_code')
     assert.equal(approvalBlock({ ...facts, hiddenInCode: false }), null)

@@ -790,6 +790,36 @@ a.ttl:hover {
 .why-line:last-child {
   margin-bottom: 0;
 }
+.stop-rows {
+  margin: 0 0 var(--space-6, 6px);
+}
+.stop-row {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 0 12px;
+  margin: 0 0 var(--space-6, 6px);
+}
+.stop-label {
+  color: var(--mut);
+  font-size: 12px;
+  line-height: 20px;
+}
+.stop-text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stop-line {
+  display: block;
+}
+@media (max-width: 560px) {
+  .stop-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stop-label {
+    line-height: 16px;
+  }
+}
 .stop-code {
   font: 12px var(--font-mono, monospace);
   overflow-wrap: anywhere;

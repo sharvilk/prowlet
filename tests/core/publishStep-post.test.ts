@@ -635,6 +635,7 @@ describe('no input produces an approval or a request for changes', () => {
           ),
           `setup ${i}`,
         )
+        assert.deepEqual(t.w.changed(), [], `setup ${i}: no Comment decision requests changes`)
         const asked = JSON.stringify(t.w.calls)
         assert.ok(!/APPROVE|REQUEST_CHANGES|"event"/.test(asked), asked)
       }

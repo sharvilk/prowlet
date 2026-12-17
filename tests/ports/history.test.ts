@@ -271,7 +271,7 @@ describe('the old database is never left open', () => {
             pull: null,
           },
         ],
-        pulls: [{ repo: 'acme/api', number: 1, approved: 1 }],
+        pulls: [{ repo: 'acme/api', number: 1, approved: 1, requests: 0, watchesApproval: true }],
       }),
       (error: unknown) => {
         assert.ok(error instanceof CarryError)

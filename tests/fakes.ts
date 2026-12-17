@@ -530,6 +530,9 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       approvalWriter: () => {
         throw new Error('no review writer in this test')
       },
+      requestWriter: () => {
+        throw new Error('no review writer in this test')
+      },
       submitWriter: () => {
         throw new Error('no review writer in this test')
       },

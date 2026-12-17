@@ -254,9 +254,9 @@ describe('the findings', () => {
       ['r1', 'x1', 'j1', 'm0', 'm1', 'n1'],
     )
     assert.deepEqual(detail.counts, { blocker: 1, major: 1, minor: 2, nit: 1 })
-    // a private draft lists the refuted finding too, and the owner's notice counts it
+    // a private draft lists the refuted finding too, but a refuted finding is not a problem: it is in no count
     assert.deepEqual(detailOf({ postedKind: 'draft' }).counts, {
-      blocker: 2,
+      blocker: 1,
       major: 1,
       minor: 2,
       nit: 1,
@@ -292,7 +292,7 @@ describe('the outcome line', () => {
   it('names a blocker beside a private draft', () =>
     assert.equal(
       one({ postedKind: 'draft' }),
-      'Not approved: 1 blocker. Kept as a private draft with 6 findings',
+      'Not approved: 1 blocker. Kept as a private draft with 5 findings',
     ))
   it('gives PRowlet’s own reason when it posted nothing and the head did not move', () =>
     assert.equal(
@@ -817,18 +817,15 @@ describe('the card of a review that left the pull request to its owner', () => {
   it('says what stopped it and where, what became of the findings, that it would not have been approved, and what to do', () => {
     const stop = cardOf(needsYou(), { coverage: { ...record().coverage, scan: SCAN } as never })
     assert.deepEqual(stop?.stopped.map(said), [
-      'An invisible character (U+FEFF, byte order mark) in tests/a.test.ts, line 38.',
-      'A phrase aimed at an AI reviewer in the description, line 3.',
-      'and 1 more.',
+      'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.',
+      'A phrase aimed at an AI reviewer is in the description, line 3.',
+      'The scan found 1 more place.',
     ])
     assert.equal(
-      stop?.posted,
-      'PRowlet posted nothing, so the author has not seen the 13 findings below.',
+      stop?.author,
+      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here.',
     )
-    assert.equal(
-      stop?.gate,
-      'The review also found things to fix, so it would not have been approved anyway: 1 major, 11 minors.',
-    )
+    assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
     assert.equal(
       said(stop?.todo ?? []),
       `Ask the author to write it as an escape (${BS}uFEFF), or review it yourself on GitHub.`,
@@ -836,7 +833,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.equal(stop?.copy, true)
   })
 
-  it('for a phrase in the description and no findings: no gate line, nothing to copy', () => {
+  it('for a phrase in the description and no findings: no approval row, nothing to copy', () => {
     const stop = cardOf(needsYou(), {
       findings: [],
       gate: 'PASS',
@@ -847,34 +844,143 @@ describe('the card of a review that left the pull request to its owner', () => {
       } as never,
     })
     assert.deepEqual(stop?.stopped.map(said), [
-      'A phrase aimed at an AI reviewer in the description.',
+      'A phrase aimed at an AI reviewer is in the description.',
     ])
-    assert.equal(stop?.posted, 'PRowlet posted nothing, and the review found nothing to flag.')
-    assert.equal(stop?.gate, null)
+    assert.equal(
+      stop?.author,
+      'PRowlet posted nothing on this commit, and the review found nothing to flag.',
+    )
+    assert.equal(stop?.approval, null)
     assert.equal(stop?.copy, false)
   })
 
-  it('for a reason that is not the scan (a fork), gives the same two facts and no places', () => {
+  it('for a reason that is not the scan (a fork), gives the author and approval rows and no places', () => {
     const stop = cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork }))
     assert.deepEqual(stop?.stopped, [])
     assert.equal(stop?.todo, null)
     assert.match(
-      stop?.posted ?? '',
-      /^PRowlet posted nothing, so the author has not seen the 13 findings/,
+      stop?.author ?? '',
+      /^PRowlet posted nothing on this commit\. Its findings \(1 major, 11 minors, 1 nit\)/,
     )
-    assert.match(stop?.gate ?? '', /would not have been approved anyway: 1 major, 11 minors\.$/)
+    assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
   })
 
   it('for a record made before the places were kept, has no places and keeps the same two facts', () => {
     const stop = cardOf(needsYou())
     assert.deepEqual(stop?.stopped, [])
     assert.equal(stop?.todo, null)
-    assert.ok(stop?.posted?.includes('13 findings'))
+    assert.ok(stop?.author?.includes('1 major, 11 minors, 1 nit'))
   })
 
   it('says a private draft holds the findings when that is where they are', () => {
     const stop = cardOf(needsYou(), { postedKind: 'draft' })
-    assert.ok(stop?.posted?.startsWith('PRowlet left the review in your private draft'))
+    assert.equal(
+      stop?.author,
+      'The findings (1 major, 11 minors, 1 nit) are in your private draft; the author has not seen it.',
+    )
+  })
+
+  it('says no approval row for minors alone, whatever the stored gate says', () => {
+    const stop = cardOf(needsYou(), {
+      findings: [finding('a', 'minor', 'a.ts', 1), finding('b', 'minor', 'a.ts', 2)],
+      gate: 'REVISE',
+    })
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /\(2 minors\)/)
+  })
+
+  it('counts a question of major rating as stopping an approval, and a refuted blocker as nothing', () => {
+    const unsure = { ...finding('q', 'major', 'a.ts', 1, false), verdict: 'unsure' }
+    const refuted = { ...finding('r', 'blocker', 'a.ts', 2, false), verdict: 'refuted' }
+    const stop = cardOf(needsYou(), {
+      findings: [unsure, refuted, finding('b', 'blocker', 'a.ts', 3)],
+    })
+    assert.equal(stop?.approval, 'The 1 blocker and 1 major would have stopped an approval too.')
+    assert.match(stop?.author ?? '', /\(1 blocker, 1 question\)/)
+    const onlyRefuted = cardOf(needsYou(), { findings: [refuted] })
+    assert.equal(onlyRefuted?.approval, null)
+    assert.match(onlyRefuted?.author ?? '', /found nothing to flag/)
+  })
+
+  it('reads the same counts as the outcome line, so the two cannot disagree', () => {
+    const refuted = { ...finding('r', 'blocker', 'a.ts', 2, false), verdict: 'refuted' }
+    const rec = record({
+      findings: [finding('b', 'blocker', 'a.ts', 3), refuted],
+      postedKind: 'draft',
+    })
+    const detail = pullDetail({ record: rec, usage: [] })
+    const story = pullStory(needsYou(), detail)
+    assert.equal(
+      story.review?.line,
+      'Not approved: 1 blocker. Kept as a private draft with 1 finding',
+    )
+    assert.equal(story.stop?.approval, 'The 1 blocker would have stopped an approval too.')
+    assert.match(story.stop?.author ?? '', /\(1 blocker\)/)
+  })
+
+  it('leaves a finding the owner dismissed since out of the counts and the approval row, and says so', () => {
+    const gone = { ...finding('d', 'major', 'a.ts', 1), dismissed: true as const }
+    const stop = cardOf(needsYou(), { findings: [gone, finding('m', 'minor', 'a.ts', 2)] })
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /\(1 minor; 1 dismissed since\)/)
+  })
+
+  it('leaves a finding the owner dismissed after the review out of every count, the header strip and the text for the author too', () => {
+    const rec = record({
+      findings: [finding('d', 'blocker', 'a.ts', 1), finding('m', 'minor', 'a.ts', 2)],
+      postedKind: 'nothing',
+    })
+    const holding = [
+      { id: 'F1', key: keyOfKept(finding('d', 'blocker', 'a.ts', 1)), dismissed: true },
+    ]
+    const detail = pullDetail({ record: rec, usage: [], holding })
+    assert.deepEqual(detail?.counts, { minor: 1 })
+    assert.deepEqual(detail?.blocking, { blocker: 0, major: 0 })
+    assert.equal(detail?.dismissed, 1)
+    assert.ok(!detail?.forAuthor?.includes('d title'), detail?.forAuthor ?? '')
+    const stop = pullStory(needsYou(), detail).stop
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /\(1 minor; 1 dismissed since\)/)
+    const live = pullDetail({
+      record: rec,
+      usage: [],
+      holding: [{ ...holding[0]!, dismissed: false }],
+    })
+    assert.deepEqual(live?.counts, { blocker: 1, minor: 1 })
+  })
+
+  it('says the earlier review was posted, with its commit, when one was', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ summary: NEEDS_YOU_SUMMARIES.pretrust_hit })],
+      jobs: [job()],
+      outcomes: [
+        {
+          jobId: 1,
+          kind: 'needs_you',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: A,
+          reviewId: null,
+          outcomeAt: NOW - 10 * MIN,
+        },
+        {
+          jobId: 0,
+          kind: 'posted',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: B,
+          reviewId: 7,
+          outcomeAt: NOW - 90 * MIN,
+        },
+      ] as never,
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.match(cardOf(view)?.author ?? '', /Its earlier review, on commit bbbbbbb, was posted\.$/)
+    assert.doesNotMatch(cardOf(needsYou())?.author ?? '', /earlier review/)
   })
 
   it('has no card when no review was kept, or the review is of another commit', () => {
@@ -884,7 +990,8 @@ describe('the card of a review that left the pull request to its owner', () => {
   })
 
   describe('asking again on the same commit', () => {
-    const SAME = 'The new review reads the same commit, so it will stop the same way.'
+    const SAME =
+      'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
     const queued = (over: Partial<QueuedJob> = {}): QueuedJob[] => [
       job(),
       job({ id: 2, state: 'queued', createdAt: NOW - 5 * MIN, updatedAt: NOW - 5 * MIN, ...over }),

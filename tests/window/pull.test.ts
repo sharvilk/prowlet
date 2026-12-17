@@ -16,6 +16,7 @@ type Pull = {
   pullView(doc: unknown, now: number, tab?: string): Node[]
   findingCard(finding: unknown, hold?: unknown, repo?: string | null): Node
   passPanel(detail: unknown): Node
+  summaryLine(detail: unknown): string
   verdictWords(finding: unknown): string
   clock(ms: number | null): string
   totalWords(ms: number): string
@@ -1359,14 +1360,14 @@ describe('the card of a review that left the pull request to its owner', () => {
   const STOP = {
     stopped: [
       [
-        'An invisible character (U+FEFF, byte order mark) in ',
+        'An invisible character (U+FEFF, byte order mark) is in ',
         { code: 'tests/a.test.ts' },
         ', line 38.',
       ],
-      ['and 2 more.'],
+      ['The scan found 2 more places.'],
     ],
-    posted: 'PRowlet posted nothing, so the author has not seen the 2 findings below.',
-    gate: 'The review also found things to fix, so it would not have been approved anyway: 1 major.',
+    author: 'PRowlet posted nothing on this commit. Its findings (1 major, 1 minor) are only here.',
+    approval: 'The 1 major would have stopped an approval too.',
     todo: [
       'Ask the author to write it as an escape (',
       { code: 'uFEFF' },
@@ -1403,20 +1404,94 @@ describe('the card of a review that left the pull request to its owner', () => {
     return why
   }
 
-  it('says what stopped it, what became of the findings, the gate, what to do and then where it is, in that order', () => {
-    const lines = nodesOf([whyOf(stopDoc({}))], (n) =>
-      String(n.attrs['class']).startsWith('why-line'),
-    ).map(textOf)
-    assert.deepEqual(lines.slice(0, 6), [
-      'An invisible character (U+FEFF, byte order mark) in tests/a.test.ts, line 38.',
-      'and 2 more.',
-      STOP.posted,
-      STOP.gate,
-      'Ask the author to write it as an escape (uFEFF), or review it yourself on GitHub.',
-      lines[5] ?? '',
+  const rowsOf = (nodes: Node[]): [string, string][] =>
+    nodesOf(nodes, (n) => n.attrs['class'] === 'stop-row').map((row) => [
+      textOf(row.children[0] as Node),
+      textOf(row.children[1] as Node),
     ])
-    assert.ok((lines[5] ?? '').includes('On commit b7d4e90'))
-    assert.ok(!lines.join('|').includes('Open it on GitHub and review it yourself'))
+
+  it('draws four labelled rows in order, then where it is', () => {
+    const why = whyOf(stopDoc({}))
+    assert.deepEqual(rowsOf([why]), [
+      [
+        'Stopped by',
+        'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.The scan found 2 more places.',
+      ],
+      ['The author', STOP.author],
+      ['Approval', STOP.approval],
+      [
+        'What to do',
+        'Ask the author to write it as an escape (uFEFF), or review it yourself on GitHub.',
+      ],
+    ])
+    assert.equal(nodesOf([why], (n) => n.tag === 'dl').length, 1)
+    assert.equal(nodesOf([why], (n) => n.tag === 'dt').length, 4)
+    const last = nodesOf([why], (n) => String(n.attrs['class']).startsWith('why-line')).map(textOf)
+    assert.ok((last[0] ?? '').includes('On commit b7d4e90'))
+    assert.ok(!textOf(why).includes('Open it on GitHub and review it yourself'))
+  })
+
+  it('leaves out a row with nothing true to say', () => {
+    const labels = (stop: Record<string, unknown>) =>
+      rowsOf([whyOf(stopDoc({ stop: { ...STOP, ...stop } }))]).map(([label]) => label)
+    assert.deepEqual(labels({ author: null }), ['Stopped by', 'Approval', 'What to do'])
+    assert.deepEqual(labels({ approval: null }), ['Stopped by', 'The author', 'What to do'])
+    assert.deepEqual(labels({ author: null, approval: null }), ['Stopped by', 'What to do'])
+  })
+
+  it('gives the author row the counts the header strip gives, a refuted finding in neither and nits in both', async () => {
+    const mk = (id: string, severity: string, over: Record<string, unknown> = {}) => ({
+      id,
+      severity,
+      category: 'correctness',
+      file: 'a.ts',
+      line: 1,
+      endLine: null,
+      text: `${id} title\nbody`,
+      kept: true,
+      lens: 'correctness',
+      verdict: 'confirmed',
+      ...over,
+    })
+    const rec = {
+      jobId: 1,
+      repo: 'acme/api',
+      number: 1,
+      headSha: HEAD,
+      baseSha: 'c'.repeat(40),
+      gate: 'REVISE',
+      reasons: [],
+      findingsText: '',
+      findings: [
+        mk('a', 'major'),
+        mk('b', 'minor'),
+        mk('c', 'minor'),
+        mk('n', 'nit'),
+        mk('r', 'blocker', { kept: false, verdict: 'refuted' }),
+      ],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'draft',
+      reviewId: 9,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: 1,
+    }
+    const { pullDetail } = await import('../../src/core/pullDetail.js')
+    const { authorSentence } = await import('../../src/core/stopCard.js')
+    const d = pullDetail({ record: rec as never, usage: [] })
+    assert.ok(d)
+    const strip = pull.summaryLine(d)
+    const inside = /\((.*)\)/.exec(authorSentence('draft', d.counts, 0, null) ?? '')?.[1]
+    assert.equal(inside, '1 major, 2 minors, 1 nit')
+    assert.ok(strip.startsWith(inside?.replaceAll(', ', ' \u00b7 ') ?? 'x'), strip)
+    assert.ok(!strip.includes('blocker'), strip)
   })
 
   it('draws the path as text in a code element, whatever it holds', () => {
@@ -1433,7 +1508,7 @@ describe('the card of a review that left the pull request to its owner', () => {
     const text = textOf(whyOf(stopDoc({ stop: { ...STOP, stopped: [], todo: null } })))
     assert.ok(text.includes('hidden characters or phrases aimed at an AI reviewer'))
     assert.ok(text.includes('Open it on GitHub and review it yourself.'))
-    assert.ok(text.includes(STOP.posted))
+    assert.ok(text.includes(STOP.author))
   })
 
   it('shows today’s card, with no new lines, when the story has none', () => {
@@ -1442,10 +1517,11 @@ describe('the card of a review that left the pull request to its owner', () => {
     assert.ok(textOf(whyOf(nodes)).includes('hidden characters or phrases'))
   })
 
-  it('says a new review of the same commit will stop the same way, when the story says so', () => {
-    const again = 'The new review reads the same commit, so it will stop the same way.'
+  it('says a new review of the same commit stops the same way unless PRowlet changed, when the story says so', () => {
+    const again =
+      'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
     assert.ok(textOf(whyOf(stopDoc({ stop: { ...STOP, again } }))).includes(again))
-    assert.ok(!textOf(whyOf(stopDoc({}))).includes('stop the same way'))
+    assert.ok(!textOf(whyOf(stopDoc({}))).includes('same stop'))
   })
 
   it('offers "Copy findings for the author" only when there are findings to copy and nothing was posted', () => {

@@ -6,10 +6,12 @@ import { describe, it } from 'node:test'
 
 import type { ScanStops } from '../../src/core/pretrust.js'
 import {
+  approvalSentence,
+  authorSentence,
+  countsPhrase,
   escapeOf,
   plainOf,
   readScan,
-  reviewFacts,
   stopLines,
   todoOf,
 } from '../../src/core/stopCard.js'
@@ -29,14 +31,14 @@ describe('what stopped the review', () => {
           cp: 0xfeff,
         }),
       ),
-      ['An invisible character (U+FEFF, byte order mark) in tests/a.test.ts, line 38.'],
+      ['An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.'],
     )
   })
 
   it('gives a character with no common name by its code alone, and a file with no line by its path', () => {
     assert.deepEqual(
       lines(stops({ source: 'added-line', code: 'tag-character', path: 'a.ts', cp: 0xe0041 })),
-      ['An invisible character (U+E0041) in a.ts.'],
+      ['An invisible character (U+E0041) is in a.ts.'],
     )
   })
 
@@ -45,25 +47,46 @@ describe('what stopped the review', () => {
       lines(
         stops({ source: 'added-line', code: 'bidi-control', path: 'a.ts', line: 3, cp: 0x202e }),
       )[0] ?? '',
-      /^A text-direction control character \(U\+202E, right-to-left override\) in a\.ts, line 3\.$/,
+      /^A text-direction control character \(U\+202E, right-to-left override\) is in a\.ts, line 3\.$/,
     )
   })
 
   it('says a phrase aimed at an AI reviewer is in the description, with its line when it is not the first', () => {
     assert.deepEqual(lines(stops({ source: 'body', code: 'ignore-prior' })), [
-      'A phrase aimed at an AI reviewer in the description.',
+      'A phrase aimed at an AI reviewer is in the description.',
     ])
     assert.deepEqual(lines(stops({ source: 'body', code: 'ignore-prior', line: 4 })), [
-      'A phrase aimed at an AI reviewer in the description, line 4.',
+      'A phrase aimed at an AI reviewer is in the description, line 4.',
     ])
     assert.deepEqual(lines(stops({ source: 'commit', code: 'force-approve' })), [
-      'A phrase aimed at an AI reviewer in a commit message.',
+      'A phrase aimed at an AI reviewer is in a commit message.',
     ])
   })
 
-  it('says "and N more" when the scan found more than it kept, and says nothing about the text that matched', () => {
+  it('says how many more places the scan found than it kept, and nothing about the text that matched', () => {
     const scan = { ...stops({ source: 'title', code: 'ignore-prior' }), total: 4 }
-    assert.deepEqual(lines(scan), ['A phrase aimed at an AI reviewer in the title.', 'and 3 more.'])
+    assert.deepEqual(lines(scan), [
+      'A phrase aimed at an AI reviewer is in the title.',
+      'The scan found 3 more places.',
+    ])
+    assert.deepEqual(lines({ ...scan, total: 2 }).slice(1), ['The scan found 1 more place.'])
+  })
+
+  it('gives every sentence a verb', () => {
+    const all = stopLines({
+      total: 9,
+      signals: [
+        { source: 'added-line', code: 'bom-inside', path: 'a.ts', line: 1, cp: 0xfeff },
+        { source: 'added-line', code: 'bom-inside' },
+        { source: 'file-name', code: 'zero-width', path: 'b.ts' },
+        { source: 'title', code: 'force-approve' },
+        { source: 'body', code: 'scan-truncated' },
+        { source: 'body', code: 'scan-error' },
+        { source: 'body', code: 'signal-limit' },
+      ],
+    }).map(plainOf)
+    for (const sentence of all)
+      assert.match(sentence, /\b(is|are|found|could not|holds)\b/, sentence)
   })
 
   it('puts a path in a code piece, never in the words around it', () => {
@@ -95,6 +118,16 @@ describe('what to do', () => {
     assert.equal(escapeOf(0xe0041), `${String.fromCharCode(92)}u{E0041}`)
   })
 
+  it('asks for an escape only for a character in a source line; in a title, commit message or file name it asks to remove it', () => {
+    for (const source of ['title', 'commit', 'file-name'] as const) {
+      assert.equal(
+        plainOf(todoOf(stops({ source, code: 'bom-inside', cp: 0xfeff })) ?? []),
+        'Ask the author to remove it, or review it yourself on GitHub.',
+        source,
+      )
+    }
+  })
+
   it('for a hidden character in the description, asks to remove it; for a phrase, to reword it', () => {
     assert.equal(
       plainOf(todoOf(stops({ source: 'body', code: 'zero-width' })) ?? []),
@@ -111,53 +144,114 @@ describe('what to do', () => {
   })
 })
 
-describe('what became of the findings, and whether it would have been approved', () => {
-  it('says nothing was posted, so the author has not seen the findings, and counts them as the card does', () => {
-    const f = reviewFacts('nothing', 'REVISE', { major: 1, minor: 11, nit: 3 })
+describe('the author row', () => {
+  const COUNTS = { major: 1, minor: 11, nit: 1 }
+  it('says nothing was posted on this commit and gives the counts as the header strip does, nits included', () => {
     assert.equal(
-      f.posted,
-      'PRowlet posted nothing, so the author has not seen the 15 findings below.',
+      authorSentence('nothing', COUNTS, 0, null),
+      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here.',
+    )
+    assert.equal(
+      countsPhrase({ blocker: 1, question: 2, nit: 1, minor: 1 }),
+      '1 blocker, 1 minor, 2 questions, 1 nit',
     )
   })
 
-  it('says the findings are in the private draft for a draft', () => {
+  it('adds the earlier posted review, with its commit', () => {
     assert.equal(
-      reviewFacts('draft', 'REVISE', { minor: 1 }).posted,
-      'PRowlet left the review in your private draft, so the author has not seen the 1 finding below.',
+      authorSentence('nothing', COUNTS, 0, 'abc1234def'),
+      'PRowlet posted nothing on this commit. Its findings (1 major, 11 minors, 1 nit) are only here. Its earlier review, on commit abc1234, was posted.',
     )
   })
 
-  it('says the review found nothing when it found nothing, and says nothing of the author after a Comment', () => {
-    assert.match(reviewFacts('nothing', 'PASS', {}).posted ?? '', /found nothing to flag/)
-    assert.equal(reviewFacts('comment', 'REVISE', { major: 1 }).posted, null)
-  })
-
-  it('says it would not have been approved anyway only when the stored gate says no, with the problems counted', () => {
+  it('says the findings are in the private draft and the author has not seen it', () => {
     assert.equal(
-      reviewFacts('nothing', 'REVISE', { major: 1, minor: 11, nit: 2, question: 1 }).gate,
-      'The review also found things to fix, so it would not have been approved anyway: 1 major, 11 minors.',
+      authorSentence('draft', { minor: 1 }, 0, null),
+      'The findings (1 minor) are in your private draft; the author has not seen it.',
     )
-    assert.equal(reviewFacts('nothing', 'PASS', { nit: 2 }).gate, null)
-    assert.equal(reviewFacts('nothing', 'STOP', { major: 1 }).gate, null)
-    assert.equal(reviewFacts('nothing', 'REVISE', { question: 2 }).gate, null)
   })
 
-  it('never says the review would have been approved', () => {
-    for (const gate of ['PASS', 'REVISE', 'STOP']) {
-      for (const kind of ['nothing', 'draft', 'comment']) {
-        const f = reviewFacts(kind, gate, { minor: 2 })
-        assert.ok(
-          !/would have been approved(?! anyway)|would be approved|was clean/i.test(
-            `${f.posted} ${f.gate}`,
-          ),
-        )
-        assert.ok(!/would not have been approved/.test(f.posted ?? ''))
-      }
-    }
+  it('says a dismissal after the counts, and when every finding was dismissed', () => {
+    assert.equal(
+      authorSentence('nothing', { minor: 1 }, 2, null),
+      'PRowlet posted nothing on this commit. Its findings (1 minor; 2 dismissed since) are only here.',
+    )
+    assert.equal(
+      authorSentence('nothing', {}, 1, null),
+      'PRowlet posted nothing on this commit, and its findings were all dismissed since.',
+    )
+  })
+
+  it('says the review found nothing when it found nothing, and has no row after a posted review', () => {
+    assert.match(authorSentence('nothing', {}, 0, null) ?? '', /found nothing to flag/)
+    assert.equal(authorSentence('comment', { major: 1 }, 0, null), null)
+    assert.equal(authorSentence('approval', { major: 1 }, 0, null), null)
+  })
+})
+
+describe('the approval row', () => {
+  it('names the standing blockers and majors that stop an approval in every mode', () => {
+    assert.equal(
+      approvalSentence({ blocker: 0, major: 1 }),
+      'The 1 major would have stopped an approval too.',
+    )
+    assert.equal(
+      approvalSentence({ blocker: 1, major: 2 }),
+      'The 1 blocker and 2 majors would have stopped an approval too.',
+    )
+  })
+
+  it('has no row when none stands, so minors alone say nothing about an approval', () => {
+    assert.equal(approvalSentence({ blocker: 0, major: 0 }), null)
   })
 })
 
 describe('reading the stored places again', () => {
+  it('keeps at most five places and counts the rest', () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      source: 'body',
+      code: 'force-approve',
+      line: i + 1,
+    }))
+    const read = readScan({ total: 8, signals: many })
+    assert.equal(read?.signals.length, 5)
+    assert.deepEqual(lines(read as ScanStops).slice(-1), ['The scan found 3 more places.'])
+  })
+
+  it('shows a hidden or bidirectional character in a path as its mark, and the name stays true', () => {
+    const rlo = String.fromCharCode(0x202e)
+    const read = readScan({
+      total: 1,
+      signals: [
+        {
+          source: 'added-line',
+          code: 'bidi-control',
+          path: `src/a${rlo}b.ts`,
+          line: 1,
+          cp: 0x202e,
+        },
+      ],
+    })
+    assert.equal(read?.signals[0]?.path, 'src/a<U+202E>b.ts')
+    assert.ok(!plainOf(stopLines(read as ScanStops)[0] ?? []).includes(rlo))
+  })
+
+  it('names a character only when the scan counts it under the same code', () => {
+    const read = readScan({
+      total: 3,
+      signals: [
+        { source: 'added-line', code: 'bom-inside', path: 'a.ts', line: 1, cp: 0x41 },
+        { source: 'added-line', code: 'bom-inside', path: 'a.ts', line: 2, cp: 0x200b },
+        { source: 'body', code: 'force-approve', cp: 0xfeff },
+      ],
+    })
+    assert.deepEqual(
+      read?.signals.map((s) => s.cp),
+      [undefined, undefined, undefined],
+    )
+    assert.equal(lines(read as ScanStops)[0], 'An invisible character is in a.ts, line 1.')
+  })
+
   it('drops an unknown source or code, a bad number and a non-object, and keeps the total', () => {
     const read = readScan({
       total: 9,

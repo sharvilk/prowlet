@@ -109,4 +109,52 @@ describe('the findings copied for the author', () => {
     assert.ok(text.length <= AUTHOR_TEXT_CHARS + 200, String(text.length))
     assert.match(text, /\n\n\d+ more findings are not copied here\.$/)
   })
+
+  describe('whatever the store holds, the copy is safe to paste', () => {
+    const hostile = (body: string, title = 'Plain title'): string =>
+      textOf([finding('h', { text: `${title}\n${body}` })]) ?? ''
+    const ZW = String.fromCharCode(0x200b)
+    const RLO = String.fromCharCode(0x202e)
+    const FENCE = '`'.repeat(3)
+
+    it('has no live mention', () => {
+      const text = hostile('Ask @octocat or @acme/team to look.', 'Hi @octocat')
+      assert.ok(!/(?<!`)@(octocat|acme)/.test(text), text)
+    })
+
+    it('has no link that hides its target and no bare link', () => {
+      const text = hostile(
+        'See [the docs](http://evil.example/x) and https://evil.example/y or www.evil.example.',
+      )
+      assert.ok(!text.includes('](http'), text)
+      assert.ok(!/https?:\/\//.test(text), text)
+      assert.ok(!/evil\.example/.test(text), text)
+    })
+
+    it('has no open code fence', () => {
+      const text = hostile(`Try this:\n${FENCE}js\nrun()\n`)
+      assert.ok(!text.includes(FENCE), text)
+    })
+
+    it('has no hidden character, in the title, the explanation or the file name', () => {
+      const text =
+        textOf([finding('h', { file: `src/a${RLO}b.ts`, text: `Ti${ZW}tle\nBo${RLO}dy` })]) ?? ''
+      assert.ok(!/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(text), text)
+      assert.ok(text.includes('Title'), text)
+    })
+
+    it('has no bot command at the start of a line, and no severity the list does not hold', () => {
+      const text = textOf([
+        finding('h', { text: 'Title\n/approve now', severity: 'fatal<script>' }),
+      ])
+      assert.ok(!/^\/approve/m.test(text ?? ''), text ?? '')
+      assert.ok(!(text ?? '').includes('<script>'), text ?? '')
+    })
+
+    it('leaves a text that cannot be made safe out, and says so', () => {
+      const text = hostile('Key AKIAIOSFODNN7EXAMPLE and a path /Users/someone/secret.txt')
+      assert.ok(!text.includes('AKIAIOSFODNN7EXAMPLE'), text)
+      assert.ok(!text.includes('/Users/someone'), text)
+    })
+  })
 })

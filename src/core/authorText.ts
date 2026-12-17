@@ -1,10 +1,13 @@
 // The findings of a review that wrote nothing on GitHub, as plain Markdown the owner can paste to the author: severity,
 // place, title and explanation of each finding that stands, questions as questions, nits left out. It is made from the
-// record's findings (already cleaned when kept) and cleaned the way a posted review is: a place in a code span with no
-// backtick or tag in it, and no HTML comment opening. Nothing here is sent anywhere.
+// record's findings and cleaned again here, whatever the store holds, the way a posted review's text is cleaned: the
+// title and explanation through the findings cleaner (no live mention, no link that hides its target, no bare link, no
+// open code fence, no hidden character, no command line), a place in a code span with no backtick or tag in it, and no
+// HTML comment opening. A text the cleaner cannot make safe is left out and said so. Nothing here is sent anywhere.
 //
 //   DetailFinding[] ─ listed or a question, above a nit ─► **Major: title** (`path:line`) + explanation, one block each
 
+import { SEVERITIES, scrubText } from './findings.js'
 import { QUESTION_LEAD, inert, shown } from './publisher.js'
 import type { DetailFinding } from './pullDetail.js'
 
@@ -12,6 +15,17 @@ import type { DetailFinding } from './pullDetail.js'
 export const AUTHOR_TEXT_CHARS = 50_000
 
 const sentence = (severity: string): string => severity.charAt(0).toUpperCase() + severity.slice(1)
+
+/** A severity word from the fixed list; anything else a record holds reads as a nit. */
+const severityWord = (severity: string): string =>
+  (SEVERITIES as readonly string[]).includes(severity) ? severity : 'nit'
+
+/** The text as the findings cleaner would write it; null when it cannot be made safe. */
+const cleaned = (text: string, kind: 'line' | 'prose'): string | null =>
+  scrubText(text, kind)?.text ?? null
+
+const TITLE_WITHHELD = 'A finding'
+const BODY_WITHHELD = 'The explanation is not copied here: it could not be made safe to paste.'
 
 function place(f: DetailFinding): string {
   if (f.line === null) return shown(f.file)
@@ -21,16 +35,20 @@ function place(f: DetailFinding): string {
 
 function block(f: DetailFinding): string {
   const question = f.posted === 'question'
-  const label = question ? `Question (${f.severity})` : sentence(f.postedSeverity)
+  const label = question
+    ? `Question (${severityWord(f.severity)})`
+    : sentence(severityWord(f.postedSeverity))
   const also =
     f.alsoAt.length === 0
       ? ''
       : `\n\nAlso at ${f.alsoAt.map((a) => shown(a.line === null ? a.file : `${a.file}:${a.line}`)).join(', ')}.`
-  const paragraphs = [question ? QUESTION_LEAD : null, f.body.trim() === '' ? null : inert(f.body)]
+  const body = f.body.trim() === '' ? null : (cleaned(f.body, 'prose') ?? BODY_WITHHELD)
+  const paragraphs = [question ? QUESTION_LEAD : null, body === null ? null : inert(body)]
     .filter((p) => p !== null)
     .map((p) => `\n\n${p}`)
     .join('')
-  return `**${inert(`${label}: ${f.title}`)}** (${place(f)})${paragraphs}${also}`
+  const title = cleaned(f.title, 'line') ?? TITLE_WITHHELD
+  return `**${inert(`${label}: ${title}`)}** (${place(f)})${paragraphs}${also}`
 }
 
 /** Whether a finding is one the author would be told: written up as listed or as a question, and above a nit. */
