@@ -64,8 +64,8 @@ import {
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
-import { scanPreTrust } from './pretrust.js'
-import type { HiddenInCode, PreTrustResult } from './pretrust.js'
+import { locateSignals, scanPreTrust } from './pretrust.js'
+import type { HiddenInCode, PreTrustResult, ScanStops } from './pretrust.js'
 import {
   NOT_APPROVED_SENTENCES,
   REQUEST_STANDING_WAIT_CLAUSE,
@@ -285,6 +285,8 @@ export type PublishStepResult = {
   draftText?: string
   /** The review that was written is a request for changes (a recorded one, or one found and adopted): the review record says so. */
   requested?: true
+  /** Where the pre-trust scan hit, when it is what stopped the review. For the review record only. */
+  scan?: ScanStops
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -329,7 +331,7 @@ const REQUEST_FAILED_SUMMARY =
   'The request for changes could not be posted, so the review stays a private draft for you to send.'
 /** Said once per pull request when PRowlet cannot look through its reviews for a request of its own, so it makes none. */
 export const REQUEST_TOO_MANY_REVIEWS_SENTENCE =
-  'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.'
+  'PRowlet does not request changes on a pull request with 500 reviews or more: it cannot read them all.'
 /** Why a decided request went out as a Comment; the Comment's own last look speaks for itself. */
 export const NOT_REQUESTED_SUMMARIES: Readonly<
   Record<Exclude<NotRequestedWhy, NotPostedWhy>, string>
@@ -524,16 +526,17 @@ type Plan = {
   viewer: string | null
   /** The pull request's state at the reviewed head, read once for the decision; undefined when the decision did not need it. */
   state?: PrState | null
+  /** Where the pre-trust scan hit, when it is what stopped the review. */
+  scan?: ScanStops
 }
 
 const total = (f: PublishFindings): number =>
   f.blocking.length + f.questions.length + f.dropped.length + f.nits.length
 
-/** Findings by severity, and the ones the verifier could not disprove as questions; a posted Comment never lists what the verifier dropped, so they are not counted for one. */
-function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
-  const shown = postedComment ? [] : f.dropped
+/** Findings by severity, and the ones the verifier could not disprove as questions; a finding the verifier dropped is left out of every kind of review, the same count the page shows. */
+function countsOf(f: PublishFindings): FindingCounts {
   return {
-    ...countFindings([...f.blocking, ...shown, ...f.nits]),
+    ...countFindings([...f.blocking, ...f.nits]),
     ...(f.questions.length > 0 ? { question: f.questions.length } : {}),
   }
 }
@@ -737,6 +740,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
+    ...(decision.kind === 'needs-you' && decision.reason === 'pretrust_hit'
+      ? { scan: locateSignals(input.diff, preTrust.signals) }
+      : {}),
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
@@ -779,20 +785,20 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
     case 'approve':
       return {
         ...done,
-        notification: dryApprovedNotification(notified, countsOf(findings, true), now),
+        notification: dryApprovedNotification(notified, countsOf(findings), now),
         note: `would approve (${decision.reason})`,
       }
     case 'comment':
       return {
         ...done,
-        notification: dryPostedNotification(notified, countsOf(findings, true), now),
+        notification: dryPostedNotification(notified, countsOf(findings), now),
         note: `would post a Comment review (${decision.reason})`,
       }
     case 'request-changes':
       return {
         ...done,
         notification: {
-          ...dryPostedNotification(notified, countsOf(findings, true), now),
+          ...dryPostedNotification(notified, countsOf(findings), now),
           summary: requestSummary(p),
         },
         note: `would request changes (${decision.reason})`,
@@ -803,7 +809,7 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
       if (decision.kind === 'draft') {
         return {
           ...done,
-          notification: dryDraftNotification(notified, countsOf(findings, false), now),
+          notification: dryDraftNotification(notified, countsOf(findings), now),
           note: `would leave a private draft (${decision.reason})`,
         }
       }
@@ -882,7 +888,7 @@ function recorded(
   why?: NotPostedWhy,
 ): PublishStepResult {
   const { decision } = p
-  const counts = countsOf(p.findings, false)
+  const counts = countsOf(p.findings)
   // A Comment that ends as a draft was not posted, and the owner is told why: the last look refused it
   // (`why`), or a draft of the same head was already pending.
   const summary =
@@ -1377,7 +1383,7 @@ function posted(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
-      counts: countsOf(p.findings, true),
+      counts: countsOf(p.findings),
       ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(
@@ -1434,7 +1440,7 @@ function requested(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
-      counts: countsOf(p.findings, true),
+      counts: countsOf(p.findings),
       summary: requestSummary(p),
     }),
     ...outcomeFor(input, p, 'posted', reviewId),
@@ -1495,16 +1501,22 @@ function approved(
 ): PublishStepResult {
   const { decision } = p
   const minors = p.findings.blocking.length
+  const asked = p.findings.questions.length
+  // Every question of an approval is a minor one, asked in the open part of its body.
+  const counted = [
+    ...(minors > 0 ? [`${minors} minor ${minors === 1 ? 'finding' : 'findings'}`] : []),
+    ...(asked > 0 ? [`${asked} ${asked === 1 ? 'question' : 'questions'}`] : []),
+  ].join(' and ')
   const told = withRedactionClause(
     decision.kind === 'approve' && decision.reason === 'approved_with_comments'
-      ? `${APPROVED_WITH_PREFIX}${minors} minor ${minors === 1 ? 'finding' : 'findings'} (${input.approval.approvalMode ?? 'balanced'} mode).`
+      ? `${APPROVED_WITH_PREFIX}${counted} (${input.approval.approvalMode ?? 'balanced'} mode).`
       : undefined,
     p,
   )
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'approved',
-      counts: countsOf(p.findings, true),
+      counts: countsOf(p.findings),
       ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, 'approved', reviewId),
@@ -1524,7 +1536,7 @@ function keptAsDraft(
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
-      counts: countsOf(p.findings, false),
+      counts: countsOf(p.findings),
       summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
@@ -1810,7 +1822,7 @@ async function liveEffect(
       return {
         notification: reviewNotification(input, result.reviewId, {
           kind: 'needs_you',
-          counts: countsOf(p.findings, false),
+          counts: countsOf(p.findings),
           summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
         }),
         ...outcomeFor(input, p, 'needs_you', result.reviewId),
@@ -1835,7 +1847,7 @@ async function liveEffect(
       return {
         notification: reviewNotification(input, result.reviewId, {
           kind: 'needs_you',
-          counts: countsOf(p.findings, false),
+          counts: countsOf(p.findings),
           summary: result.maybePosted ? MAYBE_APPROVED_SUMMARY : APPROVAL_FAILED_SUMMARY,
         }),
         ...outcomeFor(
@@ -1977,8 +1989,9 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
       tookBack = true
       p = await plan(input)
     }
-    if (input.dry) return dryEffect(input, p)
-    const step = await liveEffect(input, p, trace, tookBack)
+    const found = p.scan === undefined ? {} : { scan: p.scan }
+    if (input.dry) return { ...dryEffect(input, p), ...found }
+    const step = { ...(await liveEffect(input, p, trace, tookBack)), ...found }
     // What a checked review answered fixed is kept whether or not its Comment could be written: the next review is asked
     // only about what this one still listed, so a key dropped here would never be asked about again.
     if (!tookBack && fixed.keep !== undefined) {

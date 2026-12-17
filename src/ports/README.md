@@ -592,7 +592,7 @@ in one push has to be remembered until the others are fixed too. It never touche
 `markOwnDismissal(jobId)` sets `own_dismissal` on the live row; `clearRequest` calls it right before it sends a dismissal.
 `settleChangeRequest(.., 'already_dismissed', ..)` sets `dismissed_by_owner` only when `own_dismissal` is not set, and every other
 reason clears it. `hasOwnerDismissedRequest(repo, number)` is true while a row of the pull request has it, and `requestReview` (the
-owner asking for a review, from the command line or the window) clears it on every row of the pull request and marks nothing
+owner asking for a review, from the command line or the window, when the ask is accepted; a refused ask clears nothing) clears it on every row of the pull request and marks nothing
 on a request that stands, so a dismissal made after the ask is still the owner's.
 
 `listLostChangeRequests(since, limit)` gives the rows given up as `lost` with no review id since a time (newest first), and

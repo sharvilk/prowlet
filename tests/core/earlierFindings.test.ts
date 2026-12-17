@@ -601,26 +601,32 @@ describe('a review that checks the earlier findings', () => {
     assert.equal(decisionOf(panel).kind, 'comment')
   })
 
-  it('an earlier finding answered unsure is a question and holds the approval', async () => {
-    const earlier = earlierOf({ severity: 'minor' })
-    const { panel } = await review({
-      earlier,
-      followup: {
-        answers: [{ id: 'E1', answer: 'unsure', cited: 'the schema is not in the checkout' }],
-      },
-    })
-    assert.deepEqual(panel.blocking, [])
-    assert.deepEqual(
-      panel.dropped.map((f) => [f.id, f.verdict]),
-      [['E1', 'unsure']],
-    )
-    const verdict = panelVerdict(panel)
-    assert.ok(verdict.ok)
-    if (!verdict.ok) return
-    assert.equal(verdict.verdict.questions, 1)
-    assert.equal(verdict.verdict.earlierUnsure, 1)
-    assert.equal(verdict.findings.questions.length, 1)
-    assert.equal(decisionOf(panel).kind, 'comment')
+  it('an earlier finding answered unsure is a question; a minor one counts as a minor, any other holds the approval', async () => {
+    for (const [severity, expected] of [
+      ['minor', 'approve'],
+      ['major', 'comment'],
+    ] as const) {
+      const earlier = earlierOf({ severity })
+      const { panel } = await review({
+        earlier,
+        followup: {
+          answers: [{ id: 'E1', answer: 'unsure', cited: 'the schema is not in the checkout' }],
+        },
+      })
+      assert.deepEqual(panel.blocking, [])
+      assert.deepEqual(
+        panel.dropped.map((f) => [f.id, f.verdict]),
+        [['E1', 'unsure']],
+      )
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      if (!verdict.ok) return
+      assert.equal(verdict.verdict.questions, 1)
+      assert.equal(verdict.verdict.questionMinors, severity === 'minor' ? 1 : 0)
+      assert.equal(verdict.verdict.earlierUnsure, 1)
+      assert.equal(verdict.findings.questions.length, 1)
+      assert.equal(decisionOf(panel).kind, expected, severity)
+    }
   })
 
   it('an earlier question the check finds still there stays a question, never a blocking finding', async () => {

@@ -22,6 +22,7 @@ import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
 import { cleanLine } from './notifyEvent.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
+import { plainOf, readScan, stopLines } from './stopCard.js'
 import type { StoredDismissal, StoredReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 
@@ -62,6 +63,11 @@ export type HoldingFinding = {
   kind: EarlierKind
   /** It is a security finding (security category or lens). */
   security: boolean
+  /**
+   * It is a plain minor question: rated minor, not a security finding and not about whether the pull request does what
+   * it says. An approval counts it as one minor toward the mode's limit; it does not hold the approval by itself.
+   */
+  countsAsMinor: boolean
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
@@ -124,6 +130,12 @@ export function holdingFindingsOf(
       title: finding.title,
       kind: finding.kind,
       security,
+      countsAsMinor:
+        finding.kind === 'question' &&
+        finding.severity === 'minor' &&
+        !security &&
+        finding.lens !== 'intent' &&
+        !finding.claim,
       ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'
@@ -296,6 +308,8 @@ export type FindingsView = {
   holding: HoldingFinding[]
   /** `D1`, `D2`, ...: live dismissals of findings the newest record does not have, oldest first; they can still be undone. */
   gone: GoneDismissal[]
+  /** The first thing that stopped the review, in one line with where (the pre-trust scan's hit); absent when none is kept. */
+  stop?: string
 }
 
 const SHOWN_MAX = 200
@@ -331,7 +345,14 @@ export function findingsViewOf(
       reason: cleanLine(entry.reason, REASON_MAX),
       at: entry.dismissedAt,
     }))
-  return { head: record.headSha, holding, gone }
+  const scan = readScan(record.coverage?.scan)
+  const first = scan === null ? undefined : stopLines(scan)[0]
+  return {
+    head: record.headSha,
+    holding,
+    gone,
+    ...(first === undefined ? {} : { stop: cleanLine(plainOf(first), SHOWN_MAX) }),
+  }
 }
 
 /** What a finding of a review record is called on a screen: the number the findings view gives it, or a label no command accepts. */

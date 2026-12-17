@@ -57,7 +57,12 @@ export function changedFilesOf(diff: string): ChangedFile[] {
     else sections.at(-1)?.push(row)
   }
   if (sections.length === 0) {
-    return parsed.map((f) => ({ path: f.path, oldPath: f.oldPath, changedLines: null }))
+    return parsed.map((f) => ({
+      path: f.path,
+      oldPath: f.oldPath,
+      changedLines: null,
+      modes: f.modes,
+    }))
   }
   const lines = new Map<string, string[]>()
   for (const section of sections) {
@@ -69,5 +74,6 @@ export function changedFilesOf(diff: string): ChangedFile[] {
     path: f.path,
     oldPath: f.oldPath,
     changedLines: lines.get(f.path) ?? null,
+    modes: f.modes,
   }))
 }

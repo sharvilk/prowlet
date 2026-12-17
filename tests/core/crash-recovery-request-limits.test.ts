@@ -72,7 +72,7 @@ describe('GitHub limits the writes', () => {
 
 describe('a pull request with more reviews than PRowlet reads', () => {
   const SENTENCE =
-    'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.'
+    'PRowlet does not request changes on a pull request with 500 reviews or more: it cannot read them all.'
 
   it('the owner is told once that no request is made on it; every review is an ordinary Comment', async () => {
     const w = world(folder)

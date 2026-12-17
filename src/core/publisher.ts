@@ -543,7 +543,7 @@ const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u{2028}\u{2029}\u{fff
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
 /** A name or path from outside, safe to show in a code span on one line: no breaks, no tags, no backticks. */
-function shown(text: string): string {
+export function shown(text: string): string {
   const flat = text
     .replace(LONE_SURROGATE, '\uFFFD')
     .replace(INVISIBLE, ' ')
@@ -557,7 +557,7 @@ function shown(text: string): string {
 }
 
 /** Text that is not PRowlet's own (a cleaned finding's words) with any HTML comment opening made inert. */
-function inert(text: string): string {
+export function inert(text: string): string {
   return text.replace(/<!--/g, '&lt;!--')
 }
 
@@ -582,7 +582,8 @@ function heading(finding: CleanedFinding, kind: Kind = 'finding'): string {
 }
 
 /** The fixed sentence that opens a question's text, so it reads as one. */
-const QUESTION_LEAD = 'PRowlet could not rule this out. Could you confirm whether it is a problem?'
+export const QUESTION_LEAD =
+  'PRowlet could not rule this out. Could you confirm whether it is a problem?'
 
 /** The most other places the sentence names; the rest are counted. */
 const MAX_NAMED = 3
@@ -646,7 +647,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
 type Detail = { folded: Folded | undefined; diagrams: boolean }
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
-function diagramBlock(diagram: string): string {
+export function diagramBlock(diagram: string): string {
   const fence = fenceFor(diagram)
   return `${fence}text\n${diagram}\n${fence}`
 }

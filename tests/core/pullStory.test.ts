@@ -8,6 +8,7 @@ import { keyOfKept } from '../../src/core/earlierFindings.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
+import type { PullStory } from '../../src/core/pullStory.js'
 import { QUEUE_SECTIONS, stateWords } from '../../src/core/stateWords.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
@@ -253,9 +254,9 @@ describe('the findings', () => {
       ['r1', 'x1', 'j1', 'm0', 'm1', 'n1'],
     )
     assert.deepEqual(detail.counts, { blocker: 1, major: 1, minor: 2, nit: 1 })
-    // a private draft lists the refuted finding too, and the owner's notice counts it
+    // a private draft lists the refuted finding too, but a refuted finding is not a problem: it is in no count
     assert.deepEqual(detailOf({ postedKind: 'draft' }).counts, {
-      blocker: 2,
+      blocker: 1,
       major: 1,
       minor: 2,
       nit: 1,
@@ -291,7 +292,7 @@ describe('the outcome line', () => {
   it('names a blocker beside a private draft', () =>
     assert.equal(
       one({ postedKind: 'draft' }),
-      'Not approved: 1 blocker. Kept as a private draft with 6 findings',
+      'Not approved: 1 blocker. Kept as a private draft with 5 findings',
     ))
   it('gives PRowlet’s own reason when it posted nothing and the head did not move', () =>
     assert.equal(
@@ -772,5 +773,303 @@ describe('a backlog job says how it entered the backlog', () => {
       /^In the backlog: found after the first start, but the request was already open before it/,
     )
     assert.equal(words.includes('open at the first start'), false)
+  })
+})
+
+// A review ran on commit A and the scan stopped it: what the card says, in order.
+describe('the card of a review that left the pull request to its owner', () => {
+  const BS = String.fromCharCode(92)
+  const SCAN = {
+    total: 3,
+    signals: [
+      { source: 'added-line', code: 'bom-inside', path: 'tests/a.test.ts', line: 38, cp: 0xfeff },
+      { source: 'body', code: 'ignore-prior', line: 3 },
+    ],
+  }
+  const many = [
+    finding('j1', 'major', 'a.ts', 2),
+    ...Array.from({ length: 11 }, (_, i) => finding(`m${i}`, 'minor', 'b.ts', i + 1)),
+    finding('n1', 'nit', 'a.ts', 1),
+  ]
+  const needsYou = (
+    over: { why?: string; jobs?: QueuedJob[]; head?: string } = {},
+  ): ReturnType<typeof pullView> =>
+    pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ summary: over.why ?? NEEDS_YOU_SUMMARIES.pretrust_hit })],
+      jobs: over.jobs ?? [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+  const cardOf = (
+    view: ReturnType<typeof pullView>,
+    over: Partial<NewReviewRecord> = {},
+  ): PullStory['stop'] => {
+    const detail = pullDetail({ record: record({ findings: many, ...over }), usage: [] })
+    return pullStory(view, detail).stop
+  }
+  const said = (pieces: readonly unknown[]): string =>
+    pieces.map((p) => (typeof p === 'string' ? p : (p as { code: string }).code)).join('')
+
+  it('says what stopped it and where, what became of the findings, that it would not have been approved, and what to do', () => {
+    const stop = cardOf(needsYou(), { coverage: { ...record().coverage, scan: SCAN } as never })
+    assert.deepEqual(stop?.stopped.map(said), [
+      'An invisible character (U+FEFF, byte order mark) is in tests/a.test.ts, line 38.',
+      'A phrase aimed at an AI reviewer is in the description, line 3.',
+      'The scan found 1 more place.',
+    ])
+    assert.equal(
+      stop?.author,
+      'This review was not posted, so the author has not seen it. It found 1 major, 11 minors, 1 nit.',
+    )
+    assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
+    assert.equal(
+      said(stop?.todo ?? []),
+      `Ask the author to write it as an escape (${BS}uFEFF), or review it yourself on GitHub.`,
+    )
+    assert.equal(stop?.copy, true)
+  })
+
+  it('for a phrase in the description and no findings: no approval row, nothing to copy', () => {
+    const stop = cardOf(needsYou(), {
+      findings: [],
+      gate: 'PASS',
+      reasons: [],
+      coverage: {
+        ...record().coverage,
+        scan: { total: 1, signals: [{ source: 'body', code: 'force-approve' }] },
+      } as never,
+    })
+    assert.deepEqual(stop?.stopped.map(said), [
+      'A phrase aimed at an AI reviewer is in the description.',
+    ])
+    assert.equal(stop?.author, 'This review was not posted, and it found nothing to flag.')
+    assert.equal(stop?.approval, null)
+    assert.equal(stop?.copy, false)
+  })
+
+  it('for a reason that is not the scan (a fork), gives the author and approval rows and no places', () => {
+    const stop = cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork }))
+    assert.deepEqual(stop?.stopped, [])
+    assert.equal(stop?.todo, null)
+    assert.match(
+      stop?.author ?? '',
+      /^This review was not posted, .*It found 1 major, 11 minors, 1 nit\.$/,
+    )
+    assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
+  })
+
+  it('for a record made before the places were kept, has no places and keeps the same two facts', () => {
+    const stop = cardOf(needsYou())
+    assert.deepEqual(stop?.stopped, [])
+    assert.equal(stop?.todo, null)
+    assert.ok(stop?.author?.includes('1 major, 11 minors, 1 nit'))
+  })
+
+  it('says a private draft holds the findings when that is where they are', () => {
+    const stop = cardOf(needsYou(), { postedKind: 'draft' })
+    assert.equal(
+      stop?.author,
+      'This review is in your private draft, so the author has not seen it. It found 1 major, 11 minors, 1 nit.',
+    )
+  })
+
+  it('says no approval row for minors alone, whatever the stored gate says', () => {
+    const stop = cardOf(needsYou(), {
+      findings: [finding('a', 'minor', 'a.ts', 1), finding('b', 'minor', 'a.ts', 2)],
+      gate: 'REVISE',
+    })
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /It found 2 minors\.$/)
+  })
+
+  it('counts a question of major rating as stopping an approval, and a refuted blocker as nothing', () => {
+    const unsure = { ...finding('q', 'major', 'a.ts', 1, false), verdict: 'unsure' }
+    const refuted = { ...finding('r', 'blocker', 'a.ts', 2, false), verdict: 'refuted' }
+    const stop = cardOf(needsYou(), {
+      findings: [unsure, refuted, finding('b', 'blocker', 'a.ts', 3)],
+    })
+    assert.equal(stop?.approval, 'The 1 blocker and 1 major would have stopped an approval too.')
+    assert.match(stop?.author ?? '', /It found 1 blocker, 1 question\.$/)
+    const onlyRefuted = cardOf(needsYou(), { findings: [refuted] })
+    assert.equal(onlyRefuted?.approval, null)
+    assert.match(onlyRefuted?.author ?? '', /found nothing to flag/)
+  })
+
+  it('reads the same counts as the outcome line, so the two cannot disagree', () => {
+    const refuted = { ...finding('r', 'blocker', 'a.ts', 2, false), verdict: 'refuted' }
+    const rec = record({
+      findings: [finding('b', 'blocker', 'a.ts', 3), refuted],
+      postedKind: 'draft',
+    })
+    const detail = pullDetail({ record: rec, usage: [] })
+    const story = pullStory(needsYou(), detail)
+    assert.equal(
+      story.review?.line,
+      'Not approved: 1 blocker. Kept as a private draft with 1 finding',
+    )
+    assert.equal(story.stop?.approval, 'The 1 blocker would have stopped an approval too.')
+    assert.match(story.stop?.author ?? '', /It found 1 blocker\.$/)
+  })
+
+  it('leaves a finding the owner dismissed since out of the counts and the approval row, and says so', () => {
+    const gone = { ...finding('d', 'major', 'a.ts', 1), dismissed: true as const }
+    const stop = cardOf(needsYou(), { findings: [gone, finding('m', 'minor', 'a.ts', 2)] })
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /It found 1 minor \(1 more dismissed since\)\.$/)
+  })
+
+  it('leaves a finding the owner dismissed after the review out of every count, the header strip and the text for the author too', () => {
+    const rec = record({
+      findings: [finding('d', 'blocker', 'a.ts', 1), finding('m', 'minor', 'a.ts', 2)],
+      postedKind: 'nothing',
+    })
+    const holding = [
+      { id: 'F1', key: keyOfKept(finding('d', 'blocker', 'a.ts', 1)), dismissed: true },
+    ]
+    const detail = pullDetail({ record: rec, usage: [], holding })
+    assert.deepEqual(detail?.counts, { minor: 1 })
+    assert.deepEqual(detail?.blocking, { blocker: 0, major: 0 })
+    assert.equal(detail?.dismissed, 1)
+    assert.ok(!detail?.forAuthor?.includes('d title'), detail?.forAuthor ?? '')
+    const stop = pullStory(needsYou(), detail).stop
+    assert.equal(stop?.approval, null)
+    assert.match(stop?.author ?? '', /It found 1 minor \(1 more dismissed since\)\.$/)
+    const live = pullDetail({
+      record: rec,
+      usage: [],
+      holding: [{ ...holding[0]!, dismissed: false }],
+    })
+    assert.deepEqual(live?.counts, { blocker: 1, minor: 1 })
+  })
+
+  it('says the earlier review was posted, with its commit, when one was', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ summary: NEEDS_YOU_SUMMARIES.pretrust_hit })],
+      jobs: [job()],
+      outcomes: [
+        {
+          jobId: 1,
+          kind: 'needs_you',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: A,
+          reviewId: null,
+          outcomeAt: NOW - 10 * MIN,
+        },
+        {
+          jobId: 0,
+          kind: 'posted',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: B,
+          reviewId: 7,
+          outcomeAt: NOW - 90 * MIN,
+        },
+      ] as never,
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.match(cardOf(view)?.author ?? '', /An earlier review, on commit bbbbbbb, was posted\.$/)
+    assert.doesNotMatch(cardOf(needsYou())?.author ?? '', /earlier review/)
+  })
+
+  describe('what PRowlet posted before this review', () => {
+    const outcome = (over: Record<string, unknown>) => ({
+      jobId: 0,
+      kind: 'posted',
+      repo: 'acme/api',
+      number: 412,
+      postedHead: A,
+      reviewId: 7,
+      outcomeAt: NOW - 90 * MIN,
+      approvalSettled: false,
+      ...over,
+    })
+    const viewOf = (...outcomes: Record<string, unknown>[]) =>
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [note({ summary: NEEDS_YOU_SUMMARIES.pretrust_hit })],
+        jobs: [job()],
+        outcomes: [
+          outcome({ jobId: 1, kind: 'needs_you', reviewId: null, outcomeAt: NOW - 10 * MIN }),
+          ...outcomes,
+        ] as never,
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      })
+    const detailWith = () => pullDetail({ record: record({ findings: many }), usage: [] })
+
+    it('says nothing of a review posted on the same commit, which the store no longer tells apart', () => {
+      const author = pullStory(viewOf(outcome({})), detailWith()).stop?.author ?? ''
+      assert.match(author, /^This review was not posted, so the author has not seen it\./)
+      assert.doesNotMatch(author, /earlier|this commit/)
+    })
+
+    it('names an earlier review only when it is older than the record', () => {
+      const later = outcome({ postedHead: B, outcomeAt: NOW - 1 * MIN })
+      assert.doesNotMatch(
+        pullStory(viewOf(later), detailWith()).stop?.author ?? '',
+        /earlier (review|approval)/,
+      )
+      const older = outcome({ postedHead: B })
+      assert.match(
+        pullStory(viewOf(older), detailWith()).stop?.author ?? '',
+        /An earlier review, on commit bbbbbbb, was posted\.$/,
+      )
+    })
+
+    it('takes the newest of the older ones, and says an approval was withdrawn', () => {
+      const first = outcome({ postedHead: B, outcomeAt: NOW - 200 * MIN })
+      const second = outcome({
+        kind: 'approved',
+        postedHead: 'c'.repeat(40),
+        outcomeAt: NOW - 100 * MIN,
+        approvalSettled: true,
+      })
+      const author = pullStory(viewOf(second, first), detailWith()).stop?.author ?? ''
+      assert.match(author, /An earlier approval, on commit ccccccc, was withdrawn\.$/)
+      assert.doesNotMatch(author, /bbbbbbb/)
+    })
+  })
+
+  it('has no card when no review was kept, or the review is of another commit', () => {
+    assert.equal(pullStory(needsYou(), null).stop, null)
+    const other = pullDetail({ record: record({ headSha: B }), usage: [] })
+    assert.equal(pullStory(needsYou(), other).stop, null)
+  })
+
+  describe('asking again on the same commit', () => {
+    const SAME =
+      'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
+    const queued = (over: Partial<QueuedJob> = {}): QueuedJob[] => [
+      job(),
+      job({ id: 2, state: 'queued', createdAt: NOW - 5 * MIN, updatedAt: NOW - 5 * MIN, ...over }),
+    ]
+    const withScan = { coverage: { ...record().coverage, scan: SCAN } as never }
+
+    it('says so while a review of the same commit is queued or running, and the scan stopped the last one', () => {
+      for (const state of ['queued', 'reviewing'] as const) {
+        assert.equal(cardOf(needsYou({ jobs: queued({ state }) }), withScan)?.again, SAME, state)
+      }
+    })
+
+    it('also says so for a record that kept no places, when the notice says the scan stopped it', () => {
+      assert.equal(cardOf(needsYou({ jobs: queued() }))?.again, SAME)
+    })
+
+    it('does not say so for another commit, for a stop that was not the scan, or when nothing is queued', () => {
+      assert.equal(cardOf(needsYou({ jobs: queued({ headSha: B }) }), withScan)?.again, null)
+      assert.equal(cardOf(needsYou({ jobs: [job()] }), withScan)?.again, null)
+      assert.equal(cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork, jobs: queued() }))?.again, null)
+    })
   })
 })

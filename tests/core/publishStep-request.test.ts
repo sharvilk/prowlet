@@ -747,7 +747,7 @@ describe('an answer that was lost or refused', () => {
       const first = build({ ...ASKS, reviewsAtOrphanLook: crowd })
       assert.equal(
         (await first.step()).notification?.summary,
-        'PRowlet does not request changes on a pull request with more than 500 reviews: it cannot read them all.',
+        'PRowlet does not request changes on a pull request with 500 reviews or more: it cannot read them all.',
       )
       assert.doesNotMatch(
         first.w.commented()[0]?.body ?? '',

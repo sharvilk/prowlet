@@ -12,6 +12,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request that needs you now says why, in labelled rows: "Stopped by" (an invisible character with its code, the
+  file and the line; a phrase aimed at an AI reviewer in the description; at most five places, then how many more the
+  scan found), "The author" (that this review was not posted, so the author has not seen it, what it found with the same counts
+  as the page's header, how many you dismissed since, and an earlier review or approval of another commit), "Approval" (only when a
+  standing blocker or major would have stopped an approval too) and "What to do" (write the character as an escape, ask
+  for it to be removed or reworded, or review it yourself). A row with nothing true to say is left out. Reviews kept
+  before this have no places, so their first row keeps the old sentence. The terminal shows the first line of it on the
+  selected row when it fits.
+- A refuted finding is no longer counted among a review's findings anywhere: the page's header counts, the outcome line
+  and the card, and also home, the lists, the terminal, the menu bar, notices and the webhook agree.
+- "Copy findings for the author" starts with a line naming the commit and how many findings follow, and a finding's
+  diagram arrives as a fenced block instead of running into the explanation (or "(A diagram is left out here.)").
+- "Copy findings for the author" copies the findings as plain Markdown (nits left out, questions as questions) when a
+  review stopped and nothing was posted. The text is cleaned again when it is made, whatever the store holds (no live
+  mention, no hidden link, no bare link, no open code fence, no hidden character). It writes nothing to GitHub.
+- Asking again for a review of a commit the safety scan already stopped says the new review reads the same commit, so to
+  expect the same stop unless PRowlet was updated since; it is not blocked.
+- A finding card no longer repeats the file path the heading above it already shows.
 - The safety scan stops fewer ordinary texts. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme files now lose
   only the paragraph the scan flags (the next one too when an order is split between them; a fixed line marks the place),
   not the whole file; the history line and the Memory screen say how many paragraphs and which rules, never what they said.
@@ -64,8 +82,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   last day is looked for again on every pass and tracked if it is there ("PRowlet's request for changes did land on GitHub
   after all; it is now tracked and will be taken back like any other.", a notice that raises no reminder). On a pull
   request with more reviews than PRowlet reads it makes no request, and you are told once, in the notice with the first
-  Comment there (the Comment itself says nothing of it): "PRowlet does not request changes on a pull request with more
-  than 500 reviews: it cannot read them all." A request whose problems are fixed over several
+  Comment there (the Comment itself says nothing of it): "PRowlet does not request changes on a pull request with 500
+  reviews or more: it cannot read them all." A request whose problems are fixed over several
   pushes is taken back with the last one. If you dismiss PRowlet's request on GitHub yourself, PRowlet notices, no longer
   lists it as standing and no longer holds an approval for it; it does not request changes on that pull request again by
   itself ("PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again
@@ -91,6 +109,30 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A question PRowlet could not settle, rated minor, that is not a security finding and not about whether the pull request
+  does what it says, no longer stops an approval by itself: it counts as one minor toward the repository's
+  `approval_mode` (up to 5 minors in all under `balanced`, any number under `lenient`, none under `strict`), and the approval
+  asks it in the open part of its body ("Approved with 1 question"). A question rated major or blocker, a security one and
+  one about the pull request's description still stop it in every mode, and so do a follow-up's or a carried question of
+  those kinds.
+  The window and the terminal screen show such a question as one minor toward the mode's limit; under `strict` any minor stops the approval.
+- A README-style file in an infrastructure folder is now judged as the document it is, so a pull request that changes only
+  such files can be approved like any other, but only for a short list: a `.md` or `.rst` file named `README`,
+  `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY`, or a `.md` or `.rst` file under a `docs` or `doc` folder. The
+  extension must be written exactly `.md` or `.rst` in the diff (lower case, on both sides of a rename): `.markdown`,
+  `.adoc`, `.asciidoc` and `README.MD` stay held, because Ansible skips only a lower-case `.md`, `.rst` or `.txt` in a
+  folder it reads. Every other file of those folders is still infrastructure. A Helm chart is found by a changed
+  `Chart.yaml` or by a `helm` or `charts` folder; there only the `README` at the chart's own root is let through. The
+  folders named `templates`, `crds`, `files`, `roles`, `group_vars`, `host_vars` and `.terraform`, any folder whose name
+  ends in `.d` (`conf.d`, `logrotate.d`), and Ansible's `inventory`, `inventories`, `library`, `module_utils` and
+  `*_plugins` folders, keep their rule, `docs/` included. Known limit: a chart the check cannot find can have a file
+  approved: a `README` within one folder of a `helm` or `charts` folder that is itself the chart (`helm/docs/README.md`),
+  or a README or `docs/` file of a chart under another folder whose `Chart.yaml` is not changed (`k8s/app/docs/x.md`);
+  Helm reads such a file only when a template asks for it, and then as data. A document that is not a regular file (an executable, a link, a
+  submodule, or one whose file mode the diff does not show) and an executable document anywhere also stay held. The other
+  sensitive kinds keep their rule (an agent's instruction file, CODEOWNERS, a workflow, a secret, a migration, even when
+  named `README.md` or kept in an infrastructure folder). A rename between a document and anything else counts as the
+  something else.
 - An approval is now held back by a request for changes you wrote by hand on the pull request. PRowlet reviews as your own
   GitHub account, so until now it could not tell your request from one of its own and ignored every request of that
   account. It now keeps a record of the requests for changes it makes and tells yours from its

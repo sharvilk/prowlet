@@ -13,6 +13,7 @@ import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
 import type {
@@ -107,6 +108,23 @@ function refusedCoverage(panel: PanelResult): { noteRefused?: Record<string, num
   return { noteRefused: counts }
 }
 
+/** The scan's stops as stored: each path cleaned like any stored text, the code point and line kept as numbers. */
+function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
+  if (scan === undefined) return {}
+  return {
+    scan: {
+      total: scan.total,
+      signals: scan.signals.map((s) => ({
+        source: s.source,
+        code: s.code,
+        ...(s.path === undefined ? {} : { path: cleanForRecord(s.path) }),
+        ...(s.line === undefined ? {} : { line: s.line }),
+        ...(s.cp === undefined ? {} : { cp: s.cp }),
+      })),
+    },
+  }
+}
+
 /** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
 function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
   const keys = (panel.earlier?.entries ?? [])
@@ -118,6 +136,7 @@ function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
 function coverageOf(
   panel: PanelResult,
   foldDuplicates: boolean | undefined,
+  scan: ScanStops | undefined,
   handedOver: boolean,
 ): KeptCoverage {
   const { coverage } = panel
@@ -135,6 +154,7 @@ function coverageOf(
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
     ...refusedCoverage(panel),
+    ...scanOf(scan),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),
   }
 }
@@ -183,6 +203,7 @@ export type BuildRecordInput = {
   step: {
     outcome?: NewOutcome
     draftText?: string
+    scan?: ScanStops
     notification?: Pick<NewNotification, 'kind'>
     /** The review written was a request for changes. */
     requested?: true
@@ -207,7 +228,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates, handedToOwner(step)),
+    coverage: coverageOf(panel, input.foldDuplicates, step.scan, handedToOwner(step)),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),
     reviewId: step.outcome?.reviewId ?? null,
