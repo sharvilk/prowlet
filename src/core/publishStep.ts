@@ -279,6 +279,11 @@ export type PublishStepResult = {
 const UNEXPECTED_SUMMARY =
   'PRowlet could not decide what to post for this review, so it needs your own review.'
 const WRITE_FAILED_SUMMARY = 'The review could not be written, so it needs your own review.'
+/** Said when a review could not be posted for good and its text is kept in the review record; `limited` says GitHub was limiting writes. */
+export function keptTextSummary(input: Pick<PublishStepInput, 'job'>, limited: boolean): string {
+  const { repo, number } = input.job
+  return `PRowlet could not post this review${limited ? ': GitHub was limiting writes' : ''}. Read it with \`prowlet ask ${repo.owner}/${repo.name}#${number} "show me the review"\`, or review the pull request yourself.`
+}
 const TOO_LONG_SUMMARY = 'The review is too long to post, so it needs your own review.'
 const ACCESS_SUMMARY =
   'GitHub refused PRowlet access to the pull request (a login or permission problem), so it needs your own review.'
@@ -1700,6 +1705,7 @@ async function liveEffect(
         lookUpPosted: (wantRequest) => (wantRequest ? lookUpRequested() : lookUpPosted(false)),
         lookUpOnce: lookUpRequestOnce,
         notMade: requests.notMade,
+        waitRetry: (ms) => input.sleep(ms),
       })
     } else if (decision.kind === 'approve') {
       result = await publish({
@@ -1850,10 +1856,13 @@ async function liveEffect(
           approving ? { unconfirmedApproval: true } : {},
         )
       }
+      // The text of the review is in the review record: the owner is told where to read it.
       return notice(
         input,
         p,
-        WRITE_FAILED_SUMMARY,
+        result.body === undefined
+          ? WRITE_FAILED_SUMMARY
+          : keptTextSummary(input, result.failure === 'rate_limited'),
         `the review could not be written (${result.failure})`,
       )
     }

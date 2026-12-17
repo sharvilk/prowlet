@@ -347,6 +347,8 @@ export type ChangesInput = Shared & {
   lookUpOnce?: () => Promise<number | 'none' | 'unreadable'>
   /** Settles the ledger row of a request that was never made; false (or a throw) when it could not be settled. Absent counts as false. */
   notMade?: () => boolean
+  /** Waits that many milliseconds; used to give GitHub the time it asked for before the Comment that follows a rate-limited request. Absent means no wait. */
+  waitRetry?: (ms: number) => Promise<void>
 }
 
 export type PublishInput = DraftInput | CommentInput | ApproveInput | ChangesInput
@@ -435,6 +437,8 @@ export type PublishOutcome =
       kind: 'write_failed'
       failure: WriteFailureKind
       retryAfterMs?: number
+      /** The text the write tried to send, so the review record keeps it; absent when none was built. */
+      body?: string
       /** Set when the review was being made as the draft a Comment was turned into, and why. */
       why?: NotPostedWhy
       /** A Comment was sent and its answer lost, and it was not found afterwards: it may be on the pull request. */
@@ -1258,6 +1262,7 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
     log: ChangesInput['logRequest']
     lookUpOnce: NonNullable<ChangesInput['lookUpOnce']> | null
     notMade: NonNullable<ChangesInput['notMade']> | null
+    waitRetry: NonNullable<ChangesInput['waitRetry']> | null
   } | null
   foldNits: boolean
   nitDetail: NitDetail
@@ -1464,6 +1469,7 @@ function readInput(given: PublishInput): ReadInput | null {
       logRequest,
       lookUpOnce,
       notMade,
+      waitRetry,
       requestWriter,
       ownerLogin,
       viewerLogin,
@@ -1659,6 +1665,9 @@ function readInput(given: PublishInput): ReadInput | null {
               ? lookUpOnce
               : null,
             notMade: callable<NonNullable<ChangesInput['notMade']>>(notMade) ? notMade : null,
+            waitRetry: callable<NonNullable<ChangesInput['waitRetry']>>(waitRetry)
+              ? waitRetry
+              : null,
           }
         : null,
       // An approval with comments that ends as a Comment is the Comment that lists the findings. A request for changes
@@ -1931,7 +1940,17 @@ export async function publish(
     if (REFUSED.has(result.kind) && input.changes !== null && afterRefusal === undefined) {
       const refused = await refusedRequest(input, result)
       if (refused?.kind === 'found') return refused.outcome
-      if (refused !== null) return publish(given, refused.why)
+      if (refused !== null) {
+        // GitHub said how long to wait: the Comment that follows is not sent into the same limit
+        if (result.kind === 'rate_limited' && result.retryAfterMs !== undefined) {
+          try {
+            await input.changes.waitRetry?.(Math.min(result.retryAfterMs, MAX_RETRY_WAIT_MS))
+          } catch {
+            // no wait: the Comment goes out anyway
+          }
+        }
+        return publish(given, refused.why)
+      }
     }
     const look = input.comment.lookUpPosted
     const found = await lookedUp(() => look(true))
@@ -1962,6 +1981,7 @@ export async function publish(
       kind: 'write_failed',
       failure: result.kind === 'too_long' ? 'internal' : result.kind,
       ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
+      ...(result.sent === undefined ? {} : { body: result.sent }),
       ...(maybe ? { maybePosted: true as const, requesting: true as const } : {}),
       sentence: SENTENCES.write_failed,
     }
@@ -2017,12 +2037,16 @@ export async function publish(
     kind: 'write_failed',
     failure: result.kind,
     ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
+    ...(result.sent === undefined ? {} : { body: result.sent }),
     ...why,
     ...(maybePosted ? { maybePosted: true as const } : {}),
     ...(maybePosted && approving ? { approving: true as const } : {}),
     sentence: SENTENCES.write_failed,
   }
 }
+
+/** The longest wait, after a rate-limited request, before the Comment that replaces it is sent. */
+const MAX_RETRY_WAIT_MS = 60_000
 
 /** Failures that prove the request was not made, once the reviews show no request of PRowlet's: GitHub refused it (401, 403, 404, 422, 429, any other 4xx) or the writer refused to send it. */
 const REFUSED: ReadonlySet<string> = new Set([
@@ -2120,7 +2144,7 @@ type Written =
       ok: false
       kind: WriteFailureKind | 'too_long'
       retryAfterMs?: number
-      /** The body that was sent when the write failed; absent when none was built. Never reaches an outcome that says nothing was written. */
+      /** The body that was sent when the write failed; absent when none was built. A write that failed for good hands it on so the review record keeps the text. */
       sent?: string
     }
 

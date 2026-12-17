@@ -632,7 +632,7 @@ describe('an answer that was lost or refused', () => {
     assert.doesNotMatch(REQUEST_NOT_SENT_SENTENCE, /GitHub/)
   })
 
-  it('a rate limit on the request is no limit on the Comment: it goes out the same way', async () => {
+  it('a rate limit on the request is no limit on the Comment: it goes out the same way, after the wait GitHub asked for', async () => {
     const t = build({
       ...ASKS,
       requestAnswer: { ok: false, kind: 'rate_limited', message: 'x', retryAfterMs: 1000 },
@@ -643,9 +643,35 @@ describe('an answer that was lost or refused', () => {
       [1, 0, ['settled']],
     )
     assert.equal(step.notification?.summary, REQUEST_REFUSED_SENTENCE)
+    assert.ok(t.sleeps.includes(1000), `waited the asked time: ${JSON.stringify(t.sleeps)}`)
   })
 
-  it('a Comment that is refused after the request was: no draft of the text and no second look, the failure says so', async () => {
+  it('waits at most 60 seconds for a limit, and not at all when GitHub named no time or the refusal was no limit', async () => {
+    const long = build({
+      ...ASKS,
+      requestAnswer: { ok: false, kind: 'rate_limited', message: 'x', retryAfterMs: 600_000 },
+    })
+    await long.step()
+    assert.ok(long.sleeps.includes(60_000), JSON.stringify(long.sleeps))
+    assert.ok(!long.sleeps.some((ms) => ms > 60_000), JSON.stringify(long.sleeps))
+    const unnamed = build({
+      ...ASKS,
+      requestAnswer: { ok: false, kind: 'rate_limited', message: 'x' },
+    })
+    await unnamed.step()
+    assert.ok(
+      !unnamed.sleeps.some((ms) => ms >= 1000 && ms !== 2000),
+      JSON.stringify(unnamed.sleeps),
+    )
+    const other = build({
+      ...ASKS,
+      requestAnswer: { ok: false, kind: 'forbidden', message: 'x', retryAfterMs: 30_000 },
+    })
+    await other.step()
+    assert.ok(!other.sleeps.includes(30_000), JSON.stringify(other.sleeps))
+  })
+
+  it('a Comment that is refused after the request was: the text is kept and the owner is told where to read it', async () => {
     const t = build({
       ...ASKS,
       requestAnswer: { ok: false, kind: 'forbidden', message: 'x' },
@@ -653,7 +679,19 @@ describe('an answer that was lost or refused', () => {
     t.w.commentWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 1000 }))
     const step = await t.step()
     assert.deepEqual([t.notMades, t.w.created().length], [['settled'], 0])
-    assert.equal(step.draftText, undefined)
+    assert.match(step.draftText ?? '', /found 1 blocker finding|blocker/i)
+    assert.equal(
+      step.notification?.summary,
+      'PRowlet could not post this review: GitHub was limiting writes. Read it with `prowlet ask acme/api#1 "show me the review"`, or review the pull request yourself.',
+    )
+  })
+
+  it('a request that may be live and whose draft is refused too keeps the text it tried to send', async () => {
+    const t = build({ ...ASKS, requestAnswer: { ok: false, kind: 'server', message: 'x' } })
+    t.w.createWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 1000 }))
+    const step = await t.step()
+    assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY)
+    assert.match(step.draftText ?? '', /blocker/i)
   })
 
   it('the request is looked for twice, a wait between: one that shows up late is the request', async () => {
