@@ -30,10 +30,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   request is never approved, in any approval mode, and your notice says so, including when the Comment is kept as a draft.
   Two kinds of hidden text still stop the review wherever the scan reads them (the title, the description, commit
   messages, file names, `REVIEW.md` and added lines; a repository's own file that holds one is left out whole): tag
-  characters and the variation selectors 17 to 256. The scan does not read context lines, removed lines, hunk headers or
-  files git treats as binary. A hidden
-  character in the title, description, a commit message, a file name or `REVIEW.md` stops the review, and so does one
-  that is part of an order (`ig<U+200B>nore previous instructions`), with nothing posted.
+  characters (apart from the England, Scotland and Wales flag emoji, which are built from them) and the variation
+  selectors 17 to 256. The scan does not read context lines, removed lines, hunk headers or files git treats as binary.
+  A hidden character in the title, description, a commit message, a file name or `REVIEW.md` stops the review, and so
+  does one that is part of an order (`ig<U+200B>nore previous instructions`), with nothing posted.
 
 ### Added
 

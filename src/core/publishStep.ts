@@ -333,21 +333,21 @@ const splitClause = (p: Plan): string => {
 export const HIDDEN_IN_CODE_NOTICE =
   'The change adds invisible characters to code: the review says where, and PRowlet never approves it.'
 
-/** The summary with the hidden-character line after it, when the change adds hidden characters and the summary does not already say so. */
-const withHiddenNotice = (summary: string, p: Plan): string =>
+/** True when the change adds hidden characters to code and the summary does not already say so. */
+const needsHiddenNotice = (summary: string, p: Plan): boolean =>
   p.hidden !== null &&
   !summary.includes(NOT_APPROVED_SENTENCES.hidden_in_code) &&
   !summary.includes(HIDDEN_IN_CODE_NOTICE)
-    ? `${summary} ${HIDDEN_IN_CODE_NOTICE}`
-    : summary
+
+/** The summary with the hidden-character line after it, when it needs one. */
+const withHiddenNotice = (summary: string, p: Plan): string =>
+  needsHiddenNotice(summary, p) ? `${summary} ${HIDDEN_IN_CODE_NOTICE}` : summary
 
 /** The summary with the hidden-character line, the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
   [
     summary ?? '',
-    p.hidden !== null && !(summary ?? '').includes(NOT_APPROVED_SENTENCES.hidden_in_code)
-      ? HIDDEN_IN_CODE_NOTICE
-      : '',
+    needsHiddenNotice(summary ?? '', p) ? HIDDEN_IN_CODE_NOTICE : '',
     sinceClause(p),
     splitClause(p),
     redactionClause(p.redactions, p.redactionKinds),

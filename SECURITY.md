@@ -45,10 +45,11 @@ Comment review. A report is in scope when it concerns:
   loses only the flagged paragraph; a hidden character in one drops that file, and the review goes on without it. A
   hidden character in a line a pull request adds to a changed file does not stop the review, with two exceptions
   (below): in the diff the model is shown it as a visible mark that names it (`<U+FEFF>`), the posted review says where
-  it is, and that pull request is never approved. The two exceptions are the tag characters (U+E0000 to U+E007F) and the
-  variation selectors 17 to 256 (U+E0100 to U+E01EF), which can spell a whole hidden text: they stop the review
-  wherever the scan reads them, which is the title, the description, commit messages, file names, `REVIEW.md` and added
-  lines (a repository's own file that holds one is left out whole). The scan does not read context lines, removed
+  it is, and that pull request is never approved. The two exceptions are the tag characters (U+E0000 to U+E007F, apart
+  from the England, Scotland and Wales flag emoji, which are built from them) and the variation selectors 17 to 256
+  (U+E0100 to U+E01EF), which can spell a whole hidden text: they stop the review wherever the scan reads them, which is
+  the title, the description, commit messages, file names, `REVIEW.md` and added lines (a repository's own file that
+  holds one is left out whole). The scan does not read context lines, removed
   lines, hunk headers or files git treats as binary. A hidden character in the title, the description, a commit
   message, a file name (read as the real name, not git's escaped spelling) or `REVIEW.md`, and one that is part of
   steering text, stops the review too. A review pass that opens a file with its read tool sees the raw character, not
