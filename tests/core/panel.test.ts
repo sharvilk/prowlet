@@ -204,6 +204,7 @@ function twoLensRun(spec: {
         verdict:
           spec.correctTo === undefined ? spec.verdict(f.title) : 'confirmed_with_corrections',
         ...(spec.correctTo === undefined ? {} : { severity: spec.correctTo }),
+        rests_on: 'code',
         reason: 'looked',
       }))
       return ranOf(built(JSON.stringify({ verdicts }), 0.1, ['src/a.ts']))
@@ -1130,8 +1131,8 @@ describe('runPanel: what a model is shown', () => {
     const verdicts = built(
       JSON.stringify({
         verdicts: [
-          { id: 'F1', verdict: 'confirmed', reason: 'r' },
-          { id: 'F2', verdict: 'confirmed', reason: 'r' },
+          { id: 'F1', verdict: 'confirmed', rests_on: 'code', reason: 'r' },
+          { id: 'F2', verdict: 'confirmed', rests_on: 'code', reason: 'r' },
         ],
       }),
       0.1,
@@ -1280,7 +1281,7 @@ describe('runPanel: the finding cap', () => {
 
 describe('runPanel: the verifier needs to have read the file', () => {
   const answer = (verdict: string, reason = 'The caller checks the length first.') =>
-    JSON.stringify({ verdicts: [{ id: 'F1', verdict, reason }] })
+    JSON.stringify({ verdicts: [{ id: 'F1', verdict, rests_on: 'code', reason }] })
   const failedRead = (result: string): string =>
     built(result, 0.1, ['src/a.ts'])
       .split('\n')
@@ -2370,7 +2371,7 @@ describe('runPanel: properties', () => {
             JSON.stringify({
               verdicts: seen.flatMap((f) => {
                 const v = draw.verdict.get(f.spec)
-                return v === null || v === undefined ? [] : [{ id: f.id, ...v }]
+                return v === null || v === undefined ? [] : [{ id: f.id, rests_on: 'code', ...v }]
               }),
             }),
             draw.verifierReads,
@@ -2807,9 +2808,11 @@ describe('runPanel: the top-up pass', () => {
         0.1,
         [],
       ),
-      built('{"verdicts":[{"id":"F1","verdict":"confirmed","reason":"it is real"}]}', 0.1, [
-        'src/a.ts',
-      ]),
+      built(
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed","reason":"it is real"}]}',
+        0.1,
+        ['src/a.ts'],
+      ),
     ])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(calls.length, 5)
@@ -3160,7 +3163,7 @@ describe('runPanel: the top-up pass', () => {
         [],
       )
       const verifyReply = built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed","reason":"it is real"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed","reason":"it is real"}]}',
         0.1,
         [],
       )
@@ -3643,10 +3646,64 @@ describe('runPanel: the refuter’s verdicts', () => {
     assert.equal(verdict.verdict.questions, 1)
   })
 
+  describe('a confirmation that rests on something the checkout does not show is a question', () => {
+    const answer = (fields: string, reads: string[] = ['src/a.ts']) =>
+      built(`{"verdicts":[{"id":"F1",${fields}"reason":"the role needs a policy"}]}`, 0.1, reads)
+
+    for (const [name, fields] of [
+      ['outside', '"verdict":"confirmed","rests_on":"outside",'],
+      [
+        'corrected, outside',
+        '"verdict":"confirmed_with_corrections","severity":"major","rests_on":"outside",',
+      ],
+      ['no rests_on', '"verdict":"confirmed",'],
+      ['an odd rests_on', '"verdict":"confirmed","rests_on":"maybe",'],
+    ] as const) {
+      it(`${name}: not confirmed, never counted as blocking, and asked of the author`, async () => {
+        const { deps } = majorFirst(answer(fields))
+        const panel = panelOf(await runPanel(deps, request))
+        assert.equal(panel.blocking.length, 0)
+        assert.equal(panel.dropped[0]?.verdict, 'unsure')
+        assert.match(
+          panel.dropped[0]?.verifierReason ?? '',
+          /^Rests on something the checkout does not show: /,
+        )
+        const verdict = panelVerdict(panel)
+        assert.ok(verdict.ok)
+        assert.equal(verdict.verdict.questions, 1)
+        assert.equal(verdict.verdict.blocking, 0)
+        assert.equal(verdict.verdict.blockingMajors, 0)
+      })
+    }
+
+    it('stays a question when the verifier never opened the file', async () => {
+      const { deps } = majorFirst(answer('"verdict":"confirmed","rests_on":"outside",', []))
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(panel.blocking.length, 0)
+      assert.equal(panel.dropped[0]?.verdict, 'unsure')
+    })
+
+    it('control: rests_on "code" is confirmed and blocks, as before', async () => {
+      const { deps } = majorFirst(answer('"verdict":"confirmed","rests_on":"code",'))
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(panel.blocking.length, 1)
+      assert.equal(panel.blocking[0]?.verdict, 'confirmed')
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.equal(verdict.verdict.questions, 0)
+    })
+
+    it('a refuted finding stays refuted whatever it rests on', async () => {
+      const { deps } = majorFirst(answer('"verdict":"refuted","rests_on":"outside",'))
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(panel.dropped[0]?.verdict, 'refuted')
+    })
+  })
+
   it('lists a finding corrected from above a nit to a nit with the nits, marked lowered', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"nit","reason":"only a log line"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"nit","reason":"only a log line"}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3663,7 +3720,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('keeps a finding blocking, not lowered, when the correction stays above a nit', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"minor","reason":"small"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"minor","reason":"small"}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3694,7 +3751,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('ignores a correction to a nit that has no reason: blocking at its own severity, not lowered', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"nit","reason":""}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"nit","reason":""}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3709,7 +3766,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('leaves a "confirmed_with_corrections" with no severity as it was', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","reason":"looks right"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","reason":"looks right"}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3722,7 +3779,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('raises a finding to the corrected severity too, and keeps it blocking', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"blocker","reason":"it loses data"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"blocker","reason":"it loses data"}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3734,7 +3791,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('ignores a correction from a refuter that never opened the file, and keeps the severity', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"nit","reason":"trust me"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"nit","reason":"trust me"}]}',
         0.1,
         [],
       ),
@@ -3747,7 +3804,7 @@ describe('runPanel: the refuter’s verdicts', () => {
   it('refuses a correction with a severity that is not one', async () => {
     const { deps } = majorFirst(
       built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"huge","reason":"x"}]}',
+        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"huge","reason":"x"}]}',
         0.1,
         ['src/a.ts'],
       ),
@@ -3859,6 +3916,7 @@ describe('runPanel: the tie-break pass', () => {
                 ? (spec.verdict ?? 'confirmed')
                 : 'confirmed_with_corrections',
             ...(spec.correction === undefined ? {} : { severity: spec.correction }),
+            rests_on: 'code',
             reason: 'looked',
           }))
           return ranOf(built(JSON.stringify({ verdicts }), 0.1, ['src/a.ts']))
@@ -4216,6 +4274,7 @@ describe('runPanel: the tie-break pass', () => {
           const verdicts = promptFindings(prompt).map((f) => ({
             id: f.id,
             verdict: 'confirmed',
+            rests_on: 'code',
             reason: 'looked',
           }))
           return ranOf(built(JSON.stringify({ verdicts }), cap, ['src/a.ts']))

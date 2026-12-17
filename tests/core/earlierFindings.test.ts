@@ -204,6 +204,7 @@ async function review(spec: Spec) {
         const verdicts = promptFindings(prompt).map((f) => ({
           id: f.id,
           verdict: 'confirmed',
+          rests_on: 'code',
           reason: 'the code is as described',
         }))
         return ranOf(built(JSON.stringify({ verdicts }), ['src/a.ts']))

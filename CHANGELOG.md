@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or
+  its policies, a deployed setting, another repository, or a document's word that such a thing exists) is no longer
+  confirmed. The verifier now says what each finding rests on, and one that rests on something outside the checkout
+  becomes a question to the author with the reason, never a finding that blocks an approval or asks for changes. A
+  finding the code alone proves is unchanged, and so is one the verifier refutes.
 - The safety scan stops fewer ordinary texts. A repository's own AGENTS, CLAUDE, CONTRIBUTING and readme files now lose
   only the paragraph the scan flags (the next one too when an order is split between them; a fixed line marks the place),
   not the whole file; the history line and the Memory screen say how many paragraphs and which rules, never what they said.

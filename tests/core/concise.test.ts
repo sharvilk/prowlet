@@ -95,11 +95,29 @@ describe('the prompts ask for short findings and an optional diagram', () => {
   it('has the refuter name the execution path or the preventing code, and the trace body its three sentences', () => {
     assert.match(
       disprovePrompt(input, one),
-      /"reason":"the execution path or the preventing code, each step as file:line"/,
+      /"rests_on":"code","reason":"the execution path or the preventing code, each step as file:line"/,
     )
     assert.match(
       tracePrompt(intent),
       /three short sentences of the body may be the scenario that triggers it, what you could not trace, and what to check/,
+    )
+  })
+
+  it('has the refuter say what each finding rests on, with the two shapes as generic examples', () => {
+    const prompt = disprovePrompt(input, one)
+    assert.match(prompt, /give "rests_on"\. Answer "code" when the checkout alone proves it/)
+    assert.match(
+      prompt,
+      /Answer "outside" when it is true only if something the checkout does not show is so/,
+    )
+    assert.match(prompt, /a live database or its schema, a cloud account, role, policy or bucket/)
+    assert.match(
+      prompt,
+      /a planning document, a guide or a comment that says something exists is not proof/,
+    )
+    assert.match(
+      prompt,
+      /put to the author as a question, so say in the reason what you could not see/,
     )
   })
 

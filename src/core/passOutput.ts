@@ -285,6 +285,9 @@ export const REASON_LIMIT = 2000
 export const CORRECTED = 'confirmed_with_corrections'
 const VERDICTS: readonly string[] = ['confirmed', CORRECTED, 'refuted', 'unsure']
 
+/** What a confirmation that rests on something outside the checkout is read as, and how its reason starts. */
+export const OUTSIDE_REASON_PREFIX = 'Rests on something the checkout does not show: '
+
 /** The verdicts, and what was removed from the reasons the model gave. */
 export type ParsedVerdicts = { verdicts: FindingVerdict[]; signals: TextSignals }
 
@@ -299,7 +302,10 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   if (!isRecord(json.value) || !Array.isArray(json.value.verdicts)) {
     return fail('bad-verdicts', 'the disprove answer has no "verdicts" list')
   }
-  const byId = new Map<string, { verdict: Verdict; reason: string; severity?: Severity }>()
+  const byId = new Map<
+    string,
+    { verdict: Verdict; reason: string; severity?: Severity; outside?: true }
+  >()
   let signals = NO_SIGNALS
   // A rejection names a position, never what the model wrote: its words could carry a link or a secret.
   for (const [index, item] of (json.value.verdicts as unknown[]).entries()) {
@@ -337,6 +343,17 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       )
     ) {
       return fail('bad-verdicts', `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`)
+    }
+    // Code decides, not the model: a confirmation is kept only when the model said the checkout alone proves it.
+    // A missing or odd `rests_on` reads as outside, and the finding becomes a question.
+    const confirms = item.verdict === 'confirmed' || corrected
+    if (confirms && item.rests_on !== 'code') {
+      byId.set(item.id, {
+        verdict: 'unsure',
+        reason: OUTSIDE_REASON_PREFIX + reason.text,
+        outside: true,
+      })
+      continue
     }
     byId.set(item.id, {
       verdict: corrected ? 'confirmed' : (item.verdict as Verdict),
