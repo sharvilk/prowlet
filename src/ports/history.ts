@@ -390,6 +390,8 @@ export function nodeHistory(
             jobs.rows = jobs.rows.filter((row) => !taken.has(row[idAt]))
             parts.push(jobs, collectRows(db, 'notifications', `job_id IN (${list})`, [], pull))
           }
+          // a request the owner dismissed by hand: only its row, so PRowlet still does not request again by itself there
+          parts.push(collectRows(db, 'change_requests', 'dismissed_by_owner = 1', [], null))
           // every approval record, not only the standing ones: a later re-review must find that a head was already approved
           parts.push(
             collectRows(db, 'approval_log', '1 = 1', [], null),

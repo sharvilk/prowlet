@@ -437,6 +437,36 @@ describe('the requests for changes that still stand keep being watched', () => {
     store.close()
   })
 
+  it('a request the owner dismissed by hand keeps its block across the reset, and the pull request is not watched for it', async () => {
+    await seedFolder({
+      plain: true,
+      write: (s: WatchStore) => {
+        s.patchState(OWNER_LOGIN)
+        s.pinRepository(REPO, '5001', T0)
+        const dismissed = requested(s, 7)
+        assert.equal(s.settleChangeRequest(dismissed, 'already_dismissed', T0 - 20_000), true)
+        assert.equal(s.hasOwnerDismissedRequest(REPO, 7), true)
+        const own = requested(s, 8)
+        s.markOwnDismissal(own)
+        assert.equal(s.settleChangeRequest(own, 'already_dismissed', T0 - 20_000), true)
+        assert.equal(s.hasOwnerDismissedRequest(REPO, 8), false)
+      },
+    })
+    const m = await machine()
+    const { code, err } = await m.prowlet('reset', '--yes')
+    assert.equal(code, 0, err)
+    const store = await freshState()
+    assert.equal(store.hasOwnerDismissedRequest(REPO, 7), true)
+    assert.equal(
+      store.hasOwnerDismissedRequest(REPO, 8),
+      false,
+      'PRowlet’s own dismissal is not the owner’s',
+    )
+    assert.equal(store.liveChangeRequest(REPO, 7), null)
+    assert.deepEqual(store.listStandingChangeRequests(), [])
+    store.close()
+  })
+
   it('a job with a settled row and a fresh live row carries only the live one', async () => {
     await seedFolder({
       plain: true,

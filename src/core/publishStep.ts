@@ -338,7 +338,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   request_standing: "a request for changes of PRowlet's own already stands on this pull request",
   request_refused_before:
     'an earlier request for changes in this repository could not be taken back',
-  owner_dismissed_request: "you dismissed PRowlet's request for changes here",
+  owner_dismissed_request: "PRowlet's request for changes here was dismissed on GitHub",
   not_logged: 'PRowlet could not record the request before posting it',
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
@@ -346,12 +346,11 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
 }
 /** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
 export const REQUEST_DISMISSED_SENTENCE =
-  "You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes."
+  "PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again to let it request changes."
 /** Said when GitHub (or PRowlet's own writer) refused a request for changes and the reviews showed it was not made. */
 export const REQUEST_REFUSED_SENTENCE = 'PRowlet could not request changes: GitHub refused it.'
 /** The same, when the request never left PRowlet (the writer refused to send it). */
-export const REQUEST_NOT_SENT_SENTENCE =
-  'PRowlet could not request changes: PRowlet could not send it.'
+export const REQUEST_NOT_SENT_SENTENCE = 'PRowlet could not send the request for changes.'
 /** The history line for a request of PRowlet's own that no ledger row knew of, found on the pull request before a new one was written. */
 const ORPHAN_ADOPTED_EVENT =
   'PRowlet found a request for changes of its own on the pull request that its records did not have, and is watching it'
@@ -1023,7 +1022,11 @@ async function asideStillStands(
  * review that finished, and nothing in it that still asks for changes. Anything else leaves the request standing (the
  * approval waits and the review goes out as the Comment it is). Returns whether a request was taken back.
  */
-async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
+async function takeBackRequest(
+  input: PublishStepInput,
+  /** Set to what this review answered fixed, for the caller to keep once the review's outcome is known. */
+  fixed: { keep?: { row: StoredChangeRequest; keys: readonly string[] } },
+): Promise<boolean> {
   const { requests, job } = input
   if (requests === undefined || input.dry) return false
   try {
@@ -1032,8 +1035,9 @@ async function takeBackRequest(input: PublishStepInput): Promise<boolean> {
     const settings = await input.readPostSettings()
     if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
     if (input.panel.gate === 'STOP') return false
-    // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row
-    requests.noteFixed(row, fixedKeysAfter(row, input.panel))
+    // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row, but
+    // only once the review has gone out on its findings (see `publishStep`)
+    fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
@@ -1951,12 +1955,23 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     // The review is decided first, with the request still standing: only a review that goes out on its findings can take
     // the request back, and then it is decided again so it can approve in the same breath.
     let tookBack = false
-    if (!input.dry && goesOutOnItsFindings(p.decision) && (await takeBackRequest(input))) {
+    const fixed: Parameters<typeof takeBackRequest>[1] = {}
+    if (!input.dry && goesOutOnItsFindings(p.decision) && (await takeBackRequest(input, fixed))) {
       tookBack = true
       p = await plan(input)
     }
     if (input.dry) return dryEffect(input, p)
     const step = await liveEffect(input, p, trace, tookBack)
+    // What the review answered fixed is kept only when the review went out as a Comment or an approval: a review handed
+    // to the owner, kept as a draft or whose write failed leaves the row as it was.
+    const wentOut = step.outcome?.kind === 'posted' || step.outcome?.kind === 'approved'
+    if (!tookBack && wentOut && fixed.keep !== undefined) {
+      try {
+        input.requests?.noteFixed(fixed.keep.row, fixed.keep.keys)
+      } catch {
+        // the keys are only a help for the next review: the row is as it was
+      }
+    }
     return trace.body === undefined ? step : { ...step, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)

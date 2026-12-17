@@ -867,7 +867,7 @@ export const REQUEST_STANDS_LINE =
 
 /** The paragraph after the problems a request lists: what takes it back, in the author's terms. */
 const requestGoesAwayLine = (ownerLogin: string): string =>
-  `This request goes away once a PRowlet review of a new commit confirms that each of these problems is fixed, and @${ownerLogin} can also dismiss it.`
+  `This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @${ownerLogin} can also dismiss it.`
 
 /** The headline of a request for changes. Only a count is put in it: never text from the pull request or the model. */
 export const requestHeadline = (ownerLogin: string, problems: number): string =>
@@ -1960,8 +1960,9 @@ export async function publish(
   // call that never reached GitHub proves nothing was made. The review is looked for by its marker; if it is not found
   // it is kept as a private draft and the owner is told it may be live.
   if (requesting && input.comment !== null) {
-    // A clear refusal is looked for once: when the reviews are read and show no request, nothing was made, the row is
-    // settled as such, and the review goes out as the Comment it would have been (or the draft when the answer was a limit).
+    // A clear refusal is looked for in the whole reviews list, twice with a wait between: when it shows no request,
+    // nothing was made, the row is settled as such, and the review goes out as the Comment it would have been (after
+    // the wait GitHub asked for, when the answer was a rate limit).
     if (REFUSED.has(result.kind) && input.changes !== null && afterRefusal === undefined) {
       const refused = await refusedRequest(input, result)
       if (refused?.kind === 'found') return refused.outcome

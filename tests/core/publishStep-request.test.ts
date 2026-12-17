@@ -484,7 +484,7 @@ describe('the ledger', () => {
     assert.equal(step.notification?.summary, REQUEST_DISMISSED_SENTENCE)
     assert.equal(
       REQUEST_DISMISSED_SENTENCE,
-      "You dismissed PRowlet's request for changes here, so this review is a Comment. Ask for a review again to let it request changes.",
+      "PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again to let it request changes.",
     )
     assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /still stands/)
     // not dismissed by them: the request goes out
@@ -630,6 +630,7 @@ describe('an answer that was lost or refused', () => {
     assert.equal(t.w.commented().length, 1)
     assert.equal(step.notification?.summary, REQUEST_NOT_SENT_SENTENCE)
     assert.doesNotMatch(REQUEST_NOT_SENT_SENTENCE, /GitHub/)
+    assert.equal(REQUEST_NOT_SENT_SENTENCE, 'PRowlet could not send the request for changes.')
   })
 
   it('a rate limit on the request is no limit on the Comment: it goes out the same way, after the wait GitHub asked for', async () => {
@@ -779,6 +780,24 @@ describe('an answer that was lost or refused', () => {
     assert.ok(t.sleeps.length >= 1, 'it waited between the two looks')
   })
 
+  it('two marked requests on one head cannot be told apart: that is no "none", so the row is not settled as never made', async () => {
+    const mark = (id: number) => ({
+      id,
+      state: 'CHANGES_REQUESTED',
+      user: { login: OWNER },
+      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+    })
+    const t = build({
+      ...ASKS,
+      reviewsLater: [mark(91), mark(92)],
+      requestAnswer: { ok: false, kind: 'forbidden', message: 'x' },
+    })
+    const step = await t.step()
+    assert.deepEqual(t.notMades, [])
+    assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY)
+    assert.equal(t.w.commented().length, 0)
+  })
+
   it('a reviews list that was cut is no answer: the request may be in the part not read, so the row is not settled', async () => {
     const crowd = Array.from({ length: 100 }, (_, i) => ({
       id: 1000 + i,
@@ -845,7 +864,7 @@ describe('a request an earlier attempt wrote and did not record', () => {
   const requested = (
     over: Partial<{ id: number; state: string; user: string; body: string }> = {},
   ) => ({
-    id: 91,
+    id: over.id ?? 91,
     state: 'CHANGES_REQUESTED',
     user: { login: over.user ?? OWNER },
     body: over.body ?? body(),
@@ -859,6 +878,30 @@ describe('a request an earlier attempt wrote and did not record', () => {
     assert.deepEqual(t.recorded, [91])
     assert.equal(step.requested, true)
     assert.equal(step.outcome?.reviewId, 91)
+  })
+
+  it('a second marked request on the same head is found: an earlier request the ledger already has is never the one looked for', async () => {
+    // the owner replaced the first request by hand, so the first one is still listed as a request on this head
+    const first = requested({ id: 90 })
+    const second = requested({ id: 91 })
+    const t = build({
+      ...ASKS,
+      requestRow: writing,
+      requestIds: [90],
+      reviews: [first, second],
+    })
+    const step = await t.step()
+    assert.deepEqual(t.recorded, [91])
+    assert.equal(step.requested, true)
+    // with no earlier request known, two cannot be told apart: neither is recorded
+    const unknown = build({
+      ...ASKS,
+      requestRow: writing,
+      requestIds: [],
+      reviews: [first, second],
+    })
+    await unknown.step()
+    assert.deepEqual(unknown.recorded, [])
   })
 
   it('only when a row vouches for it, at this head, and its body is a request’s: otherwise it is a review already there, not recorded as ours', async () => {

@@ -42,6 +42,8 @@ import type { RequestWithdrawReason } from './withdraw.js'
 
 /** A `writing` row nobody found a review for is given up after this long. */
 export const REQUEST_GIVE_UP_MS = 24 * 60 * 60_000
+/** A `writing` row whose pull request's reviews cannot be read whole (more than the pages read, or a page that fails) is given up after this long. */
+export const REQUEST_UNREADABLE_GIVE_UP_MS = 72 * 60 * 60_000
 
 /**
  * Whether a review body opens PRowlet's own request: its headline, after at most each line PRowlet can put before a
@@ -555,6 +557,8 @@ export const REQUEST_NOTICES = {
     'PRowlet cannot confirm its earlier request for changes on this pull request, so it needs your own look.',
   adopted:
     "PRowlet's request for changes did land on GitHub after all; it is now tracked and will be taken back like any other.",
+  unreadable:
+    'PRowlet could not read all the reviews on this pull request to find the request for changes it tried to write, so check the pull request yourself. If one landed, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',

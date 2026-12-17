@@ -8,7 +8,11 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { REQUEST_GIVE_UP_MS, REQUEST_NOTICES } from '../../src/core/changeRequests.js'
+import {
+  REQUEST_GIVE_UP_MS,
+  REQUEST_NOTICES,
+  REQUEST_UNREADABLE_GIVE_UP_MS,
+} from '../../src/core/changeRequests.js'
 import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import { othersRequestChanges } from '../../src/core/prStateReviews.js'
@@ -1085,6 +1089,27 @@ describe('a request that may have landed', () => {
     whole.reviews.set(1, [...crowd.slice(0, 50), requestReview()])
     await headMovePass(whole.deps)
     assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('a pull request whose reviews cannot be read whole is given up after 72 hours, with the owner told to check it', async () => {
+    const crowd = Array.from({ length: 100 }, (_, i) => byHand(5000 + i, 'COMMENTED'))
+    for (const listed of [crowd, 'fail' as const]) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+      const r = rig()
+      r.reviews.set(1, listed)
+      const id = request(1, { writing: true })
+      r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS - 1)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1)?.state, 'writing', 'not yet')
+      r.clock.set(T0 + REQUEST_UNREADABLE_GIVE_UP_MS)
+      await headMovePass(r.deps)
+      assert.equal(rowOf(1), null, 'given up')
+      assert.equal(notices().filter((n) => n.episode === `request_unreadable:${id}`).length, 1)
+      assert.ok(notices().some((n) => JSON.stringify(n).includes(REQUEST_NOTICES.unreadable)))
+    }
   })
 
   it('a second request on the same head, after the first was replaced by the owner’s own review, is found and recorded, not given up as lost', async () => {

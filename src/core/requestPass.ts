@@ -22,6 +22,7 @@ import {
   clearRequest,
   decideRequestStep,
   REQUEST_GIVE_UP_MS,
+  REQUEST_UNREADABLE_GIVE_UP_MS,
   findOrphanRequest,
   findOwnRequestReview,
   givesUp,
@@ -80,6 +81,8 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
 
 const LOST_LINE =
   'PRowlet found no request for changes on the pull request for the one it logged: nothing stands from it'
+const UNREADABLE_LINE =
+  'PRowlet could not read all the reviews on the pull request for three days and stopped looking for the request for changes it logged: check the pull request'
 const RECONCILED_LINE =
   'PRowlet found its request for changes on the pull request and is watching it'
 const GONE_LINES = {
@@ -157,7 +160,21 @@ async function reconcile(
 ): Promise<void> {
   // a cut list cannot show that the review is not there
   const reviews = await listAllReviews(env.http, row.repo, row.number)
-  if (reviews === null) return
+  if (reviews === null) {
+    // a pull request with more reviews than are read, or whose reviews keep failing, is not looked at for ever
+    if (!env.dry && env.clock.now() - row.loggedAt >= REQUEST_UNREADABLE_GIVE_UP_MS) {
+      if (env.store.settleChangeRequest(row.jobId, 'not_found', env.clock.now())) {
+        env.log({
+          repo: row.repo,
+          number: row.number,
+          headSha: row.headSha,
+          detail: UNREADABLE_LINE,
+        })
+        notice(env, row, pull, REQUEST_NOTICES.unreadable, `request_unreadable:${row.jobId}`)
+      }
+    }
+    return
+  }
   const earlier = env.store.changeRequestIds(row.repo, row.number)
   const id = findOwnRequestReview(reviews, env.login, row.headSha, earlier)
   const now = env.clock.now()
