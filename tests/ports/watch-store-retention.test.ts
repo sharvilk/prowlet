@@ -610,3 +610,14 @@ describe('the clock guard', () => {
     assert.deepEqual(counts(db), before)
   })
 })
+
+describe('a clock GitHub agrees with', () => {
+  it('sweeps a database whose newest row is three days old, where the newest-row check alone would skip', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
+    store.patchState({ lastSearchAt: NOW - 3 * DAY })
+    assert.equal(store.sweepRetention(NOW, 7).skipped, true)
+    const trusted = store.sweepRetention(NOW, 7, true)
+    assert.equal(trusted.skipped, false)
+    assert.equal(has('jobs', 1), false)
+  })
+})

@@ -212,6 +212,8 @@ export type WatchState = {
   /** Set while a long notification window is being read page by page across passes. */
   notificationsResume: { before: string; nextSince: string; etag: string | null } | null
   lastSearchAt: number | null
+  /** How far this machine's clock was from GitHub's (GitHub's `date` header minus the clock), and when that was read; null until a response says. */
+  clockSkew: { skewMs: number; readAt: number } | null
   mode: DiscoveryMode
   modeReason: string | null
   /** When search-only mode last tried the notifications API again. */
@@ -405,6 +407,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   notificationsSince: null,
   notificationsResume: null,
   lastSearchAt: null,
+  clockSkew: null,
   mode: 'notifications',
   modeReason: null,
   notificationsProbeAt: null,

@@ -488,15 +488,22 @@ that removes anything prints one line with the rows removed per table (an upgrad
 windows at once); later sweeps are silent. The service never sweeps in a `--dry` run, and runs the first sweep before
 the first turn's own writes.
 
-Two guards stop a wrong clock from aging everything out, and each guards exactly this much. (1) Every sweep is skipped
-when the clock reads more than a day past the newest time the database holds (`events.at`, `jobs.updated_at`, the last
-search and the like; a time more than a day ahead of the sweep itself is not counted, so a far-future value does not
-switch the guard off). Once the service has written rows at a jumped clock this check no longer sees the jump, so for a
-jump that happened before the start it protects only the first sweep. (2) Within one process the service compares how
-far the wall clock moved since the last sweep with the machine's own timer, and skips every sweep while they differ by
-more than a day, telling it once; it counts the hour between sweeps on the timer too. That covers a jump while the
-service runs, until the clock is put right or PRowlet restarts. A machine that sleeps for more than a day stops the
-timer on macOS and looks the same, so its sweeps wait for a restart. `history_rows_kept` and `notifications_kept` are also applied as
+GitHub's own time is the reference for the clock. Every successful GitHub response carries a `date` header, and the
+service records, at most once a minute, the skew (that date minus its clock) and when it was read in the state key
+`clockSkew` (`core/githubDate.ts`; the port stays pure, the wrapper only reads a header). Before each sweep:
+
+```text
+ newest recorded skew, read within 7 days ──► more than a day either way ──► skip the sweep, say so once
+                                          └─► within a day ───────────────► sweep; the newest-row check is not needed
+ no skew, or one older than 7 days (or from the future) ──► sweep with the newest-row check
+```
+
+So a clock that jumped forward is caught as soon as one response arrives after the jump, and a machine that slept for
+days, whose clock and GitHub's moved together, sweeps normally even though every row in the database is old. The
+newest-row check (skip when the clock reads more than a day past the newest time the database holds: `events.at`,
+`jobs.updated_at`, the last search and the like; a time more than a day ahead of the sweep is not counted) covers only
+the time before the service has a recent skew: a first sweep, or a service that has not yet talked to GitHub. Not
+guarded: the sweep that runs right after a jump and before any response has been recorded at the new time (the last skew then reads as older than a week, so only the newest-row check stands, and it sees the jump only while the service has not yet written rows at the new time; the sweep runs before the turn's writes for that reason), and a service that cannot reach GitHub for a week, which sweeps on the newest-row check alone. `history_rows_kept` and `notifications_kept` are also applied as
 each row is written; both keep the newest N rows by count, so gaps in the ids do not shrink what is kept.
 
 ```text
@@ -782,7 +789,7 @@ The keys of `kv` are the camelCase field names of the state (the list is checked
 <!-- kv-keys:start -->
 `firstStartAt` (when the first pass began), `baselineDone`, `baselineComplete`, `baselineScopes` (what the first search
 covered), `baselineAt` (when the first search finished), `notificationsEtag`, `notificationsSince`,
-`notificationsResume` (a long window being read across passes), `lastSearchAt`, `mode` (notifications or
+`notificationsResume` (a long window being read across passes), `lastSearchAt`, `clockSkew` (GitHub's date minus the clock, and when it was read, for the retention sweep), `mode` (notifications or
 search-only), `modeReason`, `notificationsProbeAt`, `login`, `teamIds`, `identityCheckedAt`, `lastFailure`,
 `lastPassAt`, `usageLimit` (the queue-wide pause a usage limit started: when it ends, how many limits in a row, which
 limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; empty before any limit and after a review worked),

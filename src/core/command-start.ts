@@ -49,6 +49,7 @@ import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
+import { recordGithubDate } from './githubDate.js'
 import { createRetentionSweeper } from './retentionSweeper.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
@@ -109,7 +110,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let state = first
   // `[limits] reserve_requests` (reserve.ts): every read is observed; the passes' reads are guarded, a review's own publish reads are not.
   const reserve = createReserve({ clock, limit: () => state.config.limits.reserveRequests })
-  const observed = reserve.observe(app.github())
+  const observed = reserve.observe(recordGithubDate(app.github(), { clock, store }))
   let deps: WatchDeps = {
     http: reserve.guard(observed),
     store,

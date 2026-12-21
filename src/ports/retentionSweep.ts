@@ -31,6 +31,8 @@ type Row = Record<string, unknown>
 export type SweepInput = {
   now: number
   keepReviewDays: number
+  /** GitHub's clock agrees with this one, so the newest-row check is not needed (a machine that slept for days has only old rows). */
+  clockTrusted: boolean
   historyRowsKept: number | null
   notificationsKept: number | null
 }
@@ -209,7 +211,7 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
   }
   db.exec('BEGIN IMMEDIATE')
   try {
-    const newest = newestTime(db, now)
+    const newest = input.clockTrusted ? null : newestTime(db, now)
     if (newest !== null && now - newest > CLOCK_JUMP_MS) {
       db.exec('ROLLBACK')
       return { deleted, skipped: true }

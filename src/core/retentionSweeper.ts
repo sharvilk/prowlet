@@ -1,13 +1,18 @@
 // Runs the store's retention sweep from the watch loop: once the first time it is asked, then at most once an hour.
 // It is called between turns, never inside a review, and it never throws: a failed sweep is told once (and again only
 // after a sweep has worked in between), and the service and every review go on.
+//
+// A sweep waits while the clock cannot be trusted. GitHub's own time is the reference (githubDate.ts): when the newest
+// recorded skew is more than a day either way the sweep is skipped and the service says so once; with no recent skew
+// the store looks at the newest row it holds instead.
 
-import { CLOCK_JUMP_MS, SWEEP_EVERY_MS } from './retention.js'
+import { clockVerdict } from './githubDate.js'
+import { SWEEP_EVERY_MS } from './retention.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 
 export type RetentionSweeperDeps = {
-  store: Pick<WatchStore, 'sweepRetention'>
+  store: Pick<WatchStore, 'sweepRetention' | 'getState'>
   clock: Clock
   /** `[rereview] keep_review_days` as it reads now (the settings are read again every turn). */
   keepReviewDays: () => number
@@ -19,33 +24,31 @@ export function createRetentionSweeper(deps: RetentionSweeperDeps): { run(): voi
   let failing = false
   let skipping = false
   let toldRemoved = false
-  let toldDrift = false
-  // without a timer of its own a clock is its own reference, and no drift can show
-  const monotonic = (): number => deps.clock.monotonic?.() ?? deps.clock.now()
-  /** The wall and monotonic times of the last sweep the clocks agreed for (or of the first). */
-  let base: { wall: number; mono: number } | null = null
+  let toldSkew = false
   return {
     run(): void {
       const now = deps.clock.now()
-      const mono = monotonic()
-      // the hour is counted on the timer, so a wall clock that jumped cannot postpone the next sweep for months
-      if (mono < nextAt) return
-      nextAt = mono + SWEEP_EVERY_MS
-      // Within a process the wall clock must have moved as far as the timer since the last agreed sweep. A jump (or a
-      // sleep of more than a day, which stops the timer) shows as a gap, and the sweep waits while it lasts.
-      if (base !== null && Math.abs(now - base.wall - (mono - base.mono)) > CLOCK_JUMP_MS) {
-        if (!toldDrift) {
+      // a clock put back after a jump forward must not hold the next sweep off for months
+      if (now < nextAt && nextAt - now <= SWEEP_EVERY_MS) return
+      nextAt = now + SWEEP_EVERY_MS
+      let verdict: ReturnType<typeof clockVerdict> = 'unknown'
+      try {
+        verdict = clockVerdict(now, deps.store.getState().clockSkew)
+      } catch {
+        // an unreadable state is told by the sweep itself below
+      }
+      if (verdict === 'skewed') {
+        if (!toldSkew) {
           deps.say(
-            "the retention sweep was skipped: the clock moved more than a day beyond the machine's own timer since the last sweep; it sweeps again when they agree, or after a restart",
+            "the retention sweep was skipped: this machine's clock differs from GitHub's by more than a day; it sweeps again when they agree",
           )
         }
-        toldDrift = true
+        toldSkew = true
         return
       }
-      toldDrift = false
-      base = { wall: now, mono }
+      toldSkew = false
       try {
-        const swept = deps.store.sweepRetention(now, deps.keepReviewDays())
+        const swept = deps.store.sweepRetention(now, deps.keepReviewDays(), verdict === 'ok')
         failing = false
         if (swept.skipped) {
           if (!skipping) {

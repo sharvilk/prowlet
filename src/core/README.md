@@ -2336,7 +2336,7 @@ exit code and the output are exactly what they would have been without it. `rete
 `pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`, and `planSweep`, which
 adds the rest of a closed pull request's rows (a month after the close, or `keep_review_days` when longer) and the pull
 requests nothing has touched for 180 days (never one with an owner dismissal or the first start's mark); a close stamp, set with the sweep's own time when the sweep first sees the close, counts only while nothing of the pull request is newer. `retentionSweeper.ts` runs the store's sweep from the watch loop, once at start
-and then at most once an hour, tells a failure once, tells once what the first sweep that removed anything removed, and says once when a sweep was skipped because the clock disagrees with the machine's timer or with the newest row. It does not run in a `--dry` service. The table-by-table bounds are in the ports README, "What is kept, and for how long".
+and then at most once an hour, tells a failure once, tells once what the first sweep that removed anything removed, and says once when a sweep was skipped because the clock differs from GitHub's by more than a day (`githubDate.ts` records the skew from each response's `date` header; with no recent skew the store checks the newest row instead). It does not run in a `--dry` service. The table-by-table bounds are in the ports README, "What is kept, and for how long".
 
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written

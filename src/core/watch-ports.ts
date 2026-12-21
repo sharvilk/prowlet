@@ -447,9 +447,10 @@ export type WatchStore = NotificationStore & {
    * and questions of pull requests closed `keepReviewDays` ago, every other row of those a month after the close
    * (or `keepReviewDays` when longer), old pass usage and review days, and the history and handled notifications past
    * the rows kept. `keepReviewDays` 0 keeps every pull request's rows. Rows a rule still needs are never removed.
-   * Returns how many rows each table lost.
+   * Unless `clockTrusted` (GitHub's clock agrees with this one), the sweep does nothing when `now` is more than a day past
+   * the newest time the database holds. Returns how many rows each table lost.
    */
-  sweepRetention(now: number, keepReviewDays: number): RetentionSweep
+  sweepRetention(now: number, keepReviewDays: number, clockTrusted?: boolean): RetentionSweep
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined

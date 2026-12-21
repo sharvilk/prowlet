@@ -23,8 +23,6 @@ import type { WatchState } from './watch-types.js'
 /** The current time, in milliseconds since the Unix epoch. */
 export type Clock = {
   now(): number
-  /** A timer that only moves forward and does not follow the wall clock's jumps, in milliseconds from any origin; absent where a clock has none (a test's). */
-  monotonic?(): number
 }
 
 /** Waiting for the long-running command; a stop request ends it early. */
