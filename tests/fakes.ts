@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 
+import { NOTHING_RECLAIMED } from '../src/core/passRecovery.js'
 import type { ApiNotes } from '../src/core/memoryStore.js'
 import { FONT_FILES, FONT_LICENCES } from '../src/core/localApi.js'
 import type {
@@ -540,6 +541,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
       cloneStoreBytes: () => Promise.resolve(0),
       workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+      reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+      passNotes: () => Promise.resolve(0),
       reviewer: () => () => Promise.reject(new Error('no review may run in this test')),
       clearCheck: () => () => Promise.reject(new Error('no check may run in this test')),
       askIo: () => Promise.reject(new Error('no question may be answered in this test')),

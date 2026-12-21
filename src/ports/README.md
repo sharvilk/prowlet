@@ -1125,6 +1125,29 @@ one for stderr). It adds an `error` listener to the stream and wraps each write:
 about it, and the run goes on to release its lock and exit with its own code (129 after a closed terminal, when the run sees the signal). Any other write
 error is rethrown.
 
+## passLedger.ts and passReclaim.ts: the runs a killed service leaves
+
+`nodePassLedger({ dir, now, servicePid })` keeps one small file per `claude` run in flight in `<state folder>/passes`
+(`<startedAt>-<pgid>-<servicePid>.json`, 0600, written whole beside it and renamed, synchronously, so a run is never in
+flight without a note). `begin({ pgid, folder, jobId })` writes it and returns the function that removes it; the runner
+calls it from the process port's `onStart` (called once, right after the spawn, with the process id, which is the group's id
+under `group: true`) and removes the note in a `finally`, so every way a run ends strikes it out. A failure to write or
+remove a note never fails the run. `list()` and `discard(file)` are what a start uses.
+
+`reclaimKilledPasses` (`passReclaim.ts`, behind `app.reclaimKilledPasses`) reads the notes and the process table
+(`ps -ax -o pid=,pgid=,lstart=`, run with `LC_ALL=C` and `TZ=UTC0` and read as UTC), applies `judgePass`
+(`core/passRecovery.ts`), ends every group it found at once with SIGTERM, waits one grace (the process port's 10 s), sends
+SIGKILL to what is left and waits up to 3 s more (30 s at most in all, every `ps` call included, however many groups),
+removes the
+pass's folder with `removePassFolder` (`workspace.ts`: only a `run-*` or `check-*` folder directly under
+`prowlet-workspaces`, a real folder of the owner's, the workspace folder itself private and the owner's) and strikes the
+note out; a group still there keeps its note and its job is returned as held, so it is not put back in the queue. Then
+`removeOldWorkspaceFolders` removes, at most 20 per start and the oldest first, the folders no kept note owns that were last
+changed more than `unownedFolderAgeMs` ago (6 hours, or longer when the timeouts are raised). An unreadable process table
+ends nothing. `reclaimOrHold` (what the app calls) never rejects: when the cleanup throws it holds the job of every
+readable note. `app.passNotes()` counts the notes for `prowlet doctor`. The rules, the diagram and every message are in
+[../README.md](../README.md) ("A killed service's leftovers").
+
 ## process.ts: the output cap
 
 `nodeProcesses.run` keeps at most `OUTPUT_CAP` (1 MiB) of each output stream, cut on a UTF-8 character boundary, and sets

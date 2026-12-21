@@ -6,6 +6,8 @@
 // `boot` then opens a second process on the same file. The store runs WAL with `synchronous = NORMAL`, under
 // which SQLite may roll back a committed transaction after a power loss; that is not modelled here.
 
+import { NOTHING_RECLAIMED } from '../src/core/passRecovery.js'
+import type { ReclaimReport } from '../src/core/passRecovery.js'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -278,6 +280,8 @@ export type BootOptions = {
   reviewer?: (given: { earlier: EarlierAsked[] }) => PanelReviewResult
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
+  /** What the start's cleanup of a killed service's leftovers does and reports; by default it finds nothing. */
+  reclaim?: () => ReclaimReport | Promise<ReclaimReport>
 }
 
 /** A process: a fresh store connection to the file on disk, fresh ports, the shared world. */
@@ -356,6 +360,8 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     submitWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+    reclaimKilledPasses: async () => (await over.reclaim?.()) ?? NOTHING_RECLAIMED,
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options) => {
       if (dead()) return w.hang()

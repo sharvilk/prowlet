@@ -70,6 +70,7 @@ import {
   raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
+  reclaimKilledPasses,
   releaseInterruptedReviews,
   requeueBudgetFailures,
   requeueDryReviews,
@@ -223,7 +224,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   forgetIdentity(state)
-  releaseInterruptedReviews(state)
+  const held = await reclaimKilledPasses(state)
+  releaseInterruptedReviews(state, held)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the

@@ -626,6 +626,26 @@ export async function leftoverCheck(ports: DoctorPorts): Promise<CheckResult> {
   )
 }
 
+export async function passNotesCheck(ports: DoctorPorts): Promise<CheckResult> {
+  const count = await ports.app.passNotes()
+  if (count === null) {
+    return result(
+      'review runs',
+      'warn',
+      'The review runs written down in the state folder could not be counted.',
+    )
+  }
+  if (count === 0) {
+    return result('review runs', 'ok', 'No review run is written down in the state folder.')
+  }
+  return result(
+    'review runs',
+    'warn',
+    `${count} review run${count === 1 ? ' is' : 's are'} written down in the state folder: one may be in progress, or left by a service that was killed. A start ends the ones whose service is gone, and a review whose run would not end stays as it is until a start can end it.`,
+    'If this stays after `prowlet start`, the history says which run would not end; end its process group by hand. Doctor never ends anything.',
+  )
+}
+
 /** Decisions that are the owner's, with their options; reported on every run and never decided here. */
 export const CHOICES: readonly Choice[] = [
   {
@@ -751,6 +771,7 @@ export async function runDoctor(
     ...(await settingsChecks(ports.setup)),
     ...(await versionChecks(ports, context)),
     await leftoverCheck(ports),
+    await passNotesCheck(ports),
     ...(await menubarChecks(ports)),
   ]
 }

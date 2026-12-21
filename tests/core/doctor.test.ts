@@ -65,6 +65,7 @@ type Machine = {
   links?: Record<string, string>
   state?: Partial<WatchState>
   leftovers?: { count: number; bytes: number } | null
+  passNotes?: number | null
   nodePath?: string
   nodeVersion?: string
   noService?: boolean
@@ -227,6 +228,7 @@ async function machine(options: Machine = {}) {
         Promise.resolve(
           options.leftovers === undefined ? { count: 0, bytes: 0 } : options.leftovers,
         ),
+      passNotes: () => Promise.resolve(options.passNotes === undefined ? 0 : options.passNotes),
     },
     setup: {
       ...r.ports.setup,
@@ -1430,6 +1432,28 @@ describe('doctor: the Claude Code version', () => {
     m.files.dirs.delete(`${HOME}/.prowlet`)
     await m.checks()
     assert.deepEqual(m.files.writes, [])
+  })
+})
+
+describe('doctor: review runs written down', () => {
+  it('none is ok; some warn and say what a start does; unreadable warns; doctor never ends anything', async () => {
+    const none = await machine()
+    const ok = (await none.checks()).by('review runs')
+    assert.equal(ok.status, 'ok')
+    assert.equal(ok.message, 'No review run is written down in the state folder.')
+    const some = await machine({ passNotes: 2 })
+    const w = (await some.checks()).by('review runs')
+    assert.equal(w.status, 'warn')
+    assert.match(w.message, /^2 review runs are written down in the state folder/)
+    assert.match(
+      w.message,
+      /a review whose run would not end stays as it is until a start can end it/,
+    )
+    assert.match(w.fix ?? '', /Doctor never ends anything/)
+    const one = await machine({ passNotes: 1 })
+    assert.match((await one.checks()).by('review runs').message, /^1 review run is written down/)
+    const odd = await machine({ passNotes: null })
+    assert.equal((await odd.checks()).by('review runs').status, 'warn')
   })
 })
 

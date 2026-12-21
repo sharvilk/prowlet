@@ -83,6 +83,7 @@ export type AskIo = Pick<
   | 'programs'
   | 'stateFolder'
   | 'stateFolderReal'
+  | 'passes'
   | 'repos'
   | 'lines'
   | 'emptyFolder'
