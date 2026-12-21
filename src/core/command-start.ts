@@ -49,6 +49,7 @@ import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
+import { createRetentionSweeper } from './retentionSweeper.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -247,6 +248,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         deadlines: context.ports.deadlines,
         stop,
       })
+  const sweeper = createRetentionSweeper({
+    store,
+    clock,
+    keepReviewDays: () => state.config.rereview.keepReviewDays,
+    say,
+  })
   let prefix = 'pass: nothing new'
   // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
@@ -311,6 +318,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     beside: () => sender?.kick(),
     async watch() {
       await turn()
+      sweeper.run()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null

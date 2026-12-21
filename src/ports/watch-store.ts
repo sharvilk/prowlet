@@ -75,6 +75,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
+import { sweepRetention } from './retentionSweep.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
 import { loadSqlite } from './sqlite.js'
 
@@ -1544,6 +1545,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
       keep.notificationsKept = limits.notificationsKept
+    },
+
+    sweepRetention(now, keepReviewDays) {
+      checkNow(now)
+      if (!Number.isSafeInteger(keepReviewDays) || keepReviewDays < 0) {
+        throw new StoreError('keep_review_days must be a whole number of days from 0')
+      }
+      return sweepRetention(db, { now, keepReviewDays, ...keep })
     },
 
     getState() {

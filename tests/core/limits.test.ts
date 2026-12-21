@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  DEFAULT_HISTORY_ROWS_KEPT,
+  DEFAULT_NOTIFICATIONS_KEPT,
   DEFAULT_PROMPT_REPO_MEMORY_CHARS,
   LIMITS_UNTIL_SET,
   NO_LIMITS,
@@ -26,13 +28,31 @@ const resolved = (text: string) => {
 }
 
 describe('the defaults of [limits]', () => {
-  it('has NO_LIMITS all null, and one default size beside it', () => {
+  it('has NO_LIMITS all null, and three defaults beside it', () => {
     assert.ok(
       Object.entries(NO_LIMITS).every(([key, value]) => key === 'askScope' || value === null),
     )
     assert.equal(LIMITS_UNTIL_SET.promptRepoMemoryChars, DEFAULT_PROMPT_REPO_MEMORY_CHARS)
     assert.equal(DEFAULT_PROMPT_REPO_MEMORY_CHARS, 24_000)
-    assert.deepEqual({ ...LIMITS_UNTIL_SET, promptRepoMemoryChars: null }, NO_LIMITS)
+    assert.equal(LIMITS_UNTIL_SET.historyRowsKept, DEFAULT_HISTORY_ROWS_KEPT)
+    assert.equal(LIMITS_UNTIL_SET.notificationsKept, DEFAULT_NOTIFICATIONS_KEPT)
+    assert.deepEqual(
+      {
+        ...LIMITS_UNTIL_SET,
+        promptRepoMemoryChars: null,
+        historyRowsKept: null,
+        notificationsKept: null,
+      },
+      NO_LIMITS,
+    )
+  })
+
+  it('keeps the history and the handled notifications to a finite number until set, and 0 turns that off', () => {
+    assert.equal(resolveLimits(undefined, () => {}).historyRowsKept, 20_000)
+    assert.equal(resolveLimits(undefined, () => {}).notificationsKept, 5_000)
+    const off = resolved('[limits]\nhistory_rows_kept = 0\nnotifications_kept = 0\n').limits
+    assert.deepEqual([off.historyRowsKept, off.notificationsKept], [null, null])
+    assert.deepEqual(describeLimits(off), ['history_rows_kept = 0', 'notifications_kept = 0'])
   })
 
   it('starts from the defaults: no table, and a table without the key, give 24,000', () => {
@@ -65,7 +85,11 @@ describe('describeLimits for prompt_repo_memory_chars', () => {
   })
 
   it('shows every other limit as before: nothing when off, the value when set', () => {
-    assert.deepEqual(describeLimits(NO_LIMITS), ['prompt_repo_memory_chars = 0'])
+    assert.deepEqual(describeLimits(NO_LIMITS), [
+      'prompt_repo_memory_chars = 0',
+      'history_rows_kept = 0',
+      'notifications_kept = 0',
+    ])
     assert.deepEqual(describeLimits({ ...LIMITS_UNTIL_SET, maxCommits: 7 }), ['max_commits = 7'])
   })
 })

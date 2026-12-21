@@ -2,7 +2,8 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it, except `prompt_repo_memory_chars`, which is 24,000 until set; all
+// Every key here is off until the owner sets it, except `prompt_repo_memory_chars` (24,000 until set), `history_rows_kept`
+// (20,000) and `notifications_kept` (5,000), so the database stops growing on its own; all
 // are whole numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a
 // setting: a limit GitHub or the operating system forces (the review body size, the page size), the pre-trust scan's
 // fixed sizes and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as
@@ -28,8 +29,8 @@
 //   holds_per_pass               held approvals re-checked each pass
 //   confirmations_per_pass       pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
 //   claim_sweep_jobs             stale jobs one claim retires before it stops looking for a reviewable one
-//   history_rows_kept            rows of `prowlet log` kept; older ones are removed as new ones arrive
-//   notifications_kept           handled notifications kept; older ones are removed as new ones arrive
+//   history_rows_kept            rows of `prowlet log` kept (20,000 until set; 0 keeps them all); older ones are removed as new ones arrive
+//   notifications_kept           handled notifications kept (5,000 until set; 0 keeps them all); older ones are removed as new ones arrive
 //   reserve_requests             GitHub requests left alone: when a response shows fewer than this remain in the hour, the
 //                                  background passes stop and wait for the reset (reserve.ts)
 //
@@ -77,6 +78,12 @@ export const ASK_SCOPES = ['changed_files', 'whole_tree'] as const
 export type AskScope = (typeof ASK_SCOPES)[number]
 export const DEFAULT_ASK_SCOPE: AskScope = 'changed_files'
 
+/** The rows of `prowlet log` kept until the owner sets `history_rows_kept`: about three months at a busy owner's pace, a few megabytes. */
+export const DEFAULT_HISTORY_ROWS_KEPT = 20_000
+
+/** The handled notifications kept until the owner sets `notifications_kept`; one still to be sent is never removed. */
+export const DEFAULT_NOTIFICATIONS_KEPT = 5_000
+
 /** What the repository's instruction files may take in a prompt until the owner sets `prompt_repo_memory_chars`. */
 export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
 
@@ -110,6 +117,8 @@ export const NO_LIMITS: Limits = {
 export const LIMITS_UNTIL_SET: Limits = {
   ...NO_LIMITS,
   promptRepoMemoryChars: DEFAULT_PROMPT_REPO_MEMORY_CHARS,
+  historyRowsKept: DEFAULT_HISTORY_ROWS_KEPT,
+  notificationsKept: DEFAULT_NOTIFICATIONS_KEPT,
 }
 
 /** The limits that are a count or a size; the others hold a word. */

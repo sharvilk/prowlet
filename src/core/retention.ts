@@ -124,3 +124,71 @@ export function pullsPastRetention(
     .filter((row) => row.closedAt !== null && now - row.closedAt >= window)
     .map(({ repo, number }) => ({ repo, number }))
 }
+
+/** What the rest of a closed pull request's rows (jobs, checks, dismissals, history) wait, at the least, after the close: a month, the longest window a screen reads them by. */
+export const CLOSED_HISTORY_DAYS = 30
+
+/** A pull request nothing has touched for this long, and that was never seen closed, is treated as closed at its last activity. */
+export const DORMANT_PULL_DAYS = 180
+
+/** What the sweep knows about one pull request. Everything is a fact read from the store; the decision is below. */
+export type PullFacts = {
+  repo: string
+  number: number
+  /** When it was found closed or merged; null while it is open or its state was never read. */
+  closedAt: number | null
+  /** The newest time any row of the pull request was written or read; 0 when none says. */
+  lastActivityAt: number
+  /** A rule still needs a row: an unfinished job, an unforgotten outcome, an unsettled hold, a request for changes still standing, a question waiting, a check still pending. */
+  live: boolean
+  /** The first start's listing marked it as already there, which must keep holding while it may still be open. */
+  firstStartListing: boolean
+}
+
+export type SweepPlan = {
+  /** Pull requests whose review records and questions go (`keep_review_days` after the close). */
+  dropRecords: { repo: string; number: number }[]
+  /** Pull requests whose every remaining row goes: the later of `keep_review_days` and a month after the close. */
+  forget: { repo: string; number: number }[]
+}
+
+/**
+ * Which pull requests the sweep removes, from the facts. A pull request with a live row is never listed. One never seen
+ * closed counts as closed at its last activity once that is `DORMANT_PULL_DAYS` old, unless the first start's listing
+ * holds it (only a close lifts that). With `keepReviewDays` 0 nothing is listed.
+ */
+export function planSweep(
+  now: number,
+  keepReviewDays: number,
+  pulls: readonly PullFacts[],
+): SweepPlan {
+  const dormantBefore = now - DORMANT_PULL_DAYS * DAY_MS
+  const settled: RetentionRow[] = pulls
+    .filter((pull) => !pull.live)
+    .map((pull) => ({
+      repo: pull.repo,
+      number: pull.number,
+      closedAt:
+        pull.closedAt ??
+        (!pull.firstStartListing && pull.lastActivityAt <= dormantBefore
+          ? pull.lastActivityAt
+          : null),
+    }))
+  return {
+    dropRecords: pullsPastRetention(now, keepReviewDays, settled),
+    forget: pullsPastRetention(
+      now,
+      Math.max(keepReviewDays, keepReviewDays === 0 ? 0 : CLOSED_HISTORY_DAYS),
+      settled,
+    ),
+  }
+}
+
+/** How long a pass-usage row is kept: a little over a year, which is what `prowlet usage --all` can then show. */
+export const USAGE_KEEP_DAYS = 400
+
+/** How many local days of the daily review count are kept; only today's is read, the rest is margin for a change of time zone. */
+export const REVIEW_DAYS_KEPT = 35
+
+/** The sweep runs once at start and then at most this often. */
+export const SWEEP_EVERY_MS = 3_600_000

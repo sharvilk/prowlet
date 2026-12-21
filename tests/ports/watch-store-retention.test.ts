@@ -1,0 +1,301 @@
+// The retention sweep, table by table: a row past its bound goes and a row a rule still needs stays, the sweep is
+// idempotent, runs in one transaction and changes nothing when it fails. Real SQLite files in a temp folder.
+
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import type { DatabaseSync } from 'node:sqlite'
+
+import type { WatchStore } from '../../src/core/watch-ports.js'
+import { openWatchStore } from '../../src/ports/watch-store.js'
+import { DAY, NOW, counts, openRaw, seedPull, seedRealistic } from '../retentionRig.js'
+
+let dir: string
+let store: WatchStore
+let db: DatabaseSync
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-retention-'))
+  store = await openWatchStore(join(dir, 'state.db'))
+  db = await openRaw(join(dir, 'state.db'))
+})
+afterEach(async () => {
+  try {
+    db.close()
+    store.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+const has = (table: string, number: number): boolean =>
+  (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE number = ?`).get(number) as { n: number })
+    .n > 0
+
+const ALL_PULL_TABLES = [
+  'jobs',
+  'pr_checks',
+  'approval_log',
+  'review_records',
+  'events',
+  'notifications',
+  'head_seen',
+  'dismissed_findings',
+] as const
+
+describe('records and questions: keep_review_days after the close', () => {
+  it('removes the record and the questions of a pull request closed longer ago than the setting, and keeps the rest of its rows', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 8, record: true, turn: 'answered' })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('review_records', 1), false)
+    assert.equal(has('chat_turns', 1), false)
+    assert.equal(has('jobs', 1), true, 'the job waits for the month')
+    assert.equal(has('pull_retention', 1), true)
+  })
+
+  it('keeps them inside the window, and the closing time is the one first read, not the last', () => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 6, record: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('review_records', 1), true)
+    db.prepare('UPDATE head_seen SET state_at = ?').run(NOW)
+    store.sweepRetention(NOW + 2 * DAY, 7)
+    assert.equal(
+      has('review_records', 1),
+      false,
+      'closed_at was stamped at 6 days; 2 more days pass 7',
+    )
+  })
+
+  it('removes nothing at 0 days, which keeps for ever', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 900, record: true, turn: 'answered' })
+    store.sweepRetention(NOW, 0)
+    assert.equal(has('review_records', 1), true)
+    assert.equal(has('chat_turns', 1), true)
+    assert.equal(has('jobs', 1), true)
+  })
+
+  it('keeps everything of an open pull request, however old its record, and of one that reopened', () => {
+    seedPull(db, { number: 1, state: 'open', stateDaysAgo: 0, record: true, outcomeWatched: true })
+    seedPull(db, { number: 2, state: 'closed', stateDaysAgo: 20, record: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('review_records', 2), false)
+    seedPull(db, { number: 3, state: 'closed', stateDaysAgo: 20, record: true })
+    store.sweepRetention(NOW - 30 * DAY, 7)
+    assert.equal(has('review_records', 1), true)
+    db.prepare(`UPDATE head_seen SET pull_state = 'open' WHERE number = 3`).run()
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('review_records', 3), true, 'a reopened pull request is open again')
+    assert.equal(
+      db.prepare('SELECT closed_at FROM pull_retention WHERE number = 3').get()?.['closed_at'],
+      null,
+    )
+  })
+})
+
+describe('every other row of a closed pull request goes a month after the close', () => {
+  it('removes a closed pull request of 31 days from every table that keys on it', () => {
+    seedPull(db, {
+      number: 1,
+      state: 'merged',
+      stateDaysAgo: 31,
+      record: true,
+      turn: 'answered',
+      dismissal: true,
+      request: 'cleared',
+      hold: 'settled',
+    })
+    seedPull(db, { number: 2, state: 'merged', stateDaysAgo: 29, record: true, dismissal: true })
+    store.sweepRetention(NOW, 7)
+    for (const table of [
+      ...ALL_PULL_TABLES,
+      'chat_turns',
+      'change_requests',
+      'approval_holds',
+      'pull_retention',
+    ])
+      assert.equal(has(table, 1), false, table)
+    for (const table of ALL_PULL_TABLES)
+      assert.equal(has(table, 2), table === 'review_records' ? false : true, table)
+  })
+
+  it('waits for keep_review_days when that is longer than a month', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 45, record: true })
+    store.sweepRetention(NOW, 60)
+    assert.equal(has('jobs', 1), true)
+    assert.equal(has('review_records', 1), true)
+    store.sweepRetention(NOW + 16 * DAY, 60)
+    assert.equal(has('jobs', 1), false)
+  })
+
+  it('keeps a notification that was never sent, and matches repository names without regard to case', () => {
+    seedPull(db, { repo: 'Acme/API', number: 1, state: 'closed', stateDaysAgo: 40, record: true })
+    db.prepare(
+      `INSERT INTO notifications (kind, repo, number, title, created_at) VALUES ('needs_you', 'Acme/API', 1, 't', ?)`,
+    ).run(NOW)
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), false)
+    assert.equal(has('head_seen', 1), false)
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS n FROM notifications').get() as { n: number }).n,
+      1,
+    )
+  })
+})
+
+describe('what a live rule needs is never removed', () => {
+  const cases: [string, Parameters<typeof seedPull>[1]][] = [
+    ['a queued job', { number: 1, jobState: 'queued' }],
+    ['a job being reviewed', { number: 1, jobState: 'reviewing' }],
+    ['a job in the backlog', { number: 1, jobState: 'backlog' }],
+    ['an outcome still being watched', { number: 1, outcomeWatched: true }],
+    ['a request for changes still standing', { number: 1, request: 'standing' }],
+    ['an approval hold not settled', { number: 1, hold: 'open' }],
+    ['a question waiting', { number: 1, turn: 'asked' }],
+    ['a check still pending', { number: 1, check: 'pending' }],
+  ]
+  for (const [name, seed] of cases) {
+    it(`keeps every row of a pull request closed for a year with ${name}`, () => {
+      seedPull(db, { ...seed, state: 'closed', stateDaysAgo: 365, record: true, dismissal: true })
+      const before = counts(db)
+      store.sweepRetention(NOW, 7)
+      const after = counts(db)
+      for (const table of [
+        'jobs',
+        'review_records',
+        'dismissed_findings',
+        'head_seen',
+        'pr_checks',
+        'approval_log',
+      ]) {
+        assert.equal(after[table], before[table], table)
+      }
+    })
+  }
+
+  it('keeps the dismissals of an open pull request', () => {
+    seedPull(db, {
+      number: 1,
+      state: 'open',
+      stateDaysAgo: 0,
+      record: true,
+      dismissal: true,
+      outcomeWatched: true,
+    })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('dismissed_findings', 1), true)
+  })
+})
+
+describe('a pull request never seen closed', () => {
+  it('is treated as closed at its last activity once nothing has touched it for 180 days, and its rows go a month after that', () => {
+    seedPull(db, { number: 1, quietDays: 200 })
+    seedPull(db, { number: 2, quietDays: 100 })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), false)
+    assert.equal(has('jobs', 2), true)
+  })
+
+  it('does not remove what the first start listed as already there, which only a close lifts', () => {
+    seedPull(db, { number: 1, quietDays: 500, baseline: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('pr_checks', 1), true)
+    seedPull(db, { number: 2, state: 'closed', stateDaysAgo: 500, baseline: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('pr_checks', 2), false)
+  })
+})
+
+describe('the logs', () => {
+  it('removes pass usage past 400 days and review days past 35, and keeps the rest', () => {
+    seedPull(db, { number: 1, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    seedPull(db, { number: 2, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    db.prepare('UPDATE pass_usage SET at = ? WHERE number = 1').run(NOW - 401 * DAY)
+    db.prepare('UPDATE pass_usage SET at = ? WHERE number = 2').run(NOW - 399 * DAY)
+    db.prepare(
+      `INSERT INTO review_days (day, started) VALUES ('2026-10-01', 2), ('2026-12-01', 2)`,
+    ).run()
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('pass_usage', 1), false)
+    assert.equal(has('pass_usage', 2), true)
+    assert.deepEqual(
+      db
+        .prepare('SELECT day FROM review_days ORDER BY day')
+        .all()
+        .map((r) => r['day']),
+      ['2026-12-01'],
+    )
+  })
+
+  it('trims the history and the handled notifications to the rows kept, and never a notification still to be sent', () => {
+    db.prepare(
+      `INSERT INTO notifications (kind, repo, number, title, created_at) VALUES ('needs_you', 'acme/api', 1, 't', 1)`,
+    ).run()
+    for (let n = 1; n <= 10; n++)
+      seedPull(db, { number: n, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    store.setRetention({ historyRowsKept: 4, notificationsKept: 3 })
+    store.sweepRetention(NOW, 7)
+    const c = counts(db)
+    assert.equal(c['events'], 4)
+    assert.equal(c['notifications'], 4, 'the newest three handled rows and the oldest, unsent one')
+    assert.equal(
+      (
+        db.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE notified_at IS NULL`).get() as {
+          n: number
+        }
+      ).n,
+      1,
+    )
+  })
+
+  it('does not trim the history or the notifications when no row count is set', () => {
+    for (let n = 1; n <= 5; n++)
+      seedPull(db, { number: n, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(counts(db)['events'], 5)
+    assert.equal(counts(db)['notifications'], 5)
+  })
+})
+
+describe('the sweep as a whole', () => {
+  it('is idempotent: a second sweep removes nothing', () => {
+    seedRealistic(db)
+    const first = store.sweepRetention(NOW, 7)
+    assert.ok(Object.keys(first.deleted).length > 0)
+    const after = counts(db)
+    assert.deepEqual(store.sweepRetention(NOW, 7).deleted, {})
+    assert.deepEqual(counts(db), after)
+  })
+
+  it('shrinks a year of closed pull requests to the live ones and the last month, and reports what each table lost', () => {
+    seedRealistic(db)
+    const before = counts(db)
+    const { deleted } = store.sweepRetention(NOW, 7)
+    const after = counts(db)
+    for (const [table, n] of Object.entries(deleted))
+      assert.equal(before[table]! - after[table]!, n, table)
+    assert.ok(after['jobs']! < before['jobs']! / 4)
+    assert.equal(has('jobs', 130), true, 'the standing request keeps its pull request')
+  })
+
+  it('removes nothing when it fails half way, and throws', () => {
+    seedRealistic(db)
+    db.exec(
+      `CREATE TRIGGER refuse BEFORE DELETE ON head_seen BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    )
+    const before = counts(db)
+    assert.throws(() => store.sweepRetention(NOW, 7), /refused/)
+    assert.deepEqual(counts(db), before)
+    db.exec('DROP TRIGGER refuse')
+    assert.ok(
+      Object.keys(store.sweepRetention(NOW, 7).deleted).length > 0,
+      'the next sweep works: no temp table or lock was left',
+    )
+  })
+
+  it('refuses a keep_review_days that is not a whole number of days from 0, and a time that is not one', () => {
+    assert.throws(() => store.sweepRetention(NOW, -1), /whole number/)
+    assert.throws(() => store.sweepRetention(NOW, 1.5), /whole number/)
+    assert.throws(() => store.sweepRetention(Number.NaN, 7))
+  })
+})

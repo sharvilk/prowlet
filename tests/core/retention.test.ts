@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import type { PullFacts } from '../../src/core/retention.js'
+
 import {
   DEFAULT_KEEP_REVIEW_DAYS,
   DEFAULT_REREVIEW,
   describeRereview,
   resolveRereview,
   pullsPastRetention,
+  planSweep,
 } from '../../src/core/retention.js'
 
 const DAY = 86_400_000
@@ -96,5 +99,55 @@ describe('the [rereview] table', () => {
     )
     assert.deepEqual(settings, { keepReviewDays: 7, onNewCommits: false, quietMinutes: 3 })
     assert.deepEqual(said, ['rereview.keep_review_days'])
+  })
+})
+
+describe('planSweep', () => {
+  const facts = (over: Partial<PullFacts> & { number: number }): PullFacts => ({
+    repo: 'acme/api',
+    closedAt: null,
+    lastActivityAt: NOW,
+    live: false,
+    firstStartListing: false,
+    ...over,
+  })
+  const numbers = (list: { number: number }[]): number[] => list.map((p) => p.number)
+
+  it('lists records after keep_review_days and everything else after the later of that and a month', () => {
+    const plan = planSweep(NOW, 7, [
+      facts({ number: 1, closedAt: NOW - 6 * DAY }),
+      facts({ number: 2, closedAt: NOW - 8 * DAY }),
+      facts({ number: 3, closedAt: NOW - 31 * DAY }),
+    ])
+    assert.deepEqual(numbers(plan.dropRecords), [2, 3])
+    assert.deepEqual(numbers(plan.forget), [3])
+    assert.deepEqual(
+      numbers(planSweep(NOW, 90, [facts({ number: 4, closedAt: NOW - 60 * DAY })]).forget),
+      [],
+    )
+  })
+
+  it('never lists a pull request with a live row, or any with 0 days or one that is open', () => {
+    const old = NOW - 400 * DAY
+    assert.deepEqual(planSweep(NOW, 7, [facts({ number: 1, closedAt: old, live: true })]), {
+      dropRecords: [],
+      forget: [],
+    })
+    assert.deepEqual(planSweep(NOW, 0, [facts({ number: 1, closedAt: old })]), {
+      dropRecords: [],
+      forget: [],
+    })
+    assert.deepEqual(planSweep(NOW, 7, [facts({ number: 1, lastActivityAt: NOW })]).forget, [])
+  })
+
+  it('counts a pull request nothing touched for 180 days as closed then, unless the first start listed it', () => {
+    const quiet = NOW - 200 * DAY
+    const plan = planSweep(NOW, 7, [
+      facts({ number: 1, lastActivityAt: quiet }),
+      facts({ number: 2, lastActivityAt: quiet, firstStartListing: true }),
+      facts({ number: 3, lastActivityAt: NOW - 179 * DAY }),
+    ])
+    assert.deepEqual(numbers(plan.forget), [1])
+    assert.deepEqual(numbers(plan.dropRecords), [1])
   })
 })
