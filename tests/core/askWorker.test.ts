@@ -199,13 +199,37 @@ describe('the chat worker', () => {
     }
   })
 
-  it('ends an idle wait at once when the service is already stopping', async () => {
+  it('ends the worker at once when the service is already stopping, before any wait', async () => {
     const watched = watchedSignal()
     watched.controller.abort()
     const r = rig({ stop: watched.signal })
     await r.done
     assert.equal(watched.attached(), 0)
   })
+
+  it(
+    'gives the stop signal back after every question it answers',
+    { timeout: 10_000 },
+    async () => {
+      const watched = watchedSignal()
+      const r = rig({ stop: watched.signal })
+      // One pending question per pull request, so each is asked once the one before it is answered.
+      for (const q of [
+        question({ number: 7, askedAt: T0 }),
+        question({ number: 8, askedAt: T0 + 1 }),
+        question({ number: 7, question: 'and why two retries?', askedAt: T0 + 2 }),
+      ]) {
+        const id = store.enqueueTurn(q) as number
+        await until(r.time, () => turnById(id).state === 'answered', `question ${id} is answered`)
+      }
+      await settle()
+      // Only the idle wait now in progress holds a listener; a question that kept its own would leave one each.
+      assert.equal(watched.attached(), 1)
+      watched.controller.abort()
+      await r.done
+      assert.equal(watched.attached(), 0)
+    },
+  )
 
   it('claims the oldest question, tells the stage as the run moves, and stores the answer with its figures', async () => {
     const stages: (TurnStage | null)[] = []

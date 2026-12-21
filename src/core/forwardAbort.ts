@@ -7,13 +7,13 @@
 // `source` aborts, so a service that waits on its stop signal every two seconds grows for as long as it runs. Here the
 // only thing that touches `source` is one listener that the call removes itself.
 
-/** Aborts `target` when `source` aborts (at once when it already has); call the result when the call ends. */
+/** Aborts `target`, with `source`'s reason, when `source` aborts (at once when it already has); call the result when the call ends. */
 export function forwardAbort(source: AbortSignal, target: AbortController): () => void {
   if (source.aborted) {
-    target.abort()
+    target.abort(source.reason)
     return () => undefined
   }
-  const onAbort = (): void => target.abort()
+  const onAbort = (): void => target.abort(source.reason)
   source.addEventListener('abort', onAbort, { once: true })
   return () => source.removeEventListener('abort', onAbort)
 }

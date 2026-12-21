@@ -7,6 +7,19 @@ import { forwardAbort } from '../../src/core/forwardAbort.js'
 import { watchedSignal } from '../watchedSignal.js'
 
 describe('forwardAbort', () => {
+  it('passes the reason of the source on, whether it aborts now or had already aborted', () => {
+    const later = new AbortController()
+    const target = new AbortController()
+    forwardAbort(later.signal, target)
+    later.abort('stopping')
+    assert.equal(target.signal.reason, 'stopping')
+    const before = new AbortController()
+    before.abort('stopped')
+    const already = new AbortController()
+    forwardAbort(before.signal, already)
+    assert.equal(already.signal.reason, 'stopped')
+  })
+
   it('aborts the target when the source aborts', () => {
     const source = new AbortController()
     const target = new AbortController()

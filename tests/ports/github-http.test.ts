@@ -149,21 +149,35 @@ describe('the GitHub HTTP port', () => {
       }
     })
 
-    it('ends a request in flight when the caller aborts, and still lets go of the signal', async () => {
-      const source = watchedSignal()
-      const http = githubHttp({ tokens: tokens(), fetchImpl: hanging })
-      const pending = http.get('/user', { signal: source.signal })
-      await new Promise((resolve) => setImmediate(resolve))
-      assert.equal(source.attached(), 1)
-      source.controller.abort()
-      await assert.rejects(
-        pending,
-        (error) => error instanceof GithubError && error.kind === 'network',
-      )
-      assert.equal(source.attached(), 0)
+    it('leaves no timer behind once a request ends', async () => {
+      const timers = (): number =>
+        process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout').length
+      const { fetchImpl } = recorder(() => new Response('{}', { status: 200 }))
+      const http = githubHttp({ tokens: tokens(), fetchImpl })
+      const before = timers()
+      for (let call = 0; call < 20; call += 1) await http.get('/user')
+      assert.equal(timers(), before)
     })
 
-    it('ends at once when the caller had already aborted', async () => {
+    it(
+      'ends a request in flight when the caller aborts, and still lets go of the signal',
+      { timeout: 10_000 },
+      async () => {
+        const source = watchedSignal()
+        const http = githubHttp({ tokens: tokens(), fetchImpl: hanging })
+        const pending = http.get('/user', { signal: source.signal })
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(source.attached(), 1)
+        source.controller.abort()
+        await assert.rejects(
+          pending,
+          (error) => error instanceof GithubError && error.kind === 'network',
+        )
+        assert.equal(source.attached(), 0)
+      },
+    )
+
+    it('ends at once when the caller had already aborted', { timeout: 10_000 }, async () => {
       const source = watchedSignal()
       source.controller.abort()
       const http = githubHttp({ tokens: tokens(), fetchImpl: hanging })
@@ -174,7 +188,7 @@ describe('the GitHub HTTP port', () => {
       assert.equal(source.attached(), 0)
     })
 
-    it('still times out, and lets go of the signal when it does', async () => {
+    it('still times out, and lets go of the signal when it does', { timeout: 10_000 }, async () => {
       const source = watchedSignal()
       const http = githubHttp({ tokens: tokens(), fetchImpl: hanging, timeoutMs: 20 })
       await assert.rejects(
