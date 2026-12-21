@@ -1,6 +1,7 @@
 // The stateful commands against a real in-memory state database, a scripted GitHub, a scripted
 // engine and a fake lock: what each prints, what it exits with, what it writes.
 
+import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -152,6 +153,7 @@ function harness(
       lock: '/s/prowlet.lock',
       clones: '/s/clones',
     },
+    boundLog: () => Promise.resolve('missing' as const),
     readConfig: () => Promise.resolve(state.config),
     systemTimeZone: () => 'America/Los_Angeles',
     openStore: () =>
@@ -185,6 +187,8 @@ function harness(
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+    reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () =>
       state.cloneBytes instanceof Error
         ? Promise.reject(state.cloneBytes)
@@ -953,6 +957,18 @@ describe('prowlet usage', () => {
     // a window with no attempts still shows the totals
     const none = (await h.run('usage', '--days', '1')).out
     assert.ok(none.includes('all time'))
+  })
+
+  it('--days over the 400 days PRowlet keeps says so, and a smaller window does not', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    const note = /PRowlet keeps 400 days of usage, so this shows at most the last 400 days\./
+    assert.match((await h.run('usage', '--days', '3650')).out, note)
+    assert.match((await h.run('usage', '--days', '401')).out, note)
+    assert.doesNotMatch((await h.run('usage', '--days', '400')).out, note)
+    assert.doesNotMatch((await h.run('usage')).out, note)
   })
 
   it('--json carries the attempts and the totals for programs, with no title', async () => {

@@ -672,6 +672,11 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
 after the start). `run --once` never runs it.
 
+`start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
+housekeeping. A log over
+5 MB is cut down to `prowlet.log.1` (its newest 1 MB) and emptied in place. A failure is said once, in one line that
+names the file and not the error, and the loop goes on; it is tried again the next day without saying so again.
+
 Properties the tests pin: one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
@@ -851,6 +856,20 @@ When a read fails the error is thrown and the job leaves the claim:
   notification row in the same transaction, with the fixed sentence `The review could not start: PRowlet could not
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
+
+## A killed service's leftovers (`passRecovery.ts`)
+
+`start` and `run --once` call `reclaimKilledPasses` (`command-turn.ts`) under the lock, before `releaseInterruptedReviews`:
+the app port ends the `claude` runs a killed service left running and removes their folders, and only then is an
+interrupted review put back in the queue, so it never starts beside the run it left; a review whose run would not end, or
+that could not be looked for, is not put back at all (`held`) until a start can end the run. What happened is one history row
+(kind `review_requeued`); a start that found nothing writes nothing. `passRecovery.ts` is the pure part: the note a pass
+leaves (`PassNote`), `judgePass` (service alive, refused, gone, reused or end-group, decided from the process table and
+start times, never signalling group 0 or 1, this process's own group, a group with no leader, a note older than this boot or
+a group whose leader started at another time than the pass), `bootTimeOf`, the age after which an unowned workspace folder
+goes (`unownedFolderAgeMs`: 6 hours or a whole review at the configured timeouts) and the history sentence. The whole story, with a diagram, the rules and every message, is in
+[../README.md](../README.md) ("A killed service's leftovers"); the files and the process table are in
+[../ports/README.md](../ports/README.md).
 
 ## Errors and what a person sees
 
@@ -2333,8 +2352,10 @@ again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) be
 about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review the pre-trust scan stopped, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
-`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
-it yet.
+`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`, and `planSweep`, which
+adds the rest of a closed pull request's rows (a month after the close, or `keep_review_days` when longer) and the pull
+requests nothing has touched for 180 days (never one with an owner dismissal or the first start's mark); a close stamp, set with the sweep's own time when the sweep first sees the close, counts only while nothing of the pull request is newer. `retentionSweeper.ts` runs the store's sweep from the watch loop, once at start
+and then at most once an hour, tells a failure once, tells once what the first sweep that removed anything removed, and says once when a sweep was skipped because the clock differs from GitHub's by more than a day. It sweeps only on a skew (GitHub's `date` header minus the clock, noted in memory by `githubDate.ts`) that this process read in the last ten minutes and that is within a day; otherwise it waits and is asked again at the next turn. It does not run in a `--dry` service. The table-by-table bounds are in the ports README, "What is kept, and for how long".
 
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written
@@ -3552,8 +3573,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # holds_per_pass = 10
 # confirmations_per_pass = 200
 # claim_sweep_jobs = 10
-# history_rows_kept = 1000
-# notifications_kept = 1000
+# history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all; a closed pull request's rows also go 30 days after the close
+# notifications_kept = 5000   # handled notifications; 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 # asks_per_day = 20            # chat questions a local day
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
@@ -3592,7 +3613,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
-# keep_review_days = 7         # a whole number of days; 0 keeps them for ever
+# keep_review_days = 7         # a whole number of days; 0 keeps them for ever. Also the days after the close that a pull request's questions go
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
@@ -3677,7 +3698,9 @@ reviewed, and otherwise a context. The reads run one after another through `rese
 or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
 `context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
 is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
-never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
+never pass a missing list as `only: undefined`, which would check out the whole tree. The result also carries `release()`: the clone the context read
+(its refs and its use of it, see `repoPort.ts`) stays in use until the caller has finished with `context.repoDir`, so `answerTurn` calls it in a
+`finally` after the whole answer, and `buildAskContext` releases by itself when it ends with no context (a stop request, a throw). A question like "why does this need me" is answered from the
 facts below as text, not from more files.
 
 What the prompt holds, and where each part comes from:

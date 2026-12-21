@@ -1,6 +1,7 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -122,6 +123,7 @@ type Rig = ReturnType<typeof rig>
 function rig() {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
+  gh.date = () => clock.now()
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/notifications?all=true&per_page=1', (_p, o) =>
@@ -166,6 +168,9 @@ function rig() {
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
     /** The machine effects a chat question is answered with; none unless a test scripts them. */
     askIo: (() => Promise.reject(new Error('no question was expected'))) as () => Promise<AskIo>,
+    /** The instants the service log was looked at, and what each look does. */
+    boundCalls: [] as number[],
+    boundLog: (() => Promise.resolve('within')) as () => Promise<'missing' | 'within' | 'bounded'>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
     /** The login each `pinAccount` call was given, in order. */
@@ -182,6 +187,9 @@ function rig() {
   const optionsSeen: PanelOptions[] = []
   /** What the store was told to keep, in order. */
   const retention: Parameters<WatchStore['setRetention']>[0][] = []
+  /** Each sweep of the store: the time and the keep_review_days it was given; `fails` makes the next ones throw. */
+  const sweeps: { at: number; days: number }[] = []
+  const sweepFault = { fails: false }
   /** The budget each `clearCheck` was asked for, in order. */
   const checkBudgets: (number | null)[] = []
   /** The model each `clearCheck` was asked for, in order. */
@@ -206,6 +214,10 @@ function rig() {
       lock: '/s.lock',
       clones: '/s/clones',
     },
+    boundLog: () => {
+      state.boundCalls.push(clock.now())
+      return state.boundLog()
+    },
     readConfig: () =>
       Promise.resolve(
         state.configUnreadable
@@ -221,6 +233,11 @@ function rig() {
         setRetention: (limits) => {
           retention.push(limits)
           store.setRetention(limits)
+        },
+        sweepRetention: (at, days) => {
+          sweeps.push({ at, days })
+          if (sweepFault.fails) throw new Error('the database is locked')
+          return store.sweepRetention(at, days)
         },
         getState: () => {
           if (state.stateThrows) throw new Error('the state cannot be read')
@@ -263,6 +280,8 @@ function rig() {
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+    reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options, signal) => {
       reviewed.push(`${job.repo.owner}/${job.repo.name}#${job.number}`)
@@ -327,6 +346,8 @@ function rig() {
     reviewed,
     optionsSeen,
     retention,
+    sweeps,
+    sweepFault,
     checkBudgets,
     checkModels,
     sent,
@@ -595,6 +616,43 @@ describe('prowlet start', () => {
     )
   })
 
+  it('looks at the service log when the loop starts and then at most once a day', async () => {
+    const r = rig()
+    r.state.onSleep = (n) => {
+      if (n === 30) r.clock.set(r.clock.now() + 24 * 60 * MIN)
+      if (n === 32) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(r.state.boundCalls.length, 2)
+    assert.equal(r.state.boundCalls[0], T0)
+    assert.ok(r.state.boundCalls[1]! - T0 >= 24 * 60 * MIN)
+  })
+
+  it('looks at the service log again when the clock is set back by days', async () => {
+    const r = rig()
+    r.state.onSleep = (n) => {
+      if (n === 1) r.clock.set(r.clock.now() - 3 * 24 * 60 * MIN)
+      if (n === 4) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.ok(r.state.boundCalls.length >= 2, 'it did not wait three days for the next look')
+    assert.ok(r.state.boundCalls[1]! < T0)
+  })
+
+  it('tells once that the service log could not be shortened and goes on', async () => {
+    const r = rig()
+    r.state.boundLog = () => Promise.reject(new Error('EACCES: /secret/path'))
+    r.state.onSleep = (n) => {
+      if (n === 1) r.clock.set(r.clock.now() + 25 * 60 * MIN)
+      if (n === 3) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.state.boundCalls.length, 2, 'it tried again a day later')
+    assert.equal(out.match(/the service log could not be shortened/g)?.length, 1)
+    assert.ok(!out.includes('/secret/path'))
+  })
+
   it('puts reviews a crash left half-done back at boot, once, and not again on later turns', async () => {
     const r = rig()
     enqueue(1)
@@ -735,6 +793,50 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.deepEqual(r.reviewed, ['acme/api#1'], 'the cap of one is reached by the first review')
   })
 
+  describe('the retention sweep', () => {
+    it('runs once GitHub has answered, with keep_review_days from the settings, and not again inside the hour', async () => {
+      const r = rig()
+      r.state.config = `${CONFIG}[rereview]\nkeep_review_days = 3\n`
+      stopOnSleep(r, 3)
+      await r.run('start')
+      assert.ok(r.state.sleeps.length >= 3, 'the loop ran several turns')
+      assert.equal(r.sweeps.length, 1, 'once GitHub has answered, and not again inside the hour')
+      assert.equal(r.sweeps[0]?.days, 3)
+    })
+
+    it('sweeps in the same turn as the responses that made the clock trusted, whatever the poll interval', async () => {
+      const r = rig()
+      r.gh.on(
+        '/notifications?all=true&per_page=1',
+        json(200, [], { etag: 'W/"v1"', 'x-poll-interval': '3600' }),
+      )
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(r.sweeps.length, 1)
+    })
+
+    it('does not sweep in a dry run', async () => {
+      const r = rig()
+      stopOnSleep(r, 3)
+      await r.run('start', '--dry')
+      assert.deepEqual(r.sweeps, [])
+    })
+
+    it('tells a failure once, goes on, and does not stop the service', async () => {
+      const r = rig()
+      r.sweepFault.fails = true
+      stopOnSleep(r, 3)
+      const { code, out } = await r.run('start')
+      assert.equal(code, 143)
+      assert.equal(r.sweeps.length, 1)
+      assert.equal(
+        out.split('the retention sweep failed and removed nothing: the database is locked').length -
+          1,
+        1,
+      )
+    })
+  })
+
   describe('limits, timeouts and retention changed while it runs', () => {
     /** Reviews job 1, rewrites config.toml during it, and reviews job 2: the settings job 2 ran under are the new ones. */
     const changeDuring = async (extra: string) => {
@@ -755,7 +857,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
       const r = await changeDuring('[limits]\nhistory_rows_kept = 500\nnotifications_kept = 40\n')
       const last = r.retention.at(-1)
       assert.deepEqual([last?.historyRowsKept, last?.notificationsKept], [500, 40])
-      assert.equal(r.retention[0]?.historyRowsKept, null, 'it began with no limit')
+      assert.equal(r.retention[0]?.historyRowsKept, 20_000, 'it began with the default')
     })
 
     it('hands the next review the new limits without a restart', async () => {

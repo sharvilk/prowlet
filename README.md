@@ -542,7 +542,7 @@ refused.
 | | `footer_files` | files named in a review's footer before "and N more" |
 | | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
-| | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
+| | `history_rows_kept` (20,000), `notifications_kept` (5,000) | rows of `prowlet log` and handled notifications kept; `0` keeps them all. A closed pull request's history rows also go 30 days after it closes |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. `prowlet ask` uses the last three; `asks_per_day` is read and shown by `status` and nothing reads it yet |
 | | `ask_scope` (`"changed_files"`) | the files a chat answer may read: `"changed_files"` or `"whole_tree"`. Nothing reads `"whole_tree"` yet |
@@ -559,7 +559,7 @@ refused.
 | `[publishing]` | `fold_nits` (`true`) | every nit of a posted Comment or approval goes in one closed `<details>` section at the end of the body, one line each, and none is an inline comment; `false` posts them inline where they anchor and in an open list, as before. A private draft always shows its nits inline and in full, and so does a draft you post from the window (it is posted as it was written, not rebuilt) |
 | `[publishing]` | `nit_detail` (`"title"`) | what a posted nit shows after its place and title: nothing (`"title"`, the default since this release; it used to be `"short"`), its first sentence (`"short"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
-| `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
+| `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). A sweep, once at start and then at most once an hour, removes the record and the questions of a pull request that closed this many days ago, and a month after the close (or this many days, when longer) every other row about it; a pull request with a job waiting or running, an approval held, a request for changes standing, a question waiting, or one the first start listed as already there, is never touched until it closes, one on which you dismissed a finding is kept until it closes too, and the dismissals you made and the requests for changes you dismissed are never removed. The windows count from the sweep that first sees a close, so a database upgraded to this version counts them from its first sweep; that sweep, at the first start, removes what is past them and says so in one line |
 | `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
 | `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
@@ -584,9 +584,11 @@ not refuse: that ends as a forbidden tool and is retried through the circuit bre
 `claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
 60 (the circuit breaker).
 
-With `[clones] max_gib` unset, clones grow without limit and nothing prunes them: each is a full bare clone, and every
-fetched pull request adds to it. Set `max_gib` to have a new clone or fetch refused once the store is that big, and
-remove clones you no longer need yourself.
+Each clone is a full bare clone of the repository, and a review adds nothing lasting to it: the copies of a pull request
+a review fetched are dropped when the review ends, and git tidies the clone (never while a review is reading it).
+So a clone stays about the size of its repository plus the last day's reviews, and with `[clones] max_gib` unset there
+is no limit on the store, which holds one clone per repository PRowlet reviews. Set `max_gib` to have a new clone or
+fetch refused once the store is that big, and remove clones you no longer need yourself.
 
 With `pulls_per_pass` unset, the head-move pass re-reads every open pull request that has a recorded outcome: about 2
 GitHub requests for each, on every pass, every 5 minutes, so roughly 24 requests an hour for each such pull request
@@ -1483,14 +1485,15 @@ npm rm -g prowlet
 the service leaves it in place and the other way round.
 
 PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
-database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to
+database `state.db`, `prowlet.log` (kept under about 6 MB: past 5 MB its newest megabyte moves to
+`prowlet.log.1`) and `clones/`. Neither command above deletes that folder; delete it by hand to
 remove everything. The service file is `~/Library/LaunchAgents/dev.prowlet.service.plist`, and `prowlet service
 remove` deletes it.
 
 ## Start fresh
 
 `prowlet reset` clears PRowlet's history and keeps everything you set up. It moves the state database (`state.db`, and its
-`-wal` and `-shm` files when there are any) and `prowlet.log` into a new folder, `backups/reset-<local time>/` inside
+`-wal` and `-shm` files when there are any) `prowlet.log` and `prowlet.log.1` (the newest part of the log before its last cut, when there is one) into a new folder, `backups/reset-<local time>/` inside
 `~/.prowlet`, with a `manifest.txt` that lists what moved. `config.toml` and its `.bak` files, `clones/`, the GitHub
 sign-in (PRowlet stores no token), the window token and your notes (`profile/`) stay where they are. Nothing is deleted: delete the backup folder
 by hand when you no longer want the old history. A second reset in the same second gets a folder of its own.
@@ -1517,7 +1520,7 @@ history starts to move the reset finishes and starts the service before it repor
 ```text
 $ prowlet reset
 This moves PRowlet's history aside. Nothing is deleted.
-  moves   state.db, state.db-wal, state.db-shm, prowlet.log
+  moves   state.db, state.db-wal, state.db-shm, prowlet.log, prowlet.log.1
   from    /Users/you/.prowlet
   to      /Users/you/.prowlet/backups/reset-<the time of the reset>/
   stays   config.toml and its .bak files, clones/, the window token and everything else in that folder
@@ -1526,7 +1529,7 @@ A running background service is stopped for a moment and started again.
 Every pull request waiting for you becomes the backlog; none is reviewed until you ask.
 Reset? [y/N] y
 Reset done. PRowlet starts from a clean history.
-  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, prowlet.log)
+  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, prowlet.log, prowlet.log.1)
   deleted    nothing; delete that folder by hand when you no longer want the old history
   kept       config.toml and its .bak files, clones/, the window token, 2 repository pins
   approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back

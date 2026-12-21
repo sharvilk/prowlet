@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -12,6 +12,15 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
+})
+
+describe('writing text whole', () => {
+  it('writes the UTF-8 bytes of the text, a lone surrogate as its replacement character', async () => {
+    const text = 'é€😀 \ud800 end'
+    const file = join(dir, 'utf8.txt')
+    await nodeFiles.writeAtomic(file, text, 0o600)
+    assert.deepEqual(await readFile(file), Buffer.from(text, 'utf8'))
+  })
 })
 
 describe('writing a file whole', () => {

@@ -242,13 +242,16 @@ export type StoredDismissal = {
 /** The part of a review record a list needs: the job that made it and the findings it kept or refuted. */
 export type RecordFindings = Pick<StoredReviewRecord, 'jobId' | 'findings'>
 
-/** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
+/** A pull request the retention sweep tracks: when it was first found closed (the sweep's own time), and the `state_at` of the close read that stamp was made from (so a cleared stamp is not made again from the same read). Both are null until a stamp is made. */
 export type PullRetention = {
   repo: string
   number: number
   closedAt: number | null
   checkedAt: number | null
 }
+
+/** What one sweep removed: the rows lost by each table that lost any. */
+export type RetentionSweep = { deleted: Record<string, number> }
 
 /** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
 export type StoredApprovalHold = {
@@ -438,6 +441,14 @@ export type NoteUse = {
 export type WatchStore = NotificationStore & {
   /** The `[limits]` that bound what the store keeps; until it is called nothing is removed. */
   setRetention(limits: Pick<Limits, 'historyRowsKept' | 'notificationsKept'>): void
+  /**
+   * Removes what has outlived its time, in one transaction (a failure removes nothing and throws): the review records
+   * and questions of pull requests closed `keepReviewDays` ago, every other row of those a month after the close
+   * (or `keepReviewDays` when longer), old pass usage and review days, and the history and handled notifications past
+   * the rows kept. `keepReviewDays` 0 keeps every pull request's rows. Rows a rule still needs are never removed.
+   * Returns how many rows each table lost. The caller decides that `now` can be trusted.
+   */
+  sweepRetention(now: number, keepReviewDays: number): RetentionSweep
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
