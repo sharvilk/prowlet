@@ -3611,6 +3611,8 @@ describe('the review panel in the run loop', () => {
     // the repository's own settings ride along: no approval is possible on a repository that has not opted in
     const repo = {
       topup: 'for_approval',
+      readDocsAndTests: true,
+      approvalMode: 'balanced',
       refutedHoldsApproval: 'lens',
       loweredHoldsApproval: false,
       approvalPossible: false,
@@ -4558,6 +4560,35 @@ describe('approval through the real run loop', () => {
     assert.deepEqual(
       seen.map((o) => [o.topup, o.approvalPossible]),
       cases.map(([, topup, possible]) => [topup, possible]),
+    )
+  })
+
+  it("tells the reviewer the repository's read_docs_and_tests and approval_mode", async () => {
+    const seen: PanelOptions[] = []
+    const cases = [
+      APPROVE_CONFIG,
+      `${APPROVE_CONFIG}read_docs_and_tests = false\napproval_mode = "strict"\n`,
+    ]
+    for (const config of cases) {
+      const r = rig()
+      r.state.config = config
+      store.pinRepository('acme/api', '5001', T0)
+      approvable(r)
+      enqueue(1)
+      r.state.reviewer = (_job, options) => {
+        seen.push(options)
+        return Promise.resolve(panelReview({}))
+      }
+      await r.run('run', '--once')
+      store.close()
+      store = await openWatchStore(':memory:')
+    }
+    assert.deepEqual(
+      seen.map((o) => [o.readDocsAndTests, o.approvalMode]),
+      [
+        [true, 'balanced'],
+        [false, 'strict'],
+      ],
     )
   })
 

@@ -58,7 +58,17 @@ import type { DismissedFacts, EarlierFinding, ReviewLists } from './earlierFindi
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit, withoutNote } from './findings.js'
+import { changedFilesOf } from './changedFiles.js'
+import { readTargets } from './docsAndTests.js'
+import {
+  NO_SIGNALS,
+  SEVERITIES,
+  addSignals,
+  isAboveNit,
+  isIntentFinding,
+  isSecurityFinding,
+  withoutNote,
+} from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
@@ -79,12 +89,13 @@ import type {
 import type { Rng } from './ports.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { LensesDisagree } from './reviewSettings.js'
-import type { RefutedHolds, TopupMode } from './watch-scope.js'
+import type { ApprovalMode, RefutedHolds, TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
   disprovePrompt,
   followupPrompt,
   intentPrompt,
+  readPrompt,
   reviewerPrompt,
   scrutinyPrompt,
   securityPrompt,
@@ -95,7 +106,7 @@ import {
 import type { TiebreakUnit, TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
-import { DEFAULT_TIMEOUTS } from './giveUp.js'
+import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from './giveUp.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
 import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
@@ -181,6 +192,15 @@ export type PanelOptions = {
   onNoteQuoted?: (findings: number) => void
   /** The owner's notes for this review; see `PanelNotes`. */
   notes?: PanelNotes
+  /**
+   * The repository's `read_docs_and_tests`; absent means on. When the full-read guard would hold an approval and every
+   * file left unread is an ordinary documentation or test file, one small pass opens just those files (see docsAndTests.ts).
+   */
+  readDocsAndTests?: boolean
+  /** How long that pass may run; absent means the built-in time. */
+  readTimeoutMs?: number
+  /** The repository's `approval_mode`; absent means `balanced`. It decides whether the findings left would still allow an approval, so the read pass is not paid for in vain. */
+  approvalMode?: ApprovalMode
 }
 
 /**
@@ -291,6 +311,21 @@ function topUpTargets(coverage: Coverage): TopUpTarget[] {
       path: file.path,
       hunks: file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end })),
     }))
+}
+
+/**
+ * Whether the findings that stand would still let a review approve, as far as what the read pass could change: under
+ * `strict` any finding above a nit holds, otherwise only a major, a blocker, a security finding or an intent finding does.
+ * Only a guess to keep the pass from being paid for in vain; the publication policy decides for real.
+ */
+function findingsAllowApproval(blocking: readonly PanelFinding[], mode: ApprovalMode): boolean {
+  if (mode === 'strict') return blocking.length === 0
+  return blocking.every(
+    (finding) =>
+      finding.severity === 'minor' &&
+      !isSecurityFinding(finding.category, finding.lens) &&
+      !isIntentFinding(finding.lens, finding.claim),
+  )
 }
 
 type Work = { finding: PanelFinding }
@@ -1291,6 +1326,34 @@ async function runPasses(
   // A group that held only because of a set-aside finding no longer holds.
   if (setAside.length > 0 || noteAside.length > 0) {
     groups = restatusGroups(groups, { blocking, dropped })
+  }
+  // The read pass: the full-read guard is the only thing the review lacks, and every file it lacks is an ordinary
+  // document or test file. One small pass opens just those files; its answer is never read, and a file counts only when
+  // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
+  const budgetLeft = options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd
+  const reading =
+    options.readDocsAndTests === false ||
+    options.approvalPossible === false ||
+    forbiddenRefused > 0 ||
+    !budgetLeft ||
+    !findingsAllowApproval(blocking, options.approvalMode ?? 'balanced')
+      ? null
+      : readTargets(coverageOf(coverageCalls), changedFilesOf(request.diff))
+  if (reading !== null) {
+    const ran = await run(
+      'reading',
+      readPrompt(reading),
+      options.readTimeoutMs ?? READ_PASS_TIMEOUT_MS,
+      ['reading'],
+    )
+    if (ran.ok) coverageCalls.push(...ran.value.toolCalls)
+    else if (HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'reading', failure: ran.failure }
+    } else {
+      spentUsd += ran.chargedUsd
+      forbiddenRefused += ran.forbiddenRefused
+      passRecords.push(ran.record)
+    }
   }
   const coverage = coverageOf(coverageCalls)
   return {

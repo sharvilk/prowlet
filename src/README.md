@@ -1642,6 +1642,16 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    a nit: members become nits marked lowered, which holds an approval only with `lowered_holds_approval`; not settled, or the
    │                    pass failed: the unit stays split and counts at its higher severity. The reason is kept with the finding for the record
    ▼
+ code: the full-read guard would still hold an approval, only ordinary documentation and test files are unread (no
+   │     sensitive file anywhere in the change), the findings left would allow an approval under the repository's
+   │     `approval_mode`, and budget is left?  `read_docs_and_tests = false` skips; no ─► skip [7]
+   ▼ yes
+ [7] reading            one small pass, at most one per review, with its own 2-minute limit: Reads the unread
+   │                    documentation and test files whole (at most 8 files, each changed only within its first 2000
+   │                    lines); its answer is never read and adds no finding; a file counts as read in full only
+   │                    when the coverage proof sees a successful Read of every changed hunk; a pass that fails in an
+   │                    ordinary way counts nothing and the guard holds as before
+   ▼
  code: decideGate ─► PanelResult
 ```
 
@@ -1695,7 +1705,8 @@ Read can cover) were gate reasons once and are gone: a review whose lenses opene
 decides exactly as one that opened them all, from its findings and the other lines above. The coverage (`PanelResult.coverage`)
 is still counted and reported: the footer says which files came from the diff only, and the repository's
 `lowered_holds_approval` (default false) holds an approval back for a finding lowered to a nit only when true, and `approve_requires_full_read` (default true) holds an approval back while any required file was not read in full (see
-the publication policy).
+the publication policy). Before that guard decides, one small read pass may open the unread files when every one of them is an ordinary documentation or test file
+(see "The read pass" in `core/README.md`); `read_docs_and_tests = false` turns it off for a repository.
 
 The scrutiny trigger looks at both sides of a change: a changed file's new path, and the old path of a rename (taken
 from the parsed diff). A workflow renamed to `docs/ci.txt` still runs the scrutiny lens, and its old path is listed in

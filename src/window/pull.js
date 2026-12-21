@@ -68,6 +68,7 @@ export const PASS_WORDS = {
   cross: 'Cross-exam',
   verifier: 'Verifier',
   tiebreak: 'Tie-break',
+  reading: 'Reading',
 }
 const passWord = (name) => PASS_WORDS[name] ?? 'Another pass'
 
