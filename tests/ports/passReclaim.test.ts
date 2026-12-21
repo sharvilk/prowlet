@@ -29,7 +29,12 @@ import {
 import type { JudgeFacts, PassNote, ProcessRow } from '../../src/core/passRecovery.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { nodePassLedger } from '../../src/ports/passLedger.js'
-import { parseTableLine, reclaimKilledPasses, signalGroup } from '../../src/ports/passReclaim.js'
+import {
+  parseTableLine,
+  realPidAnswers,
+  reclaimKilledPasses,
+  signalGroup,
+} from '../../src/ports/passReclaim.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { WORKSPACE_FOLDER, workspaceLeftovers } from '../../src/ports/workspace.js'
 
@@ -208,6 +213,8 @@ function deps(
     timeouts: DEFAULT_TIMEOUTS,
     tempParent: s.parent,
     graceMs: 1000,
+    // Never the real probe: a made-up service id could belong to a live process on the machine running the tests.
+    pidAnswers: () => false,
     ...fakeMachine(rig),
   }
 }
@@ -823,5 +830,23 @@ describe('signalling a group', () => {
       process.kill = real
     }
     assert.deepEqual(calls, [[-4242, 'SIGKILL']])
+  })
+})
+
+describe('the real signal-0 probe', () => {
+  it('says yes for this process and no for a process that has been reaped', async () => {
+    assert.equal(realPidAnswers(process.pid), true)
+    let pid = 0
+    await nodeProcesses.run(process.execPath, ['-e', ''], {
+      cwd: tmpdir(),
+      env: {},
+      timeoutMs: 10_000,
+      onStart: (started) => {
+        pid = started.pid
+      },
+    })
+    assert.ok(pid > 1)
+    assert.equal(realPidAnswers(pid), false)
+    for (const odd of [0, 1, -3, 2.5, Number.NaN]) assert.equal(realPidAnswers(odd), false)
   })
 })

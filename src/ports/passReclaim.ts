@@ -98,7 +98,8 @@ export function signalGroup(pgid: number, signal: NodeJS.Signals): void {
   }
 }
 
-function realPidAnswers(pid: number): boolean {
+/** Whether a process with this id answers a signal-0 probe (one that exists but is not ours answers too). */
+export function realPidAnswers(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 1) return false
   try {
     process.kill(pid, 0)
