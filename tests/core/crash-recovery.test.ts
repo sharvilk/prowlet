@@ -147,7 +147,7 @@ describe('a hard kill at each step of a review', () => {
       reclaim: () => {
         order.push(`cleanup saw the job ${jobStates(first.store).join(',')}`)
         oldPassRuns.alive = false
-        return { ended: 1, cleared: 0, foldersRemoved: 1, kept: 0, problems: [] }
+        return { ended: 1, cleared: 0, foldersRemoved: 1, kept: 0, heldJobs: [], problems: [] }
       },
     })
     await second.start(DRAFT, 2)
@@ -160,6 +160,41 @@ describe('a hard kill at each step of a review', () => {
           /ended 1 review process a service that was killed left running/.test(e.detail),
         ),
     )
+  })
+
+  it('a review whose old run would not end stays as it is: no second review beside the survivor, until a start can end it', async () => {
+    const w = make()
+    const seed = await boot(w)
+    enqueue(seed.store)
+    const first = await killAt(w, 'review', DRAFT)
+    const jobId = first.store.listJobs()[0]?.id as number
+    assert.deepEqual(jobStates(first.store), ['reviewing'])
+
+    const second = await boot(w, {
+      reviewer: () => panelReview({ kept: [finding('f1')] }),
+      reclaim: () => ({
+        ended: 0,
+        cleared: 0,
+        foldersRemoved: 0,
+        kept: 1,
+        heldJobs: [jobId],
+        problems: ['a review process a killed service left (group 700) would not end'],
+      }),
+    })
+    await second.start(DRAFT, 2)
+    assert.deepEqual(jobStates(second.store), ['reviewing'], 'not put back in the queue')
+    assert.equal(w.state.reviewerRuns, 1, 'only the killed run ever started a review')
+    assert.equal(second.store.reviewsOn(DAY), 1, 'the day count stays on the day')
+    assert.ok(
+      second.store
+        .listEvents(50)
+        .some((e) => /left as it is, not put back in the queue/.test(e.detail)),
+    )
+
+    const third = await boot(w, { reviewer: () => panelReview({ kept: [finding('f1')] }) })
+    await third.start(DRAFT, 2)
+    assert.deepEqual(jobStates(third.store), ['done'])
+    assert.equal(w.state.reviewerRuns, 2)
   })
 
   it('after the review finished, before anything was published: nothing was written, one review is paid twice, one draft', async () => {

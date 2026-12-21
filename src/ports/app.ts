@@ -227,6 +227,14 @@ export function nodeApp(deps: {
 
     workspaceLeftovers: () => workspaceLeftovers(),
 
+    passNotes: () => {
+      try {
+        return Promise.resolve(ledger.list().length)
+      } catch {
+        return Promise.resolve(null)
+      }
+    },
+
     reclaimKilledPasses: async (config) => {
       try {
         return await reclaimKilledPasses({
@@ -239,6 +247,7 @@ export function nodeApp(deps: {
       } catch (error) {
         return {
           ...NOTHING_RECLAIMED,
+          heldJobs: [],
           problems: [
             `leftovers of a killed service could not be cleaned up (${errorCodeOf(error)})`,
           ],

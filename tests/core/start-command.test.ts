@@ -265,6 +265,7 @@ function rig() {
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options, signal) => {
       reviewed.push(`${job.repo.owner}/${job.repo.name}#${job.number}`)

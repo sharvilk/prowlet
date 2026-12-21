@@ -309,6 +309,8 @@ export type AppPorts = {
    * folders nothing owns. Call it under the lock, before any review starts. It never rejects.
    */
   reclaimKilledPasses(config: ProwletConfig): Promise<ReclaimReport>
+  /** How many `claude` runs are written down in the state folder (`<state folder>/passes`): runs in progress, and ones a killed service left that a start has not ended. null when the folder cannot be read. */
+  passNotes(): Promise<number | null>
   /** The engine behind one call, for these settings. */
   reviewer(config: ProwletConfig): ReviewRunner
   /**

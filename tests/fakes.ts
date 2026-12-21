@@ -541,6 +541,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       cloneStoreBytes: () => Promise.resolve(0),
       workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
       reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+      passNotes: () => Promise.resolve(0),
       reviewer: () => () => Promise.reject(new Error('no review may run in this test')),
       clearCheck: () => () => Promise.reject(new Error('no check may run in this test')),
       askIo: () => Promise.reject(new Error('no question may be answered in this test')),

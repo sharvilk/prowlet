@@ -360,6 +360,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     reclaimKilledPasses: async () => (await over.reclaim?.()) ?? NOTHING_RECLAIMED,
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options) => {
       if (dead()) return w.hang()

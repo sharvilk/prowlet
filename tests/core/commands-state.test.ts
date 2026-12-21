@@ -187,6 +187,7 @@ function harness(
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
+    passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () =>
       state.cloneBytes instanceof Error
         ? Promise.reject(state.cloneBytes)

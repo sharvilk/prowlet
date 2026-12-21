@@ -1021,7 +1021,8 @@ The state database is probed once up front and read again by the service and ver
 | `claude.version` | ``Claude Code <x.y.z> is installed; it has the `--bare` switch (PRowlet's reviews do not use it).`` or `... it has no `--bare` switch.` | `Claude Code's version could not be read.`; ``Claude Code <x.y.z> is installed; claude's help could not be read.``; `` ... was not checked: `claude` was not found.`` | |
 | `claude.autoload` | `The review checkout renames the .env files and bunfig.toml before claude starts.` | | `The review checkout does not rename <the names it misses>; claude may load them from the pull request.` |
 | `claude.changed` (only when it applies) | | ``Claude Code changed from <a> to <b> since the last doctor run; PRowlet has not been checked against the new build.`` (once: the run records the new version) | |
-| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (a start removes the ones no running pass owns and older than the longest pass timeout; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (a start removes the ones no note owns and not changed for 6 hours; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+| `review runs` | `No review run is written down in the state folder.` | `<n> review run(s) are written down in the state folder: one may be in progress, or left by a service that was killed. A start ends the ones whose service is gone, and a review whose run would not end stays as it is until a start can end it.` (fix: if it stays after `prowlet start`, the history says which run would not end; end its process group by hand; doctor never ends anything); `The review runs written down in the state folder could not be counted.` | |
 
 What is read, and how:
 
@@ -1591,12 +1592,15 @@ Two parts close that.
         ... the service is killed: the file stays ...
  next start, under the lock, before anything is asked:
    ps -ax -o pid,pgid,lstart ─► judgePass(note) for each file
-        service still runs (or is this process) ─► nothing touched, note kept
+        service still runs (or is this process, or its id answers a signal-0 probe) ─► kept: nothing touched
         group has no process ─► note struck out, its folder removed
-        group's leader started at another time than the pass ─► note struck out, nothing signalled (the number was reused)
-        group is the pass's own and runs ─► SIGTERM, wait up to the process port's grace (10 s), SIGKILL, wait ─► folder removed ─► note struck out
-   then every `run-*` and `check-*` folder no kept note owns and not changed for longer than the longest pass timeout is removed
- ─► releaseInterruptedReviews puts the job back in the queue (so the second review never starts beside the first)
+        group's leader started at another time than the pass, or a member of a leaderless group did ─► note struck out, nothing signalled
+        group is the pass's own and runs ─► collected
+   every collected group: SIGTERM at once ─► one grace (10 s) ─► SIGKILL what is left ─► one wait (3 s)    (30 s in all, at most)
+        gone ─► its folder removed, its note struck out
+        still there ─► note and folder kept, its job held (below)
+   every `run-*` and `check-*` folder no kept note owns and not changed for 6 hours ─► removed
+ ─► releaseInterruptedReviews puts back in the queue every interrupted job except the held ones
 ```
 
 What is recorded: the group id, when the pass started (epoch ms), the service's process id, the job id (null for a chat
@@ -1606,27 +1610,52 @@ in flight, so the folder never holds more files than there are passes. A `.tmp` 
 
 A group is signalled only when every one of these holds: a note PRowlet wrote names it; the group id is a whole number above
 1 and no member is this process; the service that wrote the note is not running (a process with that id that started no
-later than a second after the pass started counts as the service); and the group's leader, when it is still there, started
-between 6 seconds before and 1 second after the note's time (the process table shows starts to the second). A group whose
-leader is gone but which still has members is the pass's own: its number cannot become another group's while it has a
-member. When the process table cannot be read nothing is ended, the notes stay, and the history says so.
+later than a second after the pass started counts as the service, and so does an id with no readable table row that still
+answers a signal-0 probe); and the group's processes started when the pass did. With a leader, the leader must have started
+between 6 seconds before and 1 second after the note's time (the process table shows starts to the second). With no leader,
+every member must have started between 6 seconds before the note and the longest pass timeout plus a minute after it:
+a group's number cannot become another group's while it has a member, but a note can be days old and the number reused
+since, and such a group is left alone. When the process table cannot be read nothing is ended and the notes stay for the
+next start.
+
+A review is never run twice at once by this service: a job whose note was kept (its group would not end after SIGKILL, the
+process table could not be read so nothing was judged, or its service still runs) is held. `releaseInterruptedReviews` does
+not put it back; it stays `reviewing`, its count stays on the day, and the next start tries again. The history says so in
+one row, and `prowlet doctor` shows the notes in its `review runs` check. A start that finds a note it could not judge
+therefore waits, review by review, for a start that can. The one case this does not cover is the cleanup itself failing
+before it could read the notes (the history row "leftovers of a killed service could not be cleaned up"): that start puts
+the jobs back as it always did.
+
+Ending takes one grace and one wait however many groups there are (about 13 s), under a 30 s total deadline that also
+bounds the polling of the process table. A group that is still there is reported, kept, and costs the same again at the
+next start; nothing else a start does waits on it.
 
 Folders are removed only under `<temp>/prowlet-workspaces` when that folder is a real folder of the owner's that is not open
-to others (the same check the checkout makes), and each folder is a real folder (not a link) of the owner's named `run-*`
-or `check-*`; a note's folder outside that is ignored. `prowlet doctor` still lists what is left in its `workspaces`
-check; a start now removes the old ones itself.
+to others (the same check the checkout makes), and each folder is a real folder (not a link) of the owner's, directly in
+it, named `run-*` or `check-*` (a note's `tree` folder names the folder that holds it); a note's folder outside that, with
+a `..` in it, or that is `clones` or anything else, is ignored. A `run-*` or `check-*` folder that no note of this state
+folder owns is removed only when it is older than 6 hours, which is longer than a whole review (several passes in turn,
+each at most its own timeout). The rule is exact: a folder is safe while a note in this state folder names it, and
+otherwise for 6 hours after it was last changed. Another PRowlet with its own state folder and the same temp folder has
+notes this one cannot read, so its run folders are protected by age alone: a single review of that service that runs
+longer than 6 hours would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
+now removes the old ones itself.
+
+Known limits: the repeated hour when the clocks go back makes a leader's start look an hour off, so such a group is taken
+for reused and left running (a leak that ends at its own timeout, never a wrong signal); a table row that cannot be parsed
+is dropped, and a service whose row is dropped is still taken for running when its id answers a signal-0 probe.
 
 | What a start found | History row (kind `review_requeued`) |
 | --- | --- |
 | a pass's group still running | `ended <n> review process(es) a service that was killed left running` |
 | folders removed | `removed <n> leftover workspace folder(s)` |
-| a group that would not end after SIGKILL | `a review process a killed service left (group <id>) would not end`; its note and folder stay for the next start |
+| a kept note whose job is held | `<n> review(s) left as it is, not put back in the queue, because a run left for it may still be going; the next start tries again` |
+| a group that would not end after SIGKILL | `a review process a killed service left (group <id>) would not end`; its note and folder stay |
 | a folder that could not be removed | `a leftover workspace folder could not be removed (<code>)` |
 | `ps` unreadable | `the process table could not be read, so review processes a killed service left were not looked for` |
 | anything else going wrong | `leftovers of a killed service could not be cleaned up (<code>)` |
 
-Nothing is written when a start finds nothing. `prowlet run --once` does the same under its lock. A review whose old pass
-would not end is still put back in the queue: the start never waits on a process it cannot end, and says so in the history.
+Nothing is written when a start finds nothing. `prowlet run --once` does the same under its lock.
 
 ### The review panel (`core/panel.ts`)
 

@@ -419,13 +419,16 @@ function finishLoggedApprovals(
 /**
  * Ends the `claude` runs a killed service left running and removes the folders it left, before anything is asked (so a
  * review put back in the queue never starts beside the run the dead service left on it). Call it once, under the lock,
- * before `releaseInterruptedReviews`. What it did, and what it could not do, is one history row.
+ * before `releaseInterruptedReviews`, which it hands the jobs whose run may still be going (they are not put back).
+ * What it did, and what it could not do, is one history row.
  */
-export async function reclaimKilledPasses(state: State): Promise<void> {
+export async function reclaimKilledPasses(state: State): Promise<readonly number[]> {
   const report = await state.context.ports.app.reclaimKilledPasses(state.config)
   const detail = reclaimSentence(report)
-  if (detail === null) return
-  logEvent(state, { kind: 'review_requeued', repo: null, number: null, headSha: null, detail })
+  if (detail !== null) {
+    logEvent(state, { kind: 'review_requeued', repo: null, number: null, headSha: null, detail })
+  }
+  return report.heldJobs
 }
 
 /**
@@ -438,13 +441,16 @@ export async function reclaimKilledPasses(state: State): Promise<void> {
  * approval by its marker and records it (and withdraws it when the head moved or the pull request closed), or gives up
  * after a day. The review ran, so its count stays on the day. When that cannot be done the job is closed with a notice
  * to the owner, or, when even that cannot be written, left claimed; either way it is not put back. The ones that could
- * not be watched are returned.
+ * not be watched are returned. Another kind is not put back either: a review in `held`, whose `claude` run a killed service
+ * left and may still be going; it stays claimed and the next start tries again.
  */
 export function releaseInterruptedReviews(
   state: Pick<State, 'store' | 'context'> & {
     /** Only the time zone is read: it names the local day a count comes off. */
     config: { schedule: Pick<State['config']['schedule'], 'timeZone'> }
   },
+  /** Jobs whose `claude` run a killed service left may still be going: they stay as they are, so a second review never runs beside it. */
+  held: readonly number[] = [],
 ): UnrecordedApproval[] {
   const { config, store, context } = state
   const now = context.ports.clock.now()
@@ -452,7 +458,7 @@ export function releaseInterruptedReviews(
   const { finished: unconfirmed, unrecorded: fresh } = finishLoggedApprovals(state, now)
   const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
-  const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep]
+  const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep, ...held]
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
