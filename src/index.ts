@@ -52,6 +52,7 @@ export function run(
       processes: nodeProcesses,
       clock: systemClock,
       selfPid: process.pid,
+      warn: (line) => io.err(line),
     })
   } catch (error) {
     if (!(error instanceof StateHomeError)) throw error

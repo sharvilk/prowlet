@@ -3676,7 +3676,9 @@ reviewed, and otherwise a context. The reads run one after another through `rese
 or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
 `context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
 is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
-never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
+never pass a missing list as `only: undefined`, which would check out the whole tree. The result also carries `release()`: the clone the context read
+(its refs and its use of it, see `repoPort.ts`) stays in use until the caller has finished with `context.repoDir`, so `answerTurn` calls it in a
+`finally` after the whole answer, and `buildAskContext` releases by itself when it ends with no context (a stop request, a throw). A question like "why does this need me" is answered from the
 facts below as text, not from more files.
 
 What the prompt holds, and where each part comes from:

@@ -89,6 +89,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   its stop signal (the notification sender's). On
   Node 24, 100,000 polls kept about 121 MB, which is about 50 MB for each day the service runs; now they keep almost
   nothing.
+- PRowlet's copies of your repositories no longer grow with every review. Each review used to leave a reference to the
+  pull request it fetched (and to its base commit) in the copy for good, which kept every old version of every pull
+  request in it and stopped git from ever shrinking it. Now a review's references are removed when the review ends, however it ends
+  (posted, failed, superseded, dropped, stopped), and a question's when its answer is done. Once no review or question is
+  using a copy, git tidies it in the background, on its own threshold, keeping anything fetched in the last day. A tidy
+  never fails a review, and a review that starts while one runs waits for it (normally a moment, at most about five minutes); if one fails it is written once to the log, and a clone whose tidy runs out of time is left alone for a day. Copies made by earlier versions are cleaned
+  the first time one is tidied, so the space the old references held comes back. `[clones] max_gib` still has no default:
+  a copy now stays about the size of its repository.
 
 ## [0.1.0-beta.14] - 2026-12-17
 
