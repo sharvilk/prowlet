@@ -897,7 +897,10 @@ the same program), then Node's folder, then `/usr/bin:/bin:/usr/sbin:/sbin`. The
 named by a stable path when there is one: a Homebrew formula's own `<prefix>/opt/<formula>/bin/node` link in place of the
 versioned `Cellar/<formula>/<version>/bin/node` path (not the prefix's `bin/node`, which belongs to whichever formula was linked
 last, so `node@22` installed beside `node` would run the other major). Without that link a Node upgrade needs
-`prowlet service install` again. Its output goes to `<state folder>/prowlet.log`.
+`prowlet service install` again. Its output goes to `<state folder>/prowlet.log`, which `start` keeps from growing without end: when the loop first turns
+and then at most once a day it cuts the log down if it is over 5 MB (the newest 1 MB, from a whole line, goes to
+`prowlet.log.1`, and `prowlet.log` is emptied in place; see `src/ports/README.md`, "logBound.ts"). Right after a cut the two files hold
+about 6 MB at most; between looks the log grows by whatever the service prints in up to a day, so it can pass 5 MB by that much. A failure to cut it is printed once and never stops the service.
 
 A restart of a live service on macOS sends SIGTERM (`launchctl kill SIGTERM`) and lets launchd start it again: `kickstart -k`
 does not document its signal, and a kill the handler never sees would leave the review's `claude` running while the job is
@@ -1024,7 +1027,8 @@ The state database is probed once up front and read again by the service and ver
 | `claude.version` | ``Claude Code <x.y.z> is installed; it has the `--bare` switch (PRowlet's reviews do not use it).`` or `... it has no `--bare` switch.` | `Claude Code's version could not be read.`; ``Claude Code <x.y.z> is installed; claude's help could not be read.``; `` ... was not checked: `claude` was not found.`` | |
 | `claude.autoload` | `The review checkout renames the .env files and bunfig.toml before claude starts.` | | `The review checkout does not rename <the names it misses>; claude may load them from the pull request.` |
 | `claude.changed` (only when it applies) | | ``Claude Code changed from <a> to <b> since the last doctor run; PRowlet has not been checked against the new build.`` (once: the run records the new version) | |
-| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (delete them yourself when no review or check is running; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (a start removes the ones no note owns and not changed for 6 hours; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+| `review runs` | `No review run is written down in the state folder.` | `<n> review run(s) are written down in the state folder: one may be in progress, or left by a service that was killed. A start ends the ones whose service is gone, and a review whose run would not end stays as it is until a start can end it.` (fix: if it stays after `prowlet start`, the history says which run would not end; end its process group by hand; doctor never ends anything); `The review runs written down in the state folder could not be counted.` | |
 
 What is read, and how:
 
@@ -1101,7 +1105,7 @@ Give its entry in `core/commands.ts` a `handler`. The handler receives the argum
 | `Rng` | `ports.rng.next()` | a number in [0, 1); the core never calls `Math.random()` |
 | `ProcessPort` | `ports.processes.run(file, args, { cwd, env, timeoutMs })` | the file and argument vector go straight to the operating system, `shell: false`: an argument such as `; rm -rf ~` is only a string. The program gets exactly the environment given. Output is capped at 1 MiB per stream (or at `outputCap` bytes when the run names one: the review passes name 32 MiB), cut on a UTF-8 character boundary; `truncated` says it was cut, and nothing past the cap is buffered. Env entries that are `undefined` are left out. At the timeout the program is asked to end (SIGTERM); if it has not ended after the grace period (10 s, or `graceMs`), it is sent SIGKILL, its listeners are removed and its pipes destroyed, and `run` resolves with `killed: true` and `exit: { code: null, signal: 'SIGKILL' }`. Options: `endAtCap` (end the program the way the timeout does as soon as an output stream passes the cap; `Ran.stdoutTruncated` says whether it was the standard output); `stdoutCap` (bytes of standard output kept in place of `outputCap`; `Infinity` keeps all; only git's diff asks for it); `stdin` (text written to the program, then closed; a program that exits without reading it is not an error); `group: true` (the program leads its own process group, and the timeout, an abort and the program's own exit all signal the whole group, so grandchildren end with it); `signal` (an `AbortSignal`; aborting ends the program like the timeout does and sets `aborted: true`). `run` resolves when the program exits, not when its pipes close: a grandchild that keeps a pipe open delays the output by at most half a second |
 | `FilePort` | `ports.setup.files` | `init` and `service` only: `read` (missing is `undefined`), `writeAtomic(path, text, mode, privateFolder?)` (a temporary file beside the target, created exclusively with the mode, flushed, renamed over it, removed on any failure; missing folders made, 0700 when asked), `remove` (a missing file is not an error), `exists`, `stat` (kind, permission bits and owner's user id, without following a link) and `list` (a folder's names with their change times; empty for a missing folder) |
-| `HistoryPort` | `ports.app.history` | `prowlet reset` only: `present()` (which of `state.db`, `state.db-wal`, `state.db-shm` and `prowlet.log` exist; a link refuses), `readOld()` (the switches and the standing approvals' rows, after a WAL checkpoint), `moveAside(stamp)` (a manifest, then renames the files into a new 0700 folder `backups/reset-<stamp>` in the state folder, `-2`, `-3` ... when it exists; a failure puts back what moved; `undo()` takes the old files back out) and `carryOver(carry)` (copies those rows into the fresh database). It names those four files only |
+| `HistoryPort` | `ports.app.history` | `prowlet reset` only: `present()` (which of `state.db`, `state.db-wal`, `state.db-shm`, `prowlet.log` and `prowlet.log.1` exist; a link refuses), `readOld()` (the switches and the standing approvals' rows, after a WAL checkpoint), `moveAside(stamp)` (a manifest, then renames the files into a new 0700 folder `backups/reset-<stamp>` in the state folder, `-2`, `-3` ... when it exists; a failure puts back what moved; `undo()` takes the old files back out) and `carryOver(carry)` (copies those rows into the fresh database). It names those five files only |
 | `Terminal` | `ports.setup.terminal` | `interactive` is true only when standard input and output are both a terminal; `ask(question)` reads one line, `null` when the input ended |
 | `Screen` | `ports.screen` | `prowlet tui` only: `interactive` (both standard input and output are a terminal), `size()`, `write(text)` (dropped once the terminal is gone), and `open({ onInput, onResize })`, which turns raw mode on a real terminal and returns the function that turns it off and removes the listeners (callable twice). A process that exits any other way, an uncaught exception included, still gets the restore sequence written by an exit handler |
 | `SetupPorts` | `ports.setup` | the platform, user id and name, home, environment, the absolute path and the version of the Node that is running and the absolute path of the `prowlet` command file, `FilePort`, `ProgramFinder`, `Terminal` and the heartbeat wait (90 s, every 2 s). The service is started and stopped only through `ProcessPort` (`launchctl`, `systemctl`) |
@@ -1578,6 +1582,106 @@ a path outside both stays outside). Grep and Glob are counted and never count as
 Nothing the model wrote can lower these numbers' demands: the answer text is not an input to `computeCoverage`, so an
 answer that calls files "not reviewable" or exempt leaves them in `filesNotRead` (a test feeds exactly that). The runner
 does not decide a verdict from coverage; it reports it, and the code that gates a review will read it.
+
+### A killed service's leftovers (`core/passRecovery.ts`, `ports/passLedger.ts`, `ports/passReclaim.ts`)
+
+A service that is stopped cleans up after itself: `withCheckout` removes the run folder on success, failure and abort,
+and the process port ends a pass's whole process group. A service that dies without running its handlers (SIGKILL after
+launchd's exit timeout, an out-of-memory kill, a crash, power loss) cannot. It leaves the `run-*` or `check-*` folder (a
+full checkout) and, because each `claude` pass leads its own process group, a `claude` that keeps running and spending
+until its own timeout; the review is then put back in the queue and a second `claude` starts on the same pull request.
+Two parts close that.
+
+```text
+ pass starts ─► onStart(pid) ─► passes/<startedAt>-<pgid>-<servicePid>.json   (written whole, 0600, synchronously)
+ pass ends, on any path (success, failure, timeout, abort, a rejected spawn) ─► the file is removed
+        ... the service is killed: the file stays ...
+ next start, under the lock, before anything is asked:
+   ps -ax -o pid,pgid,lstart (TZ=UTC0, read as UTC) ─► judgePass(note) for each file
+        note older than this boot (process 1's start) ─► note struck out, its folder removed, nothing signalled
+        service still runs (or is this process, or its id answers a signal-0 probe) ─► kept: nothing touched
+        group has no process ─► note struck out, its folder removed
+        group has members but no leader ─► note struck out, nothing signalled, its folder kept this start (a group that might be ours still has members)
+        group's leader started at another time than the pass ─► note struck out, nothing signalled (the number was reused)
+        group's leader started with the pass ─► collected
+   every collected group: SIGTERM at once ─► one grace (10 s) ─► SIGKILL what is left ─► one wait (3 s)    (30 s in all, ps included)
+        gone ─► its folder removed, its note struck out
+        still there ─► note and folder kept, its job held (below)
+   every `run-*` and `check-*` folder no kept note owns and not changed for 6 hours (or a whole review at the configured timeouts) ─► removed, the 20 oldest per start
+ ─► releaseInterruptedReviews puts back in the queue every interrupted job except the held ones
+```
+
+What is recorded: the group id, when the pass started (epoch ms), the service's process id, the job id (null for a chat
+answer or the usage-limit check) and the working folder. The notes live in `<state folder>/passes`, one small file per pass
+in flight, so the folder never holds more files than there are passes. A `.tmp` file or one that does not read as a note
+(a kill between write and rename) is removed at the next start and signals nothing.
+
+A group is signalled only when every one of these holds: a note PRowlet wrote names it; the note is not older than this boot
+(the boot time is the start of process 1 in the same table; after a reboot every number belongs to a program started since,
+so such a note is struck out and nothing is signalled); the group id is a whole number above 1 and no member is this
+process; the service that wrote the note is not running (a process with that id that started no later than a second after
+the pass started counts as the service, and so does an id with no readable table row that still answers a signal-0 probe);
+and the group's leader, `claude`, is in the table and started between 6 seconds before and 1 second after the note's time
+(the process table shows starts to the second). While the leader holds the number no other program can have it, so that
+is the proof. A group with members but no leader is never signalled: the leader is the only process that spends, and start
+times cannot prove a leaderless group is the pass's own, because a process id counter wraps in minutes under load and a
+reboot puts every program started since boot in any window. Its note is struck out, its job is not held, and its folder is
+kept for this start and left to the age rule below. When the process table cannot be read nothing is ended and the notes
+stay for the next start.
+
+A review is never run twice at once by this service: a job whose note was kept (its group would not end after SIGKILL, the
+process table could not be read so nothing was judged, or its service still runs) is held. `releaseInterruptedReviews` does
+not put it back; it stays `reviewing`, its count stays on the day, and the next start tries again. The history says so in
+one row, and `prowlet doctor` shows the notes in its `review runs` check. A start that finds a note it could not judge
+therefore waits, review by review, for a start that can. When the cleanup itself fails part-way (the history row "leftovers of a killed service could not be cleaned up"), the job of
+every note that can be read is held too; only when the notes cannot be read at all is nothing held. A file or folder that
+sits in `passes` with a note's name is removed like any note (a failure to remove one never stops the start).
+
+Ending takes one grace and one wait however many groups there are (about 13 s). The whole of it, the first read of the
+process table and every poll included, is under a 30 s deadline: each `ps` call is given at most the time left, and none is
+started once it has passed, so the real bound is 30 s plus what the deadline does not cover: the process port's own
+10 s grace after a `ps` call's timeout (a `ps` that ignores SIGTERM is killed only after it), the removal of the folders of
+the groups that ended, and the removal of up to 20 old folders. A group that
+is still there is reported, kept, and costs the same again at the next start. Removing the old unowned folders comes last
+and is capped at the 20 oldest per start, so the first start after an upgrade does not delete a whole backlog before it
+serves; the rest go at the next starts.
+
+Folders are removed only under `<temp>/prowlet-workspaces` when that folder is a real folder of the owner's that is not open
+to others (the same check the checkout makes), and each folder is a real folder (not a link) of the owner's, directly in
+it, named `run-*` or `check-*` (a note's `tree` folder names the folder that holds it); a note's folder outside that, with
+a `..` in it, or that is `clones` or anything else, is ignored. A `run-*` or `check-*` folder that no note of this state
+folder owns is removed only when it has not changed for the larger of 6 hours and a whole review at the configured
+timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat
+answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
+this state folder names it, and otherwise for that long after it was last changed. Another PRowlet with its own state
+folder and the same temp folder has notes this one cannot read, so its run folders are protected by age alone: a review of
+that service that runs longer than that age would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
+now removes the old ones itself.
+
+Starts are read in UTC: `ps` runs with `TZ=UTC0` and the text is parsed as UTC, so the repeated hour when the clocks go
+back reads as the instant it names, not an hour early. Start times are recorded in wall-clock time, so a real backward step
+of the clock between a pass and the next start remains a theoretical limit (it can make a leader look reused: a leak, never a
+wrong signal). Known limits: a table row that cannot be parsed is dropped, and a
+service whose row is dropped is still taken for running when its id answers a signal-0 probe; a group whose leader is gone
+is left running to end at its own accord (a leak of descendants that do not spend), never signalled.
+
+The pass's leader is assumed to be `claude` itself: the group id recorded is the id of the program PRowlet started. A
+`claude_file` or a `claude` found on the PATH that is a wrapper which starts the real `claude` as a child and then exits
+(instead of replacing itself with `exec`) leaves a spending `claude` in a group with no leader. That group is never
+signalled, and its review is put back in the queue beside it. To avoid it, make the wrapper `exec` the real `claude`.
+
+| What a start found | History row (kind `review_requeued`) |
+| --- | --- |
+| a pass's group still running | `ended <n> review process(es) a service that was killed left running` |
+| folders removed | `removed <n> leftover workspace folder(s)` |
+| a kept note whose job is held | `<n> review(s) left as it is, not put back in the queue, because a run left for it may still be going; the next start tries again` |
+| a group that would not end after SIGKILL | `a review process a killed service left (group <id>) would not end`; its note and folder stay |
+| a note older than this boot, or a group with no leader | none: the note is struck out |
+| a folder that could not be removed | `a leftover workspace folder could not be removed (<code>)` |
+| `ps` unreadable | `the process table could not be read, so review processes a killed service left were not looked for` |
+| anything else going wrong | `leftovers of a killed service could not be cleaned up (<code>)` |
+
+Nothing is written when a start finds nothing. `prowlet run --once` does the same under its lock.
 
 ### The review panel (`core/panel.ts`)
 

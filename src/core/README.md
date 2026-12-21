@@ -673,6 +673,11 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
 after the start). `run --once` never runs it.
 
+`start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
+housekeeping. A log over
+5 MB is cut down to `prowlet.log.1` (its newest 1 MB) and emptied in place. A failure is said once, in one line that
+names the file and not the error, and the loop goes on; it is tried again the next day without saying so again.
+
 Properties the tests pin: one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
@@ -852,6 +857,20 @@ When a read fails the error is thrown and the job leaves the claim:
   notification row in the same transaction, with the fixed sentence `The review could not start: PRowlet could not
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
+
+## A killed service's leftovers (`passRecovery.ts`)
+
+`start` and `run --once` call `reclaimKilledPasses` (`command-turn.ts`) under the lock, before `releaseInterruptedReviews`:
+the app port ends the `claude` runs a killed service left running and removes their folders, and only then is an
+interrupted review put back in the queue, so it never starts beside the run it left; a review whose run would not end, or
+that could not be looked for, is not put back at all (`held`) until a start can end the run. What happened is one history row
+(kind `review_requeued`); a start that found nothing writes nothing. `passRecovery.ts` is the pure part: the note a pass
+leaves (`PassNote`), `judgePass` (service alive, refused, gone, reused or end-group, decided from the process table and
+start times, never signalling group 0 or 1, this process's own group, a group with no leader, a note older than this boot or
+a group whose leader started at another time than the pass), `bootTimeOf`, the age after which an unowned workspace folder
+goes (`unownedFolderAgeMs`: 6 hours or a whole review at the configured timeouts) and the history sentence. The whole story, with a diagram, the rules and every message, is in
+[../README.md](../README.md) ("A killed service's leftovers"); the files and the process table are in
+[../ports/README.md](../ports/README.md).
 
 ## Errors and what a person sees
 

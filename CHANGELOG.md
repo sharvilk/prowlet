@@ -122,6 +122,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
   notifications no longer grow for ever; set either to 0 for the old keep-everything behaviour. Before this change the
   database grew without limit (about 0.25 MB a day, measured on one machine) and `keep_review_days` was read but
   nothing used it. A sweep that fails removes nothing, is told once, and never stops a review.
+- A service that is killed in the middle of a review (SIGKILL after the exit timeout, an out-of-memory kill, a crash,
+  power loss) no longer leaves its `claude` running and spending, or its checkout in the temp folder. Each `claude` run is
+  now written down in the state folder while it runs. The next start, before it asks for anything, ends the process
+  group of every run whose service is gone, removes its folder, and removes older `run-*` and `check-*` folders nothing
+  owns and that have not changed for 6 hours (longer when the timeouts are raised), so a review put back in the queue does not run beside a `claude` the dead
+  service left. A review whose old run would not end, or that could not be looked for, is not put back at all until a
+  start can end it; `prowlet doctor` shows the runs written down. A group is ended only when PRowlet wrote it down, its
+  service is gone, the note is from this boot and the group's leader (`claude`) started when the pass did; a group whose
+  leader is gone is never signalled. A start removes at most 20 old folders, so the first start after an upgrade serves
+  at once; the history says what was ended and removed. Another
+  PRowlet with its own state folder sharing the temp folder is protected by the 6 hours alone.
 
 ## [0.1.0-beta.14] - 2026-12-17
 
@@ -234,6 +245,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
+  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
+  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 - A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now

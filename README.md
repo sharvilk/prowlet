@@ -1500,14 +1500,15 @@ npm rm -g prowlet
 the service leaves it in place and the other way round.
 
 PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
-database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to
+database `state.db`, `prowlet.log` (kept under about 6 MB: past 5 MB its newest megabyte moves to
+`prowlet.log.1`) and `clones/`. Neither command above deletes that folder; delete it by hand to
 remove everything. The service file is `~/Library/LaunchAgents/dev.prowlet.service.plist`, and `prowlet service
 remove` deletes it.
 
 ## Start fresh
 
 `prowlet reset` clears PRowlet's history and keeps everything you set up. It moves the state database (`state.db`, and its
-`-wal` and `-shm` files when there are any) and `prowlet.log` into a new folder, `backups/reset-<local time>/` inside
+`-wal` and `-shm` files when there are any) `prowlet.log` and `prowlet.log.1` (the newest part of the log before its last cut, when there is one) into a new folder, `backups/reset-<local time>/` inside
 `~/.prowlet`, with a `manifest.txt` that lists what moved. `config.toml` and its `.bak` files, `clones/`, the GitHub
 sign-in (PRowlet stores no token), the window token and your notes (`profile/`) stay where they are. Nothing is deleted: delete the backup folder
 by hand when you no longer want the old history. A second reset in the same second gets a folder of its own.
@@ -1534,7 +1535,7 @@ history starts to move the reset finishes and starts the service before it repor
 ```text
 $ prowlet reset
 This moves PRowlet's history aside. Nothing is deleted.
-  moves   state.db, state.db-wal, state.db-shm, prowlet.log
+  moves   state.db, state.db-wal, state.db-shm, prowlet.log, prowlet.log.1
   from    /Users/you/.prowlet
   to      /Users/you/.prowlet/backups/reset-<the time of the reset>/
   stays   config.toml and its .bak files, clones/, the window token and everything else in that folder
@@ -1543,7 +1544,7 @@ A running background service is stopped for a moment and started again.
 Every pull request waiting for you becomes the backlog; none is reviewed until you ask.
 Reset? [y/N] y
 Reset done. PRowlet starts from a clean history.
-  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, prowlet.log)
+  moved to   /Users/you/.prowlet/backups/reset-20261125-210000/  (state.db, prowlet.log, prowlet.log.1)
   deleted    nothing; delete that folder by hand when you no longer want the old history
   kept       config.toml and its .bak files, clones/, the window token, 2 repository pins
   approvals  kept watching 2 approvals PRowlet posted; a new commit still takes each back

@@ -29,6 +29,7 @@ import { githubHttp } from './github-http.js'
 import type { FetchLike } from './github-http.js'
 import { nodeFiles } from './files.js'
 import { nodeHistory } from './history.js'
+import { boundLog } from './logBound.js'
 import { fileLock } from './lockfile.js'
 import { nodeProfile } from './profile.js'
 import { nodeProgramFinder } from './program.js'
@@ -38,7 +39,9 @@ import { aliasesOf } from '../core/pathAliases.js'
 import { runClearCheck } from '../core/runner.js'
 import { nodeFileLines } from './fileLines.js'
 import { createRepoAccess } from './repoAccess.js'
-import { gitReviewRunner } from './reviewRunner.js'
+import { nodePassLedger, PASSES_FOLDER } from './passLedger.js'
+import { reclaimOrHold } from './passReclaim.js'
+import { forJob, gitReviewRunner } from './reviewRunner.js'
 import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
 import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
 
@@ -125,6 +128,11 @@ export function nodeApp(deps: {
   }
   let tokenSource: TokenSource | undefined
   let pinned: string | null = null
+  const ledger = nodePassLedger({
+    dir: join(folder, PASSES_FOLDER),
+    now: () => deps.clock.now(),
+    servicePid: deps.selfPid,
+  })
 
   const tokens = (): TokenSource => {
     tokenSource ??= ghTokenSource({
@@ -153,6 +161,8 @@ export function nodeApp(deps: {
           : { kind: 'unreadable' }
       }
     },
+
+    boundLog: () => boundLog(paths.log),
 
     systemTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
 
@@ -220,6 +230,23 @@ export function nodeApp(deps: {
 
     workspaceLeftovers: () => workspaceLeftovers(),
 
+    passNotes: () => {
+      try {
+        return Promise.resolve(ledger.list().length)
+      } catch {
+        return Promise.resolve(null)
+      }
+    },
+
+    reclaimKilledPasses: (config) =>
+      reclaimOrHold({
+        passesDir: join(folder, PASSES_FOLDER),
+        processes: deps.processes,
+        now: () => deps.clock.now(),
+        ownPid: deps.selfPid,
+        timeouts: config.timeouts,
+      }),
+
     askIo: async (config) => ({
       processes: deps.processes,
       workspace: nodeWorkspace(deps.processes, deps.env),
@@ -227,6 +254,7 @@ export function nodeApp(deps: {
       env: deps.env,
       stateFolder: paths.folder,
       stateFolderReal: await realStateFolder(paths.folder),
+      passes: forJob(ledger, null),
       repos: createRepoAccess({
         processes: deps.processes,
         programs: nodeProgramFinder,
@@ -252,6 +280,7 @@ export function nodeApp(deps: {
             programs: nodeProgramFinder,
             stateFolder: paths.folder,
             stateFolderReal: await realStateFolder(paths.folder),
+            passes: forJob(ledger, null),
           },
           folder.dir,
           signal,
@@ -272,6 +301,7 @@ export function nodeApp(deps: {
         clonesDir: paths.clones,
         stateFolder: paths.folder,
         stateFolderReal: () => realStateFolder(paths.folder),
+        passes: ledger,
         maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
         limits: config.limits,
         timeouts: config.timeouts,
