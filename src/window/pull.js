@@ -492,7 +492,16 @@ function filesPanel(detail) {
   const rows = [
     ...detail.filesInFull.map((f) => h('li', {}, h('code', {}, f))),
     ...detail.filesDiffOnly.map((f) =>
-      h('li', {}, h('code', {}, f), h('span', { class: 'quiet' }, ' diff only')),
+      h(
+        'li',
+        {},
+        h('code', {}, f),
+        h(
+          'span',
+          { class: 'quiet' },
+          (detail.filesOpenedOnly ?? []).includes(f) ? ' opened, not reviewed' : ' diff only',
+        ),
+      ),
     ),
   ]
   return h(

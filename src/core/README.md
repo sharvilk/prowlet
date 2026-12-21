@@ -6384,26 +6384,41 @@ final coverage is worked out.
 - any unread file is not an ordinary documentation or test file, or can never be read (a link, a submodule, a
   non-regular file, a binary);
 - any unread file changes a line past line 2000 (`READ_PASS_MAX_LINE`, the lines one Read returns by default, so one
-  call with no window covers every changed line).
+  call with no window covers every changed line; the file itself may be longer, and only its changed lines have to lie
+  in that window).
 
-A file is an ordinary documentation or test file (`isDocOrTestFile`) when all of these hold, on every side of a
-rename, by its path and git modes alone:
+A file is an ordinary documentation or test file (`isDocOrTestFile`, plus the text check for a document) when all of
+these hold, on every side of a rename, by its path, its git modes and, for a document, its text:
 
-- it is a regular file, mode `100644`, on every side the diff shows (an unknown mode, an executable and a link are not);
+- it is a regular file, mode `100644`, on every side the diff shows (an unknown mode, an executable and a link are not),
+  with no backslash in its path (on POSIX that is part of a file name), and a rename keeps the file in its folder;
 - it is an ordinary file by `isOrdinaryFile` (a listed extension, no hidden folder, nothing that runs at build, test or
   install time) and not sensitive;
-- it is documentation: an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of the readme,
-  changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case; or a test: an extension in
-  `SOURCE_EXTENSIONS` and a name ending `.test.<ext>`, `.spec.<ext>` or `_test.<ext>`; a folder called `test` or
-  `tests` does not make a test (a path is chosen by the author), and no path segment is `node_modules`, `vendor`,
-  `pages`, `app`, `routes`, `scripts` or `bin`;
-- no path segment of a document is `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as
-  instructions), and a path with a backslash is neither documentation nor a test (on POSIX it is a file name).
+- it is documentation (`isDocumentPath`): an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of
+  the readme, changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case, with no path segment
+  `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and the panel reads its text
+  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 256 KiB, of a regular
+  file, no link followed) and `isPlainText` finds no line that starts with `import `, `export ` or `<script` (a site
+  generator compiles such Markdown as code); a file whose text is absent, too long or unreadable, or a workspace with no
+  `readText`, is not documentation;
+- or it is a test: Go `_test.go`; Python `test_*.py` or `*_test.py`; or `.test.` or `.spec.` before `js`, `jsx`, `mjs`,
+  `cjs`, `ts`, `tsx`, `mts` or `cts`. These are the languages where the name keeps a file out of the product; a
+  test-looking name in another language (`worker_test.ex`, `importer_test.rb`, `upload_test.php`, `Parser_test.swift`,
+  `Util_test.java`) is not a test, and a folder called `test` or `tests` proves nothing because a path is chosen by the
+  author. No path segment is `node_modules`, `vendor`, `pages`, `app`, `routes`, `scripts`, `bin`, `commands`,
+  `plugins`, `api`, `functions` or `public`, where frameworks load every file.
 
-When in doubt a file is neither. MDX is not documentation (it runs code when built).
+This is a heuristic on purpose stricter than it needs to be. It is acceptable because every changed line of every file
+is in every lens's diff and the pass only stands in for the unchanged rest of an unread file. When in doubt a file is
+neither. MDX is not documentation (it runs code when built).
 
 What the pass cannot do:
 
+- The review does not claim to have reviewed what only the pass opened: `PanelResult.openedNotReviewed` holds those
+  paths, the gate counts them as read (`unreadFiles` comes from the full coverage), and the verdict's `openedNotReviewed`
+  reaches the footer's "Reviewed from the diff only" line as `path (opened, not reviewed)` through the publish input's
+  `openedOnly` (never through `notOpened`, which the last look reads as a hold). The kept review stores them in
+  `diffOnly` (not in `readInFull`) and in `openedOnly`, and the window's "Files read" list marks them "opened, not reviewed".
 - It adds no finding and changes no severity: its answer text is not parsed. It is not a lens (it never appears in the
   lens records or the footer's list of lenses) and its Reads never reach the cross-examiner, the verifier or any gate but
   the coverage. The safety scan, the security rules and every approval gate are untouched.
@@ -6415,7 +6430,8 @@ What the pass cannot do:
   any pass.
 
 Cost and limits: one extra short `claude -p` run where it runs (it Reads at most 8 small files and answers one
-word); its cost is not measured here and shows in `prowlet usage` as "Reading". It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
+word); `prowlet usage` counts it with the review's other passes and the pull request's page in the window lists it as
+"Reading" with its cost. It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
 (`reading`, with its usage, and the pass panel names it "Reading"), its budget is the pool left (`--max-budget-usd`
 with `reading` at weight 1 as the only pass ahead), and it is skipped when the review's budget is already spent. Its
 time limit is fixed (`READ_PASS_TIMEOUT_MS`, 2 minutes) and is part of `reviewLimitMs`, the longest a claimed review can
@@ -6575,7 +6591,7 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `docsAndTests.ts` | `isDocOrTestFile(file)` and `readTargets(coverage, changedFiles)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
+| `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |

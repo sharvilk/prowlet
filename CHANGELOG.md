@@ -13,12 +13,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Added
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
-  that was read from the diff only is an ordinary documentation file (Markdown, reStructuredText, AsciiDoc, a readme or
-  changelog text file) or an ordinary test file, and nothing else stands in the way (no sensitive file in the change,
-  no finding that your approval mode would refuse anyway, budget left), one small extra pass opens just those files, at most 8, before the
-  full-read guard decides. A file counts only when the reads prove it was read in full; otherwise the hold stays as it
-  was. It finds nothing and judges nothing. It is one short extra pass, only where it runs, and its cost shows in
-  `prowlet usage` as "Reading". `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
+  that was read from the diff only is an ordinary documentation file (Markdown, reStructuredText or AsciiDoc whose text
+  has no code line, or a readme or changelog text file) or an ordinary test file (a `_test.go`, a `test_*.py` or
+  `*_test.py`, or a `.test.` or `.spec.` JavaScript or TypeScript file, never under a folder such as `pages`, `app`,
+  `api`, `public` or `scripts`), and nothing else stands in the way (no sensitive file in the change, no finding that
+  your approval mode would refuse anyway, budget left), one small extra pass opens just those files, at most 8, before
+  the full-read guard decides. A file counts only when the reads prove it was read in full; otherwise the hold stays as
+  it was. It finds nothing and judges nothing, and the review's footer and the pull request's page still list those
+  files as "opened, not reviewed", because the review worked from their diff. It is one short extra pass, only where it
+  runs; `prowlet usage` counts it with the review's other passes, and the pull request's page lists it as "Reading"
+  with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
 - Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
   "Requested changes", apart from Commented (a tab, a sidebar row and a row, each shown only when one finished), and a

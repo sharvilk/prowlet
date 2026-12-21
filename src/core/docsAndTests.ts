@@ -1,28 +1,36 @@
 // Which unread files a small targeted read pass may open before the full-read guard decides: ordinary
-// documentation and ordinary test files, and nothing else. Pure: it reads a coverage and the changed files
-// and answers with the files to open, or null for "no pass".
+// documentation and ordinary test files, and nothing else. Pure: it reads a coverage, the changed files and the
+// text of the unread documents, and answers with the files to open, or null for "no pass".
 //
 //   coverage (required files no Read covered in full) ─┐
 //   changed files (path, old path, modes, lines) ──────┼─► readTargets ─► the files to open | null
-//                                                      │
+//   text of each unread document (from the checkout) ──┘
+//
 //   null when any one of these holds:
 //     - nothing is unread                                 (nothing to do)
 //     - a changed file anywhere is sensitive              (an approval is never given, whatever is read)
-//     - more than READ_PASS_MAX_FILES files are unread    (not small)
+//     - more than READ_PASS_MAX_FILES files are unread    (not a handful)
 //     - one unread file is not a document or a test       (the pass could not clear the guard)
 //     - one unread file can never be covered              (a link, a submodule, a binary)
-//     - one unread file changes lines past line 2000      (one Read of the file would not cover it)
+//     - one unread file changes a line past line 2000     (one Read of lines 1 to 2000 would not cover it)
 //
-// The pass only decides whether a file counts as read in full; it never adds a finding and the guard is
-// not loosened: a file counts only when the coverage proof (coverage.ts) says a successful Read covered every
-// changed hunk of it.
+// This is a heuristic on paths, modes and a text check, and it is stricter on purpose. Every changed line of every
+// file is in every lens's diff; the pass only stands in for the unchanged rest of an unread file, which is why a
+// wrong guess costs little. The pass decides only whether a file counts as read; it never adds a finding, and a
+// file counts only when the coverage proof (coverage.ts) says a successful Read covered every changed hunk of it.
+// The file itself may be much longer than 2000 lines: only its changed lines have to lie within the first 2000.
 //
-// A document is a Markdown, reStructuredText or AsciiDoc file (or one of the few plain-text names for a readme,
-// changelog, changes or history file). A test is a file with a listed source extension whose name says it is
-// a test (`x.test.ts`, `x.spec.py`, `x_test.go`) or that sits in a `test`, `tests` or `__tests__` folder. Either
-// must also be an ordinary file by publication-files.ts (no hidden folder, nothing that runs at build time),
-// not sensitive, a regular file (mode 100644) on every side of the change, and on every side of a rename.
-// When in doubt a file is neither and the guard holds as before.
+// A document is a Markdown, reStructuredText or AsciiDoc file (or one of the plain-text names for a readme,
+// changelog, changes or history file), with no path segment `commands`, `agents`, `rules`, `prompts` or `skills`
+// (tools load those as instructions), and whose text has no line that starts with `import `, `export ` or `<script`
+// (a site generator compiles such Markdown as code); a document whose text could not be read is not one.
+// A test is a file whose name says it is one in a language where that keeps it out of the product: Go `_test.go`,
+// Python `test_*.py` or `*_test.py`, and `.test.` or `.spec.` before a JavaScript or TypeScript extension (js, jsx,
+// mjs, cjs, ts, tsx, mts, cts); never under a path segment `node_modules`, `vendor`, `pages`, `app`, `routes`,
+// `scripts`, `bin`, `commands`, `plugins`, `api`, `functions` or `public` (frameworks load every file there).
+// Either must also be an ordinary file by publication-files.ts (no hidden folder, nothing that runs at build time),
+// not sensitive, a regular file (mode 100644) on every side of the change, with no backslash in the path, and a
+// rename must stay in its folder. When in doubt a file is neither and the guard holds as before.
 
 import { DEFAULT_READ_LINES } from './coverage.js'
 import { comparablePath } from './diffParse.js'
@@ -30,7 +38,6 @@ import type { Coverage } from './coverage.js'
 import {
   DOCS_EXTENSIONS,
   DOCS_TEXT_NAMES,
-  SOURCE_EXTENSIONS,
   chartRootsOf,
   firstSensitiveKind,
   isOrdinaryFile,
@@ -41,14 +48,16 @@ import type { ChangedFile } from './publication-types.js'
 /** The most files one read pass opens. Reviews that leave more unread than this are not the small case the pass is for. */
 export const READ_PASS_MAX_FILES = 8
 
-/**
- * The last line a changed hunk of a file may end on: the lines one Read call returns by default, so a single call
- * with no window covers every changed line and the file is small enough to open whole.
- */
+/** The last line a changed hunk of a file may end on: the lines one Read call returns by default. */
 export const READ_PASS_MAX_LINE = DEFAULT_READ_LINES
 
+/** The most bytes of a document's text that is read to look for code lines; a longer document is not read and so is not plain. */
+export const READ_PASS_MAX_DOC_BYTES = 256 * 1024
+
 const REGULAR_MODE = '100644'
-const TEST_NAME = /(\.(test|spec)|_test)\.[a-z0-9]+$/
+const JS_TEST = /\.(test|spec)\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/
+const GO_TEST = /_test\.go$/
+const PYTHON_TEST = /^test_.*\.py$|_test\.py$/
 /** A folder with one of these names holds product code or tooling, whatever the file is called: never a test. */
 const NOT_TEST_FOLDERS: ReadonlySet<string> = new Set([
   'node_modules',
@@ -58,6 +67,11 @@ const NOT_TEST_FOLDERS: ReadonlySet<string> = new Set([
   'routes',
   'scripts',
   'bin',
+  'commands',
+  'plugins',
+  'api',
+  'functions',
+  'public',
 ])
 /** Markdown in these folders is loaded by tools as instructions, so it is not documentation. */
 const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
@@ -67,22 +81,28 @@ const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
   'prompts',
   'skills',
 ])
+/** A line that makes Markdown code to a site generator (MDX imports and exports, a Vue script block). */
+const CODE_LINE = /^(import |export |<script)/m
 
 const folderNames = (path: string): string[] => path.toLowerCase().split('/').slice(0, -1)
 const baseOf = (path: string): string => path.toLowerCase().split('/').pop() ?? ''
+const folderOf = (path: string): string => path.toLowerCase().split('/').slice(0, -1).join('/')
 
-function isDocumentPath(path: string): boolean {
+/** Whether a path names a document by its path alone: the text is checked separately (`isPlainText`). */
+export function isDocumentPath(path: string): boolean {
   if (folderNames(path).some((folder) => INSTRUCTION_FOLDERS.has(folder))) return false
   const name = baseOf(path)
   const dot = name.lastIndexOf('.')
   return DOCS_TEXT_NAMES.has(name) || (dot > 0 && DOCS_EXTENSIONS.has(name.slice(dot + 1)))
 }
 
+/** Whether the text of a document has no line a site generator would run as code; null (unreadable) is not plain. */
+export const isPlainText = (text: string | null): boolean => text !== null && !CODE_LINE.test(text)
+
 function isTestPath(path: string): boolean {
   if (folderNames(path).some((folder) => NOT_TEST_FOLDERS.has(folder))) return false
   const name = baseOf(path)
-  const dot = name.lastIndexOf('.')
-  return dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot + 1)) && TEST_NAME.test(name)
+  return JS_TEST.test(name) || GO_TEST.test(name) || PYTHON_TEST.test(name)
 }
 
 /** Whether one changed file is an ordinary document or test file, by its path alone and its modes; every side of a rename counts. */
@@ -90,6 +110,7 @@ export function isDocOrTestFile(file: ChangedFile, chartRoots: string[] = []): b
   if (file.modes === undefined || file.modes.length === 0) return false
   if (!file.modes.every((mode) => mode === REGULAR_MODE)) return false
   if (!isOrdinaryFile(file) || sensitiveKind(file, chartRoots) !== null) return false
+  if (file.oldPath !== null && folderOf(file.oldPath) !== folderOf(file.path)) return false
   return [file.path, file.oldPath].every(
     (path) => path === null || (!path.includes('\\') && (isDocumentPath(path) || isTestPath(path))),
   )
@@ -99,7 +120,12 @@ export function isDocOrTestFile(file: ChangedFile, chartRoots: string[] = []): b
  * The files the read pass opens, or null when it must not run. `coverage` is the coverage after every pass that
  * counts; `changed` is every changed file of the pull request, so a sensitive file anywhere stops the pass.
  */
-export function readTargets(coverage: Coverage, changed: ChangedFile[]): string[] | null {
+export function readTargets(
+  coverage: Coverage,
+  changed: ChangedFile[],
+  /** The text of each unread document, by its path as the coverage names it; null for one that could not be read. */
+  texts: ReadonlyMap<string, string | null> = new Map(),
+): string[] | null {
   const unread = coverage.required.filter((file) => !file.covered)
   if (unread.length === 0 || unread.length > READ_PASS_MAX_FILES) return null
   if (firstSensitiveKind(changed) !== null) return null
@@ -111,6 +137,7 @@ export function readTargets(coverage: Coverage, changed: ChangedFile[]): string[
     const key = comparablePath(file.path)
     const found = changed.find((one) => comparablePath(one.path) === key)
     if (found === undefined || !isDocOrTestFile(found, chartRoots)) return null
+    if (isDocumentPath(file.path) && !isPlainText(texts.get(file.path) ?? null)) return null
     targets.push(file.path)
   }
   return targets

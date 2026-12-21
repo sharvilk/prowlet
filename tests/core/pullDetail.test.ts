@@ -200,6 +200,25 @@ describe('pullDetail', () => {
     )
   })
 
+  it('names the files only the reading pass opened', () => {
+    const detail = pullDetail({
+      record: record({
+        coverage: {
+          readInFull: ['src/a.ts'],
+          diffOnly: ['docs/a.md', 'tests/a.test.ts'],
+          openedOnly: ['docs/a.md'],
+          deleted: [],
+          binary: [],
+        },
+      }),
+      usage: [],
+    })
+    assert.deepEqual(detail?.filesDiffOnly, ['docs/a.md', 'tests/a.test.ts'])
+    assert.deepEqual(detail?.filesOpenedOnly, ['docs/a.md'])
+    const plain = pullDetail({ record: record(), usage: [] })
+    assert.deepEqual(plain?.filesOpenedOnly, [])
+  })
+
   it('lists the files read, cut at a limit', () => {
     const detail = pullDetail({
       record: record({

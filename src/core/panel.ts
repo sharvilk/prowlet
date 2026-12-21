@@ -59,7 +59,12 @@ import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { changedFilesOf } from './changedFiles.js'
-import { readTargets } from './docsAndTests.js'
+import {
+  READ_PASS_MAX_DOC_BYTES,
+  READ_PASS_MAX_FILES,
+  isDocumentPath,
+  readTargets,
+} from './docsAndTests.js'
 import {
   NO_SIGNALS,
   SEVERITIES,
@@ -1327,6 +1332,19 @@ async function runPasses(
   if (setAside.length > 0 || noteAside.length > 0) {
     groups = restatusGroups(groups, { blocking, dropped })
   }
+  /** The text of each unread document in the checkout, read once and bounded; null when it could not be read. */
+  async function documentTexts(unreadFrom: Coverage): Promise<Map<string, string | null>> {
+    const texts = new Map<string, string | null>()
+    for (const file of unreadFrom.required) {
+      if (file.covered || !isDocumentPath(file.path)) continue
+      if (texts.size >= READ_PASS_MAX_FILES) break
+      texts.set(
+        file.path,
+        (await deps.workspace.readText?.(root, file.path, READ_PASS_MAX_DOC_BYTES)) ?? null,
+      )
+    }
+    return texts
+  }
   // The read pass: the full-read guard is the only thing the review lacks, and every file it lacks is an ordinary
   // document or test file. One small pass opens just those files; its answer is never read, and a file counts only when
   // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
@@ -1338,7 +1356,11 @@ async function runPasses(
     !budgetLeft ||
     !findingsAllowApproval(blocking, options.approvalMode ?? 'balanced')
       ? null
-      : readTargets(coverageOf(coverageCalls), changedFilesOf(request.diff))
+      : readTargets(
+          coverageOf(coverageCalls),
+          changedFilesOf(request.diff),
+          await documentTexts(coverageOf(coverageCalls)),
+        )
   if (reading !== null) {
     const ran = await run(
       'reading',
@@ -1356,10 +1378,13 @@ async function runPasses(
     }
   }
   const coverage = coverageOf(coverageCalls)
+  const covered = new Set(coverage.filesCovered)
+  const openedNotReviewed = (reading ?? []).filter((path) => covered.has(path))
   return {
     ok: true,
     diff: request.diff,
     panel: makePanelResult({
+      ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
       ...gateFacts,
       head: request.commit,
       blocking,

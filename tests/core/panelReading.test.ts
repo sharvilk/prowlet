@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from '../../src/core/giveUp.js'
 import { reviewLimitMs } from '../../src/core/service.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelRequest, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
@@ -65,6 +66,10 @@ type Rig = {
   topup?: string
   /** The read pass, when it runs. */
   reading?: Reply
+  /** The text of a document in the checkout; plain words when a path is not listed, and null is a file that cannot be read. */
+  texts?: Record<string, string | null>
+  /** A workspace with no way to read text. */
+  noReadText?: true
   /** The cross-examiner and the verifier, when a finding needs them. */
   cross?: string
   verify?: string
@@ -111,6 +116,15 @@ function rigged(rig: Rig, request: PanelRequest) {
       return [...request.changedFiles]
     },
     fileFacts: plainFile,
+    ...(rig.noReadText === true
+      ? {}
+      : {
+          async readText(_root: string, path: string) {
+            return rig.texts !== undefined && path in rig.texts
+              ? (rig.texts[path] ?? null)
+              : 'Plain words.\n'
+          },
+        }),
     async apply() {},
     async dispose() {},
   }
@@ -296,6 +310,90 @@ describe('the read pass: when it runs and what it does', () => {
       ['correctness', 'intent', 'security', 'top-up', 'reading'],
     )
     assert.equal(unread(panel), 0)
+  })
+})
+
+describe('the read pass: what the review says about the files it opened', () => {
+  it('keeps them listed as opened, not reviewed while the gate counts them as read', async () => {
+    const { result } = await run({ lens: LENS, reading: READ_DOCS }, [SRC, DOC, TEST])
+    const panel = panelOf(result)
+    assert.equal(unread(panel), 0)
+    assert.deepEqual(panel.openedNotReviewed, ['docs/guide.md', 'tests/a.test.ts'])
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    if (!verdict.ok) return
+    assert.deepEqual(verdict.openedNotReviewed, ['docs/guide.md', 'tests/a.test.ts'])
+    assert.deepEqual(verdict.notRead, [])
+  })
+
+  it('lists only the files the pass opened in full', async () => {
+    const partial = streamOf([readOf(`${ROOT}/tests/a.test.ts`)])
+    const { result } = await run({ lens: LENS, reading: partial }, [SRC, DOC, TEST])
+    assert.deepEqual(panelOf(result).openedNotReviewed, ['tests/a.test.ts'])
+  })
+
+  it('lists nothing when the pass did not run', async () => {
+    const all = answer(reads('src/a.ts', 'docs/guide.md', 'tests/a.test.ts'))
+    const { result } = await run({ lens: all }, [SRC, DOC, TEST])
+    assert.equal(panelOf(result).openedNotReviewed, undefined)
+  })
+
+  it('keeps them in the kept review as diff only, marked opened only', async () => {
+    const { result } = await run({ lens: LENS, reading: READ_DOCS }, [SRC, DOC, TEST])
+    const panel = panelOf(result)
+    const { coverage } = buildReviewRecord({
+      job: {
+        jobId: 1,
+        repo: { owner: 'a', name: 'b' },
+        number: 1,
+        headSha: SHA,
+        baseSha: SHA,
+        baseRef: 'main',
+        title: 't',
+        author: 'x',
+        via: 'user',
+        asked: 0,
+        defaultBranch: 'main',
+      },
+      panel,
+      passUsage: [],
+      step: {},
+      now: 1,
+    })
+    assert.deepEqual(coverage.readInFull, ['src/a.ts'])
+    assert.deepEqual(coverage.diffOnly, ['docs/guide.md', 'tests/a.test.ts'])
+    assert.deepEqual(coverage.openedOnly, ['docs/guide.md', 'tests/a.test.ts'])
+  })
+})
+
+describe('the read pass: what a document says before it is opened', () => {
+  it('does not run for a document with a line a site generator would run', async () => {
+    for (const text of ['import X from "y"\n', 'Words\nexport const a = 1\n', '<script setup>\n']) {
+      const { reading, result } = await run(
+        { lens: LENS, reading: READ_DOCS, texts: { 'docs/guide.md': text } },
+        [SRC, DOC],
+      )
+      assert.equal(reading().length, 0, text)
+      assert.equal(unread(panelOf(result)), 1)
+    }
+  })
+
+  it('does not run when a document cannot be read, or the workspace cannot read text', async () => {
+    const a = await run({ lens: LENS, reading: READ_DOCS, texts: { 'docs/guide.md': null } }, [
+      SRC,
+      DOC,
+    ])
+    assert.equal(a.reading().length, 0)
+    const b = await run({ lens: LENS, reading: READ_DOCS, noReadText: true }, [SRC, DOC])
+    assert.equal(b.reading().length, 0)
+  })
+
+  it('needs no text for a test file', async () => {
+    const { reading } = await run(
+      { lens: LENS, reading: answer(reads('tests/a.test.ts'), 'done'), noReadText: true },
+      [SRC, TEST],
+    )
+    assert.equal(reading().length, 1)
   })
 })
 

@@ -180,6 +180,21 @@ describe('publish: what each decision does', () => {
     assert.deepEqual(rec.other, [])
   })
 
+  it('names the files only the reading pass opened as opened, not reviewed, after the others', async () => {
+    const { input, rec } = build({
+      notOpened: ['logo.png'],
+      openedOnly: ['docs/guide.md'],
+    })
+    await publish(input)
+    const body = (rec.creates[0] as CreatePendingReview).body
+    assert.ok(
+      body.includes(
+        'Reviewed from the diff only: `logo.png`, `docs/guide.md` (opened, not reviewed).',
+      ),
+      body,
+    )
+  })
+
   it('ends the body with the footer lines and then exactly one marker as the last line', async () => {
     const { input, rec } = build()
     await publish(input)

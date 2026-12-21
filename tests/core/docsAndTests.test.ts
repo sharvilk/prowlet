@@ -36,7 +36,8 @@ describe('isDocOrTestFile: the exact rules', () => {
       'src/a.spec.tsx',
       'pkg/mod_test.go',
       'tests/a.test.ts',
-      'lib/a.spec.rb',
+      'tests/test_parser.py',
+      'pkg/a_test.py',
     ]) {
       assert.ok(isDocOrTestFile(file(path)), path)
     }
@@ -70,6 +71,41 @@ describe('isDocOrTestFile: the exact rules', () => {
     ]) {
       assert.ok(!isDocOrTestFile(file(path)), path)
     }
+  })
+
+  it('refuses a test-named file in a language where the name keeps nothing out of the product', () => {
+    for (const path of [
+      'lib/my_app/worker_test.ex',
+      'lib/importer_test.rb',
+      'public/upload_test.php',
+      'Sources/MyLib/Parser_test.swift',
+      'src/main/java/com/acme/Util_test.java',
+      'src/a.spec.rb',
+      'src/a.test.py',
+      'src/main_test.js',
+    ]) {
+      assert.ok(!isDocOrTestFile(file(path)), path)
+    }
+  })
+
+  it('refuses a test file under a folder a framework loads whole', () => {
+    for (const path of [
+      'commands/ping.test.js',
+      'plugins/auth.test.ts',
+      'api/health.test.ts',
+      'netlify/functions/hello.test.js',
+      'public/a.test.js',
+    ]) {
+      assert.ok(!isDocOrTestFile(file(path)), path)
+    }
+  })
+
+  it('refuses a rename that changes folder, and accepts one that stays', () => {
+    const renamed = (to: string, from: string) =>
+      file(to, { oldPath: from, modes: ['100644', '100644'] })
+    assert.ok(!isDocOrTestFile(renamed('commands/ping.test.js', 'tests/commands/ping.test.js')))
+    assert.ok(!isDocOrTestFile(renamed('docs/b.md', 'notes/b.md')))
+    assert.ok(isDocOrTestFile(renamed('docs/b.md', 'docs/a.md')))
   })
 
   it('refuses a test file under a folder of product code or tooling', () => {
@@ -178,10 +214,13 @@ describe('readTargets', () => {
     })
   }
   const changed = (paths: readonly string[]): ChangedFile[] => paths.map((path) => file(path))
+  /** Plain text for every document in the list. */
+  const plain = (paths: readonly string[]): Map<string, string | null> =>
+    new Map(paths.map((path) => [path, 'Some words.\n']))
 
   it('lists the unread documents and tests, and only them', () => {
     const paths = ['src/a.ts', 'docs/g.md', 'tests/a.test.ts']
-    assert.deepEqual(readTargets(coverageOf(paths, ['src/a.ts']), changed(paths)), [
+    assert.deepEqual(readTargets(coverageOf(paths, ['src/a.ts']), changed(paths), plain(paths)), [
       'docs/g.md',
       'tests/a.test.ts',
     ])
@@ -189,22 +228,28 @@ describe('readTargets', () => {
 
   it('is null when nothing is unread', () => {
     const paths = ['src/a.ts', 'docs/g.md']
-    assert.equal(readTargets(coverageOf(paths, paths), changed(paths)), null)
+    assert.equal(readTargets(coverageOf(paths, paths), changed(paths), plain(paths)), null)
   })
 
   it('is null when one unread file is ordinary source', () => {
     const paths = ['src/a.ts', 'docs/g.md']
-    assert.equal(readTargets(coverageOf(paths, []), changed(paths)), null)
+    assert.equal(readTargets(coverageOf(paths, []), changed(paths), plain(paths)), null)
   })
 
   it('is null when the change touches a sensitive file anywhere', () => {
     const paths = ['src/a.ts', 'docs/g.md', 'package.json']
-    assert.equal(readTargets(coverageOf(paths, ['src/a.ts', 'package.json']), changed(paths)), null)
+    assert.equal(
+      readTargets(coverageOf(paths, ['src/a.ts', 'package.json']), changed(paths), plain(paths)),
+      null,
+    )
   })
 
   it('is null when the unread file is not in the changed list it was given', () => {
     const paths = ['src/a.ts', 'docs/g.md']
-    assert.equal(readTargets(coverageOf(paths, ['src/a.ts']), changed(['src/a.ts'])), null)
+    assert.equal(
+      readTargets(coverageOf(paths, ['src/a.ts']), changed(['src/a.ts']), plain(paths)),
+      null,
+    )
   })
 
   it('is null when an unread document is a binary no Read can cover, even at a regular mode', () => {
@@ -218,13 +263,42 @@ describe('readTargets', () => {
       binaryByContent: new Set(['docs/g.md']),
     })
     assert.equal(coverage.required.find((f) => f.path === 'docs/g.md')?.unreadable, 'binary')
-    assert.equal(readTargets(coverage, changed(paths)), null)
+    assert.equal(readTargets(coverage, changed(paths), plain(paths)), null)
+  })
+
+  it('is null when a document has a line a site generator would run, or its text could not be read', () => {
+    const paths = ['src/a.ts', 'docs/g.md']
+    const coverage = coverageOf(paths, ['src/a.ts'])
+    const withText = (text: string | null) => new Map([['docs/g.md', text]])
+    assert.deepEqual(readTargets(coverage, changed(paths), withText('Words.\n')), ['docs/g.md'])
+    for (const text of [
+      'import Tabs from "@theme/Tabs"\n',
+      'Words.\nexport const a = 1\n',
+      '<script setup>\n</script>\n',
+      null,
+    ]) {
+      assert.equal(readTargets(coverage, changed(paths), withText(text)), null, String(text))
+    }
+    assert.equal(readTargets(coverage, changed(paths)), null, 'no text given')
+    assert.deepEqual(readTargets(coverage, changed(paths), withText('  import indented\n')), [
+      'docs/g.md',
+    ])
+  })
+
+  it('does not ask for the text of a test file', () => {
+    const paths = ['src/a.ts', 'tests/a.test.ts']
+    assert.deepEqual(readTargets(coverageOf(paths, ['src/a.ts']), changed(paths)), [
+      'tests/a.test.ts',
+    ])
   })
 
   it('is null beyond the file limit and allowed at it', () => {
     const docs = Array.from({ length: READ_PASS_MAX_FILES + 1 }, (_, i) => `docs/d${i}.md`)
-    assert.equal(readTargets(coverageOf(docs, []), changed(docs)), null)
+    assert.equal(readTargets(coverageOf(docs, []), changed(docs), plain(docs)), null)
     const some = docs.slice(0, READ_PASS_MAX_FILES)
-    assert.equal(readTargets(coverageOf(some, []), changed(some))?.length, READ_PASS_MAX_FILES)
+    assert.equal(
+      readTargets(coverageOf(some, []), changed(some), plain(some))?.length,
+      READ_PASS_MAX_FILES,
+    )
   })
 })
