@@ -48,23 +48,41 @@ export const READ_PASS_MAX_FILES = 8
 export const READ_PASS_MAX_LINE = DEFAULT_READ_LINES
 
 const REGULAR_MODE = '100644'
-const TEST_FOLDERS: ReadonlySet<string> = new Set(['test', 'tests', '__tests__'])
 const TEST_NAME = /(\.(test|spec)|_test)\.[a-z0-9]+$/
+/** A folder with one of these names holds product code or tooling, whatever the file is called: never a test. */
+const NOT_TEST_FOLDERS: ReadonlySet<string> = new Set([
+  'node_modules',
+  'vendor',
+  'pages',
+  'app',
+  'routes',
+  'scripts',
+  'bin',
+])
+/** Markdown in these folders is loaded by tools as instructions, so it is not documentation. */
+const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
+  'commands',
+  'agents',
+  'rules',
+  'prompts',
+  'skills',
+])
 
-const slashed = (path: string): string => path.replaceAll('\\', '/').toLowerCase()
+const folderNames = (path: string): string[] => path.toLowerCase().split('/').slice(0, -1)
+const baseOf = (path: string): string => path.toLowerCase().split('/').pop() ?? ''
 
 function isDocumentPath(path: string): boolean {
-  const name = slashed(path).split('/').pop() ?? ''
+  if (folderNames(path).some((folder) => INSTRUCTION_FOLDERS.has(folder))) return false
+  const name = baseOf(path)
   const dot = name.lastIndexOf('.')
   return DOCS_TEXT_NAMES.has(name) || (dot > 0 && DOCS_EXTENSIONS.has(name.slice(dot + 1)))
 }
 
 function isTestPath(path: string): boolean {
-  const parts = slashed(path).split('/')
-  const name = parts.pop() ?? ''
+  if (folderNames(path).some((folder) => NOT_TEST_FOLDERS.has(folder))) return false
+  const name = baseOf(path)
   const dot = name.lastIndexOf('.')
-  if (dot <= 0 || !SOURCE_EXTENSIONS.has(name.slice(dot + 1))) return false
-  return TEST_NAME.test(name) || parts.some((folder) => TEST_FOLDERS.has(folder))
+  return dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot + 1)) && TEST_NAME.test(name)
 }
 
 /** Whether one changed file is an ordinary document or test file, by its path alone and its modes; every side of a rename counts. */
@@ -73,7 +91,7 @@ export function isDocOrTestFile(file: ChangedFile, chartRoots: string[] = []): b
   if (!file.modes.every((mode) => mode === REGULAR_MODE)) return false
   if (!isOrdinaryFile(file) || sensitiveKind(file, chartRoots) !== null) return false
   return [file.path, file.oldPath].every(
-    (path) => path === null || isDocumentPath(path) || isTestPath(path),
+    (path) => path === null || (!path.includes('\\') && (isDocumentPath(path) || isTestPath(path))),
   )
 }
 

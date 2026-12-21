@@ -6375,8 +6375,11 @@ rename, by its path and git modes alone:
   install time) and not sensitive;
 - it is documentation: an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of the readme,
   changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case; or a test: an extension in
-  `SOURCE_EXTENSIONS` and either a name ending `.test.<ext>`, `.spec.<ext>` or `_test.<ext>`, or a `test`, `tests` or
-  `__tests__` folder in the path.
+  `SOURCE_EXTENSIONS` and a name ending `.test.<ext>`, `.spec.<ext>` or `_test.<ext>`; a folder called `test` or
+  `tests` does not make a test (a path is chosen by the author), and no path segment is `node_modules`, `vendor`,
+  `pages`, `app`, `routes`, `scripts` or `bin`;
+- no path segment of a document is `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as
+  instructions), and a path with a backslash is neither documentation nor a test (on POSIX it is a file name).
 
 When in doubt a file is neither. MDX is not documentation (it runs code when built).
 
@@ -6392,8 +6395,8 @@ What the pass cannot do:
   and a call outside the sandbox's tools or a Read outside the checkout ends the review through the same tripwires as
   any pass.
 
-Cost and limits: one extra short `claude -p` run, a few cents a review where it runs (it Reads at most 8 small files and
-answers one word). It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
+Cost and limits: one extra short `claude -p` run where it runs (it Reads at most 8 small files and answers one
+word); its cost is not measured here and shows in `prowlet usage` as "Reading". It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
 (`reading`, with its usage, and the pass panel names it "Reading"), its budget is the pool left (`--max-budget-usd`
 with `reading` at weight 1 as the only pass ahead), and it is skipped when the review's budget is already spent. Its
 time limit is fixed (`READ_PASS_TIMEOUT_MS`, 2 minutes) and is part of `reviewLimitMs`, the longest a claimed review can

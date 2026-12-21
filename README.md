@@ -282,8 +282,9 @@ are told "Approved with N minor findings (balanced mode)." A value PRowlet does 
 
 Every required changed file has to be read in full for an approval. When the only files nobody opened are ordinary
 documentation files (Markdown, reStructuredText, AsciiDoc and the readme, changelog, changes and history text files)
-or ordinary test files (a name ending `.test.`, `.spec.` or `_test.` with a source extension, or a file in a `test`,
-`tests` or `__tests__` folder), one small extra pass opens just those, at most 8, before the guard decides. The files must
+or ordinary test files (a name ending `.test.`, `.spec.` or `_test.` with a source extension, never under a
+`node_modules`, `vendor`, `pages`, `app`, `routes`, `scripts` or `bin` folder; a Markdown file in a `commands`,
+`agents`, `rules`, `prompts` or `skills` folder is not documentation), one small extra pass opens just those, at most 8, before the guard decides. The files must
 be regular (not executable, not a link) and ordinary, no changed file anywhere in the pull request may be sensitive (an
 agent instruction file, CODEOWNERS, a workflow, a manifest, infrastructure, a migration, a secret), and the findings
 that stand must still let the repository's mode approve. A file counts only when the reads prove every changed line of
@@ -520,7 +521,7 @@ approval needs every required file read in full (`approve_requires_full_read`, d
 posts as a Comment with one line saying why it was not approved). The top-up pass runs only where an approval could
 follow (`topup = "for_approval"`, the default; `"always"` and `"never"` are the other values); since it decides before
 the verifier, only a lens's major or blocker stops it under the default settings, because a minor may still be lowered
-to a nit. If an approval is still held only because ordinary documentation or test files were not opened in full (at most 8 files, none a sensitive file, an agent instruction file or a workflow, and no other file in the change unread or sensitive), one more small pass, the reading pass, opens just those files before the guard decides: it adds no finding, it counts a file only when the Reads prove it was read in full, and it costs a few cents a review where it runs (`read_docs_and_tests = false` in the repository's entry turns it off, and `approve_requires_full_read = false` makes it moot). A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
+to a nit. If an approval is still held only because ordinary documentation or test files were not opened in full (at most 8 files, none a sensitive file, an agent instruction file or a workflow, and no other file in the change unread or sensitive), one more small pass, the reading pass, opens just those files before the guard decides: it adds no finding, it counts a file only when the Reads prove it was read in full, and it is one short extra pass, its cost shown in `prowlet usage` as "Reading" (`read_docs_and_tests = false` in the repository's entry turns it off, and `approve_requires_full_read = false` makes it moot). A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
 that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's
 switch-off and a tool the sandbox does not allow count an attempt and go through the circuit breaker; a read outside the

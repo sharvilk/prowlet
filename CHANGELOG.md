@@ -15,10 +15,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
   that was read from the diff only is an ordinary documentation file (Markdown, reStructuredText, AsciiDoc, a readme or
   changelog text file) or an ordinary test file, and nothing else stands in the way (no sensitive file in the change,
-  no finding a mode could not carry, budget left), one small extra pass opens just those files, at most 8, before the
+  no finding that your approval mode would refuse anyway, budget left), one small extra pass opens just those files, at most 8, before the
   full-read guard decides. A file counts only when the reads prove it was read in full; otherwise the hold stays as it
-  was. It finds nothing and judges nothing. It costs a few cents a review, only where it runs, and the pass panel shows
-  it as "Reading". `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
+  was. It finds nothing and judges nothing. It is one short extra pass, only where it runs, and its cost shows in
+  `prowlet usage` as "Reading". `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
 - Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
   "Requested changes", apart from Commented (a tab, a sidebar row and a row, each shown only when one finished), and a

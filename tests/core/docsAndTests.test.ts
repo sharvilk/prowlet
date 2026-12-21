@@ -35,9 +35,7 @@ describe('isDocOrTestFile: the exact rules', () => {
       'src/a.test.ts',
       'src/a.spec.tsx',
       'pkg/mod_test.go',
-      'tests/core/a.ts',
-      'test/helper.py',
-      'src/__tests__/a.js',
+      'tests/a.test.ts',
       'lib/a.spec.rb',
     ]) {
       assert.ok(isDocOrTestFile(file(path)), path)
@@ -55,6 +53,47 @@ describe('isDocOrTestFile: the exact rules', () => {
     ]) {
       assert.ok(!isDocOrTestFile(file(path)), path)
     }
+  })
+
+  it('refuses product code that only sits in a folder called test or tests', () => {
+    for (const path of [
+      'pages/test/index.tsx',
+      'app/test/page.tsx',
+      'src/routes/test/+page.svelte',
+      'pkg/test/fake.go',
+      'internal/tests/server.go',
+      'scripts/test/deploy.py',
+      'node_modules/foo/test/x.js',
+      'vendor/test/a.js',
+      'tests/helper.py',
+      'src/__tests__/a.js',
+    ]) {
+      assert.ok(!isDocOrTestFile(file(path)), path)
+    }
+  })
+
+  it('refuses a test file under a folder of product code or tooling', () => {
+    for (const folder of ['node_modules', 'vendor', 'pages', 'app', 'routes', 'scripts', 'bin']) {
+      assert.ok(!isDocOrTestFile(file(`${folder}/a.test.tsx`)), folder)
+    }
+  })
+
+  it('refuses a path with a backslash, which is a file name on POSIX', () => {
+    assert.ok(!isDocOrTestFile(file('tests\\x.test.ts')))
+    assert.ok(!isDocOrTestFile(file('docs\\guide.md')))
+  })
+
+  it('refuses markdown that tools load as instructions', () => {
+    for (const path of [
+      'commands/deploy.md',
+      'agents/reviewer.md',
+      'rules/style.md',
+      'src/prompts/system.md',
+      'skills/x.md',
+    ]) {
+      assert.ok(!isDocOrTestFile(file(path)), path)
+    }
+    assert.ok(isDocOrTestFile(file('docs/guide.md')))
   })
 
   it('refuses a file that is sensitive, whatever its name looks like', () => {
