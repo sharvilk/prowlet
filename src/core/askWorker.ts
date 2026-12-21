@@ -31,6 +31,7 @@ import type { AskResult } from './askRun.js'
 import { FAILURE_RESTART } from './chatTurns.js'
 import type { ChatTurn, TurnStage } from './chatTurns.js'
 import { errorCodeOf } from './engineTypes.js'
+import { forwardAbort } from './forwardAbort.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -90,9 +91,11 @@ export function createAskWorker(deps: AskWorkerDeps): AskWorker {
     }
     const waking = new AbortController()
     wake = waking
+    const release = forwardAbort(stop, waking)
     try {
-      await deps.sleep(ASK_POLL_MS, AbortSignal.any([stop, waking.signal]))
+      await deps.sleep(ASK_POLL_MS, waking.signal)
     } finally {
+      release()
       wake = null
     }
     kicked = false
@@ -125,73 +128,74 @@ export function createAskWorker(deps: AskWorkerDeps): AskWorker {
   const answerOne = async (turn: ChatTurn): Promise<void> => {
     const startedAt = clock.now()
     const run = new AbortController()
-    const onStop = (): void => run.abort()
-    if (stop.aborted) run.abort()
-    else stop.addEventListener('abort', onStop, { once: true })
-
-    // Every two seconds: has anyone, in any process, asked for this question to be cancelled?
-    const watching = new AbortController()
-    let finished = false
-    const watcher = (async (): Promise<void> => {
-      while (!finished) {
-        await deps.sleep(ASK_POLL_MS, watching.signal)
-        if (finished) return
-        try {
-          if (store.turnCancelRequested(turn.id)) {
-            run.abort()
-            return
-          }
-        } catch {
-          // A read that failed is tried again at the next look.
-        }
-      }
-    })()
-
-    // A run that ignores the abort (a hung read, a checkout that does not end) must not hold the one worker for ever.
-    // The deadline is armed at the claim, which bounds the gathering, and armed once more when `claude` first starts:
-    // `claude`'s own time starts there too, so a run that ends by itself within it is never cut short.
-    let expire: () => void = () => undefined
-    const expired = new Promise<'expired'>((resolve) => {
-      expire = () => resolve('expired')
-    })
-    let deadline = new AbortController()
-    const arm = (): void => {
-      deadline.abort()
-      const timer = new AbortController()
-      deadline = timer
-      void deps.sleep(deadlineMs(), timer.signal).then(() => {
-        if (!timer.signal.aborted) expire()
-      })
-    }
-    arm()
-    let rearmed = false
-    const answering = deps
-      .answer(turn, run.signal, (stage) => {
-        if (finished) return
-        if (stage === 'reading' && !rearmed) {
-          rearmed = true
-          arm()
-        }
-        try {
-          store.setTurnStage(turn.id, stage)
-        } catch {
-          // A stage that could not be written is only a label.
-        }
-      })
-      .catch((): AskResult => failedResult('internal_error', clock.now() - startedAt))
-    const first = await Promise.race([answering, expired])
-    finished = true
-    deadline.abort()
-    watching.abort()
+    // A stop aborts the run; the listener is given back however the question ends.
+    const release = forwardAbort(stop, run)
     let result: AskResult
-    if (first === 'expired') {
-      run.abort()
-      result = failedResult('timed_out', clock.now() - startedAt)
-    } else {
-      result = first
+    try {
+      // Every two seconds: has anyone, in any process, asked for this question to be cancelled?
+      const watching = new AbortController()
+      let finished = false
+      const watcher = (async (): Promise<void> => {
+        while (!finished) {
+          await deps.sleep(ASK_POLL_MS, watching.signal)
+          if (finished) return
+          try {
+            if (store.turnCancelRequested(turn.id)) {
+              run.abort()
+              return
+            }
+          } catch {
+            // A read that failed is tried again at the next look.
+          }
+        }
+      })()
+
+      // A run that ignores the abort (a hung read, a checkout that does not end) must not hold the one worker for ever.
+      // The deadline is armed at the claim, which bounds the gathering, and armed once more when `claude` first starts:
+      // `claude`'s own time starts there too, so a run that ends by itself within it is never cut short.
+      let expire: () => void = () => undefined
+      const expired = new Promise<'expired'>((resolve) => {
+        expire = () => resolve('expired')
+      })
+      let deadline = new AbortController()
+      const arm = (): void => {
+        deadline.abort()
+        const timer = new AbortController()
+        deadline = timer
+        void deps.sleep(deadlineMs(), timer.signal).then(() => {
+          if (!timer.signal.aborted) expire()
+        })
+      }
+      arm()
+      let rearmed = false
+      const answering = deps
+        .answer(turn, run.signal, (stage) => {
+          if (finished) return
+          if (stage === 'reading' && !rearmed) {
+            rearmed = true
+            arm()
+          }
+          try {
+            store.setTurnStage(turn.id, stage)
+          } catch {
+            // A stage that could not be written is only a label.
+          }
+        })
+        .catch((): AskResult => failedResult('internal_error', clock.now() - startedAt))
+      const first = await Promise.race([answering, expired])
+      finished = true
+      deadline.abort()
+      watching.abort()
+      if (first === 'expired') {
+        run.abort()
+        result = failedResult('timed_out', clock.now() - startedAt)
+      } else {
+        result = first
+      }
+      await watcher
+    } finally {
+      release()
     }
-    await watcher
-    stop.removeEventListener('abort', onStop)
     await finish(turn, result)
   }
 

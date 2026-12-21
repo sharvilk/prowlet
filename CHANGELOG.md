@@ -85,6 +85,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The service no longer keeps a little memory for every chat poll (one every 2 seconds) and every GitHub read made with
+  its stop signal (the notification sender's). On
+  Node 24, 100,000 polls kept about 121 MB, which is about 50 MB for each day the service runs; now they keep almost
+  nothing.
 - PRowlet's copies of your repositories no longer grow with every review. Each review used to leave a reference to the
   pull request it fetched (and to its base commit) in the copy for good, which kept every old version of every pull
   request in it and stopped git from ever shrinking it. Now a review's references are removed when the review ends, however it ends

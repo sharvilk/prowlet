@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import type { AskOutcome, AskResult } from '../../src/core/askRun.js'
 import {
@@ -21,6 +21,7 @@ import type { ChatTurn, NewChatTurn, TurnStage } from '../../src/core/chatTurns.
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
+import { watchedSignal } from '../watchedSignal.js'
 
 const T0 = Date.parse('2026-12-02T09:00:00Z')
 const MINUTE = 60_000
@@ -34,6 +35,11 @@ beforeEach(async () => {
   store = await open()
 })
 afterEach(async () => {
+  // A test that failed half-way must not leave its worker running past the store's close.
+  for (const r of running.splice(0)) {
+    r.stop.abort()
+    await r.done.catch(() => undefined)
+  }
   for (const s of opened.splice(0)) s.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -121,6 +127,8 @@ type Setup = {
   answer?: AskWorkerDeps['answer']
   worker?: AskWorkerStore
   askTimeoutMs?: number
+  /** Replaces the service's stop signal, to watch what is attached to it. */
+  stop?: AbortSignal
 }
 
 /** The store with some methods replaced, for a read or write that fails. */
@@ -134,6 +142,8 @@ function failing(overrides: Partial<Record<keyof AskWorkerStore, unknown>>): Ask
   })
 }
 
+const running: { stop: AbortController; done: Promise<void> }[] = []
+
 function rig(setup: Setup = {}) {
   const clock = fixedClock(T0)
   const time = timers()
@@ -143,12 +153,14 @@ function rig(setup: Setup = {}) {
     clock,
     log: (line) => logged.push(line),
     sleep: (ms, signal) => time.sleep(ms, signal),
-    stop: stop.signal,
+    stop: setup.stop ?? stop.signal,
     store: setup.worker ?? store,
     askTimeoutMs: () => setup.askTimeoutMs ?? 10 * MINUTE,
     answer: setup.answer ?? (async () => answered()),
   })
-  return { clock, time, stop, worker, logged, done: worker.run() }
+  const done = worker.run()
+  if (setup.stop === undefined) running.push({ stop, done })
+  return { clock, time, stop, worker, logged, done }
 }
 
 /** Ticks the timer until `ready` holds, and fails when it never does. */
@@ -175,6 +187,64 @@ const turnById = (id: number): ChatTurn => {
 const otherTurns = (): ChatTurn[] => store.listTurns('acme/api', 8, null, 12).turns
 
 describe('the chat worker', () => {
+  it('leaves nothing attached to the stop signal after many idle waits, and ends the wait when it aborts', async () => {
+    // AbortSignal.any keeps a record on the stop signal that no listener count can see, so it is watched directly.
+    const any = mock.method(AbortSignal, 'any')
+    const watched = watchedSignal()
+    const r = rig({ stop: watched.signal })
+    try {
+      await settle()
+      assert.equal(watched.attached(), 1, 'one listener for the wait in progress')
+      for (let round = 0; round < 50; round += 1) {
+        await r.time.tick()
+        assert.ok(watched.attached() <= 1, `round ${round}: at most the current wait is attached`)
+      }
+      watched.controller.abort()
+      await r.done
+      assert.equal(watched.attached(), 0)
+      assert.equal(any.mock.callCount(), 0, 'no composite signal is made on the stop signal')
+    } finally {
+      watched.controller.abort()
+      await r.done.catch(() => undefined)
+      any.mock.restore()
+    }
+  })
+
+  it('ends the worker at once when the service is already stopping, before any wait', async () => {
+    const watched = watchedSignal()
+    watched.controller.abort()
+    const r = rig({ stop: watched.signal })
+    await r.done
+    assert.equal(watched.attached(), 0)
+  })
+
+  it(
+    'gives the stop signal back after every question it answers',
+    { timeout: 10_000 },
+    async () => {
+      const watched = watchedSignal()
+      const r = rig({ stop: watched.signal })
+      try {
+        // One pending question per pull request, so each is asked once the one before it is answered.
+        for (const q of [
+          question({ number: 7, askedAt: T0 }),
+          question({ number: 8, askedAt: T0 + 1 }),
+          question({ number: 7, question: 'and why two retries?', askedAt: T0 + 2 }),
+        ]) {
+          const id = store.enqueueTurn(q) as number
+          await until(r.time, () => turnById(id).state === 'answered', `question ${id} is answered`)
+        }
+        await settle()
+        // Only the idle wait now in progress holds a listener; a question that kept its own would leave one each.
+        assert.equal(watched.attached(), 1)
+      } finally {
+        watched.controller.abort()
+        await r.done
+      }
+      assert.equal(watched.attached(), 0)
+    },
+  )
+
   it('claims the oldest question, tells the stage as the run moves, and stores the answer with its figures', async () => {
     const stages: (TurnStage | null)[] = []
     const r = rig({

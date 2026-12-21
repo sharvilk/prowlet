@@ -233,12 +233,21 @@ describe('what a chat question is answered with', () => {
     assert.equal(io.processes, nodeProcesses)
     assert.equal(typeof io.repos.prepare, 'function')
     assert.equal(typeof io.lines.lineCount, 'function')
-    const folder = await io.emptyFolder()
-    assert.ok(folder !== null)
+    // The empty folder is made under the system temp folder, where it creates the shared workspaces root; point
+    // the temp folder at this test's own folder so that root goes away with it.
+    const savedTmpdir = process.env.TMPDIR
+    process.env.TMPDIR = dir
     try {
-      assert.deepEqual(await readdir(folder.dir), [])
+      const folder = await io.emptyFolder()
+      assert.ok(folder !== null)
+      try {
+        assert.deepEqual(await readdir(folder.dir), [])
+      } finally {
+        await folder.remove()
+      }
     } finally {
-      await folder.remove()
+      if (savedTmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = savedTmpdir
     }
   })
 })
