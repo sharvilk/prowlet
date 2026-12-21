@@ -35,6 +35,11 @@ beforeEach(async () => {
   store = await open()
 })
 afterEach(async () => {
+  // A test that failed half-way must not leave its worker running past the store's close.
+  for (const r of running.splice(0)) {
+    r.stop.abort()
+    await r.done.catch(() => undefined)
+  }
   for (const s of opened.splice(0)) s.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -137,6 +142,8 @@ function failing(overrides: Partial<Record<keyof AskWorkerStore, unknown>>): Ask
   })
 }
 
+const running: { stop: AbortController; done: Promise<void> }[] = []
+
 function rig(setup: Setup = {}) {
   const clock = fixedClock(T0)
   const time = timers()
@@ -151,7 +158,9 @@ function rig(setup: Setup = {}) {
     askTimeoutMs: () => setup.askTimeoutMs ?? 10 * MINUTE,
     answer: setup.answer ?? (async () => answered()),
   })
-  return { clock, time, stop, worker, logged, done: worker.run() }
+  const done = worker.run()
+  if (setup.stop === undefined) running.push({ stop, done })
+  return { clock, time, stop, worker, logged, done }
 }
 
 /** Ticks the timer until `ready` holds, and fails when it never does. */
@@ -181,9 +190,9 @@ describe('the chat worker', () => {
   it('leaves nothing attached to the stop signal after many idle waits, and ends the wait when it aborts', async () => {
     // AbortSignal.any keeps a record on the stop signal that no listener count can see, so it is watched directly.
     const any = mock.method(AbortSignal, 'any')
+    const watched = watchedSignal()
+    const r = rig({ stop: watched.signal })
     try {
-      const watched = watchedSignal()
-      const r = rig({ stop: watched.signal })
       await settle()
       assert.equal(watched.attached(), 1, 'one listener for the wait in progress')
       for (let round = 0; round < 50; round += 1) {
@@ -195,6 +204,8 @@ describe('the chat worker', () => {
       assert.equal(watched.attached(), 0)
       assert.equal(any.mock.callCount(), 0, 'no composite signal is made on the stop signal')
     } finally {
+      watched.controller.abort()
+      await r.done.catch(() => undefined)
       any.mock.restore()
     }
   })
@@ -213,20 +224,23 @@ describe('the chat worker', () => {
     async () => {
       const watched = watchedSignal()
       const r = rig({ stop: watched.signal })
-      // One pending question per pull request, so each is asked once the one before it is answered.
-      for (const q of [
-        question({ number: 7, askedAt: T0 }),
-        question({ number: 8, askedAt: T0 + 1 }),
-        question({ number: 7, question: 'and why two retries?', askedAt: T0 + 2 }),
-      ]) {
-        const id = store.enqueueTurn(q) as number
-        await until(r.time, () => turnById(id).state === 'answered', `question ${id} is answered`)
+      try {
+        // One pending question per pull request, so each is asked once the one before it is answered.
+        for (const q of [
+          question({ number: 7, askedAt: T0 }),
+          question({ number: 8, askedAt: T0 + 1 }),
+          question({ number: 7, question: 'and why two retries?', askedAt: T0 + 2 }),
+        ]) {
+          const id = store.enqueueTurn(q) as number
+          await until(r.time, () => turnById(id).state === 'answered', `question ${id} is answered`)
+        }
+        await settle()
+        // Only the idle wait now in progress holds a listener; a question that kept its own would leave one each.
+        assert.equal(watched.attached(), 1)
+      } finally {
+        watched.controller.abort()
+        await r.done
       }
-      await settle()
-      // Only the idle wait now in progress holds a listener; a question that kept its own would leave one each.
-      assert.equal(watched.attached(), 1)
-      watched.controller.abort()
-      await r.done
       assert.equal(watched.attached(), 0)
     },
   )
