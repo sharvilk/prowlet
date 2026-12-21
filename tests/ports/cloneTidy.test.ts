@@ -323,18 +323,123 @@ describe('a tidy that fails', () => {
 })
 
 describe('a prepare that does not succeed gives its use back', () => {
-  it('leaves no ref and no use behind when the head cannot be fetched', async () => {
+  it('leaves no ref behind and lets the clone be tidied when the head cannot be fetched', async () => {
     const w = await world()
-    const access = w.access()
+    const { processes, seen } = watched()
+    const access = w.access({ processes })
     const gone = w.pull(9, 'b'.repeat(40))
     const result = await access.prepare(gone)
     assert.equal(result.ok, false)
     await settled()
     assert.deepEqual(await refsOf(w.clone), [])
+    // Giving the use back is what starts the tidy; one that was never given back would leave the clone untidied forever.
+    assert.equal(seen.includes('for-each-ref'), true, 'a tidy ran after the failed prepare')
     // A later review of the clone is not held up by the failed one.
     const pull = w.pull(7, await w.push(7))
     assert.equal((await access.prepare(pull)).ok, true)
     await access.release(pull)
     await settled()
+  })
+
+  it('gives back only its own claim when two prepares of one pull request run together and one fails', async () => {
+    const w = await world()
+    // The clone exists first, made by an earlier review of another pull request.
+    const setup = w.access()
+    const earlier = w.pull(5, await w.push(5))
+    assert.equal((await setup.prepare(earlier)).ok, true)
+    await setup.release(earlier)
+    await settled()
+    // Both prepares fetch the head; the second fetch is the one that fails.
+    let fetches = 0
+    const { processes, seen } = watched((args) => {
+      if (args.includes('fetch') && (fetches += 1) === 2) return 'fail'
+      return undefined
+    })
+    const access = w.access({ processes })
+    // A new head each, so neither finds its commit in the clone.
+    const a = w.pull(7, await w.push(7))
+    const b = { ...a }
+    const [first, second] = await Promise.all([access.prepare(a), access.prepare(b)])
+    assert.equal([first.ok, second.ok].filter(Boolean).length, 1, 'exactly one prepare failed')
+    await settled()
+    const gcBefore = seen.filter((c) => c === 'gc').length
+    // The one that succeeded is still using the clone: no tidy ran, and its release still finds its claim.
+    assert.equal(gcBefore, 0, 'the clone is not tidied while the successful prepare is in use')
+    assert.ok((await refsOf(w.clone)).length > 0, 'its refs are still there')
+    assert.equal((await access.diff(w.clone, w.base, a.headSha, null)).ok, true)
+    await access.release(a)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), [])
+    assert.equal(seen.includes('gc'), true, 'the tidy ran once the last use ended')
+  })
+})
+
+describe('a tidy has a bound', () => {
+  it('removes thousands of packed stale refs in one call, inside the bound', async () => {
+    const w = await world()
+    const { processes, seen } = watched()
+    const access = w.access({ processes })
+    const first = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(first)).ok, true)
+    await access.release(first)
+    await settled()
+    const head = first.headSha
+    const lines = Array.from(
+      { length: 3000 },
+      (_, n) => `create refs/prowlet/pull/${n + 1} ${head}\n`,
+    )
+    const made = await nodeProcesses.run('git', ['update-ref', '--stdin'], {
+      cwd: w.clone,
+      env: { PATH: process.env['PATH'] },
+      timeoutMs: 60_000,
+      stdin: lines.join(''),
+    })
+    assert.equal(made.exit.code, 0)
+    await git(w.clone, 'pack-refs', '--all')
+    assert.equal((await refsOf(w.clone)).length, 3000)
+    seen.length = 0
+    const next = w.pull(8, await w.push(8))
+    assert.equal((await access.prepare(next)).ok, true)
+    await access.release(next)
+    const started = Date.now()
+    await settled()
+    assert.ok(Date.now() - started < 30_000, 'the sweep did not take long')
+    assert.deepEqual(await refsOf(w.clone), [])
+    // The sweep is one update-ref for all of them (the review's own release makes the others).
+    assert.ok(seen.filter((c) => c === 'update-ref').length <= 4, seen.join(','))
+  })
+
+  it('ends a prepare that is waiting for a tidy when it is stopped, and gives the count back', async () => {
+    const w = await world()
+    let finish: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const { processes, seen } = watched(async (args) => {
+      if (args.includes('gc')) await gate
+      return undefined
+    })
+    const access = w.access({ processes })
+    const first = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(first)).ok, true)
+    await access.release(first)
+    // The tidy is held at gc.
+    const controller = new AbortController()
+    const second = w.pull(8, await w.push(8))
+    const waiting = access.prepare(second, controller.signal)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    controller.abort()
+    const result = await waiting
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.failure.kind, 'aborted')
+    finish()
+    await settled()
+    // The count is right: a later review enters, leaves, and is tidied again.
+    seen.length = 0
+    const third = w.pull(9, await w.push(9))
+    assert.equal((await access.prepare(third)).ok, true)
+    await access.release(third)
+    await settled()
+    assert.equal(seen.includes('gc'), true)
   })
 })

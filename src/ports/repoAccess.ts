@@ -158,6 +158,7 @@ export type RepoAccess = RepoReader & {
       cwd?: string
       timeoutMs?: number
       stdoutCap?: number
+      stdin?: string
     },
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
@@ -190,6 +191,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
           endAtCap: true,
           group: true,
           ...(options.stdoutCap === undefined ? {} : { stdoutCap: options.stdoutCap }),
+          ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         },
       )
@@ -390,18 +392,22 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
     const dir = cloneDirFor(deps.clonesDir, pull.owner, pull.name)
     if (dir === null) return refuse('the repository name cannot be used for a local clone')
+    // A stop request ends the wait for a tidy that is running; nothing was taken then.
+    if (!(await enter(dir, signal))) return cancelled
     const claim: Claim = { dir, refs: [] }
-    const key = claimKey(pull)
-    claims.set(key, [...(claims.get(key) ?? []), claim])
-    await enter(dir)
     let result: Awaited<ReturnType<RepoAccess['prepare']>>
     try {
       result = await prepareIn(pull, dir, claim, signal)
     } catch {
       result = refuse('the clone could not be prepared')
     }
-    // A prepare that did not succeed gives its use back here; the caller releases a successful one.
-    if (!result.ok) await release(pull)
+    if (!result.ok) {
+      // A prepare that did not succeed gives back exactly its own claim; the caller releases a successful one.
+      await giveBack(claim)
+      return result
+    }
+    const key = claimKey(pull)
+    claims.set(key, [...(claims.get(key) ?? []), claim])
     return result
   }
 
@@ -414,7 +420,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     const held = claims.get(key)
     const claim = held?.pop()
     if (held !== undefined && held.length === 0) claims.delete(key)
-    if (claim === undefined) return
+    if (claim !== undefined) await giveBack(claim)
+  }
+
+  const giveBack = async (claim: Claim): Promise<void> => {
     for (const ref of claim.refs) {
       await git(claim.dir, ['update-ref', '-d', ref]).catch(() => undefined)
     }
@@ -422,21 +431,39 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   }
 
   /**
-   * Run with nobody using the clone. Removes the refs an earlier run left behind (a crash, or an older version
-   * that kept one per pull request), then lets git's own threshold decide whether the packs need repacking:
-   * `gc --auto` does nothing until there are more than `TIDY_PACK_LIMIT` packs or too many loose objects, and
-   * then repacks and prunes what is unreachable and older than `TIDY_PRUNE_AFTER`. A failure is reported once
-   * per clone and never reaches a review.
+   * Run with nobody using the clone, inside one deadline of `TIDY_TIMEOUT_MS` for everything it does (a `prepare`
+   * waiting for it waits no longer). Removes the refs an earlier run left behind (a crash, or an older version
+   * that kept one per pull request) in one `update-ref --stdin` call, then lets git's own threshold decide whether
+   * the packs need repacking: `gc --auto` does nothing until there are more than `TIDY_PACK_LIMIT` packs or too
+   * many loose objects, and then repacks and prunes what is unreachable and older than `TIDY_PRUNE_AFTER`. A
+   * failure is reported once per clone and never reaches a review.
    */
   const tidy = async (dir: string): Promise<void> => {
     // A review refused before a clone existed leaves nothing to tidy.
     if (!(await isFolder(dir))) return
+    const deadline = Date.now() + TIDY_TIMEOUT_MS
+    const step = (): { timeoutMs: number } => {
+      const timeoutMs = deadline - Date.now()
+      if (timeoutMs <= 0) throw new Error('the tidy ran out of time')
+      return { timeoutMs }
+    }
     try {
-      const listed = await git(dir, ['for-each-ref', '--format=%(refname)', ...STALE_REF_FOLDERS])
+      const listed = await git(
+        dir,
+        ['for-each-ref', '--format=%(refname)', ...STALE_REF_FOLDERS],
+        step(),
+      )
       if (listed.code !== 0) throw new Error('git could not list the refs')
-      const stale = listed.stdout.split('\n').filter((ref) => ref.startsWith('refs/prowlet/'))
-      for (const ref of stale.slice(0, MAX_STALE_REFS)) {
-        await git(dir, ['update-ref', '-d', ref])
+      // A list cut at the output cap loses its last line, which may be a partial name; the rest waits for the next tidy.
+      const lines = listed.stdout.split('\n')
+      if (listed.stdoutTruncated) lines.pop()
+      const stale = lines.filter((ref) => ref.startsWith('refs/prowlet/')).slice(0, MAX_STALE_REFS)
+      if (stale.length > 0) {
+        const removed = await git(dir, ['update-ref', '--stdin'], {
+          ...step(),
+          stdin: stale.map((ref) => `delete ${ref}\n`).join(''),
+        })
+        if (removed.code !== 0) throw new Error('git could not remove the stale refs')
       }
       const gc = await git(
         dir,
@@ -451,7 +478,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
           '--auto',
           '--quiet',
         ],
-        { timeoutMs: TIDY_TIMEOUT_MS },
+        step(),
       )
       if (gc.code !== 0) throw new Error('git gc did not finish')
     } catch (error) {

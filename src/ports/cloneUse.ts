@@ -1,7 +1,7 @@
 // Who is using which clone right now, shared by every part of the service that reads a clone (reviews, questions),
 // so that a clone is tidied only while nobody is using it.
 //
-//   enter(dir) ─► users + 1; waits for a tidy that is running on that clone
+//   enter(dir, signal?) ─► users + 1; waits for a tidy that is running on that clone (a stop request ends the wait)
 //   leave(dir, tidy) ─► users - 1; the last one out starts `tidy` (never awaited by the caller)
 //   settled() ─► resolves when every tidy started so far has ended
 //
@@ -16,15 +16,35 @@ const entries = new Map<string, Entry>()
 const running = new Set<Promise<void>>()
 const reported = new Set<string>()
 
-/** Counts one more user of the clone, then waits for a tidy of it that is already running. */
-export async function enter(dir: string): Promise<void> {
+/**
+ * Counts one more user of the clone, then waits for a tidy of it that is already running. A stop request ends
+ * the wait: the count is given back and the answer is false (the caller must not use the clone, nor `leave`).
+ */
+export async function enter(dir: string, signal?: AbortSignal): Promise<boolean> {
   let entry = entries.get(dir)
   if (entry === undefined) {
     entry = { users: 0, tidying: null }
     entries.set(dir, entry)
   }
   entry.users += 1
-  while (entry.tidying !== null) await entry.tidying
+  while (entry.tidying !== null) {
+    if (signal?.aborted === true) {
+      entry.users -= 1
+      return false
+    }
+    const waiting = entry.tidying
+    let onAbort: () => void = () => undefined
+    const stopped = new Promise<void>((resolve) => {
+      onAbort = () => resolve()
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      await Promise.race([waiting, stopped])
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
+  }
+  return true
 }
 
 /**

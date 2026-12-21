@@ -1048,7 +1048,7 @@ commits uses the same rules. The review runner is its first caller and behaves a
     ─► cloneUse.enter(clone)                   counts this use; waits if the clone is being tidied
     ─► head in the clone? no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
     ─► base in the clone? no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
- release(owner, name, number, head, base)   git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
+ release(pull)                             git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
                                             the last use out starts the tidy (below), which release does not wait for
  diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
                                        the scan reads ─► diff-past-limit (tells which of the two)
@@ -1211,24 +1211,34 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   repack or prune a clone under a running review or question. Every `prepare` enters the clone (`cloneUse.enter`, one count per
   clone, shared by every part of the service, since the review runner and the chat worker each build their own `RepoAccess`);
   `release` leaves it. The last one to leave starts the tidy in the background and returns at once: a review is never held for it.
-  A `prepare` that starts while a tidy runs waits for it (a tidy that has nothing to do takes a moment; the longest it can take
-  is `TIDY_TIMEOUT_MS`, 5 minutes). The tidy does two things:
+  A `prepare` that starts while a tidy runs waits for it, and a stop request or a question's timeout ends that wait at once (the
+  `prepare` answers `aborted` and gives its count back). A tidy that has nothing to do takes a moment; one deadline of
+  `TIDY_TIMEOUT_MS` (5 minutes) covers everything a tidy does, each git call getting what is left of it, and git is
+  asked to end at that point and killed after the process port's 10-second grace, so a waiting `prepare` waits at most about
+  5 minutes 10 seconds. The tidy does two things:
 
   ```text
    leave(clone) ── last user out ──► tidy(clone)
                                        1. delete every ref under refs/prowlet/hold, refs/prowlet/pull and refs/prowlet/base
-                                          (what a crash left, and what earlier versions kept: one ref per pull request, forever)
+                                          (what a crash left, and what earlier versions kept: one ref per pull request, forever),
+                                          at most 5,000 per tidy, all in one `git update-ref --stdin` call (one rewrite of the
+                                          packed refs, not one per ref)
                                        2. git -c gc.autoPackLimit=10 -c gc.pruneExpire=1.day.ago -c gc.autoDetach=false gc --auto
                                           does nothing until the clone has more than 10 packs or git's own count of loose objects
                                           (6,700), then repacks and drops what no ref reaches and is over a day old
   ```
 
-  Why this is safe: nothing in this service is using the clone when a tidy starts or can start while it runs; an unreachable object
-  younger than a day is kept anyway, so a second `prowlet` process or a person's own git in the clone cannot lose an object that
-  was only just fetched. A tidy that fails (git not startable, `gc` exits non-zero or runs past 5 minutes) is written once per clone, per
+  Why this is safe: nothing in this service is using the clone when a tidy starts or can start while it runs, and the single-instance
+  lock (`lockfile.ts`) keeps a second `prowlet` service out. The one-day window guards what the lock does not: a person running git by
+  hand in the clone, and a tidy that outlives its service (below). An unreachable object younger than a day is kept anyway, so
+  neither can lose an object that was only just fetched. A tidy that fails (git not startable, `gc` exits non-zero or runs past 5 minutes) is written once per clone, per
   service run, to the error stream (`prowlet.log` under launchd) as `prowlet: could not tidy the clone <path> (<reason>); reviews go on`,
-  and the next last release tries again. It never fails or delays a review. A service stopping does not wait for a tidy; git's own
-  lock and its atomic replacement of packs make an interrupted `gc` safe, and the next tidy finishes the work.
+  and the next last release tries again. It never fails or delays a review. A service stopping does not wait for a tidy, so one still
+  running at that moment can outlive the service, and the lock that kept a second service out, for up to its bound (about 5
+  minutes). That is safe: a service started meanwhile may begin reviews on the clone while the old `gc` finishes, but `gc` keeps
+  every object a ref reaches and every unreachable one younger than a day (a head fetched by the new service is that), replaces
+  packs by writing the new one before removing the old, and a reader that finds a pack gone re-reads the list of packs; and git's
+  own `gc.pid` lock stops a second `gc` meanwhile. The next tidy finishes any work an interrupted one left.
   What remains of a pull request's objects after its refs go is bounded by time (a day of reviews until the next tidy that finds
   the clone over a threshold), not by how many reviews there have been. Measured on a throwaway clone (40 reviews of one pull
   request, 150 new files each): old behaviour 41 refs, 41 packs, 1,564 KB, and 724 KB even after a full manual `git gc --prune=now`
