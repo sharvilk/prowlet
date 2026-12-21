@@ -15,10 +15,10 @@ import { tmpdir } from 'node:os'
 
 import {
   NOTHING_RECLAIMED,
-  UNOWNED_FOLDER_AGE_MS,
+  bootTimeOf,
   groupMembers,
   judgePass,
-  longestPassMs,
+  unownedFolderAgeMs,
 } from '../core/passRecovery.js'
 import type { PassNote, ProcessRow, ReclaimReport } from '../core/passRecovery.js'
 import type { ProcessPort } from '../core/ports.js'
@@ -34,27 +34,32 @@ const POLL_MS = 250
 const KILL_WAIT_MS = 3_000
 /** The most a start spends ending groups, whatever their number. */
 export const TOTAL_DEADLINE_MS = 30_000
+/** The most old unowned folders one start removes, oldest first, so the first start after an upgrade does not delete a whole backlog before it serves; the rest go at the next starts. */
+export const MAX_OLD_FOLDERS_PER_START = 20
 
-/** Reads one line of `ps -o pid=,pgid=,lstart=`: `  123  123 Mon Dec 21 10:00:00 2026`. */
+/** Reads one line of `ps -o pid=,pgid=,lstart=` run with `TZ=UTC0`: `  123  123 Mon Dec 21 10:00:00 2026`, in UTC. */
 export function parseTableLine(line: string): ProcessRow | null {
   const match = /^\s*(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})\s+(\d{4})\s*$/.exec(
     line,
   )
   if (match === null) return null
   const [, pid, pgid, month, day, time, year] = match
-  const startedAt = new Date(`${month} ${day}, ${year} ${time}`).getTime()
+  const startedAt = Date.parse(`${month} ${day}, ${year} ${time} UTC`)
   if (!Number.isFinite(startedAt)) return null
   return { pid: Number(pid), pgid: Number(pgid), startedAt }
 }
 
 /** Every process on the machine with its group and start; null when `ps` could not be read. */
-export async function readProcessTable(processes: ProcessPort): Promise<ProcessRow[] | null> {
+export async function readProcessTable(
+  processes: ProcessPort,
+  timeoutMs: number = TABLE_TIMEOUT_MS,
+): Promise<ProcessRow[] | null> {
   try {
     const ran = await processes.run('ps', ['-ax', '-o', 'pid=,pgid=,lstart='], {
       cwd: '/',
-      // `ps` prints the start in the time zone it is run in, and the text is read in this process's: both get the same.
-      env: { LC_ALL: 'C', PATH: '/bin:/usr/bin', TZ: process.env['TZ'] },
-      timeoutMs: TABLE_TIMEOUT_MS,
+      // Starts are printed and read in UTC: in local time the repeated hour when clocks go back reads an hour early.
+      env: { LC_ALL: 'C', PATH: '/bin:/usr/bin', TZ: 'UTC0' },
+      timeoutMs: Math.max(1, Math.min(TABLE_TIMEOUT_MS, timeoutMs)),
     })
     if (ran.exit.code !== 0 || ran.timedOut || ran.truncated) return null
     const rows: ProcessRow[] = []
@@ -118,13 +123,14 @@ export async function reclaimKilledPasses(deps: ReclaimDeps): Promise<ReclaimRep
   const pidAnswers = deps.pidAnswers ?? realPidAnswers
   const report: ReclaimReport = { ...NOTHING_RECLAIMED, heldJobs: [], problems: [] }
   const owned = new Set<string>()
-  const maxRunMs = longestPassMs(deps.timeouts)
   const began = deps.now()
   let slept = 0
   const elapsed = (): number => Math.max(slept, deps.now() - began)
   const deadline = deps.deadlineMs ?? TOTAL_DEADLINE_MS
 
-  const table = stored.length === 0 ? [] : await readProcessTable(deps.processes)
+  const left = (): number => Math.max(0, deadline - elapsed())
+
+  const table = stored.length === 0 ? [] : await readProcessTable(deps.processes, left())
   if (table === null) {
     report.problems.push(
       'the process table could not be read, so review processes a killed service left were not looked for',
@@ -141,7 +147,9 @@ export async function reclaimKilledPasses(deps: ReclaimDeps): Promise<ReclaimRep
 
   /** The groups of `pgids` that still have a member; all of them when the table cannot be read. */
   const stillThere = async (pgids: readonly number[]): Promise<number[]> => {
-    const rows = await readProcessTable(deps.processes)
+    // A table that cannot be read in the time left says the groups are still there.
+    if (left() <= 0) return [...pgids]
+    const rows = await readProcessTable(deps.processes, left())
     return rows === null ? [...pgids] : pgids.filter((g) => groupMembers(rows, g).length > 0)
   }
   const waitUntilGone = async (pgids: readonly number[], ms: number): Promise<number[]> => {
@@ -169,13 +177,20 @@ export async function reclaimKilledPasses(deps: ReclaimDeps): Promise<ReclaimRep
     }
     const verdict = judgePass(note, table, {
       ownPid: deps.ownPid,
-      maxRunMs,
+      bootAt: bootTimeOf(table),
       servicePidAnswers: pidAnswers(note.servicePid),
     })
     if (verdict.kind === 'service-alive') {
       keep(note)
     } else if (verdict.kind === 'end-group') {
       toEnd.push({ file, note })
+    } else if (verdict.kind === 'no-leader') {
+      // Nothing spends without its leader, and nothing proves the members are the pass's own: the note goes, the folder
+      // is left to the age rule, and is not removed while the group has members.
+      const folder = workspaceFolderOf(note.folder, tempParent)
+      if (folder !== null) owned.add(folder)
+      report.cleared++
+      ledger.discard(file)
     } else {
       report.cleared++
       await settle(file, note)
@@ -200,13 +215,13 @@ export async function reclaimKilledPasses(deps: ReclaimDeps): Promise<ReclaimRep
     // Every group is asked to end at once and given one grace; what is left is killed and given one more wait.
     const groups = [...new Set(toEnd.map((t) => t.note.pgid))]
     for (const g of groups) send(g, 'SIGTERM')
-    let left = await waitUntilGone(groups, deps.graceMs ?? END_GRACE_MS)
-    if (left.length > 0) {
-      for (const g of left) send(g, 'SIGKILL')
-      left = await waitUntilGone(left, KILL_WAIT_MS)
+    let remaining = await waitUntilGone(groups, deps.graceMs ?? END_GRACE_MS)
+    if (remaining.length > 0) {
+      for (const g of remaining) send(g, 'SIGKILL')
+      remaining = await waitUntilGone(remaining, KILL_WAIT_MS)
     }
     for (const { file, note } of toEnd) {
-      if (left.includes(note.pgid)) {
+      if (remaining.includes(note.pgid)) {
         keep(note)
         report.problems.push(
           `a review process a killed service left (group ${note.pgid}) would not end`,
@@ -218,8 +233,41 @@ export async function reclaimKilledPasses(deps: ReclaimDeps): Promise<ReclaimRep
     }
   }
 
-  const old = await removeOldWorkspaceFolders(owned, UNOWNED_FOLDER_AGE_MS, deps.now(), tempParent)
+  const old = await removeOldWorkspaceFolders(
+    owned,
+    unownedFolderAgeMs(deps.timeouts),
+    deps.now(),
+    tempParent,
+    MAX_OLD_FOLDERS_PER_START,
+  )
   report.foldersRemoved += old.removed
   report.problems.push(...old.problems)
   return report
+}
+
+/**
+ * `reclaimKilledPasses` that never rejects. When it fails part-way, nothing is known about the notes, so the job of every
+ * note that can be read is held (not put back in the queue) and the failure is the report's one problem.
+ */
+export async function reclaimOrHold(deps: ReclaimDeps): Promise<ReclaimReport> {
+  try {
+    return await reclaimKilledPasses(deps)
+  } catch (error) {
+    const held: number[] = []
+    try {
+      const ledger = nodePassLedger({ dir: deps.passesDir, now: deps.now, servicePid: deps.ownPid })
+      for (const { note } of ledger.list()) {
+        if (note !== null && note.jobId !== null && !held.includes(note.jobId))
+          held.push(note.jobId)
+      }
+    } catch {
+      // the notes cannot be read either: nothing can be held
+    }
+    return {
+      ...NOTHING_RECLAIMED,
+      kept: held.length,
+      heldJobs: held,
+      problems: [`leftovers of a killed service could not be cleaned up (${errorCodeOf(error)})`],
+    }
+  }
 }

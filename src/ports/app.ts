@@ -35,13 +35,11 @@ import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
 import { gateWriter } from '../core/stopGate.js'
 import { aliasesOf } from '../core/pathAliases.js'
-import { errorCodeOf } from '../core/engineTypes.js'
-import { NOTHING_RECLAIMED } from '../core/passRecovery.js'
 import { runClearCheck } from '../core/runner.js'
 import { nodeFileLines } from './fileLines.js'
 import { createRepoAccess } from './repoAccess.js'
 import { nodePassLedger, PASSES_FOLDER } from './passLedger.js'
-import { reclaimKilledPasses } from './passReclaim.js'
+import { reclaimOrHold } from './passReclaim.js'
 import { forJob, gitReviewRunner } from './reviewRunner.js'
 import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
 import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
@@ -235,25 +233,14 @@ export function nodeApp(deps: {
       }
     },
 
-    reclaimKilledPasses: async (config) => {
-      try {
-        return await reclaimKilledPasses({
-          passesDir: join(folder, PASSES_FOLDER),
-          processes: deps.processes,
-          now: () => deps.clock.now(),
-          ownPid: deps.selfPid,
-          timeouts: config.timeouts,
-        })
-      } catch (error) {
-        return {
-          ...NOTHING_RECLAIMED,
-          heldJobs: [],
-          problems: [
-            `leftovers of a killed service could not be cleaned up (${errorCodeOf(error)})`,
-          ],
-        }
-      }
-    },
+    reclaimKilledPasses: (config) =>
+      reclaimOrHold({
+        passesDir: join(folder, PASSES_FOLDER),
+        processes: deps.processes,
+        now: () => deps.clock.now(),
+        ownPid: deps.selfPid,
+        timeouts: config.timeouts,
+      }),
 
     askIo: async (config) => ({
       processes: deps.processes,

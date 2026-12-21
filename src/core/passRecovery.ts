@@ -5,13 +5,16 @@
 // reads the notes against the machine's process table and decides here, with no side effects, what each note means:
 //
 //   note ──► the service that wrote it is still running? ─► leave it alone
+//        └─► the note is older than this boot ────────────► strike it out, signal nothing (every number has been reused)
 //        └─► nothing runs in its group ───────────────────► strike it out (its folder is removed)
+//        └─► the group has no leader ─────────────────────► strike it out, signal nothing (the leader is `claude`, the
+//                                                            only process that spends; its folder is left to the age rule)
 //        └─► the group's leader is another program ───────► strike it out, signal nothing (the number was reused)
-//        └─► the group is ours and still runs ────────────► end it (ports/passReclaim.ts), then remove its folder
+//        └─► the group's leader started with the pass ────► end the group (ports/passReclaim.ts), then remove its folder
 //
-// A program is told apart from another that got its number by when it started: a process that started well after the
-// pass could have ended is not that pass's, and one that started before the pass is not the service that ran it. A group
-// whose leader is gone is the pass's own only when every member started while the pass could have had descendants.
+// A group is ended only when its leader, the `claude` the note names, is there and started when the pass did: while the
+// leader holds the number no other program can have it. Start times alone never prove a leaderless group is ours, because
+// a process id counter wraps in minutes under load and after a reboot every process started since boot is a candidate.
 
 import type { Timeouts } from './giveUp.js'
 
@@ -43,23 +46,45 @@ export const LEADER_START_AFTER_MS = 1_000
 /** A service started before the pass it ran; the table's seconds are cut down, so one second of slack. */
 export const SERVICE_START_SLACK_MS = 1_000
 
-/** Slack on top of the longest pass time for a member that started late in a pass (clock steps, a slow spawn). */
-export const MEMBER_START_SLACK_MS = 60_000
+/**
+ * The least a `run-*` or `check-*` folder no note of this state folder owns must have gone unchanged before it is removed:
+ * longer than a whole review, because another PRowlet with its own state folder may be using the same temp folder and its
+ * notes are not ours to read.
+ */
+export const UNOWNED_FOLDER_MIN_AGE_MS = 6 * 60 * 60_000
+
+/** An hour on top of the passes' own timeouts: checkouts, retries and a slow machine. */
+const WHOLE_REVIEW_MARGIN_MS = 60 * 60_000
 
 /**
- * How old a `run-*` or `check-*` folder no note of this state folder owns must be before it is removed: longer than a whole
- * review (several passes, each at most its own timeout), because another PRowlet with its own state folder may be using the
- * same temp folder and its notes are not ours to read.
+ * How long an unowned folder must have gone unchanged: the larger of the floor and a whole review at the configured
+ * timeouts (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat answer, each
+ * at its own limit) plus a margin, so raising a timeout raises this too.
  */
-export const UNOWNED_FOLDER_AGE_MS = 6 * 60 * 60_000
+export function unownedFolderAgeMs(timeouts: Timeouts): number {
+  const wholeReview =
+    timeouts.traceMs +
+    4 * timeouts.lensMs +
+    timeouts.topupMs +
+    timeouts.crossMs +
+    timeouts.verifyMs +
+    timeouts.tiebreakMs +
+    timeouts.askMs +
+    WHOLE_REVIEW_MARGIN_MS
+  return Math.max(UNOWNED_FOLDER_MIN_AGE_MS, wholeReview)
+}
 
 export type PassVerdict =
   /** The service that started the pass still runs (or is this very process): nothing is touched. */
   | { kind: 'service-alive' }
   /** The note names a group that is never signalled: 0, 1, not a whole number, or this process's own. */
   | { kind: 'refused' }
+  /** The note was written before this boot: no process from then runs, and every number has been reused. */
+  | { kind: 'stale' }
   /** Nothing runs in the group any more. */
   | { kind: 'gone' }
+  /** The group has members but no leader: nothing is spending, and nothing proves the members are the pass's. */
+  | { kind: 'no-leader' }
   /** The group's leader is another program that got the number later. */
   | { kind: 'reused' }
   /** The pass's group still has processes and is PRowlet's own: end it. */
@@ -73,8 +98,8 @@ export function groupMembers(rows: readonly ProcessRow[], pgid: number): Process
 export type JudgeFacts = {
   /** This process's id. */
   ownPid: number
-  /** The longest a pass can run: a member of a leaderless group must have started within it. */
-  maxRunMs: number
+  /** When this machine booted (epoch ms), from the process table's first process; null when the table has none. */
+  bootAt: number | null
   /** True when the noted service's id answers a signal-0 probe even though the table has no row for it (a row that could not be parsed). */
   servicePidAnswers: boolean
 }
@@ -82,9 +107,10 @@ export type JudgeFacts = {
 export function judgePass(
   note: PassNote,
   rows: readonly ProcessRow[],
-  { ownPid, maxRunMs, servicePidAnswers }: JudgeFacts,
+  { ownPid, bootAt, servicePidAnswers }: JudgeFacts,
 ): PassVerdict {
   if (note.servicePid === ownPid) return { kind: 'service-alive' }
+  if (bootAt !== null && note.startedAt < bootAt) return { kind: 'stale' }
   const service = rows.find((row) => row.pid === note.servicePid)
   if (service !== undefined && service.startedAt <= note.startedAt + SERVICE_START_SLACK_MS) {
     return { kind: 'service-alive' }
@@ -95,34 +121,17 @@ export function judgePass(
   if (members.some((row) => row.pid === ownPid)) return { kind: 'refused' }
   if (members.length === 0) return { kind: 'gone' }
   const leader = members.find((row) => row.pid === note.pgid)
-  if (leader !== undefined) {
-    // A leader that is there must have started when the pass did.
-    const when = leader.startedAt
-    return when < note.startedAt - LEADER_START_BEFORE_MS ||
-      when > note.startedAt + LEADER_START_AFTER_MS
-      ? { kind: 'reused' }
-      : { kind: 'end-group' }
-  }
-  // No leader: while the group has a member its number cannot become another group's, but the note may be old and the
-  // number may have been reused since, so every member must have started while the pass could have had descendants.
-  const earliest = note.startedAt - LEADER_START_BEFORE_MS
-  const latest = note.startedAt + maxRunMs + MEMBER_START_SLACK_MS
-  return members.every((row) => row.startedAt >= earliest && row.startedAt <= latest)
-    ? { kind: 'end-group' }
-    : { kind: 'reused' }
+  if (leader === undefined) return { kind: 'no-leader' }
+  // The leader is `claude`: it must have started when the pass did (the table shows starts to the second).
+  return leader.startedAt < note.startedAt - LEADER_START_BEFORE_MS ||
+    leader.startedAt > note.startedAt + LEADER_START_AFTER_MS
+    ? { kind: 'reused' }
+    : { kind: 'end-group' }
 }
 
-/** The longest a single pass or checkout can run at these settings; an unowned folder younger than this is left alone. */
-export function longestPassMs(timeouts: Timeouts): number {
-  return Math.max(
-    timeouts.traceMs,
-    timeouts.lensMs,
-    timeouts.topupMs,
-    timeouts.crossMs,
-    timeouts.verifyMs,
-    timeouts.tiebreakMs,
-    timeouts.askMs,
-  )
+/** When the machine booted: the start of the first process (process 1), or null when the table does not show it. */
+export function bootTimeOf(rows: readonly ProcessRow[]): number | null {
+  return rows.find((row) => row.pid === 1)?.startedAt ?? null
 }
 
 /** What a start did about a killed service's leftovers. */

@@ -21,18 +21,22 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import {
+  UNOWNED_FOLDER_MIN_AGE_MS,
+  bootTimeOf,
   groupMembers,
   judgePass,
-  longestPassMs,
   reclaimSentence,
+  unownedFolderAgeMs,
 } from '../../src/core/passRecovery.js'
 import type { JudgeFacts, PassNote, ProcessRow } from '../../src/core/passRecovery.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { nodePassLedger } from '../../src/ports/passLedger.js'
 import {
   parseTableLine,
+  readProcessTable,
   realPidAnswers,
   reclaimKilledPasses,
+  reclaimOrHold,
   signalGroup,
 } from '../../src/ports/passReclaim.js'
 import { nodeProcesses } from '../../src/ports/process.js'
@@ -53,7 +57,7 @@ const note = (over: Partial<PassNote> = {}): PassNote => ({
 })
 const facts = (over: Partial<JudgeFacts> = {}): JudgeFacts => ({
   ownPid: OWN,
-  maxRunMs: 20 * 60_000,
+  bootAt: T - 86_400_000,
   servicePidAnswers: false,
   ...over,
 })
@@ -79,8 +83,40 @@ describe('judging a note against the process table', () => {
     assert.deepEqual(judgePass(note(), rows, facts()), { kind: 'end-group' })
   })
 
-  it('ends a group whose leader is gone but whose grandchildren run', () => {
-    assert.deepEqual(judgePass(note(), [row(701, 700)], facts()), { kind: 'end-group' })
+  it('never ends a group whose leader is gone, even when its members fit the pass', () => {
+    assert.deepEqual(judgePass(note(), [row(701, 700, T + 30_000)], facts()), { kind: 'no-leader' })
+  })
+
+  it('takes a leader at the exact bounds of the window and none just outside', () => {
+    const at = (offset: number) => judgePass(note(), [row(700, 700, T + offset)], facts())
+    assert.deepEqual(at(-6_000), { kind: 'end-group' })
+    assert.deepEqual(at(-6_001), { kind: 'reused' })
+    assert.deepEqual(at(1_000), { kind: 'end-group' })
+    assert.deepEqual(at(1_001), { kind: 'reused' })
+    assert.deepEqual(at(0), { kind: 'end-group' })
+  })
+
+  it('clears a note from before this boot and signals nothing, whatever the table shows', () => {
+    const boot = T + 60_000
+    const rows = [row(1, 1, boot), row(SERVICE, 1, boot + 5_000), row(700, 700, T)]
+    assert.deepEqual(judgePass(note(), rows, facts({ bootAt: boot })), { kind: 'stale' })
+    // the same table with a note written after the boot is judged by its leader as usual
+    assert.deepEqual(
+      judgePass(
+        note({ startedAt: boot + 1_000 }),
+        [row(700, 700, boot + 1_000)],
+        facts({ bootAt: boot }),
+      ),
+      { kind: 'end-group' },
+    )
+  })
+
+  it('reads the boot time from process 1, or knows nothing when the table has none', () => {
+    assert.equal(bootTimeOf([row(5, 5, T), row(1, 1, T - 5_000)]), T - 5_000)
+    assert.equal(bootTimeOf([row(5, 5, T)]), null)
+    assert.deepEqual(judgePass(note(), [row(700, 700)], facts({ bootAt: null })), {
+      kind: 'end-group',
+    })
   })
 
   it('only clears a note whose group has no process left', () => {
@@ -114,24 +150,30 @@ describe('judging a note against the process table', () => {
     )
   })
 
-  it('takes the longest of the pass timeouts', () => {
-    assert.equal(longestPassMs(DEFAULT_TIMEOUTS), 20 * 60_000)
+  it('keeps unowned folders for 6 hours at the default timeouts, and longer once the timeouts are raised', () => {
+    assert.equal(unownedFolderAgeMs(DEFAULT_TIMEOUTS), UNOWNED_FOLDER_MIN_AGE_MS)
+    const raised = { ...DEFAULT_TIMEOUTS, lensMs: 3 * 3_600_000 }
+    assert.ok(unownedFolderAgeMs(raised) > 12 * 3_600_000)
   })
 
   it('reads a line of the process table', () => {
     const parsed = parseTableLine('  123   120 Mon Dec  7 09:05:03 2026')
     assert.equal(parsed?.pid, 123)
     assert.equal(parsed?.pgid, 120)
-    assert.equal(parsed?.startedAt, new Date('Dec 7, 2026 09:05:03').getTime())
+    assert.equal(parsed?.startedAt, Date.UTC(2026, 11, 7, 9, 5, 3))
     assert.equal(parseTableLine('garbage'), null)
   })
 })
 
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** A line as `ps` prints it with TZ=UTC0. */
 function psLine(r: ProcessRow): string {
   const d = new Date(r.startedAt)
-  const [dow, mon, day, year] = d.toDateString().split(' ')
-  const time = d.toTimeString().slice(0, 8)
-  return `${r.pid} ${r.pgid} ${dow} ${mon} ${day} ${time} ${year}`
+  const time = d.toISOString().slice(11, 19)
+  const day = String(d.getUTCDate()).padStart(2, ' ')
+  return `${r.pid} ${r.pgid} ${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${day} ${time} ${d.getUTCFullYear()}`
 }
 
 const okRan = (stdout: string): Ran => ({
@@ -581,45 +623,214 @@ describe('the notes on disk', () => {
   })
 })
 
-describe('a group whose leader is gone', () => {
+describe('a group whose leader is gone is never signalled', () => {
   const DAY_MS = 86_400_000
-  it('is ended when every member started while the pass could have had descendants', () => {
-    const rows = [row(701, 700, T + 30_000), row(702, 700, T + 5 * 60_000)]
-    assert.deepEqual(judgePass(note(), rows, facts()), { kind: 'end-group' })
+  it('whatever its members started: inside the old window, days later, before the note, or mixed', () => {
+    const cases: ProcessRow[][] = [
+      [row(701, 700, T + 30_000), row(702, 700, T + 5 * 60_000)],
+      [row(701, 700, T + 3 * DAY_MS)],
+      [row(701, 700, T - 60_000)],
+      [row(701, 700, T + 30_000), row(702, 700, T + 3 * DAY_MS)],
+    ]
+    for (const rows of cases) {
+      assert.deepEqual(judgePass(note(), rows, facts()), { kind: 'no-leader' })
+    }
   })
 
-  it('is never signalled when a member started days after the note: the number was reused', () => {
-    assert.deepEqual(judgePass(note(), [row(701, 700, T + 3 * DAY_MS)], facts()), {
-      kind: 'reused',
-    })
-  })
-
-  it('is never signalled when a member predates the note', () => {
-    assert.deepEqual(judgePass(note(), [row(701, 700, T - 60_000)], facts()), { kind: 'reused' })
-  })
-
-  it('is never signalled when only one member is out of the window', () => {
-    const rows = [row(701, 700, T + 30_000), row(702, 700, T + 3 * DAY_MS)]
-    assert.deepEqual(judgePass(note(), rows, facts()), { kind: 'reused' })
-  })
-
-  it('goes by the longest pass time it is given', () => {
-    const rows = [row(701, 700, T + 40 * 60_000)]
-    assert.deepEqual(judgePass(note(), rows, facts({ maxRunMs: 20 * 60_000 })), { kind: 'reused' })
-    assert.deepEqual(judgePass(note(), rows, facts({ maxRunMs: 60 * 60_000 })), {
-      kind: 'end-group',
-    })
-  })
-
-  it('is not signalled by a start (stale note, member started days later)', async () => {
+  it('a start clears the note, signals nothing, holds no job and keeps the folder for the age rule', async () => {
     const s = await scratch()
-    const dir = await runFolder(s.base, 'run-a')
-    writeNote(s, note({ startedAt: T, folder: join(dir, 'tree') }))
-    const rig = rigOf([row(701, 700, T + 3 * 86_400_000)])
-    const report = await reclaimKilledPasses(deps(s, rig, T + 3 * 86_400_000))
+    const dir = await runFolder(s.base, 'run-a', 7 * 3_600_000)
+    const now = Date.now()
+    // members that fit the old window: started 30 s after the note, a minute before the start
+    writeNote(s, note({ startedAt: now - 60_000, jobId: 7, folder: join(dir, 'tree') }))
+    const rig = rigOf([row(701, 700, now - 30_000), row(702, 700, now - 20_000)])
+    const report = await reclaimKilledPasses(deps(s, rig, now))
     assert.deepEqual(rig.signals, [])
     assert.equal(report.cleared, 1)
     assert.equal(report.ended, 0)
+    assert.deepEqual(report.heldJobs, [])
+    assert.equal(existsSync(dir), true, 'not removed while a group that might be ours has members')
+    assert.deepEqual(await readdir(s.passes), [])
+  })
+})
+
+describe('a note from before this boot', () => {
+  it('is cleared with nothing signalled even when the table has a leader and a service that fit it', async () => {
+    const s = await scratch()
+    const dir = await runFolder(s.base, 'run-a')
+    const boot = Date.now() - 60_000
+    writeNote(s, note({ startedAt: boot - 120_000, folder: join(dir, 'tree') }))
+    // after the reboot the numbers belong to other programs: a leader that "started with the pass" cannot exist, but one
+    // that does fit the window is still not ours
+    const rig = rigOf([
+      row(1, 1, boot),
+      row(SERVICE, 1, boot + 5_000),
+      row(700, 700, boot - 120_000),
+    ])
+    const report = await reclaimKilledPasses(deps(s, rig, Date.now()))
+    assert.deepEqual(rig.signals, [])
+    assert.equal(report.cleared, 1)
+    assert.equal(report.kept, 0)
+    assert.deepEqual(report.heldJobs, [])
+    assert.deepEqual(await readdir(s.passes), [])
+  })
+
+  it('does not stop a note written after the boot from ending its own group', async () => {
+    const s = await scratch()
+    const dir = await runFolder(s.base, 'run-a')
+    const now = Date.now()
+    writeNote(s, note({ startedAt: now, folder: join(dir, 'tree') }))
+    const rig = rigOf([row(1, 1, now - 3_600_000), row(700, 700, now)], {
+      dies: { pgid: 700, at: 'SIGTERM' },
+    })
+    const report = await reclaimKilledPasses(deps(s, rig, now))
+    assert.deepEqual(rig.signals, ['SIGTERM 700'])
+    assert.equal(report.ended, 1)
+  })
+})
+
+describe('the process table is read in UTC', () => {
+  it('reads a line from the repeated hour when clocks go back as the instant it names', () => {
+    assert.equal(
+      parseTableLine('  900  900 Sun Nov  1 01:30:00 2026')?.startedAt,
+      Date.UTC(2026, 10, 1, 1, 30, 0),
+    )
+  })
+
+  it('judges a live pass started in the repeated hour as the pass it is, in any time zone', () => {
+    const was = process.env['TZ']
+    try {
+      for (const zone of ['America/Los_Angeles', 'UTC', 'Asia/Kolkata']) {
+        process.env['TZ'] = zone
+        const startedAt = Date.UTC(2026, 10, 1, 8, 30, 0) // 01:30 PDT, before the clocks went back
+        const parsed = parseTableLine('  700  700 Sun Nov  1 08:30:00 2026')
+        assert.equal(parsed?.startedAt, startedAt, zone)
+        assert.deepEqual(
+          judgePass(note({ startedAt }), [parsed as ProcessRow], facts({ bootAt: null })),
+          {
+            kind: 'end-group',
+          },
+        )
+      }
+    } finally {
+      if (was === undefined) delete process.env['TZ']
+      else process.env['TZ'] = was
+    }
+  })
+
+  it('the real ps reports this process start in UTC whatever the local zone is', async () => {
+    const was = process.env['TZ']
+    try {
+      for (const zone of ['America/Los_Angeles', 'Asia/Kolkata']) {
+        process.env['TZ'] = zone
+        const rows = await readProcessTable(nodeProcesses)
+        const own = rows?.find((r) => r.pid === process.pid)
+        assert.ok(own, 'this process is not in the table')
+        const expected = Date.now() - process.uptime() * 1000
+        assert.ok(
+          Math.abs(own.startedAt - expected) < 15_000,
+          `${zone}: off by ${own.startedAt - expected} ms`,
+        )
+      }
+    } finally {
+      if (was === undefined) delete process.env['TZ']
+      else process.env['TZ'] = was
+    }
+  })
+})
+
+describe('when the cleanup goes wrong', () => {
+  it('holds the job of every readable note when it throws part-way, and says so', async () => {
+    const s = await scratch()
+    const a = await runFolder(s.base, 'run-a')
+    const b = await runFolder(s.base, 'run-b')
+    const now = Date.now()
+    writeNote(s, note({ startedAt: now, pgid: 700, jobId: 7, folder: join(a, 'tree') }))
+    writeNote(s, note({ startedAt: now, pgid: 710, jobId: 8, folder: join(b, 'tree') }))
+    writeNote(s, note({ startedAt: now, pgid: 720, jobId: null, folder: join(b, 'tree') }))
+    const rig = rigOf([row(700, 700, now), row(710, 710, now), row(720, 720, now)])
+    const base = deps(s, rig, now)
+    const report = await reclaimOrHold({
+      ...base,
+      signalGroup: () => {
+        throw new Error('boom')
+      },
+    })
+    assert.deepEqual(report.heldJobs.sort(), [7, 8])
+    assert.match(report.problems.join(' '), /could not be cleaned up/)
+  })
+
+  it('does not throw before any signal when a folder sits where a note should be', async () => {
+    const s = await scratch()
+    await mkdir(join(s.passes, 'odd.json'), { recursive: true })
+    await writeFile(join(s.passes, 'odd.json', 'inside'), 'x')
+    const dir = await runFolder(s.base, 'run-a')
+    const now = Date.now()
+    writeNote(s, note({ startedAt: now, folder: join(dir, 'tree') }))
+    const rig = rigOf([row(700, 700, now)], { dies: { pgid: 700, at: 'SIGTERM' } })
+    const report = await reclaimKilledPasses(deps(s, rig, now))
+    assert.deepEqual(rig.signals, ['SIGTERM 700'])
+    assert.equal(report.ended, 1)
+    assert.deepEqual(await readdir(s.passes), [])
+  })
+})
+
+describe('the start has a bound', () => {
+  it('gives every ps call at most the time left before the deadline, and none after it', async () => {
+    const s = await scratch()
+    const dir = await runFolder(s.base, 'run-a')
+    const t0 = Date.now()
+    writeNote(s, note({ startedAt: t0, folder: join(dir, 'tree') }))
+    let clock = t0
+    const calls: number[] = []
+    const rig = rigOf([row(700, 700, t0)])
+    const machine = fakeMachine(rig)
+    const processes: ProcessPort = {
+      run: (file, args, options) => {
+        calls.push(clock - t0 + options.timeoutMs)
+        return machine.processes.run(file, args, options)
+      },
+    }
+    await reclaimKilledPasses({
+      ...deps(s, rig, t0),
+      now: () => clock,
+      processes,
+      sleep: (ms) => {
+        clock += ms
+        return Promise.resolve()
+      },
+      graceMs: 600_000,
+      deadlineMs: 2_000,
+    })
+    assert.ok(calls.length > 1)
+    assert.ok(Math.max(...calls) <= 2_000, `a ps call could end at ${Math.max(...calls)} ms`)
+    assert.ok(clock - t0 <= 2_500)
+  })
+
+  it('removes at most 20 old unowned folders per start, oldest first, and the rest at the next start', async () => {
+    const s = await scratch()
+    const names: string[] = []
+    for (let i = 0; i < 25; i++) {
+      names.push(`run-${String(i).padStart(2, '0')}`)
+      await runFolder(s.base, names[i] as string, (30 - i) * 3_600_000)
+    }
+    const first = await reclaimKilledPasses(deps(s, rigOf([])))
+    assert.equal(first.foldersRemoved, 20)
+    const left = (await readdir(s.base)).sort()
+    assert.deepEqual(left, names.slice(20))
+    const second = await reclaimKilledPasses(deps(s, rigOf([])))
+    assert.equal(second.foldersRemoved, 5)
+    assert.deepEqual(await readdir(s.base), [])
+  })
+
+  it('keeps an unowned folder longer when the configured timeouts are raised', async () => {
+    const s = await scratch()
+    const folder = await runFolder(s.base, 'run-slow', 8 * 3_600_000)
+    const raised = { ...DEFAULT_TIMEOUTS, lensMs: 3 * 3_600_000 }
+    await reclaimKilledPasses({ ...deps(s, rigOf([])), timeouts: raised })
+    assert.equal(existsSync(folder), true)
+    await reclaimKilledPasses(deps(s, rigOf([])))
+    assert.equal(existsSync(folder), false)
   })
 })
 

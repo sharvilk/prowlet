@@ -107,7 +107,8 @@ export function nodePassLedger(deps: {
 
     discard(file) {
       if (file.includes('/') || file === '' || file.startsWith('.')) return
-      rmSync(join(deps.dir, file), { force: true })
+      // Recursive, because a folder that got a note's name would otherwise stay and be tried at every start.
+      quietly(() => rmSync(join(deps.dir, file), { force: true, recursive: true }))
     },
   }
 }

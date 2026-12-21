@@ -1033,14 +1033,17 @@ under `group: true`) and removes the note in a `finally`, so every way a run end
 remove a note never fails the run. `list()` and `discard(file)` are what a start uses.
 
 `reclaimKilledPasses` (`passReclaim.ts`, behind `app.reclaimKilledPasses`) reads the notes and the process table
-(`ps -ax -o pid=,pgid=,lstart=`, with `LC_ALL=C` and the caller's `TZ`), applies `judgePass` (`core/passRecovery.ts`), ends a
-every group at once with SIGTERM, waits one grace (the process port's 10 s), sends SIGKILL to what is left and waits up to 3 s
-more (30 s at most in all, however many groups), removes the
+(`ps -ax -o pid=,pgid=,lstart=`, run with `LC_ALL=C` and `TZ=UTC0` and read as UTC), applies `judgePass`
+(`core/passRecovery.ts`), ends every group it found at once with SIGTERM, waits one grace (the process port's 10 s), sends
+SIGKILL to what is left and waits up to 3 s more (30 s at most in all, every `ps` call included, however many groups),
+removes the
 pass's folder with `removePassFolder` (`workspace.ts`: only a `run-*` or `check-*` folder directly under
 `prowlet-workspaces`, a real folder of the owner's, the workspace folder itself private and the owner's) and strikes the
 note out; a group still there keeps its note and its job is returned as held, so it is not put back in the queue. Then
-`removeOldWorkspaceFolders` removes the folders no kept note owns that were last changed more than 6 hours ago. An
-unreadable process table ends nothing. `app.passNotes()` counts the notes for `prowlet doctor`. The rules, the diagram and every message are in
+`removeOldWorkspaceFolders` removes, at most 20 per start and the oldest first, the folders no kept note owns that were last
+changed more than `unownedFolderAgeMs` ago (6 hours, or longer when the timeouts are raised). An unreadable process table
+ends nothing. `reclaimOrHold` (what the app calls) never rejects: when the cleanup throws it holds the job of every
+readable note. `app.passNotes()` counts the notes for `prowlet doctor`. The rules, the diagram and every message are in
 [../README.md](../README.md) ("A killed service's leftovers").
 
 ## process.ts: the output cap

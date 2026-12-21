@@ -1591,15 +1591,17 @@ Two parts close that.
  pass ends, on any path (success, failure, timeout, abort, a rejected spawn) ─► the file is removed
         ... the service is killed: the file stays ...
  next start, under the lock, before anything is asked:
-   ps -ax -o pid,pgid,lstart ─► judgePass(note) for each file
+   ps -ax -o pid,pgid,lstart (TZ=UTC0, read as UTC) ─► judgePass(note) for each file
+        note older than this boot (process 1's start) ─► note struck out, its folder removed, nothing signalled
         service still runs (or is this process, or its id answers a signal-0 probe) ─► kept: nothing touched
         group has no process ─► note struck out, its folder removed
-        group's leader started at another time than the pass, or a member of a leaderless group did ─► note struck out, nothing signalled
-        group is the pass's own and runs ─► collected
-   every collected group: SIGTERM at once ─► one grace (10 s) ─► SIGKILL what is left ─► one wait (3 s)    (30 s in all, at most)
+        group has members but no leader ─► note struck out, nothing signalled, its folder kept this start (a group that might be ours still has members)
+        group's leader started at another time than the pass ─► note struck out, nothing signalled (the number was reused)
+        group's leader started with the pass ─► collected
+   every collected group: SIGTERM at once ─► one grace (10 s) ─► SIGKILL what is left ─► one wait (3 s)    (30 s in all, ps included)
         gone ─► its folder removed, its note struck out
         still there ─► note and folder kept, its job held (below)
-   every `run-*` and `check-*` folder no kept note owns and not changed for 6 hours ─► removed
+   every `run-*` and `check-*` folder no kept note owns and not changed for 6 hours (or a whole review at the configured timeouts) ─► removed, the 20 oldest per start
  ─► releaseInterruptedReviews puts back in the queue every interrupted job except the held ones
 ```
 
@@ -1608,42 +1610,50 @@ answer or the usage-limit check) and the working folder. The notes live in `<sta
 in flight, so the folder never holds more files than there are passes. A `.tmp` file or one that does not read as a note
 (a kill between write and rename) is removed at the next start and signals nothing.
 
-A group is signalled only when every one of these holds: a note PRowlet wrote names it; the group id is a whole number above
-1 and no member is this process; the service that wrote the note is not running (a process with that id that started no
-later than a second after the pass started counts as the service, and so does an id with no readable table row that still
-answers a signal-0 probe); and the group's processes started when the pass did. With a leader, the leader must have started
-between 6 seconds before and 1 second after the note's time (the process table shows starts to the second). With no leader,
-every member must have started between 6 seconds before the note and the longest pass timeout plus a minute after it:
-a group's number cannot become another group's while it has a member, but a note can be days old and the number reused
-since, and such a group is left alone. When the process table cannot be read nothing is ended and the notes stay for the
-next start.
+A group is signalled only when every one of these holds: a note PRowlet wrote names it; the note is not older than this boot
+(the boot time is the start of process 1 in the same table; after a reboot every number belongs to a program started since,
+so such a note is struck out and nothing is signalled); the group id is a whole number above 1 and no member is this
+process; the service that wrote the note is not running (a process with that id that started no later than a second after
+the pass started counts as the service, and so does an id with no readable table row that still answers a signal-0 probe);
+and the group's leader, `claude`, is in the table and started between 6 seconds before and 1 second after the note's time
+(the process table shows starts to the second). While the leader holds the number no other program can have it, so that
+is the proof. A group with members but no leader is never signalled: the leader is the only process that spends, and start
+times cannot prove a leaderless group is the pass's own, because a process id counter wraps in minutes under load and a
+reboot puts every program started since boot in any window. Its note is struck out, its job is not held, and its folder is
+kept for this start and left to the age rule below. When the process table cannot be read nothing is ended and the notes
+stay for the next start.
 
 A review is never run twice at once by this service: a job whose note was kept (its group would not end after SIGKILL, the
 process table could not be read so nothing was judged, or its service still runs) is held. `releaseInterruptedReviews` does
 not put it back; it stays `reviewing`, its count stays on the day, and the next start tries again. The history says so in
 one row, and `prowlet doctor` shows the notes in its `review runs` check. A start that finds a note it could not judge
-therefore waits, review by review, for a start that can. The one case this does not cover is the cleanup itself failing
-before it could read the notes (the history row "leftovers of a killed service could not be cleaned up"): that start puts
-the jobs back as it always did.
+therefore waits, review by review, for a start that can. When the cleanup itself fails part-way (the history row "leftovers of a killed service could not be cleaned up"), the job of
+every note that can be read is held too; only when the notes cannot be read at all is nothing held. A file or folder that
+sits in `passes` with a note's name is removed like any note (a failure to remove one never stops the start).
 
-Ending takes one grace and one wait however many groups there are (about 13 s), under a 30 s total deadline that also
-bounds the polling of the process table. A group that is still there is reported, kept, and costs the same again at the
-next start; nothing else a start does waits on it.
+Ending takes one grace and one wait however many groups there are (about 13 s). The whole of it, the first read of the
+process table and every poll included, is under a 30 s deadline: each `ps` call is given at most the time left, and none is
+started once it has passed, so the real bound is 30 s plus the removal of the folders of the groups that ended. A group that
+is still there is reported, kept, and costs the same again at the next start. Removing the old unowned folders comes last
+and is capped at the 20 oldest per start, so the first start after an upgrade does not delete a whole backlog before it
+serves; the rest go at the next starts.
 
 Folders are removed only under `<temp>/prowlet-workspaces` when that folder is a real folder of the owner's that is not open
 to others (the same check the checkout makes), and each folder is a real folder (not a link) of the owner's, directly in
 it, named `run-*` or `check-*` (a note's `tree` folder names the folder that holds it); a note's folder outside that, with
 a `..` in it, or that is `clones` or anything else, is ignored. A `run-*` or `check-*` folder that no note of this state
-folder owns is removed only when it is older than 6 hours, which is longer than a whole review (several passes in turn,
-each at most its own timeout). The rule is exact: a folder is safe while a note in this state folder names it, and
-otherwise for 6 hours after it was last changed. Another PRowlet with its own state folder and the same temp folder has
-notes this one cannot read, so its run folders are protected by age alone: a single review of that service that runs
-longer than 6 hours would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
+folder owns is removed only when it has not changed for the larger of 6 hours and a whole review at the configured
+timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat
+answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
+this state folder names it, and otherwise for that long after it was last changed. Another PRowlet with its own state
+folder and the same temp folder has notes this one cannot read, so its run folders are protected by age alone: a review of
+that service that runs longer than that age would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
 now removes the old ones itself.
 
-Known limits: the repeated hour when the clocks go back makes a leader's start look an hour off, so such a group is taken
-for reused and left running (a leak that ends at its own timeout, never a wrong signal); a table row that cannot be parsed
-is dropped, and a service whose row is dropped is still taken for running when its id answers a signal-0 probe.
+Starts are read in UTC: `ps` runs with `TZ=UTC0` and the text is parsed as UTC, so the repeated hour when the clocks go
+back reads as the instant it names, not an hour early. Known limits: a table row that cannot be parsed is dropped, and a
+service whose row is dropped is still taken for running when its id answers a signal-0 probe; a group whose leader is gone
+is left running to end at its own accord (a leak of descendants that do not spend), never signalled.
 
 | What a start found | History row (kind `review_requeued`) |
 | --- | --- |
@@ -1651,6 +1661,7 @@ is dropped, and a service whose row is dropped is still taken for running when i
 | folders removed | `removed <n> leftover workspace folder(s)` |
 | a kept note whose job is held | `<n> review(s) left as it is, not put back in the queue, because a run left for it may still be going; the next start tries again` |
 | a group that would not end after SIGKILL | `a review process a killed service left (group <id>) would not end`; its note and folder stay |
+| a note older than this boot, or a group with no leader | none: the note is struck out |
 | a folder that could not be removed | `a leftover workspace folder could not be removed (<code>)` |
 | `ps` unreadable | `the process table could not be read, so review processes a killed service left were not looked for` |
 | anything else going wrong | `leftovers of a killed service could not be cleaned up (<code>)` |

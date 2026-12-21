@@ -498,6 +498,8 @@ export async function removeOldWorkspaceFolders(
   olderThanMs: number,
   now: number,
   tempParent: string = tmpdir(),
+  /** At most this many are removed, the oldest first; the rest wait for the next call. */
+  limit: number = Number.POSITIVE_INFINITY,
 ): Promise<{ removed: number; problems: string[] }> {
   const base = await safeBase(tempParent)
   if (base === null) return { removed: 0, problems: [] }
@@ -511,12 +513,20 @@ export async function removeOldWorkspaceFolders(
   }
   let removed = 0
   const problems: string[] = []
+  const old: { path: string; changedAt: number }[] = []
   for (const name of names) {
     const path = join(base, name)
     if (owned.has(path)) continue
     try {
       const info = await lstat(path)
-      if (now - info.mtimeMs <= olderThanMs) continue
+      if (now - info.mtimeMs > olderThanMs) old.push({ path, changedAt: info.mtimeMs })
+    } catch (error) {
+      problems.push(`a leftover workspace folder could not be removed (${errorCodeOf(error)})`)
+    }
+  }
+  old.sort((a, b) => a.changedAt - b.changedAt)
+  for (const { path } of old.slice(0, limit)) {
+    try {
       if ((await removeIfOurs(path)) === 'removed') removed++
     } catch (error) {
       problems.push(`a leftover workspace folder could not be removed (${errorCodeOf(error)})`)

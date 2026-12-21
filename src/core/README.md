@@ -860,9 +860,9 @@ interrupted review put back in the queue, so it never starts beside the run it l
 that could not be looked for, is not put back at all (`held`) until a start can end the run. What happened is one history row
 (kind `review_requeued`); a start that found nothing writes nothing. `passRecovery.ts` is the pure part: the note a pass
 leaves (`PassNote`), `judgePass` (service alive, refused, gone, reused or end-group, decided from the process table and
-start times, never signalling group 0 or 1, this process's own group or a group whose leader started at another time than
-the pass), `longestPassMs`, the 6-hour age after which an unowned workspace folder goes (`UNOWNED_FOLDER_AGE_MS`) and the
-history sentence. The whole story, with a diagram, the rules and every message, is in
+start times, never signalling group 0 or 1, this process's own group, a group with no leader, a note older than this boot or
+a group whose leader started at another time than the pass), `bootTimeOf`, the age after which an unowned workspace folder
+goes (`unownedFolderAgeMs`: 6 hours or a whole review at the configured timeouts) and the history sentence. The whole story, with a diagram, the rules and every message, is in
 [../README.md](../README.md) ("A killed service's leftovers"); the files and the process table are in
 [../ports/README.md](../ports/README.md).
 

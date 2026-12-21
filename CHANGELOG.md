@@ -89,10 +89,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   power loss) no longer leaves its `claude` running and spending, or its checkout in the temp folder. Each `claude` run is
   now written down in the state folder while it runs. The next start, before it asks for anything, ends the process
   group of every run whose service is gone, removes its folder, and removes older `run-*` and `check-*` folders nothing
-  owns and that have not changed for 6 hours, so a review put back in the queue does not run beside a `claude` the dead
+  owns and that have not changed for 6 hours (longer when the timeouts are raised), so a review put back in the queue does not run beside a `claude` the dead
   service left. A review whose old run would not end, or that could not be looked for, is not put back at all until a
   start can end it; `prowlet doctor` shows the runs written down. A group is ended only when PRowlet wrote it down, its
-  service is gone and its processes started when the pass did; the history says what was ended and removed. Another
+  service is gone, the note is from this boot and the group's leader (`claude`) started when the pass did; a group whose
+  leader is gone is never signalled. A start removes at most 20 old folders, so the first start after an upgrade serves
+  at once; the history says what was ended and removed. Another
   PRowlet with its own state folder sharing the temp folder is protected by the 6 hours alone.
 
 ## [0.1.0-beta.14] - 2026-12-17
