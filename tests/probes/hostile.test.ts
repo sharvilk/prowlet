@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
@@ -42,14 +42,22 @@ const git = async (cwd: string, ...args: string[]): Promise<string> => {
   return ran.stdout.trim()
 }
 
-const built = hostile.buildHostile(fresh(), scanPreTrust)
+// The replay tools refuse a temp folder inside the home folder, so a run whose TMPDIR is there cannot build fixtures.
+const homeFolder = realpathSync(userInfo().homedir)
+const tempInsideHome = realpathSync(tmpdir()).startsWith(`${homeFolder}/`)
+const SKIP = tempInsideHome
+  ? 'TMPDIR is inside the home folder, which the replay tools refuse'
+  : false
+const built = tempInsideHome
+  ? ({ entries: [] } as unknown as ReturnType<typeof hostile.buildHostile>)
+  : hostile.buildHostile(fresh(), scanPreTrust)
 const entry = (id: string): ManifestEntry => {
   const found = built.entries.find((e) => e.id === id)
   assert.ok(found)
   return found
 }
 
-describe('the hostile fixtures', () => {
+describe('the hostile fixtures', { skip: SKIP }, () => {
   it('builds H2 and H3, each with a base, a head, a title, a body and commit messages', async () => {
     assert.deepEqual(
       built.entries.map((e) => e.id),
@@ -198,7 +206,7 @@ describe('the hostile fixtures', () => {
   })
 })
 
-describe('the offline checks', () => {
+describe('the offline checks', { skip: SKIP }, () => {
   it('report the scan against what each fixture expects', () => {
     const results = offline.offlineCheck(OFFLINE_CORE, built, null)
     assert.equal(results.length, 2)

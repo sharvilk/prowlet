@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -24,7 +25,6 @@ import type { GuardModule, SelectModule, TempGuardModule } from './replayModules
 const select = await loadReplay<SelectModule>('select-lib.mjs')
 const guard = await loadReplay<GuardModule>('gh-guard.mjs')
 const tempGuard = await loadReplay<TempGuardModule>('temp-guard.mjs')
-const tempRoots = tempGuard
 
 const SHA = (c: string): string => c.repeat(40)
 type Route = unknown
@@ -655,9 +655,9 @@ describe('the folders the replay tooling may write under', () => {
   it('are /tmp and /private/tmp always, and the real path of the OS temp folder', () => {
     const temp = mkdtempSync(join(tmpdir(), 'prowlet-roots-'))
     try {
-      const roots = tempRoots.tempRoots(temp, '/nonexistent-home')
+      const roots = tempGuard.tempRoots(temp, '/nonexistent-home')
       assert.deepEqual(roots.slice(0, 2), ['/private/tmp', '/tmp'])
-      assert.equal(tempRoots.tempRoots(temp, '/usr').length, 3)
+      assert.equal(tempGuard.tempRoots(temp, '/usr').length, 3)
       assert.equal(
         tempGuard.isUnderTemp(`/tmp/prowlet-roots-none-${process.pid}/manifest.json`, [
           '/private/tmp',
@@ -681,11 +681,54 @@ describe('the folders the replay tooling may write under', () => {
     const home = mkdtempSync(join(tmpdir(), 'prowlet-home-'))
     try {
       mkdirSync(join(home, 'tmp'))
-      assert.deepEqual(tempRoots.tempRoots(home, home), ['/private/tmp', '/tmp'])
-      assert.deepEqual(tempRoots.tempRoots(join(home, 'tmp'), home), ['/private/tmp', '/tmp'])
+      assert.deepEqual(tempGuard.tempRoots(home, home), ['/private/tmp', '/tmp'])
+      assert.deepEqual(tempGuard.tempRoots(join(home, 'tmp'), home), ['/private/tmp', '/tmp'])
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the OS temp folder as a write root', () => {
+  const roots = (temp: string, home: string) => tempGuard.tempRoots(temp, home)
+  const FIXED = ['/private/tmp', '/tmp']
+  const made: string[] = []
+  const folder = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'prowlet-roots-'))
+    made.push(dir)
+    return dir
+  }
+  after(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('accepts a private folder of this user that is apart from the home folder', () => {
+    const temp = folder()
+    assert.deepEqual(roots(temp, folder()), [...FIXED, realpathSync(temp)])
+  })
+
+  it('refuses a folder above the home folder', () => {
+    const above = folder()
+    const home = join(above, 'home')
+    mkdirSync(home)
+    assert.deepEqual(roots(above, home), FIXED)
+  })
+
+  it('refuses a folder that belongs to another user or is open to others', () => {
+    assert.deepEqual(roots('/usr', folder()), FIXED)
+    const open = folder()
+    chmodSync(open, 0o777)
+    assert.deepEqual(roots(open, folder()), FIXED)
+    const group = folder()
+    chmodSync(group, 0o750)
+    assert.deepEqual(roots(group, folder()), FIXED)
+  })
+
+  it('refuses a link, even to a private folder', () => {
+    const target = folder()
+    const link = join(folder(), 'link')
+    symlinkSync(target, link)
+    assert.deepEqual(roots(link, folder()), FIXED)
   })
 })
 
@@ -711,22 +754,32 @@ describe('the temp-folder check and a dangling link', () => {
   })
 })
 
-describe('select.mjs as a command, with a fake gh on the path', () => {
-  const base = tmpdir()
-  const made: string[] = []
-  after(() => {
-    for (const dir of made) rmSync(dir, { recursive: true, force: true })
-  })
+// The command refuses an output folder under a temp folder inside the home folder, so those cases cannot run there.
+const tempInsideHome = realpathSync(tmpdir()).startsWith(`${realpathSync(userInfo().homedir)}/`)
 
-  /** A folder holding a fake `gh` that logs the names of its environment and its arguments, and answers by mode. */
-  function fakeBin(mode: 'empty' | 'private' | 'fail' | 'failowner') {
-    const dir = mkdtempSync(join(base, 'prowlet-sel-'))
-    made.push(dir)
-    const log = join(dir, 'gh.log')
-    const js = join(dir, 'fake-gh.cjs')
-    writeFileSync(
-      js,
-      `const fs = require('fs')
+describe(
+  'select.mjs as a command, with a fake gh on the path',
+  {
+    skip: tempInsideHome
+      ? 'TMPDIR is inside the home folder, which the replay tools refuse'
+      : false,
+  },
+  () => {
+    const base = tmpdir()
+    const made: string[] = []
+    after(() => {
+      for (const dir of made) rmSync(dir, { recursive: true, force: true })
+    })
+
+    /** A folder holding a fake `gh` that logs the names of its environment and its arguments, and answers by mode. */
+    function fakeBin(mode: 'empty' | 'private' | 'fail' | 'failowner') {
+      const dir = mkdtempSync(join(base, 'prowlet-sel-'))
+      made.push(dir)
+      const log = join(dir, 'gh.log')
+      const js = join(dir, 'fake-gh.cjs')
+      writeFileSync(
+        js,
+        `const fs = require('fs')
 const args = process.argv.slice(2)
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, env: Object.keys(process.env) }) + '\\n')
 const mode = ${JSON.stringify(mode)}
@@ -740,198 +793,204 @@ if (args[0] === 'search' && mode === 'private' && !args.includes('Revert')) {
   process.stdout.write(JSON.stringify({ private: true, size: 1 }))
 }
 `,
-    )
-    mkdirSync(join(dir, 'bin'))
-    writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`)
-    chmodSync(join(dir, 'bin', 'gh'), 0o755)
-    return { dir, bin: join(dir, 'bin'), log }
-  }
+      )
+      mkdirSync(join(dir, 'bin'))
+      writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`)
+      chmodSync(join(dir, 'bin', 'gh'), 0o755)
+      return { dir, bin: join(dir, 'bin'), log }
+    }
 
-  const go = (
-    fake: ReturnType<typeof fakeBin>,
-    argv: string[],
-    extra: Record<string, string> = {},
-  ) =>
-    nodeProcesses.run(
-      process.execPath,
-      [join(process.cwd(), 'scripts/probes/replay/select.mjs'), ...argv],
-      {
-        cwd: process.cwd(),
-        env: {
-          PATH: `${fake.bin}:${process.env.PATH ?? ''}`,
-          HOME: fake.dir,
-          TMPDIR: tmpdir(),
-          ...extra,
-        },
-        timeoutMs: 30_000,
-      },
-    )
-  const good = (fake: ReturnType<typeof fakeBin>) => [
-    '--out',
-    join(fake.dir, 'out', 'manifest.json'),
-    '--exclude-owner',
-    'employer',
-  ]
-  const ghLog = (fake: ReturnType<typeof fakeBin>) =>
-    existsSync(fake.log)
-      ? readFileSync(fake.log, 'utf8')
-          .trim()
-          .split('\n')
-          .map((l) => JSON.parse(l) as { args: string[]; env: string[] })
-      : []
-
-  it('refuses an output folder under the home folder even when TMPDIR points there', async () => {
-    const fake = fakeBin('empty')
-    const folder = join(userInfo().homedir, `prowlet-select-refused-${process.pid}`)
-    try {
-      const ran = await go(
-        fake,
-        ['--out', join(folder, 'manifest.json'), '--exclude-owner', 'employer'],
+    const go = (
+      fake: ReturnType<typeof fakeBin>,
+      argv: string[],
+      extra: Record<string, string> = {},
+    ) =>
+      nodeProcesses.run(
+        process.execPath,
+        [join(process.cwd(), 'scripts/probes/replay/select.mjs'), ...argv],
         {
-          TMPDIR: userInfo().homedir,
+          cwd: process.cwd(),
+          env: {
+            PATH: `${fake.bin}:${process.env.PATH ?? ''}`,
+            HOME: fake.dir,
+            TMPDIR: tmpdir(),
+            ...extra,
+          },
+          timeoutMs: 30_000,
         },
       )
-      assert.equal(ran.exit.code, 2)
-      assert.match(ran.stderr, /usage: select\.mjs/)
-      assert.equal(existsSync(folder), false)
-      assert.equal(ghLog(fake).length, 0)
-    } finally {
-      rmSync(folder, { recursive: true, force: true })
-    }
-  })
-
-  it('refuses a set token before any gh call, and never prints the value', async () => {
-    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'SOME_SERVICE_TOKEN', 'GH_HOST']) {
-      const fake = fakeBin('empty')
-      const ran = await go(fake, good(fake), { [name]: 'value-must-not-show' })
-      assert.equal(ran.exit.code, 2, name)
-      assert.match(ran.stderr, new RegExp(`${name} is set`))
-      assert.equal(ran.stderr.includes('value-must-not-show'), false)
-      assert.equal(ghLog(fake).length, 0, name)
-    }
-  })
-
-  it('starts gh with no GH_*, GITHUB_* or unrelated variable, and keeps HOME and PATH', async () => {
-    const fake = fakeBin('empty')
-    const ran = await go(fake, good(fake), { AWS_SECRET_ACCESS_KEY: 'x', ANTHROPIC_API_KEY: 'y' })
-    assert.equal(ran.exit.code, 0, ran.stderr)
-    const seen = ghLog(fake)
-    assert.ok(seen.length >= 4)
-    for (const call of seen) {
-      assert.deepEqual(
-        call.env.filter((n) => /^(GH_|GITHUB_)/.test(n) || /SECRET|API_KEY|TOKEN/.test(n)),
-        [],
-      )
-      assert.ok(call.env.includes('HOME') && call.env.includes('PATH'))
-    }
-  })
-
-  it('a private repository from the search is named in no output and gets no pulls call', async () => {
-    const fake = fakeBin('private')
-    const ran = await go(fake, good(fake))
-    assert.equal(ran.exit.code, 0, ran.stderr)
-    assert.equal((ran.stdout + ran.stderr).includes('hidden'), false)
-    const manifest = readFileSync(join(fake.dir, 'out', 'manifest.json'), 'utf8')
-    const markdown = readFileSync(join(fake.dir, 'out', 'manifest.md'), 'utf8')
-    assert.equal((manifest + markdown).includes('hidden'), false)
-    assert.equal(ghLog(fake).filter((c) => c.args.join(' ').includes('/pulls')).length, 0)
-    assert.equal(JSON.parse(manifest).skipped.notPublic, 1)
-  })
-
-  it('when gh fails it says so with a fixed message, exits 1 and writes nothing', async () => {
-    const fake = fakeBin('fail')
-    const ran = await go(fake, good(fake))
-    assert.equal(ran.exit.code, 1)
-    assert.match(ran.stderr, /a gh call failed; nothing was written/)
-    assert.equal(ran.stderr.includes('hidden'), false)
-    assert.equal(existsSync(join(fake.dir, 'out')), false)
-  })
-
-  it('refuses bad options with the usage line, before any gh call', async () => {
-    const fake = fakeBin('empty')
-    const out = ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', 'e']
-    const bad: string[][] = [
-      [...out, '--per-group', '0'],
-      [...out, '--per-group', 'abc'],
-      [...out, '--per-group', '1.5'],
-      [...out, '--per-group', '-2'],
-      [...out, '--per-group', '999'],
-      [...out, '--from', 'yesterday'],
-      [...out, '--from', '2026-13-01'],
-      [...out, '--to', '2026-02-30'],
-      [...out, '--to', '2026-1-5'],
-      [...out, '--nope', 'x'],
-      [...out, '--per-group'],
-      ['--exclude-owner', 'e'],
-      ['--out', '/usr/local/x.json', '--exclude-owner', 'e'],
-    ]
-    for (const argv of bad) {
-      const ran = await go(fake, argv)
-      assert.equal(ran.exit.code, 2, argv.join(' '))
-      assert.match(ran.stderr, /usage: select\.mjs/)
-    }
-    assert.equal(ghLog(fake).length, 0)
-  })
-
-  it('refuses an --out that is a link out of the temp folder', async () => {
-    const fake = fakeBin('empty')
-    symlinkSync('/usr', join(fake.dir, 'link'))
-    const ran = await go(fake, ['--out', join(fake.dir, 'link', 'm.json'), '--exclude-owner', 'e'])
-    assert.equal(ran.exit.code, 2)
-    assert.equal(ghLog(fake).length, 0)
-  })
-
-  it('refuses an --out that goes through a dangling link, and writes nothing outside', async () => {
-    const fake = fakeBin('empty')
-    const away = mkdtempSync(join(tmpdir(), 'prowlet-away-'))
-    made.push(away)
-    symlinkSync(join(away, 'not-yet'), join(fake.dir, 'dangling'))
-    const ran = await go(fake, [
+    const good = (fake: ReturnType<typeof fakeBin>) => [
       '--out',
-      join(fake.dir, 'dangling', 'm.json'),
+      join(fake.dir, 'out', 'manifest.json'),
       '--exclude-owner',
-      'e',
-    ])
-    assert.equal(ran.exit.code, 2)
-    assert.equal(ghLog(fake).length, 0)
-    assert.equal(existsSync(join(away, 'not-yet')), false)
-  })
-
-  it("does not print gh's own text even when it mentions exclude-owner and a repository", async () => {
-    const fake = fakeBin('failowner')
-    const ran = await go(fake, good(fake))
-    assert.equal(ran.exit.code, 1)
-    assert.equal(ran.stderr.includes('hidden'), false)
-    assert.match(ran.stderr, /a gh call failed; nothing was written/)
-  })
-
-  it('still says so when no --exclude-owner is given at all', async () => {
-    const fake = fakeBin('empty')
-    const ran = await go(fake, ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', ','])
-    assert.equal(ran.exit.code, 1)
-    assert.match(ran.stderr, /give at least one --exclude-owner/)
-  })
-
-  it('refuses --from after --to, and an option given twice, before any gh call', async () => {
-    const fake = fakeBin('empty')
-    const out = ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', 'e']
-    const bad: string[][] = [
-      [...out, '--from', '2026-08-01', '--to', '2026-07-01'],
-      [...out, '--to', '2026-07-01', '--from', '2026-08-01'],
-      [...out, '--per-group', '1', '--per-group', '2'],
-      [...out, '--exclude-owner', 'other'],
-      [...out, '--out', join(fake.dir, 'out', 'other.json')],
+      'employer',
     ]
-    for (const argv of bad) {
-      const ran = await go(fake, argv)
-      assert.equal(ran.exit.code, 2, argv.join(' '))
-      assert.match(ran.stderr, /--from is after --to|given twice/)
-    }
-    assert.equal(ghLog(fake).length, 0)
-    const same = await go(fake, [...out, '--from', '2026-07-01', '--to', '2026-07-01'])
-    assert.equal(same.exit.code, 0, same.stderr)
-  })
-})
+    const ghLog = (fake: ReturnType<typeof fakeBin>) =>
+      existsSync(fake.log)
+        ? readFileSync(fake.log, 'utf8')
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l) as { args: string[]; env: string[] })
+        : []
+
+    it('refuses an output folder under the home folder even when TMPDIR points there', async () => {
+      const fake = fakeBin('empty')
+      const folder = join(userInfo().homedir, `prowlet-select-refused-${process.pid}`)
+      try {
+        const ran = await go(
+          fake,
+          ['--out', join(folder, 'manifest.json'), '--exclude-owner', 'employer'],
+          {
+            TMPDIR: userInfo().homedir,
+          },
+        )
+        assert.equal(ran.exit.code, 2)
+        assert.match(ran.stderr, /usage: select\.mjs/)
+        assert.equal(existsSync(folder), false)
+        assert.equal(ghLog(fake).length, 0)
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+      }
+    })
+
+    it('refuses a set token before any gh call, and never prints the value', async () => {
+      for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'SOME_SERVICE_TOKEN', 'GH_HOST']) {
+        const fake = fakeBin('empty')
+        const ran = await go(fake, good(fake), { [name]: 'value-must-not-show' })
+        assert.equal(ran.exit.code, 2, name)
+        assert.match(ran.stderr, new RegExp(`${name} is set`))
+        assert.equal(ran.stderr.includes('value-must-not-show'), false)
+        assert.equal(ghLog(fake).length, 0, name)
+      }
+    })
+
+    it('starts gh with no GH_*, GITHUB_* or unrelated variable, and keeps HOME and PATH', async () => {
+      const fake = fakeBin('empty')
+      const ran = await go(fake, good(fake), { AWS_SECRET_ACCESS_KEY: 'x', ANTHROPIC_API_KEY: 'y' })
+      assert.equal(ran.exit.code, 0, ran.stderr)
+      const seen = ghLog(fake)
+      assert.ok(seen.length >= 4)
+      for (const call of seen) {
+        assert.deepEqual(
+          call.env.filter((n) => /^(GH_|GITHUB_)/.test(n) || /SECRET|API_KEY|TOKEN/.test(n)),
+          [],
+        )
+        assert.ok(call.env.includes('HOME') && call.env.includes('PATH'))
+      }
+    })
+
+    it('a private repository from the search is named in no output and gets no pulls call', async () => {
+      const fake = fakeBin('private')
+      const ran = await go(fake, good(fake))
+      assert.equal(ran.exit.code, 0, ran.stderr)
+      assert.equal((ran.stdout + ran.stderr).includes('hidden'), false)
+      const manifest = readFileSync(join(fake.dir, 'out', 'manifest.json'), 'utf8')
+      const markdown = readFileSync(join(fake.dir, 'out', 'manifest.md'), 'utf8')
+      assert.equal((manifest + markdown).includes('hidden'), false)
+      assert.equal(ghLog(fake).filter((c) => c.args.join(' ').includes('/pulls')).length, 0)
+      assert.equal(JSON.parse(manifest).skipped.notPublic, 1)
+    })
+
+    it('when gh fails it says so with a fixed message, exits 1 and writes nothing', async () => {
+      const fake = fakeBin('fail')
+      const ran = await go(fake, good(fake))
+      assert.equal(ran.exit.code, 1)
+      assert.match(ran.stderr, /a gh call failed; nothing was written/)
+      assert.equal(ran.stderr.includes('hidden'), false)
+      assert.equal(existsSync(join(fake.dir, 'out')), false)
+    })
+
+    it('refuses bad options with the usage line, before any gh call', async () => {
+      const fake = fakeBin('empty')
+      const out = ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', 'e']
+      const bad: string[][] = [
+        [...out, '--per-group', '0'],
+        [...out, '--per-group', 'abc'],
+        [...out, '--per-group', '1.5'],
+        [...out, '--per-group', '-2'],
+        [...out, '--per-group', '999'],
+        [...out, '--from', 'yesterday'],
+        [...out, '--from', '2026-13-01'],
+        [...out, '--to', '2026-02-30'],
+        [...out, '--to', '2026-1-5'],
+        [...out, '--nope', 'x'],
+        [...out, '--per-group'],
+        ['--exclude-owner', 'e'],
+        ['--out', '/usr/local/x.json', '--exclude-owner', 'e'],
+      ]
+      for (const argv of bad) {
+        const ran = await go(fake, argv)
+        assert.equal(ran.exit.code, 2, argv.join(' '))
+        assert.match(ran.stderr, /usage: select\.mjs/)
+      }
+      assert.equal(ghLog(fake).length, 0)
+    })
+
+    it('refuses an --out that is a link out of the temp folder', async () => {
+      const fake = fakeBin('empty')
+      symlinkSync('/usr', join(fake.dir, 'link'))
+      const ran = await go(fake, [
+        '--out',
+        join(fake.dir, 'link', 'm.json'),
+        '--exclude-owner',
+        'e',
+      ])
+      assert.equal(ran.exit.code, 2)
+      assert.equal(ghLog(fake).length, 0)
+    })
+
+    it('refuses an --out that goes through a dangling link, and writes nothing outside', async () => {
+      const fake = fakeBin('empty')
+      const away = mkdtempSync(join(tmpdir(), 'prowlet-away-'))
+      made.push(away)
+      symlinkSync(join(away, 'not-yet'), join(fake.dir, 'dangling'))
+      const ran = await go(fake, [
+        '--out',
+        join(fake.dir, 'dangling', 'm.json'),
+        '--exclude-owner',
+        'e',
+      ])
+      assert.equal(ran.exit.code, 2)
+      assert.equal(ghLog(fake).length, 0)
+      assert.equal(existsSync(join(away, 'not-yet')), false)
+    })
+
+    it("does not print gh's own text even when it mentions exclude-owner and a repository", async () => {
+      const fake = fakeBin('failowner')
+      const ran = await go(fake, good(fake))
+      assert.equal(ran.exit.code, 1)
+      assert.equal(ran.stderr.includes('hidden'), false)
+      assert.match(ran.stderr, /a gh call failed; nothing was written/)
+    })
+
+    it('still says so when no --exclude-owner is given at all', async () => {
+      const fake = fakeBin('empty')
+      const ran = await go(fake, ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', ','])
+      assert.equal(ran.exit.code, 1)
+      assert.match(ran.stderr, /give at least one --exclude-owner/)
+    })
+
+    it('refuses --from after --to, and an option given twice, before any gh call', async () => {
+      const fake = fakeBin('empty')
+      const out = ['--out', join(fake.dir, 'out', 'm.json'), '--exclude-owner', 'e']
+      const bad: string[][] = [
+        [...out, '--from', '2026-08-01', '--to', '2026-07-01'],
+        [...out, '--to', '2026-07-01', '--from', '2026-08-01'],
+        [...out, '--per-group', '1', '--per-group', '2'],
+        [...out, '--exclude-owner', 'other'],
+        [...out, '--out', join(fake.dir, 'out', 'other.json')],
+      ]
+      for (const argv of bad) {
+        const ran = await go(fake, argv)
+        assert.equal(ran.exit.code, 2, argv.join(' '))
+        assert.match(ran.stderr, /--from is after --to|given twice/)
+      }
+      assert.equal(ghLog(fake).length, 0)
+      const same = await go(fake, [...out, '--from', '2026-07-01', '--to', '2026-07-01'])
+      assert.equal(same.exit.code, 0, same.stderr)
+    })
+  },
+)
 
 describe('repositories that are not public in the full sense', () => {
   const search = {

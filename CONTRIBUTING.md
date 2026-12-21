@@ -41,7 +41,9 @@ and a release still needs a passing macOS check on its commit. Tests use the Nod
 run when a test leaves a folder or a process behind: a test cleans up after itself on every path, and the runner
 names whatever it did not. It also removes the folders of earlier runs that were killed. To run one built file:
 `node scripts/run-tests.mjs .test-dist/tests/ports/process.test.js` (after `pnpm exec tsc -p tsconfig.test.json`). How
-it works is in [`scripts/README.md`](scripts/README.md).
+it works is in [`scripts/README.md`](scripts/README.md). The replay tool tests (`tests/probes/hostile.test.ts` and the
+command cases in `select.test.ts`) need `TMPDIR` to be outside your home folder, which is the default on macOS and
+Linux; they skip themselves, saying so, when it is inside it.
 
 `pnpm stage` builds the folder that would be published and runs the package gate on it. It needs the maintainer's
 private leak needles, so it is for the maintainer; the rest of the gate does not.

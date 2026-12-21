@@ -2,13 +2,23 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const RUN_FOLDER = /^run-(\d+)-[0-9a-f]+$/
+const GROUP_FILE = /^(run-\d+-[0-9a-f]+)\.pgid$/
 const DEFAULT_GLOB = '.test-dist/tests/**/*.test.js'
 const GRACE_MS = 2000
 const STRAY_POLL_MS = 500
@@ -62,8 +72,15 @@ export function removeTree(path, err = process.stderr) {
  * rule the review workspaces' root follows. Returns a one-line reason when it is not, else undefined.
  */
 export function checkRoot(root) {
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  const stat = lstatSync(root)
+  let stat = lstatSync(root, { throwIfNoEntry: false })
+  if (stat === undefined) {
+    try {
+      mkdirSync(root, { recursive: true, mode: 0o700 })
+      stat = lstatSync(root)
+    } catch (error) {
+      return `${root} cannot be created (${error.code ?? error.message})`
+    }
+  }
   if (stat.isSymbolicLink()) return `${root} is a symbolic link`
   if (!stat.isDirectory()) return `${root} is not a folder`
   const uid = process.getuid?.()
@@ -72,14 +89,48 @@ export function checkRoot(root) {
   return undefined
 }
 
+// Flags of `node --test` (Node 22 and 24) that take a value, which may be the next argument: that argument is the
+// value, never a test file.
+const VALUE_FLAGS = new Set([
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-name-pattern',
+  '--test-skip-pattern',
+  '--test-concurrency',
+  '--test-timeout',
+  '--test-shard',
+  '--test-isolation',
+  '--test-rerun-failures',
+  '--test-coverage-include',
+  '--test-coverage-exclude',
+  '--test-coverage-branches',
+  '--test-coverage-functions',
+  '--test-coverage-lines',
+  '--test-global-setup',
+  '--experimental-test-isolation',
+  '--import',
+  '--require',
+  '-r',
+  '--conditions',
+  '-C',
+  '--env-file',
+  '--loader',
+])
+
 /**
  * Arguments for `node --test`: with none, every built test with the default concurrency. Flags alone are added to those
- * defaults; file paths (an argument with a `/` or ending in `.js`) replace only the glob. A `--test-concurrency` flag
- * replaces the default concurrency. A leading `--` (as `pnpm test -- ...` may pass) is dropped.
+ * defaults; file paths (an argument with a `/` or ending in `.js`, that is not the value of a flag) replace only the
+ * glob. A `--test-concurrency` flag replaces the default concurrency. A leading `--` (as `pnpm test -- ...` may pass)
+ * is dropped.
  */
 export function buildArgs(argv) {
   const given = argv[0] === '--' ? argv.slice(1) : argv
-  const hasFiles = given.some((a) => !a.startsWith('-') && (a.includes('/') || a.endsWith('.js')))
+  let hasFiles = false
+  for (let i = 0; i < given.length; i++) {
+    const arg = given[i]
+    if (VALUE_FLAGS.has(arg)) i++
+    else if (!arg.startsWith('-') && (arg.includes('/') || arg.endsWith('.js'))) hasFiles = true
+  }
   const hasConcurrency = given.some((a) => a.startsWith('--test-concurrency'))
   return [
     ...(hasConcurrency ? [] : [DEFAULT_CONCURRENCY]),
@@ -88,10 +139,31 @@ export function buildArgs(argv) {
   ]
 }
 
+/** The process group id recorded in a `.pgid` file, or undefined when there is none or it is not a group id. */
+function recordedGroup(file) {
+  try {
+    const pgid = Number(readFileSync(file, 'utf8').trim())
+    return Number.isInteger(pgid) && pgid > 1 ? pgid : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** True when some process is still in process group `pgid`; it never signals the group. */
+export function isGroupRunning(pgid) {
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch (error) {
+    return error.code !== 'ESRCH'
+  }
+}
+
 /**
  * Removes the run folders of earlier runs whose process is gone. Only a real folder named `run-<pid>-<hex>` directly
  * under `root` is touched: a link, any other name and a folder whose process still runs are left alone.
- * A folder that cannot be removed is reported on `err` and skipped; the sweep never stops the run.
+ * A run whose runner is gone but whose suite group (recorded beside the folder in `<folder>.pgid`) still has
+ * processes is still running, and its folder is kept. A folder that cannot be removed is reported on `err` and skipped; the sweep never stops the run.
  * Returns the names removed.
  */
 export function removeStaleRuns(
@@ -99,6 +171,7 @@ export function removeStaleRuns(
   running = isRunning,
   err = process.stderr,
   remove = removeTree,
+  groupRunning = isGroupRunning,
 ) {
   const removed = []
   let names
@@ -108,13 +181,20 @@ export function removeStaleRuns(
     return removed
   }
   for (const name of names) {
+    const orphan = GROUP_FILE.exec(name)
+    if (orphan && !names.includes(orphan[1])) rmSync(join(root, name), { force: true })
     const match = RUN_FOLDER.exec(name)
     if (!match) continue
     const path = join(root, name)
     const stat = lstatSync(path, { throwIfNoEntry: false })
     if (!stat || !stat.isDirectory()) continue
     if (running(Number(match[1]))) continue
-    if (remove(path, err)) removed.push(name)
+    const pgid = recordedGroup(`${path}.pgid`)
+    if (pgid !== undefined && groupRunning(pgid)) continue
+    if (remove(path, err)) {
+      removed.push(name)
+      rmSync(`${path}.pgid`, { force: true })
+    }
   }
   return removed
 }
@@ -194,6 +274,12 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     env,
   })
   const pgid = child.pid
+  const groupFile = `${runFolder}.pgid`
+  try {
+    writeFileSync(groupFile, String(pgid), { mode: 0o600 })
+  } catch {
+    // without it a later start-up sweep judges this folder by this runner's pid alone
+  }
   let signalled = 0
   const forward = (name) => () => {
     signalled = constants.signals[name]
@@ -217,7 +303,15 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     err.write(`run-tests: could not start node: ${suite.error.message}\n`)
     failed = true
   }
-  const stray = await strays(pgid)
+  let stray = []
+  try {
+    stray = await strays(pgid)
+  } catch (error) {
+    err.write(
+      `run-tests: could not list the suite's processes (${error.message}); they were not checked\n`,
+    )
+    failed = true
+  }
   if (stray.length > 0) {
     err.write(
       `run-tests: the suite left ${stray.length} process(es) running: ${stray.join(', ')}; ending them\n`,
@@ -232,6 +326,7 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     failed = true
   }
   removeTree(runFolder, err)
+  rmSync(groupFile, { force: true })
 
   if (signalled !== 0) return 128 + signalled
   if (suite.signal) return 128 + constants.signals[suite.signal]

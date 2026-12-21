@@ -3,7 +3,8 @@
 // error, and the refusal to start when a GitHub token variable is set.
 
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, it } from 'node:test'
@@ -301,5 +302,22 @@ describe('canary: the command', () => {
   it('refuses a scratch folder outside /tmp', async () => {
     const ran = await start(['/Users/nobody/x'], { PATH: process.env['PATH'] ?? '' })
     assert.equal(ran.exit.code, 2)
+  })
+
+  it('refuses a scratch folder under whatever TMPDIR names, and deletes nothing there', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'prowlet-canary-parent-'))
+    try {
+      const scratch = join(parent, 'scratch')
+      mkdirSync(scratch)
+      writeFileSync(join(scratch, 'keep'), 'x')
+      for (const target of [scratch, parent]) {
+        const ran = await start([target], { PATH: process.env['PATH'] ?? '', TMPDIR: parent })
+        assert.equal(ran.exit.code, 2, target)
+        assert.match(ran.stderr, /under \/tmp/)
+      }
+      assert.equal(existsSync(join(scratch, 'keep')), true)
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
+    }
   })
 })
