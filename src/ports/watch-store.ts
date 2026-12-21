@@ -1544,6 +1544,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     )
   }
 
+  /** The small values in `kv`, with what is not stored yet at its start value. */
+  const readState = (): WatchState => {
+    const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
+    for (const row of all('SELECT key, value FROM kv')) {
+      try {
+        state[row['key'] as string] = JSON.parse(row['value'] as string)
+      } catch {
+        // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
+        throw new StoreError(
+          `the state database holds an unreadable value for '${String(row['key'])}'`,
+          'sqlite-11',
+        )
+      }
+    }
+    return state as WatchState
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
@@ -1555,23 +1572,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(keepReviewDays) || keepReviewDays < 0) {
         throw new StoreError('keep_review_days must be a whole number of days from 0')
       }
-      return sweepRetention(db, { now, keepReviewDays, ...keep })
+      return sweepRetention(db, { now, keepReviewDays, state: readState, ...keep })
     },
 
     getState() {
-      const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
-      for (const row of all('SELECT key, value FROM kv')) {
-        try {
-          state[row['key'] as string] = JSON.parse(row['value'] as string)
-        } catch {
-          // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
-          throw new StoreError(
-            `the state database holds an unreadable value for '${String(row['key'])}'`,
-            'sqlite-11',
-          )
-        }
-      }
-      return state as WatchState
+      return readState()
     },
 
     patchState(patch) {

@@ -328,6 +328,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       const report = syncReserve() === null ? await watchOnce(deps) : null
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
+      // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
+      if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
       if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {

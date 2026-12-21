@@ -757,6 +757,17 @@ describe('prowlet start re-reads config.toml every turn', () => {
       assert.equal(r.sweeps[0]?.days, 3)
     })
 
+    it('sweeps in the same turn as the responses that made the clock trusted, whatever the poll interval', async () => {
+      const r = rig()
+      r.gh.on(
+        '/notifications?all=true&per_page=1',
+        json(200, [], { etag: 'W/"v1"', 'x-poll-interval': '3600' }),
+      )
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(r.sweeps.length, 1)
+    })
+
     it('does not sweep in a dry run', async () => {
       const r = rig()
       stopOnSleep(r, 3)

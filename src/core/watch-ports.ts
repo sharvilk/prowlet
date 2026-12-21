@@ -242,7 +242,7 @@ export type StoredDismissal = {
 /** The part of a review record a list needs: the job that made it and the findings it kept or refuted. */
 export type RecordFindings = Pick<StoredReviewRecord, 'jobId' | 'findings'>
 
-/** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
+/** A pull request the retention sweep tracks: when it was first found closed (the sweep's own time), and the `state_at` of the close read that stamp was made from (so a cleared stamp is not made again from the same read). Both are null until a stamp is made. */
 export type PullRetention = {
   repo: string
   number: number

@@ -97,7 +97,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   counting; it removes only what is already past the windows and says so in one line. A sweep runs only while GitHub's
   `date` header, read in the last ten minutes, agrees with the machine's clock to within a day (so a clock that jumped
   never ages anything out, and a Mac that slept sweeps within minutes of waking), and in a `--dry` service there is
-  none. A sent breaker or usage-limit notice is removed after 30 days. The pass-usage rows are kept for 400 days (`prowlet usage --days` says so when asked for more) and the daily review counts for 35.
+  none. A sent breaker, usage-limit or account notice is removed 30 days after it was sent, once its condition has ended. The pass-usage rows are kept for 400 days (`prowlet usage --days` says so when asked for more) and the daily review counts for 35.
   `history_rows_kept` now defaults to 20,000 and `notifications_kept` to 5,000, so `prowlet log` and the handled
   notifications no longer grow for ever; set either to 0 for the old keep-everything behaviour. Before this change the
   database grew without limit (about 0.25 MB a day, measured on one machine) and `keep_review_days` was read but

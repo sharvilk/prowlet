@@ -471,9 +471,10 @@ shown by `prowlet status` and `prowlet doctor`; the store takes the timeout as a
 `pull_retention(repo, number, closed_at, checked_at)` has a row for every pull request with a record or a question
 (`saveReviewRecord` and `enqueueTurn` make it with both times empty and never change an existing one) and, once the
 retention sweep has seen it, for every pull request the head-move pass read as closed or merged. `closed_at` is the time
-the pull request was first found closed or merged and `checked_at` the last time its state was read; the sweep sets
-`closed_at` from the state the head-move pass keeps on `head_seen` (`pull_state` `closed` or `merged`, at `state_at`) and
-sets it back to empty when a later read finds the pull request open again. `listPullRetention()` returns every row.
+of the sweep that first saw the pull request read as closed or merged, and `checked_at` is the `state_at` of that read
+(the state the head-move pass keeps on `head_seen`: `pull_state` `closed` or `merged`); both are set only when a stamp is
+made. `closed_at` is set back to empty when a later read finds the pull request open or when the pull request was written
+to after the stamp, and `checked_at` stays, so a cleared stamp is made again only from a newer close read. `listPullRetention()` returns every row.
 Retention (`core/retention.ts`) is a pure decision: given now, `[rereview] keep_review_days` (7 unless set; 0 keeps for
 ever) and the rows, `pullsPastRetention` lists the pull requests whose `closed_at` is set and at least that many whole
 days old; the sweep removes their records and questions. The rest is [below](#what-is-kept-and-for-how-long).
@@ -491,7 +492,7 @@ the first turn's own writes.
 No fresh trusted time, no sweep. GitHub's own time is the reference for the clock: every successful GitHub response
 carries a `date` header, and the service notes in memory, at most once a minute, the skew (that date minus its clock)
 and when it was read (`core/githubDate.ts`; the port stays pure, the wrapper only reads a header). Nothing of it is
-stored: a skew from an earlier run says nothing about this one. At each turn of the watch loop, before it works:
+stored: a skew from an earlier run says nothing about this one. The sweeper is asked at the top of each turn of the watch loop and again right after the turn's own GitHub reads, so a sweep follows the responses that made the skew fresh whatever GitHub's poll interval is (it is never asked inside a review):
 
 ```text
  skew read by this process within the last 10 minutes?
@@ -559,7 +560,7 @@ dismissed on GitHub (`dismissed_by_owner`, which keeps PRowlet from requesting c
 | `dismissed_findings` not undone, `change_requests` with `dismissed_by_owner = 1` | the newest 50,000 rows each, never removed with a pull request | the owner's own decisions; a dismissal keeps holding on every later review, and PRowlet does not request changes again by itself where he dismissed its request |
 | `approval_log` | the newest 50,000 rows (one per approved head), never removed with a pull request | it is the record behind "a head is never approved twice", also for a head whose approval the owner dismissed, so it must outlive the pull request's other rows; the cap is far beyond normal use |
 | `events` | the newest `history_rows_kept` (20,000 until set) by count, and a closed pull request's own rows go with it 30 days after the close (or `keep_review_days`, when longer), so the count is not the only bound | a log |
-| `notifications` | the newest `notifications_kept` (5,000 until set) handled rows, a sent condition notice (a tripped breaker or usage limit, which nothing marks touched) 30 days after it was sent, and a closed pull request's handled rows with it; a row still to be sent, and a sent `draft_ready` or `needs_you` row the inbox still lists (not yet seen handled), are never removed | a log; the count trims only rows nothing lists, so the inbox's own 1,000-candidate limit is not what the cap is compared with |
+| `notifications` | the newest `notifications_kept` (5,000 until set) handled rows, a sent notice about PRowlet itself (a tripped breaker, a usage limit, an account problem named by its episode), which nothing marks touched, 30 days after it was sent and only once its condition no longer stands (`conditionStands`: breaker still raised, pause still on, the account failure still the last one), and a closed pull request's handled rows with it; a row still to be sent, and a sent `draft_ready` or `needs_you` row the inbox still lists (not yet seen handled), are never removed | a log; the count trims only rows nothing lists, so the inbox's own 1,000-candidate limit is not what the cap is compared with |
 | `pass_usage` | 400 days by `at` | a log: `prowlet usage` shows what is kept (a little over a year), not every review since the first |
 | `review_days` | 35 days | only today's count is read; the rest is margin for a change of time zone |
 | `kv`, `repo_pins` | none needed | a fixed set of keys, and one row per watched repository |

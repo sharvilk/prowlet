@@ -22,7 +22,10 @@ import {
   USAGE_KEEP_DAYS,
 } from '../core/retention.js'
 import type { PullFacts } from '../core/retention.js'
+import type { NotificationCondition } from '../core/notifications.js'
+import { conditionStands } from '../core/touched.js'
 import type { RetentionSweep } from '../core/watch-ports.js'
+import type { WatchState } from '../core/watch-types.js'
 
 const DAY_MS = 86_400_000
 
@@ -31,6 +34,8 @@ type Row = Record<string, unknown>
 export type SweepInput = {
   now: number
   keepReviewDays: number
+  /** The small values in `kv`, read inside the sweep to tell which conditions still stand. */
+  state: () => WatchState
   historyRowsKept: number | null
   notificationsKept: number | null
 }
@@ -312,14 +317,39 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
         OWNER_DECISION_ROWS_KEPT - 1,
       ),
     )
-    count(
-      'notifications',
-      removed(
-        db,
-        `DELETE FROM notifications WHERE condition IS NOT NULL AND (notified_at IS NOT NULL OR dry = 1) AND created_at < ?`,
-        now - CONDITION_NOTICE_KEEP_DAYS * DAY_MS,
-      ),
-    )
+    // A notice about PRowlet itself (a breaker, a usage limit, an account problem) is marked touched only when its
+    // condition ends and a check sees it, so it goes by age, and never while its condition still stands.
+    const state = input.state()
+    const old = db
+      .prepare(
+        `SELECT id, condition, episode FROM notifications
+           WHERE (condition IS NOT NULL OR episode LIKE 'account\\_%' ESCAPE '\\')
+             AND (notified_at IS NOT NULL OR dry = 1) AND created_at < ?`,
+      )
+      .all(now - CONDITION_NOTICE_KEEP_DAYS * DAY_MS) as Row[]
+    const ended = old
+      .filter(
+        (row) =>
+          !conditionStands(
+            {
+              condition: (row['condition'] as NotificationCondition | null) ?? null,
+              episode: (row['episode'] as string | null) ?? null,
+            },
+            state,
+          ),
+      )
+      .map((row) => row['id'] as number)
+    for (let i = 0; i < ended.length; i += 300) {
+      const chunk = ended.slice(i, i + 300)
+      count(
+        'notifications',
+        removed(
+          db,
+          `DELETE FROM notifications WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+          ...chunk,
+        ),
+      )
+    }
     if (input.historyRowsKept !== null) {
       count(
         'events',

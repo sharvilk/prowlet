@@ -653,4 +653,53 @@ describe('condition notices', () => {
     store.sweepRetention(NOW, 7)
     assert.deepEqual(kinds(), ['needs_you/usage_limit', 'draft_ready/-'])
   })
+
+  const breaker = {
+    failures: 3,
+    firstJobId: null,
+    mixed: false,
+    trips: 1,
+    until: null,
+    raised: true,
+  }
+
+  it('stay while their condition still stands, and go once it has ended', () => {
+    add('needs_you', 'breaker', 40, false)
+    add('needs_you', 'usage_limit', 40, false)
+    store.patchState({ breaker, paused: true, pausedFor: 'usage-limit' })
+    store.sweepRetention(NOW, 7)
+    assert.equal(kinds().length, 2, 'a breaker still raised and a pause still on')
+    store.patchState({ breaker: { ...breaker, raised: false } })
+    store.sweepRetention(later(HOUR), 7)
+    assert.deepEqual(kinds(), ['needs_you/usage_limit'])
+    store.patchState({ paused: false })
+    store.sweepRetention(later(2 * HOUR), 7)
+    assert.deepEqual(kinds(), [])
+  })
+
+  it('also go for an account notice (named by its episode) 30 days on, never while the account problem stands', () => {
+    const account = (kind: string, daysAgo: number): void => {
+      db.prepare(
+        `INSERT INTO notifications (kind, title, created_at, notified_at, episode) VALUES ('needs_you', 't', ?, ?, ?)`,
+      ).run(NOW - daysAgo * DAY, NOW - daysAgo * DAY, `${kind}:${NOW - daysAgo * DAY}`)
+    }
+    account('account_mismatch', 40)
+    account('account_unavailable', 40)
+    account('account_mismatch', 10)
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: 'm', at: NOW } })
+    store.sweepRetention(NOW, 7)
+    const left = (): string[] =>
+      db
+        .prepare('SELECT episode FROM notifications ORDER BY id')
+        .all()
+        .map((r) => String(r['episode']).split(':')[0] as string)
+    assert.deepEqual(
+      left(),
+      ['account_mismatch', 'account_mismatch'],
+      'the standing mismatch stays, the unavailable one went, the new one stays',
+    )
+    store.patchState({ lastFailure: null })
+    store.sweepRetention(later(HOUR), 7)
+    assert.deepEqual(left(), ['account_mismatch'], 'ended: only the one under 30 days stays')
+  })
 })
