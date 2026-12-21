@@ -8,7 +8,7 @@ pnpm window:flows
 ```
 
 It runs every flow and exits 0 only when every step passed. To run the flows whose name contains some text, or to choose
-where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-` folder inside it and never touches files already there):
+where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-` folder inside it, keeps the four newest `run-` folders from earlier runs and removes older ones, and touches nothing else there):
 
 ```
 PROWLET_FLOWS_ONLY=palette pnpm window:flows
@@ -49,7 +49,39 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - A protocol call that Chrome does not answer in 30 seconds fails the run, naming the call, and every call still waiting
   is rejected when Chrome closes the connection, so a stopped browser ends the run instead of hanging it.
 - Chrome is started through the process port in its own process group and is stopped, with the server and the profile
-  folder, when the run ends or fails; the run does not leave a process behind.
+  folder, when the run ends or fails; the run does not leave a process behind. It is asked to close first
+  (`Browser.close`) and is signalled only if it has not ended within 5 seconds.
+
+## What a run may leave on the machine: nothing
+
+```
+  start ── remove screenshot runs past the newest 4 ── list Chrome's copy folder
+    │
+  run ──── profile folder (prowlet-flows-chrome-*) + state folder (prowlet-flows-state-*) in the temp folder
+    │
+  end ──── Browser.close, then a signal only if needed ── both folders removed, on failure and Ctrl-C too
+    └───── list Chrome's copy folder again: a new copy no process holds open fails the run, naming it
+```
+
+The folders a run touches:
+
+| Folder | What is there | What the run does |
+| --- | --- | --- |
+| `<temp>/prowlet-flows-chrome-*` | Chrome's throwaway profile | removed when Chrome ends |
+| `<temp>/prowlet-flows-state-*` | the server's state folder (token, notes) | removed when the server closes, or when it fails to start |
+| `<temp>/prowlet-window-flows/run-*` (or `PROWLET_FLOWS_SHOTS`) | the screenshots | kept for a person to look at; the 5 newest runs stay |
+| `$(getconf DARWIN_USER_TEMP_DIR)/../X/com.google.Chrome.code_sign_clone/` (macOS) | the copy of its app Chrome makes at start, about 1.5 GiB by `du` (an APFS clone) | none is made: Chrome starts with `--disable-features=MacAppCodeSignClone`; Chrome closed cleanly also removes its own |
+
+Chrome on macOS copies its app into that last folder when it starts and removes the copy only when it closes cleanly,
+so a Chrome ended by a signal used to leave one behind on every run. Measured on 2026-12-20 with Chrome 159: a run stopped
+by a signal left a copy; a run closed with `Browser.close` left none; a run started with the switch made none even when
+signalled. The check at the end lists the folder before and after and fails the run for a new copy that no process holds
+open (`lsof -t +D`; a copy the owner's own Chrome holds, if it started during the run, is not counted). On Linux, and
+where the folder does not exist, there is nothing to check. `tests/window/flowLeftovers.test.ts` covers the check, with
+the real `lsof` on macOS, and the screenshot limit.
+
+The owner's own Chrome, its profile and its copy are never read or touched; the run reads only the names in the copy
+folder and asks `lsof` which processes hold a new one.
 
 Seed rows added for the Backlog and Activity work: one repository with a long invented name
 (`acme-payments-platform/settlement-api`) that has a waiting item, a finished review and a backlog job (so the middle cut

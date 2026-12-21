@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { startChrome } from './chrome.js'
+import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
 import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
@@ -3049,7 +3050,10 @@ flow(
 
 async function main(): Promise<number> {
   await mkdir(SHOTS_ROOT, { recursive: true })
+  await pruneRuns(SHOTS_ROOT, KEEP_RUNS - 1)
   const SHOTS = await mkdtemp(join(SHOTS_ROOT, 'run-'))
+  const copies = await nodeCopyFolder()
+  const copiesBefore = copies.folder === null ? [] : await copies.list(copies.folder)
   let server: Server | null = null
   let chrome: Chrome | null = null
   let steps = 0
@@ -3142,6 +3146,14 @@ async function main(): Promise<number> {
     }
   } finally {
     await stop()
+  }
+  steps++
+  const left = await leftCopies(copies, copiesBefore)
+  if (left.length > 0) {
+    failures.push(`the run left a copy of Chrome behind: ${left.join(', ')}`)
+    console.log(`  FAIL  the run left no copy of Chrome\n        ${left.join(', ')}`)
+  } else {
+    console.log('  ok    the run left no copy of Chrome')
   }
   console.log(`\nflows ${flows.length}, steps ${steps}, failures ${failures.length}`)
   console.log(`screenshots: ${SHOTS}`)
