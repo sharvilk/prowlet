@@ -37,6 +37,12 @@ because GitHub's macOS runners are often out of capacity: a job GitHub never sta
 and a release still needs a passing macOS check on its commit. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
 `src/`, and are deterministic: a clock and a random source are passed in, never read from the machine.
 
+`pnpm test` runs the suite through `scripts/run-tests.mjs`, which gives the run a temp folder of its own and fails the
+run when a test leaves a folder or a process behind: a test cleans up after itself on every path, and the runner
+names whatever it did not. It also removes the folders of earlier runs that were killed. To run one built file:
+`node scripts/run-tests.mjs .test-dist/tests/ports/process.test.js` (after `pnpm exec tsc -p tsconfig.test.json`). How
+it works is in [`scripts/README.md`](scripts/README.md).
+
 `pnpm stage` builds the folder that would be published and runs the package gate on it. It needs the maintainer's
 private leak needles, so it is for the maintainer; the rest of the gate does not.
 

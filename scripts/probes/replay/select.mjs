@@ -7,6 +7,7 @@
 // environment holding no such variable, so it uses its own stored login and nothing from this shell.
 import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -55,7 +56,7 @@ const isDate = (text) =>
   !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) &&
   new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text
 const out = value('--out')
-if (out === undefined || !isUnderTemp(out)) bail(USAGE, 2)
+if (out === undefined || !isUnderTemp(out, ['/private/tmp', '/tmp', tmpdir()])) bail(USAGE, 2)
 for (const flag of ['--from', '--to']) {
   if (value(flag) !== undefined && !isDate(value(flag))) {
     bail(`${flag} needs a date as YYYY-MM-DD. ${USAGE}`, 2)

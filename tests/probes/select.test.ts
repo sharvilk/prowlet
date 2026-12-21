@@ -632,17 +632,18 @@ describe('the allow-list guard', () => {
 })
 
 describe('the temp-folder check', () => {
-  it('judges the real path: a link inside /tmp that leads out is refused', () => {
-    const base = existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
+  it('judges the real path: a link inside the temp folder that leads out is refused', () => {
+    const base = tmpdir()
+    const roots = [base]
     const dir = mkdtempSync(join(base, 'prowlet-tg-'))
     try {
       mkdirSync(join(dir, 'real'))
       symlinkSync('/usr', join(dir, 'link'))
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'real', 'x')), true)
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'link', 'x')), false)
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'link')), false)
-      assert.equal(tempGuard.isUnderTemp(base), false)
-      assert.equal(tempGuard.isUnderTemp('/usr/local/x'), false)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'real', 'x'), roots), true)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'link', 'x'), roots), false)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'link'), roots), false)
+      assert.equal(tempGuard.isUnderTemp(base, roots), false)
+      assert.equal(tempGuard.isUnderTemp('/usr/local/x', roots), false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -650,17 +651,18 @@ describe('the temp-folder check', () => {
 })
 
 describe('the temp-folder check and a dangling link', () => {
-  const base = existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
+  const base = tmpdir()
+  const roots = [base]
   it('refuses a link whose target is missing, even though the target would be outside', () => {
     const dir = mkdtempSync(join(base, 'prowlet-tg-'))
     const outside = join(mkdtempSync(join(tmpdir(), 'prowlet-away-')), 'not-yet')
     try {
       symlinkSync(outside, join(dir, 'dangling'))
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'dangling')), false)
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'dangling', 'deeper', 'm.json')), false)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'dangling'), roots), false)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'dangling', 'deeper', 'm.json'), roots), false)
       assert.throws(() => tempGuard.realOf(join(dir, 'dangling', 'x')), /leads nowhere/)
       // a plain missing path under the temp folder is still fine
-      assert.equal(tempGuard.isUnderTemp(join(dir, 'new', 'm.json')), true)
+      assert.equal(tempGuard.isUnderTemp(join(dir, 'new', 'm.json'), roots), true)
       // the folder the link points into really does not exist, so a write would have created it
       assert.equal(existsSync(outside), false)
     } finally {
@@ -671,7 +673,7 @@ describe('the temp-folder check and a dangling link', () => {
 })
 
 describe('select.mjs as a command, with a fake gh on the path', () => {
-  const base = existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
+  const base = tmpdir()
   const made: string[] = []
   after(() => {
     for (const dir of made) rmSync(dir, { recursive: true, force: true })
@@ -716,7 +718,12 @@ if (args[0] === 'search' && mode === 'private' && !args.includes('Revert')) {
       [join(process.cwd(), 'scripts/probes/replay/select.mjs'), ...argv],
       {
         cwd: process.cwd(),
-        env: { PATH: `${fake.bin}:${process.env.PATH ?? ''}`, HOME: fake.dir, ...extra },
+        env: {
+          PATH: `${fake.bin}:${process.env.PATH ?? ''}`,
+          HOME: fake.dir,
+          TMPDIR: tmpdir(),
+          ...extra,
+        },
         timeoutMs: 30_000,
       },
     )

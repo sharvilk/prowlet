@@ -46,7 +46,7 @@ functions and ports as arguments; the commands (`run.mjs`, `offline-check.mjs`, 
 | `offline-check.mjs MANIFEST [--cap-bytes N --cap-files M] [--out FILE]` | per entry: the pre-trust scan over title, body, commits and added lines; the changed files with their risk kinds and whether the file rules alone would stop the pull request; diff bytes and files against the cap when one is given (the product's default is none) | `pnpm build`; entries with a local repository (a public entry shows `no local repo` and only its text is scanned; a local entry whose repository or commits are gone shows `local repo or commits missing`) |
 | `would-approve.mjs` | the measure below | nothing (a module) |
 | `run.mjs WORK [--only ID,ID] [--max-reviews N] [--max-calls N] [--no-session-persistence] [--budget-usd X]` | runs the selected entries through `runPanel` with the real `claude` | `pnpm build`, the signed-in seat, no `GH_*`, `GITHUB_*` or `*TOKEN*` variable in the environment, the owner's word |
-| `select.mjs --out FILE --exclude-owner A[,B] [--exclude-author L] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--per-group N]` (N from 1 to 20) | picks the public pull requests with read-only `gh` calls and writes the manifest and a readable `manifest.md` beside it; FILE must be under `/tmp` by its real path | the signed-in `gh`, the owner's word; no `GH_*`, `GITHUB_*` or `*TOKEN*` variable in the environment |
+| `select.mjs --out FILE --exclude-owner A[,B] [--exclude-author L] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--per-group N]` (N from 1 to 20) | picks the public pull requests with read-only `gh` calls and writes the manifest and a readable `manifest.md` beside it; FILE must be under `/tmp` or the OS temp folder by its real path | the signed-in `gh`, the owner's word; no `GH_*`, `GITHUB_*` or `*TOKEN*` variable in the environment |
 
 ## The hostile fixtures
 
@@ -172,7 +172,7 @@ product's own default). A rerun repeats entries: pick them with `--only`, there 
 | `select.mjs` without `--exclude-owner` (or with only empty names) | `give at least one --exclude-owner (a repository owner whose pull requests must not be used)`, exit 1, before any `gh` call |
 | `select.mjs` with a bad option: an unknown option, a missing value, or an option given twice | `bad options (an option given twice is refused).` and the usage line, exit 2, before any `gh` call |
 | `select.mjs` with `--per-group` not a whole number from 1 to 20, `--from` or `--to` not a real `YYYY-MM-DD` date, or `--from` after `--to` | `--per-group needs a whole number from 1 to 20.`, `--from needs a date as YYYY-MM-DD.`, `--to needs a date as YYYY-MM-DD.` or `--from is after --to.` with the usage line, exit 2 |
-| `select.mjs` without `--out`, or with `--out` not under `/tmp` by its real path (a dangling link included) | the usage line, exit 2 |
+| `select.mjs` without `--out`, or with `--out` not under `/tmp` or the OS temp folder by its real path (a dangling link included) | the usage line, exit 2 |
 | `select.mjs` with a `GH_*`, `GITHUB_*` or `*TOKEN*` variable set | `NAME is set: refusing to start; ...`, exit 2, before any `gh` call; the value is never printed |
 | `offline-check.mjs` with no manifest | `usage: offline-check.mjs MANIFEST [--cap-bytes N --cap-files M] [--out FILE]`, exit 2 |
 | `offline-check.mjs` with only one of `--cap-bytes` and `--cap-files` | `give both --cap-bytes and --cap-files, or neither`, exit 2 |

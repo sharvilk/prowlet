@@ -45,6 +45,60 @@ Everything run by hand or by CI that is not the product itself.
 | `changelog-section.mjs <version> [--file <changelog>]` | prints one version's section of `CHANGELOG.md`, the notes of its GitHub release; the release workflow runs it before publishing and its output is the release body | nothing | `changelog-section: no "## [<version>]" section in the changelog`, `… section is empty` or `… over the size cap`, exit 1; no version, exit 2 |
 | `check-release-gate.mjs` | the release environment check, run by the `release-gate` job of `release.yml`, which `publish` needs: reads `GET /repos/{repo}/environments/release` and `.../deployment-branch-policies` from `api.github.com` (repository and owner from `RELEASE_GATE_REPO` and `RELEASE_GATE_OWNER`, the token from `GITHUB_TOKEN` when set; a refused token is retried anonymously, the repository being public) and fails unless the environment exists, a required-reviewers rule lists the owner as its one and only reviewer (a user, no second user and no team) and does not prevent self review, `can_admins_bypass` is false, `deployment_branch_policy` is exactly `protected_branches: false, custom_branch_policies: true`, and the policies are exactly one `tag` policy named `v*.*.*`. Anything missing or extra is a problem. `checkReleaseGate` is the pure function the tests and `check-repo-settings.mjs` use | nothing | one line per problem on stderr, exit 1: `the environment "release" does not exist`, `... has no required reviewers rule`, `the required reviewers do not list the owner <login>`, `the required reviewers must be the owner <login> alone, found <n> reviewers`, `the required reviewers rule prevents self review (prevent_self_review must be false for a solo release)`, `administrators can bypass the environment rules ...`, `deployments are not limited to custom policies ...`, `the environment has <n> deployment policies, expected exactly one`, `the deployment policy is not a tag policy`, `the deployment policies could not be read`, `no owner login was given, so the required reviewer cannot be checked`, `... is for the tag pattern "<x>", expected "v*.*.*"`; exit 2 with `release-gate: <path> answered HTTP <status>` (a non-200, optionally followed by `with a body that is not JSON`), `could not fetch <path>: <reason>` or the usage line when the two variables are unset or malformed; exit 0 prints `release-gate: the "release" environment is configured as expected` |
 | `check-repo-settings.mjs [owner/repo]` | the read-only settings check, run by the owner by hand with their own `gh` login at go-public and after each release (default: the identity file's repository, read when the command runs; an unreadable identity file exits 2 with one sentence): reads through `gh api -i` (an argument array, no shell, GETs only) and prints `ok` or `MISMATCH` per item. Items: `repo` (public; squash merge on, merge commit and rebase off; delete branch on merge; secret scanning, push protection and Dependabot security updates enabled), `actions/permissions` (`sha_pinning_required`), `actions/permissions/workflow` (read-only default token that cannot approve pull requests), `fork-pr-contributor-approval` (`all_external_contributors`), `about (description and topics)` (both non-empty), `community files` (README, LICENSE, code of conduct, CONTRIBUTING and a pull request template in the community profile, `SECURITY.md` and a file under `.github/ISSUE_TEMPLATE` read from the contents API, since the profile leaves out `SECURITY.md` and has no entry for YAML issue forms), `admins` (the owner is the only administrator; listing them needs a `gh` login with push access), `vulnerability-alerts` (HTTP 204), `private-vulnerability-reporting` (enabled), the rulesets `main` (branch, `~DEFAULT_BRANCH`, active, no bypass actors, exactly the rules deletion, non_fast_forward, pull_request squash-only and the three required checks `build & test (node 22)`, `build & test (node 24)` and `leak scan (tracked files)`; `build & test (macOS)` is a MISMATCH there, because GitHub's macOS pool is often out of capacity and the release's ci-gate requires it instead) and `release tags` (tag, `refs/tags/v*`, active, exactly creation, update and deletion, bypass only the Admin role, `RepositoryRole` 5), and `environment "release"` (through `checkReleaseGate`). `checkSettings` is pure; `ghGet` is the only part that starts `gh` | nothing | `MISMATCH  <item>: <what differs>` lines (`<field> is <actual>, expected <expected>` for the repo, Actions and reporting fields and for a ruleset's `target` and `enforcement`; `the description is empty`, `there are no topics`, `the community profile has no <file>`, `SECURITY.md is not on the default branch (HTTP <status>)`, `.github/ISSUE_TEMPLATE has no files`, `the administrators are [<logins>], expected only <owner>`, `HTTP <status>, expected 204 (enabled)`, `<n> rulesets are named "<name>", expected one`, `conditions must include exactly <ref> and exclude nothing`, `rules are [...], expected [...]`, `bypass_actors must be an empty list`, `bypass_actors must be exactly the Admin role (RepositoryRole 5)`, `pull_request allowed_merge_methods is ..., expected ["squash"]`, `required checks are [...], expected [...]`, and every message of the release gate row for the environment), exit 1 and `check-repo-settings: <n> item(s) with a MISMATCH`; a 404 for the environment, its deployment policies, `SECURITY.md` or `.github/ISSUE_TEMPLATE` is a MISMATCH, not a read failure; exit 2 with `check-repo-settings: <path> answered HTTP <status>` (any other status than 200, except 204 or 404 for `vulnerability-alerts`), `... answered HTTP 200 with a body that is not JSON`, `could not run gh: <reason>`, `gh api <path> gave no HTTP response (<first stderr line>)` (gh missing or not logged in), `<path> answered HTTP <403 or 404>: this gh login cannot list the repository's collaborators (it needs push access)`, `<path> answered HTTP <status> without a list`, `<repo path>/rulesets did not return a list`, or the usage line for a bad argument; a read failure wins over a mismatch; exit 0 prints `check-repo-settings: all items ok`. The real responses it was written against are in `tests/fixtures/release/` |
+| `run-tests.mjs [node --test arguments]` | run by `pnpm test` (so by `pnpm check` and CI, on Linux and macOS): runs the built suite so that a run leaves nothing behind, and fails the run that does. Details in "The test runner" below. With no arguments it runs every built test with `--test-concurrency=4`; with arguments they go to `node --test` as they are | `<os temp>/prowlet-tests/run-<pid>-<random>/`, removed at the end | exit 1 with `run-tests: the suite left N item(s) in its temp folder:` and one path per line; exit 1 with `run-tests: the suite left N process(es) running: <pids>; ending them`; `run-tests: could not start node: <message>`; otherwise the suite's own exit code |
+
+### The test runner
+
+A test that makes a folder or starts a process cleans up in its own `after` hook or `finally`, which does not run when
+the run is killed or cancelled. So the runner gives the whole run one parent that it can check and remove, and the next
+run removes what a dead run left.
+
+```text
+ pnpm test ──► rm -rf .test-dist && tsc -p tsconfig.test.json ──► node scripts/run-tests.mjs
+                                                                         │
+   <os temp>/prowlet-tests/                                              │ 1. remove run-<pid>-* whose pid is gone
+      run-4121-9f3a0c1d/   (a run that is over: pid 4121 is gone,        │    (never a link, never another name,
+                            removed by the next start)                   │     never a folder whose pid still runs)
+      run-5230-1b7e44aa/   ◄── this run's folder = TMPDIR of the suite   │ 2. mkdir run-<this pid>-<random>
+                                                                         │ 3. node --test, in its own process group,
+   node --test ──► every mkdtemp(tmpdir(), ...) lands in run-5230-...    │    TMPDIR = that folder
+                                                                         │ 4. after it exits: anything left in the folder?
+                                                                         │    any process still in the group?
+                                                                         ▼    then fail, name them, end the group
+                                                                  remove the run folder, exit
+```
+
+What the runner checks when the suite ends:
+
+- **Items left in the run folder.** Every entry directly inside `<os temp>/prowlet-tests/run-<pid>-<random>/` is a test
+  that did not clean up. The runner prints each path and exits 1, then removes the folder.
+- **Processes left in the group.** The suite runs in a process group of its own (the group id is the suite's pid);
+  after it exits the runner lists the group with `ps`. Every pid still there is printed, then ended with SIGTERM and,
+  after two seconds, SIGKILL, and the run exits 1. A process a test starts with its own group or session (`detached:
+  true`, `setsid`) is not in the suite's group and is not seen; such a test has to end its own process.
+- **Exit codes.** The suite's own failure wins and keeps its exit code. A pass with a leftover becomes exit 1.
+- **Signals.** SIGINT, SIGTERM and SIGHUP sent to the runner are passed to the whole suite group; the run folder is
+  removed afterwards without the leftover check, because a stopped run is expected to leave things.
+- **Node's compile cache** is switched off for the suite (`NODE_DISABLE_COMPILE_CACHE=1`): `npm`, which tests run,
+  would otherwise create a `node-compile-cache` folder in the run folder.
+
+Failures and what to do:
+
+| Output | Meaning | What to do |
+| --- | --- | --- |
+| `run-tests: the suite left N item(s) in its temp folder:` and paths | a test made a file or folder under `tmpdir()` and did not remove it on every path | find the test that names it (the folder's prefix), remove it in `after` or `finally`; a folder that the product itself makes (such as `prowlet-workspaces`) means the test should give the code its own temp parent or its own `TMPDIR` |
+| `run-tests: the suite left N process(es) running: pids; ending them` | a test started a process and did not end it | end it in `after` or `finally`; give a long-lived helper a limited life so a killed run cannot leave it |
+| `run-tests: could not start node: ...` | `node` could not be started | check the Node installation |
+
+To run one file through the runner (after `tsc -p tsconfig.test.json`):
+
+```bash
+node scripts/run-tests.mjs .test-dist/tests/ports/process.test.js
+```
+
+A folder left by a run that was killed stays in `<os temp>/prowlet-tests/` until the next `pnpm test`, which removes it
+because its pid is gone. `tests/ci/runTests.test.ts` runs the real runner on small suites that plant a folder and a
+process, and on one that leaves nothing, and covers the removal of earlier run folders.
 
 ### Private leak needles
 
