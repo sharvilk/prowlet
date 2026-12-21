@@ -349,13 +349,17 @@ export type StoredOutcome = Omit<
   approvalSettled: boolean
 }
 
-/** The kinds a count of finished work is made of. */
+/**
+ * The kinds a count of finished work is made of. `posted` is the Comment reviews alone; a request for changes (a posted
+ * review whose summary starts with the words of one) is counted as `requested`, never as a Comment.
+ */
 export type NotificationCounts = {
   draft_ready: number
   needs_you: number
   no_findings: number
   approved: number
   posted: number
+  requested: number
   failed: number
 }
 
@@ -708,6 +712,8 @@ export type WatchStore = NotificationStore & {
   adoptLostChangeRequest(jobId: number, reviewId: number, now: number): boolean
   /** The pull request's live row (`writing` or `standing`), or null. */
   liveChangeRequest(repo: string, number: number): StoredChangeRequest | null
+  /** The pull request's newest ledger row in any state (live or settled), or null when PRowlet never wrote a request there; read-only, for what the screens say. */
+  newestChangeRequest(repo: string, number: number): StoredChangeRequest | null
   /** The review ids of every ledger row of the pull request that has one, live or settled: the only reviews of the owner's account that are PRowlet's own, and never forgotten once the row is settled. */
   changeRequestIds(repo: string, number: number): number[]
   /** The live rows whose next check is due, in due order; `limit` is a positive integer or null. */
@@ -860,7 +866,11 @@ export type WatchStore = NotificationStore & {
    * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the
    * `notifications_by_time` index, so a read follows its window and not the table.
    */
-  listNotificationsOfKindSince(kind: NotifyKind, since: number, limit: number): StoredNotification[]
+  listNotificationsOfKindSince(
+    kind: NotifyKind | 'requested',
+    since: number,
+    limit: number,
+  ): StoredNotification[]
   /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */

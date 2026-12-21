@@ -362,6 +362,84 @@ describe('when nothing waits', () => {
   })
 })
 
+describe('a request for changes in the story', () => {
+  const posted = (summary: string): ReturnType<typeof pullView> =>
+    pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'posted', summary, counts: { blocker: 1 } })],
+      jobs: [job()],
+      outcomes: [
+        {
+          jobId: 1,
+          kind: 'posted',
+          repo: 'acme/api',
+          number: 412,
+          postedHead: A,
+          reviewId: 5,
+          outcomeAt: NOW,
+        } as never,
+      ],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+
+  it('says PRowlet requested changes, and a Comment as a Comment', () => {
+    assert.equal(
+      pullStory(posted('Requested changes: 1 blocker.'), null).happened,
+      `PRowlet requested changes on commit ${A.slice(0, 7)}.`,
+    )
+    assert.equal(
+      pullStory(posted('Not approved because: a check is failing.'), null).happened,
+      `PRowlet posted a Comment on commit ${A.slice(0, 7)}.`,
+    )
+  })
+
+  it('says it from the review notice when the outcome row is gone', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'posted', summary: 'Requested changes: 1 blocker.' })],
+      jobs: [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.match(pullStory(view, null).happened, /and requested changes\./)
+    assert.match(pullStory(view, null).pending ?? '', /Requested changes with no findings/)
+  })
+
+  it('does not show the words of a request as the reason an approval was held', () => {
+    const request = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'posted', summary: 'Requested changes: 1 blocker.' })],
+      jobs: [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const held = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [note({ kind: 'posted', summary: 'Not approved because: a conflict.' })],
+      jobs: [job()],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.equal(pullStory(request, detailOf({ postedKind: 'changes_requested' })).held, null)
+    assert.equal(
+      pullStory(held, detailOf({ postedKind: 'comment' })).held,
+      'Not approved because: a conflict.',
+    )
+  })
+})
+
 describe('which finding carries Dismiss', () => {
   it('gives the finding that holds the approval its holding id, once, and the others none', () => {
     const rec = record()

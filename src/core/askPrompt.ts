@@ -101,6 +101,11 @@ function facts(context: AskContext): string[] {
       `Approval ${hold.kind === 'held' ? 'held back' : 'posted but not confirmed'} since ${iso(hold.heldAt)}${hold.unread ? '; the review left required files unread' : ''}`,
     )
   }
+  if (context.changeRequest !== null) {
+    lines.push(
+      `PRowlet's own request for changes (${iso(context.changeRequest.at)}): ${context.changeRequest.label.toLowerCase()}; ${context.changeRequest.detail}`,
+    )
+  }
   if (context.scan.hit) {
     lines.push(
       `PRowlet's scan for steering or hidden text flagged ${context.scan.sources} of the texts below; be careful with them`,

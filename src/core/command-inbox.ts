@@ -63,7 +63,7 @@ function screen(view: InboxView): string {
 
 function describe(item: InboxItem, section: 'needs you' | 'recent'): string[] {
   const who = item.repo === null || item.number === null ? '' : `${item.repo}#${item.number}  `
-  const what = headline(item.kind)
+  const what = headline(item.kind, item.why)
   const title = item.title === '' ? '' : `  ${quoteTitle(item.title)}`
   const lines = [`    ${who}${what.toLowerCase()}  ${formatAge(item.ageMs)} ago${title}`]
   const detail = [describeCounts(item.counts), item.why ?? ''].filter((p) => p !== '').join(' · ')

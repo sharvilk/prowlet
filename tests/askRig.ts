@@ -95,6 +95,7 @@ export const READS = [
   'listDismissals',
   'pullSince',
   'listOpenApprovalHolds',
+  'newestChangeRequest',
   'listPullNotifications',
   'listPullJobs',
   'getState',
@@ -113,6 +114,7 @@ export function spyStore(
     listDismissals: () => [],
     pullSince: () => ({ seen: null, jobs: [] }),
     listOpenApprovalHolds: () => [],
+    newestChangeRequest: () => null,
     listPullNotifications: () => [notice()],
     listPullJobs: () =>
       [{ id: 1, via: 'user', ownerRequested: true, requestSpent: false }] as unknown as QueuedJob[],

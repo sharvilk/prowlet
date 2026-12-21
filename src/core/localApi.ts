@@ -79,6 +79,7 @@ import {
   isFinishedName,
   isGroupKey,
   needsYouDocument,
+  requestStateOf,
 } from './listsView.js'
 import { sinceOf as sinceNow } from './sinceNow.js'
 import type { Since, SinceRow } from './sinceNow.js'
@@ -346,6 +347,8 @@ export type ApiStore = Pick<
   | 'countReviewsEndedSince'
   | 'countFinishedByRepoSince'
   | 'listNotificationsOfKindSince'
+  | 'newestChangeRequest'
+  | 'liveChangeRequest'
   | 'getLatestRecordFindings'
   | 'getLatestReviewRecord'
   | 'changeMark'
@@ -448,7 +451,7 @@ const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
-  /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
+  /^\/api\/lists\/(needs-you|changes|requested|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
 const MEMORY_PATH = /^\/api\/memory(?:\/([^/]+)\/([^/]+))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const FINDING_PATHS: ReadonlySet<string> = new Set([
@@ -875,7 +878,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const reviewOf = (repo: string, number: number): ReviewNow | null =>
       reviewNow(jobs, repo, number, hold)
     return json(
-      finishedDocument(name, rows, counts, listDeps.authorOf, now, held, sinceOf, reviewOf),
+      finishedDocument(
+        name,
+        rows,
+        counts,
+        listDeps.authorOf,
+        now,
+        held,
+        sinceOf,
+        reviewOf,
+        (repo, number) => store.newestChangeRequest(repo, number),
+      ),
     )
   }
 
@@ -1104,6 +1117,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         holdSettingsOf(config, key),
         store.listDismissals(key, number),
         config.publishing.foldDuplicates,
+        store.liveChangeRequest(key, number)?.findingKeys ?? [],
       ),
     })
     const record = store.getLatestReviewRecord(key, number)
@@ -1127,6 +1141,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
+      request: requestStateOf(store.newestChangeRequest(key, number)),
       detail,
       story: pullStory(
         view,

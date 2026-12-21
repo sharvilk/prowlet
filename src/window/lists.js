@@ -27,6 +27,7 @@ import {
   pullName,
   SEVERITY_MARKER,
   severityParts,
+  shownKind,
 } from './render.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
@@ -42,6 +43,8 @@ const FINISHED_INTRO = {
   approved:
     'PRowlet approved these on GitHub, on the repositories where you turned approving on. Nothing here waits on you.',
   comments: 'PRowlet posted a Comment review on each of these. Nothing here waits on you.',
+  requested:
+    'PRowlet requested changes on each of these, on the repositories where you turned requesting on. Each row says whether its request stands or was taken back. Nothing here waits on you.',
   'no-findings':
     'These reviews found nothing to say, so PRowlet wrote no draft and posted nothing. Nothing here waits on you.',
   failed: 'These reviews did not finish: PRowlet gave up after its attempts ran out.',
@@ -680,20 +683,25 @@ function finishedTabs(current, outcomes) {
   return h(
     'nav',
     { class: 'ftabs', 'aria-label': 'Lists of the last 24 hours' },
-    Object.entries(FINISHED_ROUTES).map(([name, list]) =>
-      h(
-        'a',
-        {
-          class: name === current ? 'ftab on' : 'ftab',
-          href: `#/posted/${name}`,
-          'data-key': `ftab-${name}`,
-          'aria-current': name === current ? 'page' : null,
-        },
-        marker(list.tone),
-        h('span', { class: 'ltab-name' }, list.title),
-        h('span', { class: 'ltab-n' }, String(outcomes[list.outcome])),
+    Object.entries(FINISHED_ROUTES)
+      .filter(
+        ([name, list]) =>
+          name === current || list.outcome !== 'requested' || outcomes.requested > 0,
+      )
+      .map(([name, list]) =>
+        h(
+          'a',
+          {
+            class: name === current ? 'ftab on' : 'ftab',
+            href: `#/posted/${name}`,
+            'data-key': `ftab-${name}`,
+            'aria-current': name === current ? 'page' : null,
+          },
+          marker(list.tone),
+          h('span', { class: 'ltab-name' }, list.title),
+          h('span', { class: 'ltab-n' }, String(outcomes[list.outcome])),
+        ),
       ),
-    ),
   )
 }
 
@@ -706,9 +714,13 @@ function postedCell(row) {
         ? 'Approved with comments'
         : 'Approved'
       : row.kind === 'posted'
-        ? severities.length === 0
-          ? 'Comment posted'
-          : null
+        ? shownKind(row.kind, row.why) === 'requested'
+          ? severities.length === 0
+            ? 'Requested changes'
+            : null
+          : severities.length === 0
+            ? 'Comment posted'
+            : null
         : row.kind === 'no_findings'
           ? 'Nothing found, nothing posted'
           : 'Review did not finish'
@@ -723,6 +735,9 @@ function postedCell(row) {
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
     row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, row.why),
+    row.request === undefined || row.request === null
+      ? null
+      : h('span', { class: 'sub cut', title: row.request.detail }, row.request.label),
     againTag(row.review),
   )
 }

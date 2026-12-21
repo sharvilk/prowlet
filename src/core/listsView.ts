@@ -12,12 +12,14 @@ import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
+import { requestNowOf } from './requestNow.js'
 import { tilesOf } from './sinceNow.js'
 import type { QueuedJob } from './watch-types.js'
 import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem, ReviewNow } from './views.js'
-import type { NotificationCounts, RecordFindings } from './watch-ports.js'
+import type { RequestNow } from './requestNow.js'
+import type { NotificationCounts, RecordFindings, StoredChangeRequest } from './watch-ports.js'
 
 /** The version of every list document; it changes only when a field is removed or its meaning changes. */
 export const LISTS_VERSION = 1
@@ -50,14 +52,15 @@ const SEVERITY_RANK: Record<string, number> = {
 const rankOf = (severity: string): number =>
   Object.hasOwn(SEVERITY_RANK, severity) ? (SEVERITY_RANK[severity] as number) : 5
 
-export type FinishedName = 'changes' | 'approved' | 'no-findings' | 'failed'
+export type FinishedName = 'changes' | 'requested' | 'approved' | 'no-findings' | 'failed'
 
 /** Each finished list: the notification kind it lists and the true count of it in `outcomes24h`. */
 export const FINISHED_LISTS: Record<
   FinishedName,
-  { kind: NotifyKind; count: keyof NotificationCounts }
+  { kind: NotifyKind | 'requested'; count: keyof NotificationCounts }
 > = {
   changes: { kind: 'posted', count: 'posted' },
+  requested: { kind: 'requested', count: 'requested' },
   approved: { kind: 'approved', count: 'approved' },
   'no-findings': { kind: 'no_findings', count: 'no_findings' },
   failed: { kind: 'failed', count: 'failed' },
@@ -301,8 +304,18 @@ export type FinishedRow = {
   since?: Since | null
   /** Where the pull request's review stands now: queued again (with its place) or being reviewed again; null when neither. */
   review: ReviewNow | null
+  /** The Requested changes list only: whether PRowlet's request stands or was taken back, from the request ledger; null when the ledger has no row for the pull request. */
+  request?: RequestState | null
   at: string
   url: string | null
+}
+
+/** A request for changes as the ledger says it stands (see `requestNow.ts`), with its time as text. */
+export type RequestState = Omit<RequestNow, 'at'> & { at: string }
+
+export function requestStateOf(row: StoredChangeRequest | null): RequestState | null {
+  const now = requestNowOf(row)
+  return now === null ? null : { ...now, at: iso(now.at) }
 }
 
 export type FinishedDocument = {
@@ -312,7 +325,13 @@ export type FinishedDocument = {
   /** The true count of this kind in the last 24 hours (the number Home and the sidebar show). */
   total: number
   /** The true counts of all four lists, for the tabs between them. */
-  outcomes: { commented: number; approved: number; noFindings: number; failed: number }
+  outcomes: {
+    commented: number
+    requested: number
+    approved: number
+    noFindings: number
+    failed: number
+  }
   /** More rows exist than `rows` carries. */
   truncated: boolean
   /** Newest first, at most `FINISHED_ROWS`. */
@@ -378,9 +397,11 @@ export function finishedDocument(
   held?: FinishedDocument['held'],
   sinceOf?: (row: SinceRow & { repo: string; number: number }) => Since | null,
   reviewOf?: (repo: string, number: number) => ReviewNow | null,
+  requestOf?: (repo: string, number: number) => StoredChangeRequest | null,
 ): FinishedDocument {
   const total = counts[FINISHED_LISTS[name].count]
-  const withSince = sinceOf !== undefined && (name === 'changes' || name === 'approved')
+  const withSince =
+    sinceOf !== undefined && (name === 'changes' || name === 'requested' || name === 'approved')
   const listed = rows.map((n) => {
     const item = itemOf(n, now)
     const since =
@@ -406,6 +427,7 @@ export function finishedDocument(
     total,
     outcomes: {
       commented: counts.posted,
+      requested: counts.requested,
       approved: counts.approved,
       noFindings: counts.no_findings,
       failed: counts.failed,
@@ -429,6 +451,14 @@ export function finishedDocument(
           reviewOf === undefined || item.repo === null || item.number === null
             ? null
             : reviewOf(item.repo, item.number),
+        ...(name === 'requested'
+          ? {
+              request:
+                requestOf === undefined || item.repo === null || item.number === null
+                  ? null
+                  : requestStateOf(requestOf(item.repo, item.number)),
+            }
+          : {}),
         at: iso(item.at),
         url: item.url,
       }

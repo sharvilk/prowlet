@@ -1581,3 +1581,91 @@ describe('a question that counts as a minor', () => {
     assert.ok(!holding.includes('counts as one minor'), holding)
   })
 })
+
+describe('a request for changes on the page', () => {
+  const stands = {
+    stands: true,
+    label: 'Request stands',
+    detail: "PRowlet's request for changes on commit a1c2e3f is still on the pull request.",
+    head: HEAD,
+    at: '2026-11-25T20:40:00.000Z',
+  }
+  const takenBack = {
+    stands: false,
+    label: 'Request taken back',
+    detail:
+      "PRowlet's request for changes on commit a1c2e3f is taken back: the problems it listed are no longer in the pull request.",
+    head: HEAD,
+    at: '2026-11-25T20:50:00.000Z',
+  }
+
+  it('says whether the request stands or was taken back, and why, under the review', () => {
+    assert.match(allText(view({ request: stands })), /Request stands.*is still on the pull request/)
+    const back = allText(view({ request: takenBack }))
+    assert.match(back, /Request taken back/)
+    assert.match(back, /no longer in the pull request/)
+    assert.ok(!allText(view({ request: null })).includes('Request stands'))
+    assert.ok(!allText(view({})).includes('Request taken back'))
+  })
+
+  it('calls the outcome and the notice a request, and a Comment a Comment', () => {
+    const asRequest = view({
+      outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [
+        {
+          id: 9,
+          kind: 'posted',
+          repo: 'acme/api',
+          number: 412,
+          title: 'Add retry to the uploader',
+          commit: HEAD,
+          counts: { blocker: 1 },
+          why: 'Requested changes: 1 blocker.',
+          at: '2026-11-25T20:36:00.000Z',
+          ageMs: 24 * 60_000,
+          waiting: false,
+        },
+      ],
+    })
+    const text = allText(asRequest)
+    assert.ok(text.includes('Requested changes on GitHub'), text)
+    assert.ok(!text.includes('Posted a comment review'), text)
+    const asComment = view({
+      outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+      notifications: [
+        {
+          id: 9,
+          kind: 'posted',
+          repo: 'acme/api',
+          number: 412,
+          title: 'x',
+          commit: HEAD,
+          counts: null,
+          why: 'Not approved because: a check is failing.',
+          at: '2026-11-25T20:36:00.000Z',
+          ageMs: 24 * 60_000,
+          waiting: false,
+        },
+      ],
+    })
+    assert.ok(allText(asComment).includes('Posted a comment review'))
+  })
+
+  it('marks the finding the standing request rests on, and only that one', () => {
+    const hold = (id: string, restsRequest: boolean) => ({
+      f: {
+        id,
+        ref: 'r1',
+        dismissed: null,
+        restsRequest,
+      },
+      doc: { repo: 'acme/api', number: 412 },
+      head: HEAD,
+      now: NOW,
+    })
+    const note = 'request for changes on this pull request rests on this finding'
+    assert.ok(textOf(pull.findingCard(finding(), hold('F1', true))).includes(note))
+    assert.ok(!textOf(pull.findingCard(finding(), hold('F2', false))).includes(note))
+    assert.ok(!textOf(pull.findingCard(finding())).includes(note))
+  })
+})

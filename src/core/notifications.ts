@@ -15,7 +15,7 @@
 import { accountMismatchSentence } from './account.js'
 import { budgetReason, engineReason, failureSentence } from './history.js'
 import type { FailureKind as EngineFailureKind } from './engineTypes.js'
-import { headline } from './notifyEvent.js'
+import { REQUEST_PREFIX, headline } from './notifyEvent.js'
 import type { FindingCounts, NotifyEvent, NotifyKind } from './notifyEvent.js'
 import type { WaitingItem } from './reminder.js'
 
@@ -378,8 +378,7 @@ export const MAX_SUMMARY_CHARS = 300
 /** What the summary of an approval that carried comments starts with ("Approved with 2 minor findings (balanced mode)."). */
 export const APPROVED_WITH_PREFIX = 'Approved with '
 
-/** What the summary of a request for changes starts with ("Requested changes: 1 blocker, 2 major."). */
-export const REQUEST_PREFIX = 'Requested changes: '
+export { REQUEST_PREFIX }
 
 /** What the summary of a Comment starts with when a request for changes was decided and not made ("Not requested because: ..."). */
 export const REQUEST_NOT_MADE_PREFIX = 'Not requested because: '

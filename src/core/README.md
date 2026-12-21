@@ -2831,6 +2831,69 @@ closing, by being told to stop, by the owner's dismissals, or by a review that s
 records and the revoked dismissals are not carried. A history that cannot be read carries nothing, and says that no approval or request for
 changes of PRowlet's is being watched.
 
+## Where a request for changes shows (`requestNow.ts`, `notifyEvent.ts`, the screens)
+
+A request for changes is a posted review on GitHub, so its notification row is the one every Comment has (kind `posted`, no
+new kind, no new table). Every screen tells the two apart by one test, `isRequestSummary`: the row's summary starts with
+`Requested changes: ` (written by the publish step, for example `Requested changes: 1 blocker, 2 major.`). A "Not requested
+because: ..." Comment, a "Not approved because: ..." Comment and an approval whose text happens to begin that way are not requests.
+
+```text
+ notification row (kind posted, summary "Requested changes: ...")
+   │
+   ├─ store counts ───────────► `requested` (never in `posted`)   Home, tabs, sidebar, "Ended today"
+   ├─ store list 'requested' ─► the Requested changes list          rows carry the ledger's words (below)
+   ├─ headline(kind, summary) ► "Requested changes" (a Comment is "Review posted")
+   │                             desktop notice title, webhook text, `prowlet inbox`, terminal rows
+   ├─ menu bar recent row ────► "Requested changes · acme/api #N · 2 h"  (a Comment: "Commented")
+   └─ pull page, chat facts ──► request ledger (newest row of the pull request) ► `requestNowOf`
+
+ request ledger row ─► requestNowOf ─► { stands, label, detail, head, at }
+     standing   "Request stands"        PRowlet's request for changes on commit abc1234 is still on the pull request.
+     writing    "Request not confirmed" PRowlet was writing a request for changes on commit abc1234 and has not confirmed it yet.
+     cleared    "Request taken back"    ... is taken back: <why>        (fixed, owner_dismissed, stopped, closed, merged,
+                                                                           superseded, already_dismissed)
+     lost       "Request not found"     PRowlet could not find the request for changes it tried to write ...
+```
+
+What each screen does for a request, and what it never does:
+
+| Surface | A request is | Never |
+| --- | --- | --- |
+| Home: lists panel, sidebar, "Ended today" | its own tab, sidebar row and row, each shown only when a request finished in the window; its count is `outcomes24h.requested` | counted in `commented`, in `approved` or in the needs-you figure |
+| Finished list `#/posted/requested` (`/api/lists/requested`) | every request row, with `request`: whether it stands or was taken back, from the ledger | listed under Commented, whose total and rows hold no request |
+| A pull request's page | an outcome "Requested changes on GitHub", a line under the review's outcome that says "Request stands" or "Request taken back" and why, and a note on each finding the standing request rests on | shown as the reason an approval was held |
+| Terminal: dashboard, rows, pull page | an `outcomes today` row `requested` (only when above zero) and the word "requested changes" | "a Comment review posted" |
+| Menu bar | the recent row says "Requested changes" | any change to the icon, the count or the spoken name: a request is a recent result, not a need |
+| Notices, webhook | the headline `PRowlet: Requested changes`; the webhook's own fields (`kind` is still `posted`, `summary` still begins `Requested changes:`) | a new kind or key |
+| `prowlet inbox`, `inbox --json` | `requested changes` in the row; `kind` is `posted` and `why` carries the sentence | a new version: `INBOX_VERSION` stays 1, because no stored shape changed and no field was removed or changed its meaning (the document gains `requested` counts and a `requested` list, fields only added) |
+| `prowlet findings`, `dismiss-finding` | a marker on a finding the standing request rests on, and "and no longer requests changes" in the log line of its dismissal | the marker on any other finding |
+| `prowlet status`, `pause` | the standing requests (see the request-changes switch) | |
+| The chat | one fact line: whether PRowlet's own request stands now or was taken back, and why | guessing from the pull request's text |
+
+`NotificationCounts.requested` is made in SQL (`COUNT_NOTIFICATIONS_SQL`, `COUNT_REVIEWS_ENDED_SQL`): a `posted` row whose summary
+starts with the request words counts as `requested`, every other row keeps its kind, so the two counts always add up to what
+`posted` was before. `listNotificationsOfKindSince('requested', ...)` is the same rows; `'posted'` leaves them out.
+
+### `prowlet doctor`: requesting changes (`doctor-request.ts`)
+
+For each repository whose own entry has `request_changes = true` the doctor says, read-only:
+
+| Id | Status | When | Words |
+| --- | --- | --- | --- |
+| `request.entry.<owner/name>` | ok | the entry is its own (not `owner/*`) and says `publish = "post"` | `<repo>: may request changes (request_changes = true in its own entry, with publish = "post").` |
+| `request.entry.<owner/name>` | fail | it is not (`config.toml` normally refuses this first) | `<repo>: request_changes = true needs the repository's own entry with publish = "post"...` |
+| `request.dismissal.<owner/name>` | ok | the default branch's classic protection has no `dismissal_restrictions`, or the branch has no classic protection | `<repo>: its default branch's classic protection does not limit who may dismiss reviews (rulesets and organisation settings are not checked).` |
+| `request.dismissal.<owner/name>` | warn | `dismissal_restrictions` is set | `<repo>: its default branch limits who may dismiss reviews; your account may not be able to take back a request for changes here.` |
+| `request.dismissal.<owner/name>` | warn | classic protection cannot be read (it needs admin access to read) or the default branch cannot be read | `<repo>: whether its default branch limits who may dismiss reviews could not be read; if it does, your account may not be able to take back a request for changes here.` |
+| `request.switch` | ok | `prowlet request-changes` is off and a repository asks or a request stands | `prowlet request-changes is off: PRowlet requests no changes anywhere, and a review that would have is a Comment.` |
+| `request.stale.<owner/name>#N` | warn | a request stands on a repository whose own entry no longer says `request_changes = true` | `<repo>#N: a request for changes of PRowlet's still stands, but request_changes is not true in the repository's own entry any more.` |
+
+The one GitHub read is a GET of `/repos/{o}/{r}` (the default branch) and of its `/branches/{branch}/protection`; the state
+database is opened read-only and asked for `getState` and `listStandingChangeRequests`. Only classic protection is read: it is the place GitHub's API
+shows a limit on who may dismiss a review, and a ruleset shows none (not tried against a real repository, so a limit that
+only a ruleset or an organisation setting imposes is not seen; the "could not be read" warning is the safe answer to that).
+
 ## Head moves (`headMoves.ts`)
 
 What to do about a pull request whose head moved after PRowlet spoke on it. It is one pure function,
