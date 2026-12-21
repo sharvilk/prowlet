@@ -3533,6 +3533,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    requeueBudgetFailures(current, now) {
+      return run(
+        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
+           revived_at = ?
+         WHERE state = 'failed'
+           AND (failure = 'engine:budget'
+                OR (failure LIKE 'engine:budget:%' AND (? IS NULL OR CAST(SUBSTR(failure, 15) AS REAL) < ?)))
+           AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
+                     ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)`,
+        now,
+        now,
+        current,
+        current,
+      )
+    },
+
     countUnannouncedFailures() {
       return Number(
         get(

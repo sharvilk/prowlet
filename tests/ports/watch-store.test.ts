@@ -373,6 +373,48 @@ describe('the queue', () => {
     store.close()
   })
 
+  it('requeueBudgetFailures puts back a budget failure only when the budget was raised or removed', async () => {
+    const store = await openWatchStore(':memory:')
+    const reasons = [
+      'engine:budget:10',
+      'engine:budget:10',
+      'engine:budget:10.5',
+      'engine:budget',
+      'engine:other',
+    ]
+    reasons.forEach((reason, i) => {
+      store.saveCheck(check({ number: i + 1, checkedAt: i + 1 }), job({ number: i + 1 }))
+      store.releaseClaim(store.claimNext(10 + i)!.id, 20 + i, reason, 1)
+    })
+    assert.equal(
+      store.requeueBudgetFailures(10, 40),
+      1,
+      'an equal budget: only the one with no number',
+    )
+    assert.equal(store.requeueBudgetFailures(5, 41), 0, 'a lowered budget')
+    assert.equal(
+      store.requeueBudgetFailures(10.5, 42),
+      2,
+      'raised above 10: both, not the 10.5 one',
+    )
+    assert.equal(store.requeueBudgetFailures(11, 43), 1, 'raised above 10.5')
+    assert.equal(
+      store.requeueBudgetFailures(null, 44),
+      0,
+      'removed: nothing left but a job of another kind',
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.number, j.state]),
+      [
+        [1, 'queued'],
+        [2, 'queued'],
+        [3, 'queued'],
+        [4, 'queued'],
+        [5, 'failed'],
+      ],
+    )
+  })
+
   it('requeueDryReviews puts back the newest dry-done job of each pull request, and no other', async () => {
     const store = await openWatchStore(':memory:')
     for (const n of [1, 2, 3, 4])
