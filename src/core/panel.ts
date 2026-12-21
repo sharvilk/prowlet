@@ -150,8 +150,9 @@ export type PanelOptions = {
    */
   refutedHoldsApproval?: RefutedHolds
   /**
-   * The repository's `lowered_holds_approval`; absent means false. While false, a lens's minor does not stop the top-up:
-   * the verifier may lower it to a nit, and a lowered nit holds no approval. Only a major or a blocker stops it.
+   * The repository's `lowered_holds_approval`; absent means true. While true, any lens finding above a nit stops the
+   * top-up, because a minor the verifier lowers to a nit still holds the approval. Only with an explicit false does a
+   * minor not stop it: the verifier may lower it to a nit that holds nothing, so only a major or a blocker stops it.
    */
   loweredHoldsApproval?: boolean
   /**
@@ -974,15 +975,15 @@ async function runPasses(
   // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
   // could approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, and
   // the settings allow an approval. The decision comes before the verifier, so it counts only what the verifier cannot
-  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing unless the
-  // repository's `lowered_holds_approval` is true; then any lens finding above a nit counts), and a trace candidate
+  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing only when the
+  // repository sets `lowered_holds_approval = false`; otherwise any lens finding above a nit counts), and a trace candidate
   // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
   // nothing). A finding that does hold blocks later, at the cost of this one extra read-only pass.
   const afterLenses = coverageOf(coverageCalls)
   const targets = topUpTargets(afterLenses)
   const mode = options.topup ?? 'for_approval'
   const traceHolds = options.refutedHoldsApproval === 'all'
-  const loweredHolds = options.loweredHoldsApproval === true
+  const loweredHolds = options.loweredHoldsApproval !== false
   const surelyHolds = (lens: LensName, severity: Severity): boolean => {
     if (lens === 'trace') return traceHolds && isAboveNit(severity)
     return loweredHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'

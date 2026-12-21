@@ -11,7 +11,7 @@
 import { resolveConfigFile } from './doctor-config.js'
 import { getDefaultBranch, softRead } from './github-api.js'
 import { repoKey } from './github-parse.js'
-import { noteAsideHolds } from './publication-policy.js'
+import { loweredNitsHold, noteAsideHolds } from './publication-policy.js'
 import { readStaleApprovalRule } from './prStateReader.js'
 import type { StaleApprovalRule } from './prState.js'
 import { result } from './doctor-types.js'
@@ -75,12 +75,12 @@ function holdForOthersResult(repo: string, on: boolean): CheckResult {
       )
 }
 
-/** The repository's `lowered_holds_approval`, shown only when on (the default is off). */
+/** The repository's `lowered_holds_approval`, shown only when off (the default holds). */
 function loweredHoldsResult(repo: string): CheckResult {
   return result(
     `approval.lowered.${repo}`,
     'ok',
-    `${repo}: lowered_holds_approval is on; a finding the verifier or the tie-break lowered to a nit keeps PRowlet from approving.`,
+    `${repo}: lowered_holds_approval is off; a finding the verifier or the tie-break lowered to a nit no longer keeps PRowlet from approving.`,
   )
 }
 
@@ -160,7 +160,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
           )
     out.push(staleApprovalResult(pattern, rule, acknowledged))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
-    if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
+    if (!loweredNitsHold(settings.loweredHoldsApproval)) out.push(loweredHoldsResult(pattern))
     if (!noteAsideHolds(settings.noteAsideHoldsApproval)) out.push(noteAsideResult(pattern))
     if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
     if (settings.approvalMode === 'strict' || settings.approvalMode === 'lenient') {

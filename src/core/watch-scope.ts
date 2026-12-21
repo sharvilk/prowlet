@@ -102,7 +102,7 @@ export type PostSettings = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read` (default true). */
   approveRequiresFullRead: boolean
-  /** The repository's `lowered_holds_approval`: which earlier findings held an approval back (read again for a held approval). */
+  /** The repository's `lowered_holds_approval`: default true: a finding lowered to a nit holds an approval; false turns that off (read again for a held approval). */
   loweredHoldsApproval: boolean
   /** The repository's `note_aside_holds_approval` (default true): a held approval whose review set a finding aside by a note ends while it is true. */
   noteAsideHoldsApproval: boolean
@@ -123,7 +123,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   holdForOthers: true,
   publish: 'draft',
   approveRequiresFullRead: true,
-  loweredHoldsApproval: false,
+  loweredHoldsApproval: true,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   approvalMode: 'balanced',
@@ -316,8 +316,9 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         const v = value[key]
         if (v === undefined) continue
         // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
-        // value is refused on a pattern: lowered_holds_approval = true is the stricter one, and so is
-        // note_aside_holds_approval = true (its default).
+        // value is refused on a pattern. lowered_holds_approval = false is allowed there: it was the default before
+        // it became true, so an existing owner/* entry that spells it out stays valid, and approval itself still has
+        // to be switched on for one named repository. note_aside_holds_approval = true is its default.
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||

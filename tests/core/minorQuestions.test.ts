@@ -194,10 +194,10 @@ describe('the policy: a minor question is one minor', () => {
       COMMENT,
     )
     assert.deepEqual(decide(asked(1, 1, { dropped: 1 })), COMMENT)
-    assert.deepEqual(decide(asked(1, 1, { lowered: 1, nits: 1 })), WITH_COMMENTS)
+    assert.deepEqual(decide(asked(1, 1, { lowered: 1, nits: 1 })), COMMENT)
     assert.deepEqual(
-      decide(asked(1, 1, { lowered: 1, nits: 1 }), { loweredHoldsApproval: true }),
-      COMMENT,
+      decide(asked(1, 1, { lowered: 1, nits: 1 }), { loweredHoldsApproval: false }),
+      WITH_COMMENTS,
     )
     // A note that set a finding aside, or a gate, leaves a PASS with a question the Comment it always was.
     assert.deepEqual(decide(asked(1, 1, { heldByNote: 1 })), COMMENT)

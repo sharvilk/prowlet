@@ -43,6 +43,7 @@ const FINDINGS: KeptFinding[] = [
   kept({
     id: 'F2',
     severity: 'nit',
+    lowered: false,
     file: 'src/n.ts',
     text: 'Rename this variable\nIt is unclear.',
   }),

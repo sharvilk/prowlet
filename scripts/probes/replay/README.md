@@ -110,8 +110,8 @@ gate that reads it is an approval gate) and the decision is
 
 The rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
 after the approval-gates test (`approvalWhy`) only the nits row and the clean-PASS row are left. A redaction never
-changes a decision, and a finding the verifier lowered to a nit holds an approval only under `lowered_holds_approval =
-true`, which this input does not set, so it is one more nit. A verdict the panel's
+changes a decision, and a finding the verifier lowered to a nit holds an approval unless `lowered_holds_approval =
+false`; this input cannot tell a lowered nit from any other, so the measure counts it as a nit and its approvals can be higher than a repository on the default would post. A verdict the panel's
 own consistency check rejects (a forged PASS over a blocking finding) is not trusted and counts as false. If the policy
 ever returns `approve`, the measure throws instead of answering, because its input carries no publish setting or approval facts, so an approval means the gates changed and the rows must be re-derived.
 
