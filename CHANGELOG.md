@@ -74,9 +74,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
   does not set `lowered_holds_approval`: such a review is posted as a Comment that says a lowered finding is left to
-  you, instead of an approval. Set `lowered_holds_approval = false` in a repository's entry to get the old behaviour
+  you, or kept as a draft where the repository does not post, instead of an approval. Set `lowered_holds_approval = false` in a repository's entry to get the old behaviour
   back (a lowered nit is one more nit and may approve). `prowlet approvals status` and `prowlet doctor` now show the
-  setting when it is off. On the maintainer's last 42 reviews this changed the 2 approvals into Comments and nothing else.
+  setting when it is off. An approval PRowlet is holding when you upgrade is decided again under the new default, and
+  its history line says a lowered finding now holds it. Of the maintainer's 42 recorded reviews, the 2 that were
+  approved would not have been.
 - The state database moves from version 26 to 28: a review record can say it was a request for changes, and a request
   remembers the problems already fixed and whether it was dismissed on GitHub. An older PRowlet will not open it.
 - A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or

@@ -267,6 +267,27 @@ export function holdsWithoutDismissal(
   )
 }
 
+/**
+ * Why a held approval's findings hold it again, or null when none does: `dismissal` when a finding the owner had
+ * dismissed (a dismissal exists for it, live or undone) holds again, `lowered` when what holds is a nit that was lowered
+ * and no dismissal ever existed for it (the repository's setting now makes it hold), else `dismissal`.
+ */
+export function holdAgainReason(
+  record: ViewedRecord,
+  settings: HoldSettings,
+  dismissals: readonly StoredDismissal[],
+): 'dismissal' | 'lowered' | null {
+  const holding = holdingFindingsOf(record, settings, dismissals).filter(
+    (finding) => finding.dismissed === null && finding.setAsideByNote === null,
+  )
+  if (holding.length === 0) return null
+  const known = new Set(dismissals.map((entry) => entry.fingerprint))
+  const dismissedBefore = holding.some((finding) => known.has(finding.key))
+  return !dismissedBefore && holding.some((finding) => finding.kind === 'lowered')
+    ? 'lowered'
+    : 'dismissal'
+}
+
 /** Whether every finding a review set aside is still dismissed, and the dismissal still reaches it, in the dismissals as they are now. */
 export function stillSetAside(
   aside: readonly DismissedFinding[],

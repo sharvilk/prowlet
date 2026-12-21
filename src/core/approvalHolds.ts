@@ -40,7 +40,7 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { approvalsOn, codeSwitch } from './approvalSwitch.js'
-import { holdsWithoutDismissal } from './findingDismissals.js'
+import { holdAgainReason } from './findingDismissals.js'
 import { GithubError } from './github-errors.js'
 import type { PullWithText } from './github-api.js'
 import { asciiLower, markerFor } from './marker.js'
@@ -86,6 +86,8 @@ const SETTLED_LINES = {
   unconfirmed: 'an approval that was not confirmed was not found: nothing to take back',
   dismissal:
     'the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again',
+  lowered:
+    'the held approval ended: a finding lowered to a nit now holds the approval (lowered_holds_approval is true by default)',
   noteGone:
     'the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again',
   noteHolds:
@@ -428,14 +430,14 @@ function heldRecord(env: HoldEnv, hold: StoredApprovalHold): StoredReviewRecord 
   return record === null || record.jobId !== hold.jobId ? null : record
 }
 
-/** Whether the review that made this hold has a finding that holds the approval and that no live dismissal reaches now. */
-function dismissalUndone(
+/** Why the review that made this hold has a finding that holds the approval and that no live dismissal reaches now, or null when none does. */
+function holdAgain(
   env: HoldEnv,
   hold: StoredApprovalHold,
   record: StoredReviewRecord,
   settings: PostSettings,
-): boolean {
-  return holdsWithoutDismissal(
+): 'dismissal' | 'lowered' | null {
+  return holdAgainReason(
     record,
     {
       refutedHoldsApproval: settings.refutedHoldsApproval,
@@ -566,8 +568,10 @@ export async function reDecideHold(
     return 'done'
   }
   // The review set findings aside because the owner had dismissed them: an undone dismissal puts one back in the way.
-  if (dismissalUndone(env, hold, record, local.settings)) {
-    if (!env.dry) settle(env, hold, SETTLED_LINES.dismissal)
+  const again = holdAgain(env, hold, record, local.settings)
+  if (again !== null) {
+    if (!env.dry)
+      settle(env, hold, again === 'lowered' ? SETTLED_LINES.lowered : SETTLED_LINES.dismissal)
     return 'done'
   }
   // The review set findings aside by the owner's notes: the hold rests on them only while the notes stand and the
