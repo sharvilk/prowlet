@@ -510,6 +510,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
         log: '/home/test/.prowlet/prowlet.log',
       },
       readConfig: () => Promise.reject(new Error('no config may be read in this test')),
+      boundLog: () => Promise.resolve('missing' as const),
       systemTimeZone: () => 'UTC',
       openStore: () => Promise.reject(new Error('no state may be opened in this test')),
       openStateReadOnly: () => Promise.reject(new Error('no state may be opened in this test')),

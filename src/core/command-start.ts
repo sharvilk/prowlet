@@ -78,6 +78,9 @@ import {
 
 const SYNOPSIS = 'start [--dry]'
 
+/** How often the loop looks at the size of the service log. */
+const LOG_BOUND_EVERY_MS = 24 * 60 * 60 * 1000
+
 export async function startCommand(context: CommandContext): Promise<number> {
   const { args } = context
   const dry = args.length === 1 && args[0] === '--dry'
@@ -258,6 +261,22 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     watch: clockWatch,
   })
   let prefix = 'pass: nothing new'
+  // The service log is cut down when the loop first turns and then at most once a day; a failure is told once.
+  let nextLogBoundAt = 0
+  let logBoundFailed = false
+  const boundLog = async (): Promise<void> => {
+    // a clock set back by days would otherwise hold the next look for days
+    const now = clock.now()
+    if (now < nextLogBoundAt && now >= nextLogBoundAt - LOG_BOUND_EVERY_MS) return
+    nextLogBoundAt = clock.now() + LOG_BOUND_EVERY_MS
+    try {
+      await app.boundLog()
+    } catch {
+      if (!logBoundFailed)
+        say(`the service log could not be shortened: ${app.paths.log} may keep growing`)
+      logBoundFailed = true
+    }
+  }
   // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
@@ -323,6 +342,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       // between turns, once GitHub has answered and agrees with the clock; never in a dry run
       if (!dry) sweeper.run()
       await turn()
+      await boundLog()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null

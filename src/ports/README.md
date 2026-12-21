@@ -1046,8 +1046,8 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 
 ## history.ts: the history for `prowlet reset`
 
-`nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names four files and no others: `state.db`,
-`state.db-wal`, `state.db-shm` and `prowlet.log`, in the state folder.
+`nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names five files and no others: `state.db`,
+`state.db-wal`, `state.db-shm`, `prowlet.log` and `prowlet.log.1`, in the state folder.
 
 ```text
  readOld    state.db ─► opened read-write (migrations run) ─► the caller's start-up recovery ─► WAL checkpoint (TRUNCATE)
@@ -1445,7 +1445,7 @@ the job goes back with no attempt counted.
 ## app.ts: the real files behind the commands
 
 `nodeApp({ env, home, processes, clock, selfPid, rng?, warn? })` (`warn` is where a one-line warning from the service goes; `src/index.ts` gives it the error stream, which `prowlet log` shows when the service runs under launchd) builds the `AppPorts` the commands use: the paths
-(`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` and the `clones` folder; the folder is `~/.prowlet`, or
+(`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` (kept under about 5 MB, with its newest part in `prowlet.log.1`: see "logBound.ts") and the `clones` folder; the folder is `~/.prowlet`, or
 `$PROWLET_HOME` when that is an absolute path), `cloneStoreBytes` (the store's size, for `status`), `readConfig` (missing, unreadable, or its text, at most 256 KiB), the state database, the lock, GitHub
 (read-only, one instance, the token from `gh`), the review writer (`approvalWriter()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`
 is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` and `check-*` folders under `<temp>/prowlet-workspaces` and adds up their
@@ -1523,7 +1523,8 @@ commands print, is in [../core/README.md](../core/README.md#prowlet-remember-and
 | `<state folder>/config.toml` | `init` | 0600, in a folder made 0700 | the settings (the webhook address can be a secret) |
 | `~/Library/LaunchAgents/dev.prowlet.service.plist` | `service install`, `init` (macOS) | 0644 | the LaunchAgent that runs `prowlet start` |
 | `~/.config/systemd/user/prowlet.service` | `service install`, `init` (Linux) | 0644 | the systemd user unit that runs `prowlet start` |
-| `<state folder>/prowlet.log` | launchd or systemd, not PRowlet | the manager's | the service's output (the state folder is `~/.prowlet`, or `$PROWLET_HOME`) |
+| `<state folder>/prowlet.log` | launchd or systemd append to it; PRowlet only truncates it, in place (`logBound.ts`) | the manager's | the service's output (the state folder is `~/.prowlet`, or `$PROWLET_HOME`) |
+| `<state folder>/prowlet.log.1` | `start`, through `logBound.ts` | the log's own | the newest part (up to 1 MB) of the log as it was at its last cut |
 
 `files.ts` writes a file whole or not at all: the text goes to a temporary file in the same folder (created exclusively with
 the final mode, then `chmod`ed in case the umask cleared a bit), is flushed, and is renamed over the target; on any failure
@@ -1538,6 +1539,47 @@ Programs the setup commands start, always through the process port by file and a
 github.com`, `claude auth status`, `claude --version` and `claude --help` (`doctor` only), `launchctl print|bootstrap|bootout|kill SIGTERM|kickstart`, `systemctl --user daemon-reload|show|is-enabled|enable
 --now|restart|disable --now`, and `loginctl show-user <user> --property=Linger --value` (read-only; lingering is never turned on). None of them is asked for a token. Tests use in-memory files, a scripted terminal and a fake
 process port; nothing in them touches `~/Library/LaunchAgents`, `~/.config/systemd` or a real service manager.
+
+## logBound.ts: the service log's limit
+
+launchd and systemd append everything the service prints to `<state folder>/prowlet.log`, and nothing else shortens it.
+`boundLog(path)` (`app.boundLog()`) does, and `start` calls it when its loop first turns and then at most once a day.
+
+```text
+ prowlet.log  > 5 MB ?  ─ no ─► left alone (a missing log is fine too)
+        │ yes
+        ▼
+ read its last 1 MB, beginning at the first whole line
+        ▼
+ prowlet.log.1   written whole beside itself and renamed over the old .1   (the older .1 is gone)
+        ▼
+ prowlet.log     truncated to nothing in place: same file, same inode, never renamed or replaced
+```
+
+Right after a cut the two files hold about 6 MB at most; between looks (up to a day) the log grows by what the service prints, so it can pass 5 MB by up to a day's output. `.1` is always the newest part of the log as it was at the last cut.
+
+Why truncating in place is safe: the writer holds the file open and appends. systemd's `StandardOutput=append:` is
+documented to open it for appending, and launchd's `StandardOutPath` does too: on a running macOS service the log's
+two descriptors (standard output and error) carry the append flag (`lsof +fg` shows `AP`), measured on 2026-12-21.
+The tests use a child process that writes as an `O_APPEND` writer. An appending writer's next write lands at the new end, so no hole of zero bytes is left. The one loss
+is a line written between the moment the size is read and the truncation: the time the 1 MB read and `prowlet.log.1`'s
+write, flushes and rename take (measured on 2026-12-21 on a laptop disk: 5 to 16 ms for the whole cut of a 7 MB log; a slow
+disk makes it longer). `.1` holds the bytes as they are, so text that is not UTF-8 is not altered, and it begins at a whole
+line or, when the kept part has no newline, at a whole character. The file is never renamed, because the
+writer would go on writing to the renamed file.
+
+The file is opened with `O_RDWR | O_NOFOLLOW`, and the handle must be a plain file with the same device and inode as the
+first look, so a link or another file put at the path in between is refused with nothing touched. The identity is the device and the
+inode, so a file made after the original was deleted can share its inode on some file systems; the refusal of a link rests on
+`O_NOFOLLOW`, and a regular file at the same inode is a file the owner's own account wrote. The kept part begins at a
+whole line: when the byte before it is a newline the first line is kept; when it has no line to begin at (no newline, or a
+single line longer than 1 MB whose newline is its last byte) it begins at the first whole character, so `.1` is never empty.
+
+Errors: the log is a link or not a plain file, or was replaced between the look and the open (rejects: "the service log is not a plain file", nothing touched), `.1`
+cannot be written (the log is left whole), or any other file error. `start` catches each, prints once per run
+`the service log could not be shortened: <path> may keep growing` (never the error text) and tries again the next day.
+Tests: `tests/ports/logBound.test.ts` (real files and a child process appending while the cut runs) and
+`tests/core/start-command.test.ts` (the daily look and the one line).
 
 ## watch-runner.ts
 

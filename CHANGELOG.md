@@ -226,6 +226,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
+  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
+  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 - A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now

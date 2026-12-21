@@ -167,6 +167,9 @@ function rig() {
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
     /** The machine effects a chat question is answered with; none unless a test scripts them. */
     askIo: (() => Promise.reject(new Error('no question was expected'))) as () => Promise<AskIo>,
+    /** The instants the service log was looked at, and what each look does. */
+    boundCalls: [] as number[],
+    boundLog: (() => Promise.resolve('within')) as () => Promise<'missing' | 'within' | 'bounded'>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
     /** The login each `pinAccount` call was given, in order. */
@@ -209,6 +212,10 @@ function rig() {
       state: '/s.db',
       lock: '/s.lock',
       clones: '/s/clones',
+    },
+    boundLog: () => {
+      state.boundCalls.push(clock.now())
+      return state.boundLog()
     },
     readConfig: () =>
       Promise.resolve(
@@ -604,6 +611,43 @@ describe('prowlet start', () => {
         .join('|'),
       /the check failed: GitHub had an error/,
     )
+  })
+
+  it('looks at the service log when the loop starts and then at most once a day', async () => {
+    const r = rig()
+    r.state.onSleep = (n) => {
+      if (n === 30) r.clock.set(r.clock.now() + 24 * 60 * MIN)
+      if (n === 32) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(r.state.boundCalls.length, 2)
+    assert.equal(r.state.boundCalls[0], T0)
+    assert.ok(r.state.boundCalls[1]! - T0 >= 24 * 60 * MIN)
+  })
+
+  it('looks at the service log again when the clock is set back by days', async () => {
+    const r = rig()
+    r.state.onSleep = (n) => {
+      if (n === 1) r.clock.set(r.clock.now() - 3 * 24 * 60 * MIN)
+      if (n === 4) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.ok(r.state.boundCalls.length >= 2, 'it did not wait three days for the next look')
+    assert.ok(r.state.boundCalls[1]! < T0)
+  })
+
+  it('tells once that the service log could not be shortened and goes on', async () => {
+    const r = rig()
+    r.state.boundLog = () => Promise.reject(new Error('EACCES: /secret/path'))
+    r.state.onSleep = (n) => {
+      if (n === 1) r.clock.set(r.clock.now() + 25 * 60 * MIN)
+      if (n === 3) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.state.boundCalls.length, 2, 'it tried again a day later')
+    assert.equal(out.match(/the service log could not be shortened/g)?.length, 1)
+    assert.ok(!out.includes('/secret/path'))
   })
 
   it('puts reviews a crash left half-done back at boot, once, and not again on later turns', async () => {

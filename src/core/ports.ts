@@ -237,6 +237,11 @@ export type AppPorts = {
     log: string
   }
   readConfig(): Promise<ConfigFile>
+  /**
+   * Cuts the service log down when it is over its limit: the newest part goes to `prowlet.log.1` and `prowlet.log` is
+   * truncated in place. Rejects when it cannot; a missing log is not a failure.
+   */
+  boundLog(): Promise<'missing' | 'within' | 'bounded'>
   /** The machine's IANA time zone name. */
   systemTimeZone(): string
   /** Opens the state database. Rejects with an error named `StoreError` when it cannot be opened. */
