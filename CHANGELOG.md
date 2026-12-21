@@ -88,6 +88,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   budget in config.toml, or review it yourself" in `prowlet status`, the window, the notice and the history. A new
   commit, a raised or removed `review_budget_usd` or asking for a review again tries it again.
 
+### Fixed
+
+- The service no longer keeps a little memory for every chat poll (one every 2 seconds) and every GitHub read made with
+  its stop signal (the notification sender's). On
+  Node 24, 100,000 polls kept about 121 MB, which is about 50 MB for each day the service runs; now they keep almost
+  nothing.
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added

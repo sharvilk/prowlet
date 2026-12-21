@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
@@ -59,6 +59,21 @@ describe('makeCheckFolder', () => {
 })
 
 describe('the app clear check', () => {
+  // The app makes its check folder under the system temp folder, which creates the shared workspaces root there;
+  // a temp folder of the describe's own keeps that root from outliving the tests.
+  let ownTemp = ''
+  let savedTmpdir: string | undefined
+  before(async () => {
+    savedTmpdir = process.env.TMPDIR
+    ownTemp = await mkdtemp(join(tmpdir(), 'prowlet-test-'))
+    process.env.TMPDIR = ownTemp
+  })
+  after(async () => {
+    if (savedTmpdir === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = savedTmpdir
+    await rm(ownTemp, { recursive: true, force: true })
+  })
+
   const setup = async (answer: () => Promise<Ran>, stateHome = '/state-folder-for-test') => {
     const bin = await mkdtemp(join(tmpdir(), 'prowlet-bin-'))
     await writeFile(join(bin, 'claude'), '#!/bin/sh\n')

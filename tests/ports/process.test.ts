@@ -53,7 +53,7 @@ describe('process port', () => {
   })
 
   it('asks a program that runs too long to end, with SIGTERM', async () => {
-    const ran = await nodeProcesses.run(node, ['-e', 'setInterval(() => {}, 1000)'], {
+    const ran = await nodeProcesses.run(node, ['-e', 'setTimeout(() => {}, 60000)'], {
       ...base,
       timeoutMs: 300,
     })
@@ -67,7 +67,7 @@ describe('process port', () => {
       node,
       [
         '-e',
-        "console.log(process.pid); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+        "console.log(process.pid); process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)",
       ],
       { ...base, timeoutMs: 500, graceMs: 300 },
     )
@@ -90,7 +90,7 @@ describe('process port', () => {
   })
 
   it('does not mark a program that ended on SIGTERM as killed', async () => {
-    const ran = await nodeProcesses.run(node, ['-e', 'setInterval(() => {}, 1000)'], {
+    const ran = await nodeProcesses.run(node, ['-e', 'setTimeout(() => {}, 60000)'], {
       ...base,
       timeoutMs: 300,
     })
@@ -115,7 +115,7 @@ describe('process port', () => {
     const started = Date.now()
     const ran = await nodeProcesses.run(
       node,
-      ['-e', "process.stdout.write('x'.repeat(2_000_000)); setInterval(() => undefined, 1000)"],
+      ['-e', "process.stdout.write('x'.repeat(2_000_000)); setTimeout(() => undefined, 60000)"],
       { ...base, endAtCap: true },
     )
     assert.ok(Date.now() - started < 10_000, 'it did not wait for the timeout')
@@ -186,7 +186,7 @@ async function gone(pid: number): Promise<boolean> {
 const withGrandchild = (pidFile: string, stdio: string, after: string): string[] => [
   '-e',
   `const { spawn } = require('node:child_process');
-   const g = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: ${stdio} });
+   const g = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)"], { stdio: ${stdio} });
    g.unref();
    require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
    ${after}`,
@@ -216,7 +216,7 @@ describe('process port, process groups', () => {
     grandchildTest(async (pidFile, pid) => {
       const ran = await nodeProcesses.run(
         node,
-        withGrandchild(pidFile, "['ignore', 'ignore', 'ignore']", 'setInterval(() => {}, 1000)'),
+        withGrandchild(pidFile, "['ignore', 'ignore', 'ignore']", 'setTimeout(() => {}, 60000)'),
         { ...base, timeoutMs: 600, graceMs: 300, group: true },
       )
       assert.equal(ran.timedOut, true)
@@ -273,7 +273,7 @@ describe('process port, process groups', () => {
   it('ends the program when the signal is aborted, and says so', async () => {
     const controller = new AbortController()
     setTimeout(() => controller.abort(), 200)
-    const ran = await nodeProcesses.run(node, ['-e', 'setInterval(() => {}, 1000)'], {
+    const ran = await nodeProcesses.run(node, ['-e', 'setTimeout(() => {}, 60000)'], {
       ...base,
       group: true,
       signal: controller.signal,
@@ -286,7 +286,7 @@ describe('process port, process groups', () => {
   it('ends at once a program whose signal was already aborted', async () => {
     const controller = new AbortController()
     controller.abort()
-    const ran = await nodeProcesses.run(node, ['-e', 'setInterval(() => {}, 1000)'], {
+    const ran = await nodeProcesses.run(node, ['-e', 'setTimeout(() => {}, 60000)'], {
       ...base,
       signal: controller.signal,
     })
