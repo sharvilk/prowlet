@@ -204,8 +204,11 @@ export const APPROVAL_LOG_ROWS_KEPT = 50_000
 /** The owner's own decisions (dismissed findings, requests for changes he dismissed) are bounded only by this many newest rows each. */
 export const OWNER_DECISION_ROWS_KEPT = 50_000
 
-/** The sweep does nothing when the clock reads more than this past the newest time the database holds: a clock that jumped forward would otherwise age everything. */
+/** The sweep waits while the machine's clock differs from GitHub's by more than this: a clock that jumped would otherwise age everything out. */
 export const CLOCK_JUMP_MS = DAY_MS
+
+/** A condition notice (a tripped breaker, a usage limit) is kept this many days once sent: nothing marks one touched, so the inbox rule would keep it for ever. */
+export const CONDITION_NOTICE_KEEP_DAYS = 30
 
 /** The sweep runs once at start and then at most this often. */
 export const SWEEP_EVERY_MS = 3_600_000

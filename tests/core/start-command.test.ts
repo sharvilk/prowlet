@@ -122,6 +122,7 @@ type Rig = ReturnType<typeof rig>
 function rig() {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
+  gh.date = () => clock.now()
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/notifications?all=true&per_page=1', (_p, o) =>
@@ -746,13 +747,14 @@ describe('prowlet start re-reads config.toml every turn', () => {
   })
 
   describe('the retention sweep', () => {
-    it('runs once as the service starts, with keep_review_days from the settings, and not again inside the hour', async () => {
+    it('runs once GitHub has answered, with keep_review_days from the settings, and not again inside the hour', async () => {
       const r = rig()
       r.state.config = `${CONFIG}[rereview]\nkeep_review_days = 3\n`
       stopOnSleep(r, 3)
       await r.run('start')
       assert.ok(r.state.sleeps.length >= 3, 'the loop ran several turns')
-      assert.deepEqual(r.sweeps, [{ at: T0, days: 3 }])
+      assert.equal(r.sweeps.length, 1, 'once GitHub has answered, and not again inside the hour')
+      assert.equal(r.sweeps[0]?.days, 3)
     })
 
     it('does not sweep in a dry run', async () => {

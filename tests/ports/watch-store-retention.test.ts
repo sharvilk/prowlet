@@ -41,6 +41,8 @@ function later(by: number): number {
   return NOW + by
 }
 
+const HOUR = 3_600_000
+
 const ALL_PULL_TABLES = [
   'jobs',
   'pr_checks',
@@ -422,24 +424,6 @@ describe('the approval record', () => {
   })
 })
 
-describe('a clock that jumped forward', () => {
-  it('sweeps normally when the clock is within a day of the newest row, and skips, removing nothing, past it', () => {
-    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
-    seedPull(db, { number: 2, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
-    const before = counts(db)
-    const skipped = store.sweepRetention(NOW + 2 * DAY, 7)
-    assert.deepEqual([skipped.skipped, skipped.deleted], [true, {}])
-    assert.deepEqual(counts(db), before)
-    const normal = store.sweepRetention(NOW + DAY - 1, 7)
-    assert.equal(normal.skipped, false)
-    assert.equal(has('jobs', 1), false)
-  })
-
-  it('does not skip an empty database', () => {
-    assert.equal(store.sweepRetention(NOW, 7).skipped, false)
-  })
-})
-
 describe('a pull request nothing has touched', () => {
   it('keeps one with an owner dismissal, and forgets one without, after 200 quiet days', () => {
     seedPull(db, { number: 1, quietDays: 200, dismissal: true })
@@ -600,24 +584,73 @@ describe('what is still in the inbox, and a failed job still to be told', () => 
   })
 })
 
-describe('the clock guard', () => {
-  it('ignores a time more than a day ahead of the sweep, so a far-future value does not switch it off', () => {
-    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
-    store.patchState({ lastSearchAt: NOW + 500 * DAY })
-    const before = counts(db)
-    const swept = store.sweepRetention(NOW + 400 * DAY, 7)
-    assert.equal(swept.skipped, true)
-    assert.deepEqual(counts(db), before)
+describe('a stamp cleared by newer activity', () => {
+  const reopen = (): void => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 40, record: true })
+    db.prepare(
+      `INSERT INTO events (at, kind, repo, number, detail) VALUES (?, 'pass', 'acme/api', 1, 'x')`,
+    ).run(NOW - 3 * DAY)
+  }
+  const stamp = (): unknown =>
+    db.prepare('SELECT closed_at FROM pull_retention WHERE number = 1').get()?.['closed_at']
+
+  it('is not made again from the same read of the state, and the state the screens quote stays', () => {
+    reopen()
+    const seen = db.prepare('SELECT pull_state, state_at FROM head_seen WHERE number = 1').get()
+    store.sweepRetention(NOW, 7)
+    assert.equal(stamp(), null)
+    store.sweepRetention(later(HOUR), 7)
+    store.sweepRetention(later(2 * HOUR), 7)
+    assert.equal(stamp(), null, 'still open: nothing newer than the read it came from')
+    assert.equal(has('jobs', 1), true)
+    assert.deepEqual(
+      { ...db.prepare('SELECT pull_state, state_at FROM head_seen WHERE number = 1').get() },
+      { ...seen },
+    )
+  })
+
+  it('is made again from a newer read that finds it closed', () => {
+    reopen()
+    store.sweepRetention(NOW, 7)
+    db.prepare('UPDATE head_seen SET state_at = ?, last_read_at = ? WHERE number = 1').run(
+      NOW - DAY,
+      NOW - DAY,
+    )
+    const at = later(HOUR)
+    store.sweepRetention(at, 7)
+    assert.equal(stamp(), at)
+    store.sweepRetention(later(31 * DAY), 7)
+    assert.equal(has('jobs', 1), false, 'and its windows run from that stamp')
   })
 })
 
-describe('a clock GitHub agrees with', () => {
-  it('sweeps a database whose newest row is three days old, where the newest-row check alone would skip', () => {
-    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
-    store.patchState({ lastSearchAt: NOW - 3 * DAY })
-    assert.equal(store.sweepRetention(NOW, 7).skipped, true)
-    const trusted = store.sweepRetention(NOW, 7, true)
-    assert.equal(trusted.skipped, false)
-    assert.equal(has('jobs', 1), false)
+describe('condition notices', () => {
+  const add = (kind: string, condition: string | null, daysAgo: number, touched: boolean): void => {
+    db.prepare(
+      `INSERT INTO notifications (kind, repo, number, title, created_at, notified_at, last_touched_at, condition, episode)
+       VALUES (?, ?, ?, 't', ?, ?, ?, ?, ?)`,
+    ).run(
+      kind,
+      condition === null ? 'acme/api' : null,
+      condition === null ? 1 : null,
+      NOW - daysAgo * DAY,
+      NOW - daysAgo * DAY,
+      touched ? NOW : null,
+      condition,
+      condition === null ? null : `${condition}-${daysAgo}`,
+    )
+  }
+  const kinds = (): string[] =>
+    db
+      .prepare('SELECT kind, condition FROM notifications ORDER BY id')
+      .all()
+      .map((r) => `${r['kind']}/${r['condition'] ?? '-'}`)
+
+  it('go 30 days after they were sent though nothing marks them touched, and a draft in the inbox stays', () => {
+    add('needs_you', 'breaker', 31, false)
+    add('needs_you', 'usage_limit', 29, false)
+    add('draft_ready', null, 400, false)
+    store.sweepRetention(NOW, 7)
+    assert.deepEqual(kinds(), ['needs_you/usage_limit', 'draft_ready/-'])
   })
 })

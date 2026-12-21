@@ -1550,12 +1550,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       keep.notificationsKept = limits.notificationsKept
     },
 
-    sweepRetention(now, keepReviewDays, clockTrusted = false) {
+    sweepRetention(now, keepReviewDays) {
       checkNow(now)
       if (!Number.isSafeInteger(keepReviewDays) || keepReviewDays < 0) {
         throw new StoreError('keep_review_days must be a whole number of days from 0')
       }
-      return sweepRetention(db, { now, keepReviewDays, clockTrusted, ...keep })
+      return sweepRetention(db, { now, keepReviewDays, ...keep })
     },
 
     getState() {

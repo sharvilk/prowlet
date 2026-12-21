@@ -488,27 +488,30 @@ that removes anything prints one line with the rows removed per table (an upgrad
 windows at once); later sweeps are silent. The service never sweeps in a `--dry` run, and runs the first sweep before
 the first turn's own writes.
 
-GitHub's own time is the reference for the clock. Every successful GitHub response carries a `date` header, and the
-service records, at most once a minute, the skew (that date minus its clock) and when it was read in the state key
-`clockSkew` (`core/githubDate.ts`; the port stays pure, the wrapper only reads a header). Before each sweep:
+No fresh trusted time, no sweep. GitHub's own time is the reference for the clock: every successful GitHub response
+carries a `date` header, and the service notes in memory, at most once a minute, the skew (that date minus its clock)
+and when it was read (`core/githubDate.ts`; the port stays pure, the wrapper only reads a header). Nothing of it is
+stored: a skew from an earlier run says nothing about this one. At each turn of the watch loop, before it works:
 
 ```text
- newest recorded skew, read within 7 days ──► more than a day either way ──► skip the sweep, say so once
-                                          └─► within a day ───────────────► sweep; the newest-row check is not needed
- no skew, or one older than 7 days (or from the future) ──► sweep with the newest-row check
+ skew read by this process within the last 10 minutes?
+   no  ──► wait, silently; asked again at the next turn, so a sweep follows within a minute or two of the first
+           response after a start, a wake from sleep or the network coming back
+   yes ──► more than a day either way ──► skip, say so once ("differs from GitHub's by more than a day")
+       └─► within a day ──► sweep (at most once an hour)
 ```
 
-So a clock that jumped forward is caught as soon as one response arrives after the jump, and a machine that slept for
-days, whose clock and GitHub's moved together, sweeps normally even though every row in the database is old. The
-newest-row check (skip when the clock reads more than a day past the newest time the database holds: `events.at`,
-`jobs.updated_at`, the last search and the like; a time more than a day ahead of the sweep is not counted) covers only
-the time before the service has a recent skew: a first sweep, or a service that has not yet talked to GitHub. Not
-guarded: the sweep that runs right after a jump and before any response has been recorded at the new time (the last skew then reads as older than a week, so only the newest-row check stands, and it sees the jump only while the service has not yet written rows at the new time; the sweep runs before the turn's writes for that reason), and a service that cannot reach GitHub for a week, which sweeps on the newest-row check alone. `history_rows_kept` and `notifications_kept` are also applied as
+What this guards: a clock that jumped forward or back by more than a day (found by the first response after it, and
+the skew read before it is too old to count), a restart after a jump (the rows the start writes at the jumped time are
+not evidence), and a machine that slept (its sweep waits for the first answer, and then runs). A machine offline for
+any time simply waits; no error is raised. What it does not guard: a clock off by less than a day, and a GitHub whose
+`date` header is itself wrong. There is no check against the rows in the database any more: nothing needed it once
+the sweep waits for a fresh skew. `history_rows_kept` and `notifications_kept` are also applied as
 each row is written; both keep the newest N rows by count, so gaps in the ids do not shrink what is kept.
 
 ```text
  head_seen (what the head-move pass read: open, closed, merged, and when)
-      │  1. closed_at stamped on pull_retention with the sweep's own time, the first time the sweep sees it closed
+      │  1. closed_at stamped on pull_retention with the sweep's own time, the first time the sweep sees that read of it closed
       ▼
  facts of every pull request, one grouped read per table:
       closed_at · last activity (not the head-move pass's own reads) · live? · listed by the first start? · dismissed?
@@ -534,8 +537,11 @@ request as closed or merged, not with the time of that read: what the pass write
 the outcome and logs a line, a moment after reading) is then older than the stamp. A database upgraded to this version
 therefore counts its windows from its first sweep. A stamp counts only while nothing of the pull request (a job, check,
 dismissal, question, record, hold, request, notification or history row) is newer than it. A pull request written to
-after the stamp has reopened, and the sweep clears the stamp, and the state the pass kept, in the same pass, because the
-head-move pass reads only pull requests with an outcome, a hold or a request, and so may never read the reopening. A pull request never seen closed counts as closed at its last
+after the stamp has reopened, and the sweep clears the stamp in the same pass, because the head-move pass reads only pull
+requests with an outcome, a hold or a request, and so may never read the reopening. The state the pass kept on
+`head_seen` is left alone (screens say "closed as of" from it), and `pull_retention.checked_at` keeps the read the stamp
+was made from: a cleared stamp is not made again from that same read, only from a newer read that finds the pull
+request closed. A pull request never seen closed counts as closed at its last
 activity once that, and the pass's last read, are 180 days old, unless it has a `pr_checks.baseline` mark from the
 first start's listing or any owner dismissal: those two hold until a close is seen and its windows pass, so an old
 request is not reviewed as new if it comes back and a dismissal keeps holding. An open pull request that is neither
@@ -553,7 +559,7 @@ dismissed on GitHub (`dismissed_by_owner`, which keeps PRowlet from requesting c
 | `dismissed_findings` not undone, `change_requests` with `dismissed_by_owner = 1` | the newest 50,000 rows each, never removed with a pull request | the owner's own decisions; a dismissal keeps holding on every later review, and PRowlet does not request changes again by itself where he dismissed its request |
 | `approval_log` | the newest 50,000 rows (one per approved head), never removed with a pull request | it is the record behind "a head is never approved twice", also for a head whose approval the owner dismissed, so it must outlive the pull request's other rows; the cap is far beyond normal use |
 | `events` | the newest `history_rows_kept` (20,000 until set) by count, and a closed pull request's own rows go with it 30 days after the close (or `keep_review_days`, when longer), so the count is not the only bound | a log |
-| `notifications` | the newest `notifications_kept` (5,000 until set) handled rows, and a closed pull request's handled rows with it; a row still to be sent, and a sent `draft_ready` or `needs_you` row the inbox still lists (not yet seen handled), are never removed | a log; the count trims only rows nothing lists, so the inbox's own 1,000-candidate limit is not what the cap is compared with |
+| `notifications` | the newest `notifications_kept` (5,000 until set) handled rows, a sent condition notice (a tripped breaker or usage limit, which nothing marks touched) 30 days after it was sent, and a closed pull request's handled rows with it; a row still to be sent, and a sent `draft_ready` or `needs_you` row the inbox still lists (not yet seen handled), are never removed | a log; the count trims only rows nothing lists, so the inbox's own 1,000-candidate limit is not what the cap is compared with |
 | `pass_usage` | 400 days by `at` | a log: `prowlet usage` shows what is kept (a little over a year), not every review since the first |
 | `review_days` | 35 days | only today's count is read; the rest is margin for a change of time zone |
 | `kv`, `repo_pins` | none needed | a fixed set of keys, and one row per watched repository |
@@ -789,7 +795,7 @@ The keys of `kv` are the camelCase field names of the state (the list is checked
 <!-- kv-keys:start -->
 `firstStartAt` (when the first pass began), `baselineDone`, `baselineComplete`, `baselineScopes` (what the first search
 covered), `baselineAt` (when the first search finished), `notificationsEtag`, `notificationsSince`,
-`notificationsResume` (a long window being read across passes), `lastSearchAt`, `clockSkew` (GitHub's date minus the clock, and when it was read, for the retention sweep), `mode` (notifications or
+`notificationsResume` (a long window being read across passes), `lastSearchAt`, `mode` (notifications or
 search-only), `modeReason`, `notificationsProbeAt`, `login`, `teamIds`, `identityCheckedAt`, `lastFailure`,
 `lastPassAt`, `usageLimit` (the queue-wide pause a usage limit started: when it ends, how many limits in a row, which
 limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; empty before any limit and after a review worked),

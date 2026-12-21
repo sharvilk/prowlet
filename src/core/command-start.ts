@@ -49,7 +49,7 @@ import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
-import { recordGithubDate } from './githubDate.js'
+import { createClockWatch, recordGithubDate } from './githubDate.js'
 import { createRetentionSweeper } from './retentionSweeper.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
@@ -110,7 +110,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let state = first
   // `[limits] reserve_requests` (reserve.ts): every read is observed; the passes' reads are guarded, a review's own publish reads are not.
   const reserve = createReserve({ clock, limit: () => state.config.limits.reserveRequests })
-  const observed = reserve.observe(recordGithubDate(app.github(), { clock, store }))
+  const clockWatch = createClockWatch()
+  const observed = reserve.observe(recordGithubDate(app.github(), { clock, watch: clockWatch }))
   let deps: WatchDeps = {
     http: reserve.guard(observed),
     store,
@@ -254,6 +255,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     clock,
     keepReviewDays: () => state.config.rereview.keepReviewDays,
     say,
+    watch: clockWatch,
   })
   let prefix = 'pass: nothing new'
   // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
@@ -318,7 +320,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop,
     beside: () => sender?.kick(),
     async watch() {
-      // before the turn's own writes, so a clock that jumped is seen against the last run's rows; never in a dry run
+      // between turns, once GitHub has answered and agrees with the clock; never in a dry run
       if (!dry) sweeper.run()
       await turn()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.

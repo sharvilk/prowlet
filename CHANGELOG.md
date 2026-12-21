@@ -94,9 +94,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   you dismissed a finding is kept until it closes too; and one that was reopened or pushed to after it closed is kept.
   The approval record, the dismissals you made and the requests for changes you dismissed are never removed with a
   pull request. The windows count from the sweep that first sees a close, so the first start after the upgrade begins
-  counting; it removes only what is already past the windows and says so in one line. A sweep is skipped while the
-  machine's clock differs from GitHub's (read from the `date` header of its responses) by more than a day, and in a
-  `--dry` service there is none. The pass-usage rows are kept for 400 days (`prowlet usage --days` says so when asked for more) and the daily review counts for 35.
+  counting; it removes only what is already past the windows and says so in one line. A sweep runs only while GitHub's
+  `date` header, read in the last ten minutes, agrees with the machine's clock to within a day (so a clock that jumped
+  never ages anything out, and a Mac that slept sweeps within minutes of waking), and in a `--dry` service there is
+  none. A sent breaker or usage-limit notice is removed after 30 days. The pass-usage rows are kept for 400 days (`prowlet usage --days` says so when asked for more) and the daily review counts for 35.
   `history_rows_kept` now defaults to 20,000 and `notifications_kept` to 5,000, so `prowlet log` and the handled
   notifications no longer grow for ever; set either to 0 for the old keep-everything behaviour. Before this change the
   database grew without limit (about 0.25 MB a day, measured on one machine) and `keep_review_days` was read but

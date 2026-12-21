@@ -251,8 +251,7 @@ export type PullRetention = {
 }
 
 /** What one sweep removed: the rows lost by each table that lost any. */
-/** `skipped` is true when the sweep did nothing because the clock reads more than a day past the newest time the database holds. */
-export type RetentionSweep = { deleted: Record<string, number>; skipped: boolean }
+export type RetentionSweep = { deleted: Record<string, number> }
 
 /** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
 export type StoredApprovalHold = {
@@ -447,10 +446,9 @@ export type WatchStore = NotificationStore & {
    * and questions of pull requests closed `keepReviewDays` ago, every other row of those a month after the close
    * (or `keepReviewDays` when longer), old pass usage and review days, and the history and handled notifications past
    * the rows kept. `keepReviewDays` 0 keeps every pull request's rows. Rows a rule still needs are never removed.
-   * Unless `clockTrusted` (GitHub's clock agrees with this one), the sweep does nothing when `now` is more than a day past
-   * the newest time the database holds. Returns how many rows each table lost.
+   * Returns how many rows each table lost. The caller decides that `now` can be trusted.
    */
-  sweepRetention(now: number, keepReviewDays: number, clockTrusted?: boolean): RetentionSweep
+  sweepRetention(now: number, keepReviewDays: number): RetentionSweep
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
