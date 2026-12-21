@@ -1483,7 +1483,8 @@ npm rm -g prowlet
 the service leaves it in place and the other way round.
 
 PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
-database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to
+database `state.db`, `prowlet.log` (kept under about 6 MB: past 5 MB its newest megabyte moves to
+`prowlet.log.1`) and `clones/`. Neither command above deletes that folder; delete it by hand to
 remove everything. The service file is `~/Library/LaunchAgents/dev.prowlet.service.plist`, and `prowlet service
 remove` deletes it.
 

@@ -10,8 +10,8 @@
 //        ▼
 //   prowlet.log    ◄── truncated to nothing, in place (the file is never renamed or replaced)
 //
-// The writer holds prowlet.log open for appending (systemd's `append:` documents it; launchd is believed to do the
-// same), so after the truncation its next write lands at the new end of the file and leaves no hole. The one thing
+// The writer holds prowlet.log open for appending (systemd's `append:` documents it; launchd's descriptors carry the
+// append flag on a running service), so after the truncation its next write lands at the new end of the file and leaves no hole. The one thing
 // that can be lost is a line written in the few milliseconds between the copy and the truncation.
 
 import { lstat, open } from 'node:fs/promises'

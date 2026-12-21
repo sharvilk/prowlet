@@ -1392,9 +1392,9 @@ launchd and systemd append everything the service prints to `<state folder>/prow
 So the two files hold at most about 6 MB, and `.1` is always the newest part of the log as it was at the last cut.
 
 Why truncating in place is safe: the writer holds the file open and appends. systemd's `StandardOutput=append:` is
-documented to open it for appending; for launchd's `StandardOutPath` that is believed, not read from its documentation
-(the checks here were the service files in `core/service.ts`, and a test with a child process that appends as an
-`O_APPEND` writer). An appending writer's next write lands at the new end, so no hole of zero bytes is left. The one loss
+documented to open it for appending, and launchd's `StandardOutPath` does too: on a running macOS service the log's
+two descriptors (standard output and error) carry the append flag (`lsof +fg` shows `AP`), measured on 2026-12-21.
+The tests use a child process that writes as an `O_APPEND` writer. An appending writer's next write lands at the new end, so no hole of zero bytes is left. The one loss
 is a line written in the few milliseconds between the copy and the truncation. The file is never renamed, because the
 writer would go on writing to the renamed file.
 
