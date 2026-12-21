@@ -540,6 +540,9 @@ describe('a clone folder that is a link', () => {
     await git(work, 'config', 'user.email', 'a@example.com')
     await git(work, 'config', 'user.name', 'a')
     await git(root, 'init', '--quiet', '--bare', target)
+    // The dangling commit below is made in the bare target, which needs its own identity where none is global (CI).
+    await git(root, '--git-dir', target, 'config', 'user.email', 'a@example.com')
+    await git(root, '--git-dir', target, 'config', 'user.name', 'a')
     for (let n = 0; n < 12; n++) {
       await writeFile(join(work, `file${n}.txt`), `${n}\n`)
       await git(work, 'add', '.')
