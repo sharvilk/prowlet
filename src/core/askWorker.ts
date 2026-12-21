@@ -31,6 +31,7 @@ import type { AskResult } from './askRun.js'
 import { FAILURE_RESTART } from './chatTurns.js'
 import type { ChatTurn, TurnStage } from './chatTurns.js'
 import { errorCodeOf } from './engineTypes.js'
+import { forwardAbort } from './forwardAbort.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -90,9 +91,11 @@ export function createAskWorker(deps: AskWorkerDeps): AskWorker {
     }
     const waking = new AbortController()
     wake = waking
+    const release = forwardAbort(stop, waking)
     try {
-      await deps.sleep(ASK_POLL_MS, AbortSignal.any([stop, waking.signal]))
+      await deps.sleep(ASK_POLL_MS, waking.signal)
     } finally {
+      release()
       wake = null
     }
     kicked = false

@@ -21,6 +21,7 @@ import type { ChatTurn, NewChatTurn, TurnStage } from '../../src/core/chatTurns.
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
+import { watchedSignal } from '../watchedSignal.js'
 
 const T0 = Date.parse('2026-12-02T09:00:00Z')
 const MINUTE = 60_000
@@ -121,6 +122,8 @@ type Setup = {
   answer?: AskWorkerDeps['answer']
   worker?: AskWorkerStore
   askTimeoutMs?: number
+  /** Replaces the service's stop signal, to watch what is attached to it. */
+  stop?: AbortSignal
 }
 
 /** The store with some methods replaced, for a read or write that fails. */
@@ -143,7 +146,7 @@ function rig(setup: Setup = {}) {
     clock,
     log: (line) => logged.push(line),
     sleep: (ms, signal) => time.sleep(ms, signal),
-    stop: stop.signal,
+    stop: setup.stop ?? stop.signal,
     store: setup.worker ?? store,
     askTimeoutMs: () => setup.askTimeoutMs ?? 10 * MINUTE,
     answer: setup.answer ?? (async () => answered()),
@@ -175,6 +178,28 @@ const turnById = (id: number): ChatTurn => {
 const otherTurns = (): ChatTurn[] => store.listTurns('acme/api', 8, null, 12).turns
 
 describe('the chat worker', () => {
+  it('leaves nothing attached to the stop signal after many idle waits, and ends the wait when it aborts', async () => {
+    const watched = watchedSignal()
+    const r = rig({ stop: watched.signal })
+    await settle()
+    assert.equal(watched.attached(), 1, 'one listener for the wait in progress')
+    for (let round = 0; round < 50; round += 1) {
+      await r.time.tick()
+      assert.ok(watched.attached() <= 1, `round ${round}: at most the current wait is attached`)
+    }
+    watched.controller.abort()
+    await r.done
+    assert.equal(watched.attached(), 0)
+  })
+
+  it('ends an idle wait at once when the service is already stopping', async () => {
+    const watched = watchedSignal()
+    watched.controller.abort()
+    const r = rig({ stop: watched.signal })
+    await r.done
+    assert.equal(watched.attached(), 0)
+  })
+
   it('claims the oldest question, tells the stage as the run moves, and stores the answer with its figures', async () => {
     const stages: (TurnStage | null)[] = []
     const r = rig({
