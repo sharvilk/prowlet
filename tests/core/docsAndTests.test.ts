@@ -275,14 +275,30 @@ describe('readTargets', () => {
       'import Tabs from "@theme/Tabs"\n',
       'Words.\nexport const a = 1\n',
       '<script setup>\n</script>\n',
+      'Words.\nimport\tX from "y"\n',
+      'import{X} from "y"\n',
+      'Words.\nexport{ a }\n',
+      'Words.\nexport* from "y"\n',
+      '\uFEFFimport X from "y"\n',
+      '  import X from "y"\n',
+      '\timport X from "y"\n',
+      '  <script>\n',
       null,
     ]) {
       assert.equal(readTargets(coverage, changed(paths), withText(text)), null, String(text))
     }
     assert.equal(readTargets(coverage, changed(paths)), null, 'no text given')
-    assert.deepEqual(readTargets(coverage, changed(paths), withText('  import indented\n')), [
-      'docs/g.md',
-    ])
+    for (const text of [
+      'Important: read this.\n',
+      'exports are listed below.\n',
+      'import: what it means.\n',
+      'export-ready notes.\n',
+      'We import data. We export it too.\n',
+      '\uFEFFPlain words.\n',
+      'Use `import x` in code.\n',
+    ]) {
+      assert.deepEqual(readTargets(coverage, changed(paths), withText(text)), ['docs/g.md'], text)
+    }
   })
 
   it('does not ask for the text of a test file', () => {

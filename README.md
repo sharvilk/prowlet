@@ -285,8 +285,7 @@ documentation or test files, one small extra pass opens just those, at most 8, b
 rules, built by code from the path, the git mode and the text:
 
 - Documentation: a Markdown, reStructuredText or AsciiDoc file, or a readme, changelog, changes or history `.txt`,
-  with no path segment `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and no
-  line in its text that starts with `import `, `export ` or `<script` (a site generator compiles that as code). The text
+  with no path segment `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and no line that, after an optional byte-order mark and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or starts with `<script` (a site generator compiles that as code). That is all it checks: an MDX expression such as `{new Date().getFullYear()}`, a global component such as `<Tabs>` and a VitePress `{{ }}` are not caught. The text
   is read from the checkout (at most 256 KiB); a file that cannot be read is not documentation.
 - Test: Go `_test.go`; Python `test_*.py` or `*_test.py`; or `.test.` or `.spec.` before `js`, `jsx`, `mjs`, `cjs`,
   `ts`, `tsx`, `mts` or `cts`. Never under a path segment `node_modules`, `vendor`, `pages`, `app`, `routes`,

@@ -22,8 +22,10 @@
 //
 // A document is a Markdown, reStructuredText or AsciiDoc file (or one of the plain-text names for a readme,
 // changelog, changes or history file), with no path segment `commands`, `agents`, `rules`, `prompts` or `skills`
-// (tools load those as instructions), and whose text has no line that starts with `import `, `export ` or `<script`
-// (a site generator compiles such Markdown as code); a document whose text could not be read is not one.
+// (tools load those as instructions), and whose text has no line that, after an optional byte-order mark
+// and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or with
+// `<script`. That is all the check looks for: an MDX expression such as `{new Date().getFullYear()}`, a global
+// component such as `<Tabs>` and a VitePress `{{ }}` still pass. A document whose text could not be read is not one.
 // A test is a file whose name says it is one in a language where that keeps it out of the product: Go `_test.go`,
 // Python `test_*.py` or `*_test.py`, and `.test.` or `.spec.` before a JavaScript or TypeScript extension (js, jsx,
 // mjs, cjs, ts, tsx, mts, cts); never under a path segment `node_modules`, `vendor`, `pages`, `app`, `routes`,
@@ -82,7 +84,7 @@ const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
   'skills',
 ])
 /** A line that makes Markdown code to a site generator (MDX imports and exports, a Vue script block). */
-const CODE_LINE = /^(import |export |<script)/m
+const CODE_LINE = /^[ \t]*((import|export)[ \t{*]|<script)/m
 
 const folderNames = (path: string): string[] => path.toLowerCase().split('/').slice(0, -1)
 const baseOf = (path: string): string => path.toLowerCase().split('/').pop() ?? ''
@@ -97,7 +99,8 @@ export function isDocumentPath(path: string): boolean {
 }
 
 /** Whether the text of a document has no line a site generator would run as code; null (unreadable) is not plain. */
-export const isPlainText = (text: string | null): boolean => text !== null && !CODE_LINE.test(text)
+export const isPlainText = (text: string | null): boolean =>
+  text !== null && !CODE_LINE.test(text.replace(/^\uFEFF/, ''))
 
 function isTestPath(path: string): boolean {
   if (folderNames(path).some((folder) => NOT_TEST_FOLDERS.has(folder))) return false

@@ -6398,8 +6398,8 @@ these hold, on every side of a rename, by its path, its git modes and, for a doc
   the readme, changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case, with no path segment
   `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and the panel reads its text
   from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 256 KiB, of a regular
-  file, no link followed) and `isPlainText` finds no line that starts with `import `, `export ` or `<script` (a site
-  generator compiles such Markdown as code); a file whose text is absent, too long or unreadable, or a workspace with no
+  file, no link followed) and `isPlainText` finds no line that, after an optional byte-order mark and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or starts with `<script` (a site
+  generator compiles such Markdown as code; That is all it checks: an MDX expression such as `{new Date().getFullYear()}`, a global component such as `<Tabs>` and a VitePress `{{ }}` are not caught); a file whose text is absent, too long or unreadable, or a workspace with no
   `readText`, is not documentation;
 - or it is a test: Go `_test.go`; Python `test_*.py` or `*_test.py`; or `.test.` or `.spec.` before `js`, `jsx`, `mjs`,
   `cjs`, `ts`, `tsx`, `mts` or `cts`. These are the languages where the name keeps a file out of the product; a

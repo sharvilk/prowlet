@@ -14,7 +14,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
   that was read from the diff only is an ordinary documentation file (Markdown, reStructuredText or AsciiDoc whose text
-  has no code line, or a readme or changelog text file) or an ordinary test file (a `_test.go`, a `test_*.py` or
+  has no line starting with `import`, `export` or `<script`, or a readme or changelog text file) or an ordinary test file (a `_test.go`, a `test_*.py` or
   `*_test.py`, or a `.test.` or `.spec.` JavaScript or TypeScript file, never under a folder such as `pages`, `app`,
   `api`, `public` or `scripts`), and nothing else stands in the way (no sensitive file in the change, no finding that
   your approval mode would refuse anyway, budget left), one small extra pass opens just those files, at most 8, before
