@@ -584,9 +584,11 @@ not refuse: that ends as a forbidden tool and is retried through the circuit bre
 `claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
 60 (the circuit breaker).
 
-With `[clones] max_gib` unset, clones grow without limit and nothing prunes them: each is a full bare clone, and every
-fetched pull request adds to it. Set `max_gib` to have a new clone or fetch refused once the store is that big, and
-remove clones you no longer need yourself.
+Each clone is a full bare clone of the repository, and a review adds nothing lasting to it: the copies of a pull request
+a review fetched are dropped when the review ends, and git tidies the clone (never while a review is reading it).
+So a clone stays about the size of its repository plus the last day's reviews, and with `[clones] max_gib` unset there
+is no limit on the store, which holds one clone per repository PRowlet reviews. Set `max_gib` to have a new clone or
+fetch refused once the store is that big, and remove clones you no longer need yourself.
 
 With `pulls_per_pass` unset, the head-move pass re-reads every open pull request that has a recorded outcome: about 2
 GitHub requests for each, on every pass, every 5 minutes, so roughly 24 requests an hour for each such pull request

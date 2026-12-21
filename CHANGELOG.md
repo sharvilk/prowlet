@@ -83,6 +83,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
   budget in config.toml, or review it yourself" in `prowlet status`, the window, the notice and the history. A new
   commit, a raised or removed `review_budget_usd` or asking for a review again tries it again.
 
+### Fixed
+
+- PRowlet's copies of your repositories no longer grow with every review. Each review used to leave a reference to the
+  pull request it fetched (and to its base commit) in the copy for good, which kept every old version of every pull
+  request in it and stopped git from ever shrinking it. Now a review's references are removed when the review ends, however it ends
+  (posted, failed, superseded, dropped, stopped), and a question's when its answer is done. Once no review or question is
+  using a copy, git tidies it in the background, on its own threshold, keeping anything fetched in the last day. A tidy
+  never delays or fails a review; if one fails it is written once to the log. Copies made by earlier versions are cleaned
+  the first time one is tidied, so the space the old references held comes back. `[clones] max_gib` still has no default:
+  a copy now stays about the size of its repository.
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added
