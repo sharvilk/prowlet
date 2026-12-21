@@ -153,6 +153,7 @@ function harness(
       lock: '/s/prowlet.lock',
       clones: '/s/clones',
     },
+    boundLog: () => Promise.resolve('missing' as const),
     readConfig: () => Promise.resolve(state.config),
     systemTimeZone: () => 'America/Los_Angeles',
     openStore: () =>

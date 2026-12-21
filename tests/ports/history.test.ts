@@ -38,6 +38,18 @@ describe('what counts as history', () => {
 })
 
 describe('moving the history aside', () => {
+  it('moves the log’s newest part with the log, and present() names it', async () => {
+    await populate(['state.db', 'prowlet.log', 'prowlet.log.1', 'config.toml'])
+    assert.deepEqual(await nodeHistory(paths()).present(), [
+      'state.db',
+      'prowlet.log',
+      'prowlet.log.1',
+    ])
+    const moved = await nodeHistory(paths()).moveAside('20261210-101500')
+    assert.deepEqual(moved.moved, ['state.db', 'prowlet.log', 'prowlet.log.1'])
+    assert.deepEqual((await readdir(dir)).sort(), ['backups', 'config.toml'])
+  })
+
   it('moves the history files into a private backup folder and leaves everything else', async () => {
     await populate([
       'state.db',

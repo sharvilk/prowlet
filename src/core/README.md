@@ -672,6 +672,11 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
 after the start). `run --once` never runs it.
 
+`start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
+housekeeping. A log over
+5 MB is cut down to `prowlet.log.1` (its newest 1 MB) and emptied in place. A failure is said once, in one line that
+names the file and not the error, and the loop goes on; it is tried again the next day without saying so again.
+
 Properties the tests pin: one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
