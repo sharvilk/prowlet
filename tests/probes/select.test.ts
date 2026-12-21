@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
@@ -24,6 +24,7 @@ import type { GuardModule, SelectModule, TempGuardModule } from './replayModules
 const select = await loadReplay<SelectModule>('select-lib.mjs')
 const guard = await loadReplay<GuardModule>('gh-guard.mjs')
 const tempGuard = await loadReplay<TempGuardModule>('temp-guard.mjs')
+const tempRoots = tempGuard
 
 const SHA = (c: string): string => c.repeat(40)
 type Route = unknown
@@ -650,6 +651,44 @@ describe('the temp-folder check', () => {
   })
 })
 
+describe('the folders the replay tooling may write under', () => {
+  it('are /tmp and /private/tmp always, and the real path of the OS temp folder', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'prowlet-roots-'))
+    try {
+      const roots = tempRoots.tempRoots(temp, '/nonexistent-home')
+      assert.deepEqual(roots.slice(0, 2), ['/private/tmp', '/tmp'])
+      assert.equal(tempRoots.tempRoots(temp, '/usr').length, 3)
+      assert.equal(
+        tempGuard.isUnderTemp(`/tmp/prowlet-roots-none-${process.pid}/manifest.json`, [
+          '/private/tmp',
+          '/tmp',
+        ]),
+        true,
+      )
+      assert.equal(
+        tempGuard.isUnderTemp(`/private/tmp/prowlet-roots-none-${process.pid}/manifest.json`, [
+          '/private/tmp',
+          '/tmp',
+        ]),
+        true,
+      )
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('leave out an OS temp folder that is the home folder or inside it', () => {
+    const home = mkdtempSync(join(tmpdir(), 'prowlet-home-'))
+    try {
+      mkdirSync(join(home, 'tmp'))
+      assert.deepEqual(tempRoots.tempRoots(home, home), ['/private/tmp', '/tmp'])
+      assert.deepEqual(tempRoots.tempRoots(join(home, 'tmp'), home), ['/private/tmp', '/tmp'])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the temp-folder check and a dangling link', () => {
   const base = tmpdir()
   const roots = [base]
@@ -740,6 +779,26 @@ if (args[0] === 'search' && mode === 'private' && !args.includes('Revert')) {
           .split('\n')
           .map((l) => JSON.parse(l) as { args: string[]; env: string[] })
       : []
+
+  it('refuses an output folder under the home folder even when TMPDIR points there', async () => {
+    const fake = fakeBin('empty')
+    const folder = join(userInfo().homedir, `prowlet-select-refused-${process.pid}`)
+    try {
+      const ran = await go(
+        fake,
+        ['--out', join(folder, 'manifest.json'), '--exclude-owner', 'employer'],
+        {
+          TMPDIR: userInfo().homedir,
+        },
+      )
+      assert.equal(ran.exit.code, 2)
+      assert.match(ran.stderr, /usage: select\.mjs/)
+      assert.equal(existsSync(folder), false)
+      assert.equal(ghLog(fake).length, 0)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
 
   it('refuses a set token before any gh call, and never prints the value', async () => {
     for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'SOME_SERVICE_TOKEN', 'GH_HOST']) {

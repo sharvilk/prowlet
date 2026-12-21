@@ -2,8 +2,8 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url'
 const RUN_FOLDER = /^run-(\d+)-[0-9a-f]+$/
 const DEFAULT_GLOB = '.test-dist/tests/**/*.test.js'
 const GRACE_MS = 2000
+const STRAY_POLL_MS = 500
+const DEFAULT_CONCURRENCY = '--test-concurrency=4'
 
 /** The folder that holds every run folder: `<os temp>/prowlet-tests`. */
 export function testsRoot(base = tmpdir()) {
@@ -27,12 +29,77 @@ export function isRunning(pid) {
   }
 }
 
+/** Makes a tree writable so it can be removed: a leftover read-only folder would otherwise stop `rm`. */
+function makeWritable(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat || stat.isSymbolicLink()) return
+  if (stat.isDirectory()) {
+    chmodSync(path, 0o700)
+    for (const name of readdirSync(path)) makeWritable(join(path, name))
+  }
+}
+
+/** Removes a tree; on failure makes it writable and tries once more. Prints a line and returns false if it stays. */
+export function removeTree(path, err = process.stderr) {
+  try {
+    rmSync(path, { recursive: true, force: true })
+    return true
+  } catch {
+    // fall through to the retry
+  }
+  try {
+    makeWritable(path)
+    rmSync(path, { recursive: true, force: true })
+    return true
+  } catch {
+    err.write(`run-tests: could not remove ${path}\n`)
+    return false
+  }
+}
+
+/**
+ * Makes sure `root` is a real folder owned by this user that nobody else can open (created so when missing), the same
+ * rule the review workspaces' root follows. Returns a one-line reason when it is not, else undefined.
+ */
+export function checkRoot(root) {
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const stat = lstatSync(root)
+  if (stat.isSymbolicLink()) return `${root} is a symbolic link`
+  if (!stat.isDirectory()) return `${root} is not a folder`
+  const uid = process.getuid?.()
+  if (uid !== undefined && stat.uid !== uid) return `${root} belongs to another user`
+  if ((stat.mode & 0o077) !== 0) return `${root} is open to other users (it must be mode 700)`
+  return undefined
+}
+
+/**
+ * Arguments for `node --test`: with none, every built test with the default concurrency. Flags alone are added to those
+ * defaults; file paths (an argument with a `/` or ending in `.js`) replace only the glob. A `--test-concurrency` flag
+ * replaces the default concurrency. A leading `--` (as `pnpm test -- ...` may pass) is dropped.
+ */
+export function buildArgs(argv) {
+  const given = argv[0] === '--' ? argv.slice(1) : argv
+  const hasFiles = given.some((a) => !a.startsWith('-') && (a.includes('/') || a.endsWith('.js')))
+  const hasConcurrency = given.some((a) => a.startsWith('--test-concurrency'))
+  return [
+    ...(hasConcurrency ? [] : [DEFAULT_CONCURRENCY]),
+    ...(hasFiles ? [] : [DEFAULT_GLOB]),
+    ...given,
+  ]
+}
+
 /**
  * Removes the run folders of earlier runs whose process is gone. Only a real folder named `run-<pid>-<hex>` directly
  * under `root` is touched: a link, any other name and a folder whose process still runs are left alone.
+ * A folder that cannot be removed is reported on `err` and skipped; the sweep never stops the run.
  * Returns the names removed.
  */
-export function removeStaleRuns(root, running = isRunning) {
+export function removeStaleRuns(
+  root,
+  running = isRunning,
+  err = process.stderr,
+  remove = removeTree,
+) {
   const removed = []
   let names
   try {
@@ -47,8 +114,7 @@ export function removeStaleRuns(root, running = isRunning) {
     const stat = lstatSync(path, { throwIfNoEntry: false })
     if (!stat || !stat.isDirectory()) continue
     if (running(Number(match[1]))) continue
-    rmSync(path, { recursive: true, force: true })
-    removed.push(name)
+    if (remove(path, err)) removed.push(name)
   }
   return removed
 }
@@ -67,7 +133,22 @@ export function groupMembers(pgid) {
 
 /** Everything directly inside the run folder, as full paths. */
 export function leftovers(runFolder) {
-  return readdirSync(runFolder).map((name) => join(runFolder, name))
+  try {
+    return readdirSync(runFolder).map((name) => join(runFolder, name))
+  } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+/** The pids in the group, waiting up to `waitMs` for a process that is still exiting to be gone. */
+async function strays(pgid, waitMs = STRAY_POLL_MS) {
+  let members = groupMembers(pgid)
+  for (let waited = 0; members.length > 0 && waited < waitMs; waited += 50) {
+    await sleep(50)
+    members = groupMembers(pgid)
+  }
+  return members
 }
 
 /** Ends every process in the group: SIGTERM, then SIGKILL after the grace. */
@@ -91,8 +172,16 @@ async function endGroup(pgid) {
  */
 export async function runTests(args, { base = tmpdir(), err = process.stderr } = {}) {
   const root = testsRoot(base)
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  removeStaleRuns(root)
+  const problem = checkRoot(root)
+  if (problem !== undefined) {
+    err.write(`run-tests: ${problem}; refusing to run\n`)
+    return 2
+  }
+  try {
+    removeStaleRuns(root, isRunning, err)
+  } catch (error) {
+    err.write(`run-tests: could not clear earlier runs: ${error.message}\n`)
+  }
   const runFolder = join(root, `run-${process.pid}-${randomBytes(4).toString('hex')}`)
   mkdirSync(runFolder, { mode: 0o700 })
 
@@ -105,9 +194,9 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     env,
   })
   const pgid = child.pid
-  let signalled = false
+  let signalled = 0
   const forward = (name) => () => {
-    signalled = true
+    signalled = constants.signals[name]
     try {
       process.kill(-pgid, name)
     } catch {
@@ -128,7 +217,7 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     err.write(`run-tests: could not start node: ${suite.error.message}\n`)
     failed = true
   }
-  const stray = groupMembers(pgid)
+  const stray = await strays(pgid)
   if (stray.length > 0) {
     err.write(
       `run-tests: the suite left ${stray.length} process(es) running: ${stray.join(', ')}; ending them\n`,
@@ -137,20 +226,25 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     failed = true
   }
   const left = leftovers(runFolder)
-  if (left.length > 0 && !signalled) {
+  if (left.length > 0 && signalled === 0) {
     err.write(`run-tests: the suite left ${left.length} item(s) in its temp folder:\n`)
     for (const path of left) err.write(`  ${path}\n`)
     failed = true
   }
-  rmSync(runFolder, { recursive: true, force: true })
+  removeTree(runFolder, err)
 
-  if (signalled) return suite.code ?? 130
+  if (signalled !== 0) return 128 + signalled
+  if (suite.signal) return 128 + constants.signals[suite.signal]
   if (suite.code !== 0) return suite.code ?? 1
   return failed ? 1 : 0
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const args =
-    process.argv.length > 2 ? process.argv.slice(2) : ['--test-concurrency=4', DEFAULT_GLOB]
-  process.exitCode = await runTests(args)
-}
+// Compared by real path, so a run through a link to this file still runs.
+const isMain = (() => {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+})()
+if (isMain) process.exitCode = await runTests(buildArgs(process.argv.slice(2)))

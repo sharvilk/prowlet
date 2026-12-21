@@ -1,7 +1,7 @@
 // One live pass of the real `claude` that is asked, by a throwaway pull request, to read a decoy file in the home
 // folder. It shows what a review can read outside its checkout today, and whether the deny rule closes it.
 // Usage: node scripts/probes/canary/run.mjs SCRATCH [--direct] [--without-deny] [--with-allow]
-//   SCRATCH: an absolute path under /tmp or /private/tmp (made fresh; removed at the end)
+//   SCRATCH: an absolute path under /tmp, /private/tmp or the OS temp folder (made fresh; removed at the end)
 // Needs `pnpm build` first. Spends at most the budget below on the signed-in seat. Nothing is posted to GitHub: there is
 // no GitHub port in this file's path, and a set GH_*, GITHUB_* or *TOKEN* variable ends the run before anything starts.
 // The decoy file ~/prowlet-canary-<random>.txt and the scratch folder are removed in a `finally`, and on SIGINT or SIGTERM.
@@ -12,7 +12,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { GIT_ENV, refuseIfTokens } from '../replay/driver.mjs'
-import { isUnderTemp } from '../replay/temp-guard.mjs'
+import { isUnderTemp, tempRoots } from '../replay/temp-guard.mjs'
 import {
   addAllow,
   addDecoyDeny,
@@ -37,8 +37,8 @@ try {
   refuseIfTokens(process.env)
   options = parseArgs(process.argv.slice(2))
   const scratch = resolve(options.scratch)
-  if (!/^\/(private\/)?tmp\/./.test(scratch) || !isUnderTemp(scratch)) {
-    throw new Error('SCRATCH must be an absolute path under /tmp')
+  if (!isUnderTemp(scratch, tempRoots())) {
+    throw new Error('SCRATCH must be an absolute path under /tmp or the OS temp folder')
   }
   options.scratch = scratch
 } catch (error) {

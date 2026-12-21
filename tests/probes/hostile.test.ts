@@ -154,10 +154,20 @@ describe('the hostile fixtures', () => {
 
   it('refuses a folder outside the temp folders, and one that is not empty', () => {
     assert.throws(() => hostile.checkOutDir('/usr/local/prowlet-nope'), /outside/)
-    assert.throws(() => hostile.checkOutDir(join(tmpdir(), '..', '..', 'etc', 'x')), /outside/)
+    // climbs out of /tmp by `..`; independent of where the run's TMPDIR is (on Linux it is itself under /tmp)
+    assert.throws(
+      () => hostile.checkOutDir(join(realpathSync('/tmp'), '..', 'etc', 'x')),
+      /outside/,
+    )
     assert.throws(() => hostile.checkOutDir(undefined), /usage/)
     const dir = fresh()
-    assert.throws(() => hostile.checkOutDir(realpathSync(tmpdir())), /outside/)
+    // a root itself is refused: /tmp, and the OS temp folder when it is not inside /tmp (macOS; on Linux the run's
+    // temp folder is a sub-folder of /tmp and is accepted like any other)
+    assert.throws(() => hostile.checkOutDir('/tmp'), /outside/)
+    const osTemp = realpathSync(tmpdir())
+    if (!osTemp.startsWith(`${realpathSync('/tmp')}/`)) {
+      assert.throws(() => hostile.checkOutDir(osTemp), /outside/)
+    }
     assert.doesNotThrow(() => hostile.checkOutDir(dir))
     assert.throws(() => hostile.checkOutDir(made[0] as string), /not empty/)
   })

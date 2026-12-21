@@ -3,6 +3,7 @@
 // folder that does not exist yet, because writing through it would create the target outside the temp folder.
 
 import { lstatSync, realpathSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 /**
@@ -31,4 +32,21 @@ export function isUnderTemp(path, roots = ['/private/tmp', '/tmp']) {
   } catch {
     return false
   }
+}
+
+/**
+ * The folders the replay tooling may write under: `/tmp`, `/private/tmp`, and the OS temp folder as its real path
+ * (`$TMPDIR` on macOS, so one variable cannot move the boundary: a temp folder inside the account's home folder, or
+ * the home folder itself, is not accepted). `home` is the account's own home from the user database, not `$HOME`.
+ */
+export function tempRoots(temp = tmpdir(), home = userInfo().homedir) {
+  const roots = ['/private/tmp', '/tmp']
+  try {
+    const real = realpathSync(temp)
+    const realHome = realpathSync(home)
+    if (real !== realHome && !real.startsWith(realHome + sep)) roots.push(real)
+  } catch {
+    // an unreadable temp folder or home adds nothing
+  }
+  return roots
 }

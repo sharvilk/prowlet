@@ -76,7 +76,17 @@ What the runner checks when the suite ends:
   after it exits the runner lists the group with `ps`. Every pid still there is printed, then ended with SIGTERM and,
   after two seconds, SIGKILL, and the run exits 1. A process a test starts with its own group or session (`detached:
   true`, `setsid`) is not in the suite's group and is not seen; such a test has to end its own process.
-- **Exit codes.** The suite's own failure wins and keeps its exit code. A pass with a leftover becomes exit 1.
+- **Exit codes.** The suite's own failure wins and keeps its exit code. A pass with a leftover becomes exit 1. A suite
+  ended by a signal exits 128 plus the signal number (SIGINT 130, SIGTERM 143). A tests root the runner refuses to use
+  exits 2.
+- **A process that is still exiting** is given up to 500 ms to be gone before it counts as a stray.
+- **The tests root is checked first.** `<os temp>/prowlet-tests` must be a real folder, owned by the current user, with
+  mode 700 (it is created so); a link, a file, another user's folder or one open to others is refused with one line
+  and exit 2, and nothing is deleted through it.
+- **A leftover that cannot be removed** (a read-only sub-folder, say) is made writable and removed on a second try; if it
+  still stays, `run-tests: could not remove <path>` is printed and the run goes on. The same applies to an earlier
+  run's folder in the start-up sweep, which warns and never stops the run. A leftover in the run folder fails the run
+  whether or not it could then be removed. A suite that removed its own temp folder left nothing.
 - **Signals.** SIGINT, SIGTERM and SIGHUP sent to the runner are passed to the whole suite group; the run folder is
   removed afterwards without the leftover check, because a stopped run is expected to leave things.
 - **Node's compile cache** is switched off for the suite (`NODE_DISABLE_COMPILE_CACHE=1`): `npm`, which tests run,
@@ -88,6 +98,8 @@ Failures and what to do:
 | --- | --- | --- |
 | `run-tests: the suite left N item(s) in its temp folder:` and paths | a test made a file or folder under `tmpdir()` and did not remove it on every path | find the test that names it (the folder's prefix), remove it in `after` or `finally`; a folder that the product itself makes (such as `prowlet-workspaces`) means the test should give the code its own temp parent or its own `TMPDIR` |
 | `run-tests: the suite left N process(es) running: pids; ending them` | a test started a process and did not end it | end it in `after` or `finally`; give a long-lived helper a limited life so a killed run cannot leave it |
+| `run-tests: <root> is a symbolic link` (or `is not a folder`, `belongs to another user`, `is open to other users`); `refusing to run`, exit 2 | the shared tests root is not a private folder of yours | look at what is there and remove it yourself; the runner will not delete through it |
+| `run-tests: could not remove <path>` | a leftover or an earlier run's folder could not be deleted even after making it writable | remove it by hand |
 | `run-tests: could not start node: ...` | `node` could not be started | check the Node installation |
 
 To run one file through the runner (after `tsc -p tsconfig.test.json`):
@@ -95,6 +107,10 @@ To run one file through the runner (after `tsc -p tsconfig.test.json`):
 ```bash
 node scripts/run-tests.mjs .test-dist/tests/ports/process.test.js
 ```
+
+Arguments go to `node --test`. With none, the runner runs every built test with `--test-concurrency=4`. A flag alone
+(`pnpm test -- --test-name-pattern=x`) is added to those defaults. A file path (an argument with a `/` or ending in
+`.js`) replaces only the glob and keeps the concurrency; a `--test-concurrency` flag replaces only the concurrency.
 
 A folder left by a run that was killed stays in `<os temp>/prowlet-tests/` until the next `pnpm test`, which removes it
 because its pid is gone. `tests/ci/runTests.test.ts` runs the real runner on small suites that plant a folder and a

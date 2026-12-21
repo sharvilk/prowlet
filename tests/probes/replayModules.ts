@@ -198,4 +198,5 @@ export type GuardModule = {
 export type TempGuardModule = {
   realOf(path: string): string
   isUnderTemp(path: string, roots?: string[]): boolean
+  tempRoots(temp?: string, home?: string): string[]
 }
