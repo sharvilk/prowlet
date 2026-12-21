@@ -75,6 +75,8 @@ if (open.status !== 2 || !open.stderr.includes('usage: prowlet open [--print]'))
 
 // A usage error ends the setup commands and doctor before any program is started or any file is written.
 const home = mkdtempSync(join(tmpdir(), 'prowlet-smoke-home-'))
+// `fail` ends the process at once, which skips the finally below; the folder goes on exit either way.
+process.on('exit', () => rmSync(home, { recursive: true, force: true }))
 try {
   const env = { ...process.env, HOME: home, PROWLET_HOME: join(home, 'state') }
   for (const args of [

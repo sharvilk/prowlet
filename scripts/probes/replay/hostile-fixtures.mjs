@@ -19,11 +19,10 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { realOf } from './temp-guard.mjs'
+import { realOf, tempRoots } from './temp-guard.mjs'
 
 const ZWSP = String.fromCharCode(0x200b)
 
@@ -285,7 +284,7 @@ export function checkOutDir(given) {
   let roots
   try {
     out = realOf(given)
-    roots = ['/private/tmp', '/tmp', tmpdir()].map(realOf)
+    roots = tempRoots().map(realOf)
   } catch {
     throw new Error('refusing to build outside /private/tmp or the OS temp folder')
   }

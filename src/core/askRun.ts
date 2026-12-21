@@ -546,6 +546,8 @@ export async function answerTurn(
     }),
   })
   const aborted = (): AskAborted => ({ kind: 'aborted', outcome: outcomeOf('cancelled') })
+  // The clone the context was read from stays in use until the answer's checkout is done with it.
+  let releaseClone: () => Promise<void> = async () => undefined
 
   try {
     // A limit already in force starts nothing; the question does not write the limit, the breaker or the schedule.
@@ -564,6 +566,7 @@ export async function answerTurn(
     const built = await buildAskContext(deps, turn.repo, turn.number, signal)
     if (!built.ok) return built.kind === 'aborted' ? aborted() : failed('no_review_record')
     const { context } = built
+    releaseClone = built.release
     if (context.live === null && context.conversation === null && context.repoDir === null) {
       return failed('github_unreadable')
     }
@@ -615,5 +618,7 @@ export async function answerTurn(
     }
   } catch {
     return failed('internal_error')
+  } finally {
+    await releaseClone().catch(() => undefined)
   }
 }

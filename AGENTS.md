@@ -45,6 +45,13 @@ Each rule is the rule, then why, then the trap it prevents.
   the code stated as fact. Separate what you saw in the code from what you read in a document.
 - **When a step fails because something outside the code is in the way (network, a setting, a permission), stop and
   ask.** The trap is working around the block to get the command through.
+- **Nothing leaks, anywhere in the product.** Every resource PRowlet takes is given back on every path: success,
+  failure, timeout, abort and shutdown. That covers memory (no list, map or cache in the long-running service grows
+  without a limit or pruning), child processes and every helper they start, temp files and folders, timers, listeners,
+  sockets, database handles, and disk (every table and log has a limit or a retention). The tests keep the same rule: a
+  test run leaves no process, temp folder or browser copy behind. PRowlet runs for weeks on its owner's Mac, so a small
+  leak becomes a slow machine. The trap is cleanup that runs only when things go right, or a cache that is fine for one
+  review and grows for a month.
 
 ## Safety rules about the code
 
