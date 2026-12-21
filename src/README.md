@@ -894,7 +894,10 @@ the same program), then Node's folder, then `/usr/bin:/bin:/usr/sbin:/sbin`. The
 named by a stable path when there is one: a Homebrew formula's own `<prefix>/opt/<formula>/bin/node` link in place of the
 versioned `Cellar/<formula>/<version>/bin/node` path (not the prefix's `bin/node`, which belongs to whichever formula was linked
 last, so `node@22` installed beside `node` would run the other major). Without that link a Node upgrade needs
-`prowlet service install` again. Its output goes to `<state folder>/prowlet.log`.
+`prowlet service install` again. Its output goes to `<state folder>/prowlet.log`, which `start` keeps from growing without end: when the loop first turns
+and then at most once a day it cuts the log down if it is over 5 MB (the newest 1 MB, from a whole line, goes to
+`prowlet.log.1`, and `prowlet.log` is emptied in place; see `src/ports/README.md`, "logBound.ts"). So the two files hold
+at most about 6 MB, and a failure to cut it is printed once and never stops the service.
 
 A restart of a live service on macOS sends SIGTERM (`launchctl kill SIGTERM`) and lets launchd start it again: `kickstart -k`
 does not document its signal, and a kill the handler never sees would leave the review's `claude` running while the job is

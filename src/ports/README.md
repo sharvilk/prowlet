@@ -1279,7 +1279,7 @@ the job goes back with no attempt counted.
 ## app.ts: the real files behind the commands
 
 `nodeApp({ env, home, processes, clock, selfPid, rng? })` builds the `AppPorts` the commands use: the paths
-(`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` and the `clones` folder; the folder is `~/.prowlet`, or
+(`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` (kept under about 5 MB, with its newest part in `prowlet.log.1`: see "logBound.ts") and the `clones` folder; the folder is `~/.prowlet`, or
 `$PROWLET_HOME` when that is an absolute path), `cloneStoreBytes` (the store's size, for `status`), `readConfig` (missing, unreadable, or its text, at most 256 KiB), the state database, the lock, GitHub
 (read-only, one instance, the token from `gh`), the review writer (`approvalWriter()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`
 is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` and `check-*` folders under `<temp>/prowlet-workspaces` and adds up their
@@ -1372,6 +1372,37 @@ Programs the setup commands start, always through the process port by file and a
 github.com`, `claude auth status`, `claude --version` and `claude --help` (`doctor` only), `launchctl print|bootstrap|bootout|kill SIGTERM|kickstart`, `systemctl --user daemon-reload|show|is-enabled|enable
 --now|restart|disable --now`, and `loginctl show-user <user> --property=Linger --value` (read-only; lingering is never turned on). None of them is asked for a token. Tests use in-memory files, a scripted terminal and a fake
 process port; nothing in them touches `~/Library/LaunchAgents`, `~/.config/systemd` or a real service manager.
+
+## logBound.ts: the service log's limit
+
+launchd and systemd append everything the service prints to `<state folder>/prowlet.log`, and nothing else shortens it.
+`boundLog(path)` (`app.boundLog()`) does, and `start` calls it when its loop first turns and then at most once a day.
+
+```text
+ prowlet.log  > 5 MB ?  ─ no ─► left alone (a missing log is fine too)
+        │ yes
+        ▼
+ read its last 1 MB, beginning at the first whole line
+        ▼
+ prowlet.log.1   written whole beside itself and renamed over the old .1   (the older .1 is gone)
+        ▼
+ prowlet.log     truncated to nothing in place: same file, same inode, never renamed or replaced
+```
+
+So the two files hold at most about 6 MB, and `.1` is always the newest part of the log as it was at the last cut.
+
+Why truncating in place is safe: the writer holds the file open and appends. systemd's `StandardOutput=append:` is
+documented to open it for appending; for launchd's `StandardOutPath` that is believed, not read from its documentation
+(the checks here were the service files in `core/service.ts`, and a test with a child process that appends as an
+`O_APPEND` writer). An appending writer's next write lands at the new end, so no hole of zero bytes is left. The one loss
+is a line written in the few milliseconds between the copy and the truncation. The file is never renamed, because the
+writer would go on writing to the renamed file.
+
+Errors: the log is a link or not a plain file (rejects: "the service log is not a plain file", nothing touched), `.1`
+cannot be written (the log is left whole), or any other file error. `start` catches each, prints once per run
+`the service log could not be shortened: <path> may keep growing` (never the error text) and tries again the next day.
+Tests: `tests/ports/logBound.test.ts` (real files and a child process appending while the cut runs) and
+`tests/core/start-command.test.ts` (the daily look and the one line).
 
 ## watch-runner.ts
 

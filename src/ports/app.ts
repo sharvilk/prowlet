@@ -29,6 +29,7 @@ import { githubHttp } from './github-http.js'
 import type { FetchLike } from './github-http.js'
 import { nodeFiles } from './files.js'
 import { nodeHistory } from './history.js'
+import { boundLog } from './logBound.js'
 import { fileLock } from './lockfile.js'
 import { nodeProfile } from './profile.js'
 import { nodeProgramFinder } from './program.js'
@@ -151,6 +152,8 @@ export function nodeApp(deps: {
           : { kind: 'unreadable' }
       }
     },
+
+    boundLog: () => boundLog(paths.log),
 
     systemTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
 
