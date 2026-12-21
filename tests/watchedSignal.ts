@@ -1,5 +1,6 @@
 // An abort signal that counts the listeners attached to it and not yet removed or fired, for the tests that prove a
-// long-lived signal is given back after each wait or request.
+// long-lived signal is given back after each wait or request. It sees listeners only: `AbortSignal.any` keeps its
+// record on a source without one, so the tests that guard against growth also check that it is never called.
 
 export type WatchedSignal = {
   controller: AbortController

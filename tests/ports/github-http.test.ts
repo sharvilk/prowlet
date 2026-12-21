@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
 import type { TokenSource } from '../../src/core/watch-ports.js'
@@ -133,13 +133,20 @@ describe('the GitHub HTTP port', () => {
       })
 
     it('holds no listener on a long-lived signal after many requests', async () => {
-      const source = watchedSignal()
-      const { fetchImpl } = recorder(() => new Response('{}', { status: 200 }))
-      const http = githubHttp({ tokens: tokens(), fetchImpl })
-      for (let call = 0; call < 200; call += 1) {
-        await http.get('/user', { signal: source.signal })
+      // AbortSignal.any keeps a record on its sources that no listener count can see, so it is watched directly.
+      const any = mock.method(AbortSignal, 'any')
+      try {
+        const source = watchedSignal()
+        const { fetchImpl } = recorder(() => new Response('{}', { status: 200 }))
+        const http = githubHttp({ tokens: tokens(), fetchImpl })
+        for (let call = 0; call < 200; call += 1) {
+          await http.get('/user', { signal: source.signal })
+        }
+        assert.equal(source.attached(), 0)
+        assert.equal(any.mock.callCount(), 0, 'no composite signal is made on the caller signal')
+      } finally {
+        any.mock.restore()
       }
-      assert.equal(source.attached(), 0)
     })
 
     it('ends a request in flight when the caller aborts, and still lets go of the signal', async () => {

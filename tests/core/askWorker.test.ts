@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import type { AskOutcome, AskResult } from '../../src/core/askRun.js'
 import {
@@ -179,17 +179,24 @@ const otherTurns = (): ChatTurn[] => store.listTurns('acme/api', 8, null, 12).tu
 
 describe('the chat worker', () => {
   it('leaves nothing attached to the stop signal after many idle waits, and ends the wait when it aborts', async () => {
-    const watched = watchedSignal()
-    const r = rig({ stop: watched.signal })
-    await settle()
-    assert.equal(watched.attached(), 1, 'one listener for the wait in progress')
-    for (let round = 0; round < 50; round += 1) {
-      await r.time.tick()
-      assert.ok(watched.attached() <= 1, `round ${round}: at most the current wait is attached`)
+    // AbortSignal.any keeps a record on the stop signal that no listener count can see, so it is watched directly.
+    const any = mock.method(AbortSignal, 'any')
+    try {
+      const watched = watchedSignal()
+      const r = rig({ stop: watched.signal })
+      await settle()
+      assert.equal(watched.attached(), 1, 'one listener for the wait in progress')
+      for (let round = 0; round < 50; round += 1) {
+        await r.time.tick()
+        assert.ok(watched.attached() <= 1, `round ${round}: at most the current wait is attached`)
+      }
+      watched.controller.abort()
+      await r.done
+      assert.equal(watched.attached(), 0)
+      assert.equal(any.mock.callCount(), 0, 'no composite signal is made on the stop signal')
+    } finally {
+      any.mock.restore()
     }
-    watched.controller.abort()
-    await r.done
-    assert.equal(watched.attached(), 0)
   })
 
   it('ends an idle wait at once when the service is already stopping', async () => {
