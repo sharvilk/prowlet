@@ -13,7 +13,13 @@
 
 import type { DatabaseSync } from 'node:sqlite'
 
-import { planSweep, REVIEW_DAYS_KEPT, USAGE_KEEP_DAYS } from '../core/retention.js'
+import {
+  APPROVAL_LOG_ROWS_KEPT,
+  CLOCK_JUMP_MS,
+  planSweep,
+  REVIEW_DAYS_KEPT,
+  USAGE_KEEP_DAYS,
+} from '../core/retention.js'
 import type { PullFacts } from '../core/retention.js'
 import type { RetentionSweep } from '../core/watch-ports.js'
 
@@ -46,8 +52,10 @@ function readFacts(db: DatabaseSync): PullFacts[] {
         number,
         closedAt: null,
         lastActivityAt: 0,
+        lastReadAt: 0,
         live: false,
         firstStartListing: false,
+        dismissed: false,
       }
       pulls.set(k, facts)
     }
@@ -68,10 +76,12 @@ function readFacts(db: DatabaseSync): PullFacts[] {
       f.closedAt = typeof r['closed_at'] === 'number' ? r['closed_at'] : null
     },
   )
-  each('SELECT repo, number, last_read_at AS at FROM head_seen', (f, r) => newest(f, r['at']))
+  each('SELECT repo, number, last_read_at AS at FROM head_seen', (f, r) => {
+    if (typeof r['at'] === 'number') f.lastReadAt = r['at']
+  })
   each(
     `SELECT lower(repo) AS repo, number,
-            MAX(MAX(created_at, updated_at), COALESCE(outcome_at, 0)) AS at,
+            MAX(MAX(created_at), MAX(updated_at), MAX(COALESCE(outcome_at, 0))) AS at,
             MAX(${LIVE_JOB}) AS live
      FROM jobs GROUP BY 1, 2`,
     (f, r) => {
@@ -117,10 +127,17 @@ function readFacts(db: DatabaseSync): PullFacts[] {
   )
   each(
     'SELECT lower(repo) AS repo, number, MAX(dismissed_at) AS at FROM dismissed_findings GROUP BY 1, 2',
+    (f, r) => {
+      newest(f, r['at'])
+      f.dismissed = true
+    },
+  )
+  each(
+    'SELECT lower(repo) AS repo, number, MAX(at) AS at FROM events WHERE repo IS NOT NULL AND number IS NOT NULL GROUP BY 1, 2',
     (f, r) => newest(f, r['at']),
   )
   each(
-    'SELECT lower(repo) AS repo, number, MAX(logged_at) AS at FROM approval_log GROUP BY 1, 2',
+    'SELECT lower(repo) AS repo, number, MAX(created_at) AS at FROM notifications WHERE repo IS NOT NULL AND number IS NOT NULL GROUP BY 1, 2',
     (f, r) => newest(f, r['at']),
   )
   return [...pulls.values()]
@@ -157,6 +174,24 @@ function dayBefore(now: number, days: number): string {
   return new Date(now - days * DAY_MS).toISOString().slice(0, 10)
 }
 
+/** The newest time any table holds, or null for an empty database. A running service writes one at least every search. */
+function newestTime(db: DatabaseSync): number | null {
+  const row = db
+    .prepare(
+      `SELECT MAX(
+         COALESCE((SELECT MAX(at) FROM events), 0),
+         COALESCE((SELECT MAX(updated_at) FROM jobs), 0),
+         COALESCE((SELECT MAX(checked_at) FROM pr_checks), 0),
+         COALESCE((SELECT MAX(last_read_at) FROM head_seen), 0),
+         COALESCE((SELECT MAX(created_at) FROM notifications), 0),
+         COALESCE((SELECT MAX(at) FROM pass_usage), 0),
+         COALESCE((SELECT CAST(value AS INTEGER) FROM kv WHERE key = 'lastSearchAt' AND value GLOB '[0-9]*'), 0)
+       ) AS newest`,
+    )
+    .get() as { newest: number }
+  return row.newest > 0 ? row.newest : null
+}
+
 export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSweep {
   const { now } = input
   const deleted: Record<string, number> = {}
@@ -165,6 +200,11 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
   }
   db.exec('BEGIN IMMEDIATE')
   try {
+    const newest = newestTime(db)
+    if (newest !== null && now - newest > CLOCK_JUMP_MS) {
+      db.exec('ROLLBACK')
+      return { deleted, skipped: true }
+    }
     // 1. what the head-move pass read of each pull request's state becomes the time it was found closed
     db.exec(
       `UPDATE pull_retention SET closed_at = NULL
@@ -190,7 +230,17 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
     )
 
     // 2 and 3. the pull requests past their time
-    const plan = planSweep(now, input.keepReviewDays, readFacts(db))
+    const facts = readFacts(db)
+    const plan = planSweep(now, input.keepReviewDays, facts)
+    // a pull request written to after it was found closed has reopened: the stamp goes
+    const reopened = facts.filter((f) => f.closedAt !== null && f.lastActivityAt > f.closedAt)
+    if (reopened.length > 0) {
+      listPulls(db, 'sweep_reopened', reopened)
+      db.exec(
+        `UPDATE pull_retention SET closed_at = NULL WHERE ${inList('sweep_reopened', 'pull_retention')}`,
+      )
+      db.exec('DROP TABLE sweep_reopened')
+    }
     if (plan.dropRecords.length > 0) {
       listPulls(db, 'sweep_records', plan.dropRecords)
       count(
@@ -211,7 +261,6 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
       for (const table of [
         'jobs',
         'pr_checks',
-        'approval_log',
         'approval_holds',
         'change_requests',
         'dismissed_findings',
@@ -243,13 +292,22 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
       'review_days',
       removed(db, 'DELETE FROM review_days WHERE day < ?', dayBefore(now, REVIEW_DAYS_KEPT)),
     )
+    // the approval record is what stops a head being approved twice, so only a row count far beyond use bounds it
+    count(
+      'approval_log',
+      removed(
+        db,
+        'DELETE FROM approval_log WHERE rowid < (SELECT rowid FROM approval_log ORDER BY rowid DESC LIMIT 1 OFFSET ?)',
+        APPROVAL_LOG_ROWS_KEPT - 1,
+      ),
+    )
     if (input.historyRowsKept !== null) {
       count(
         'events',
         removed(
           db,
-          'DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?',
-          input.historyRowsKept,
+          'DELETE FROM events WHERE id < (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)',
+          input.historyRowsKept - 1,
         ),
       )
     }
@@ -274,12 +332,12 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
     }
     throw error
   }
-  // Freed pages are reused by later rows; this only lets the write-ahead log file shrink. A reader holding the log makes
-  // it answer busy, which is fine: the next sweep tries again.
+  // Freed pages are reused by later rows. A passive checkpoint never waits for a reader (TRUNCATE can wait out the
+  // busy timeout), and the log's size limit set at open cuts the file back once it has been fully checkpointed.
   try {
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    db.exec('PRAGMA wal_checkpoint(PASSIVE)')
   } catch {
     // not a failure of the sweep
   }
-  return { deleted }
+  return { deleted, skipped: false }
 }

@@ -19,6 +19,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'prowlet-retention-'))
   store = await openWatchStore(join(dir, 'state.db'))
   db = await openRaw(join(dir, 'state.db'))
+  // a running service has searched a moment ago: the newest time the database holds is now
+  store.patchState({ lastSearchAt: NOW })
 })
 afterEach(async () => {
   try {
@@ -33,10 +35,15 @@ const has = (table: string, number: number): boolean =>
   (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE number = ?`).get(number) as { n: number })
     .n > 0
 
+/** A moment `by` after NOW, with a history row written then, as a running service would have: the clock did not jump. */
+function later(by: number): number {
+  db.prepare(`INSERT INTO events (at, kind, detail) VALUES (?, 'pass', 'x')`).run(NOW + by)
+  return NOW + by
+}
+
 const ALL_PULL_TABLES = [
   'jobs',
   'pr_checks',
-  'approval_log',
   'review_records',
   'events',
   'notifications',
@@ -59,7 +66,7 @@ describe('records and questions: keep_review_days after the close', () => {
     store.sweepRetention(NOW, 7)
     assert.equal(has('review_records', 1), true)
     db.prepare('UPDATE head_seen SET state_at = ?').run(NOW)
-    store.sweepRetention(NOW + 2 * DAY, 7)
+    store.sweepRetention(later(2 * DAY), 7)
     assert.equal(
       has('review_records', 1),
       false,
@@ -124,7 +131,7 @@ describe('every other row of a closed pull request goes a month after the close'
     store.sweepRetention(NOW, 60)
     assert.equal(has('jobs', 1), true)
     assert.equal(has('review_records', 1), true)
-    store.sweepRetention(NOW + 16 * DAY, 60)
+    store.sweepRetention(later(16 * DAY), 60)
     assert.equal(has('jobs', 1), false)
   })
 
@@ -132,7 +139,7 @@ describe('every other row of a closed pull request goes a month after the close'
     seedPull(db, { repo: 'Acme/API', number: 1, state: 'closed', stateDaysAgo: 40, record: true })
     db.prepare(
       `INSERT INTO notifications (kind, repo, number, title, created_at) VALUES ('needs_you', 'Acme/API', 1, 't', ?)`,
-    ).run(NOW)
+    ).run(NOW - 40 * DAY)
     store.sweepRetention(NOW, 7)
     assert.equal(has('jobs', 1), false)
     assert.equal(has('head_seen', 1), false)
@@ -297,5 +304,166 @@ describe('the sweep as a whole', () => {
     assert.throws(() => store.sweepRetention(NOW, -1), /whole number/)
     assert.throws(() => store.sweepRetention(NOW, 1.5), /whole number/)
     assert.throws(() => store.sweepRetention(Number.NaN, 7))
+  })
+})
+
+describe('a pull request that reopened after it was found closed', () => {
+  const closed = (): void => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 40, record: true, dismissal: true })
+  }
+  const rowsOf = (): Record<string, number> => {
+    const c = counts(db)
+    return {
+      jobs: c['jobs']!,
+      pr_checks: c['pr_checks']!,
+      dismissed: c['dismissed_findings']!,
+      head_seen: c['head_seen']!,
+    }
+  }
+
+  it('is forgotten when nothing is newer than the close (the control)', () => {
+    closed()
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), false)
+  })
+
+  const newer: [string, () => void][] = [
+    [
+      'a job',
+      () =>
+        db
+          .prepare(
+            `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, created_at, updated_at)
+             VALUES ('acme/api', 1, ?, ?, 'main', 't', 's', 'user', 'done', 'search', ?, ?)`,
+          )
+          .run('c'.repeat(40), 'd'.repeat(40), NOW - 3 * DAY, NOW - 3 * DAY),
+    ],
+    [
+      'a dismissal',
+      () =>
+        db
+          .prepare(
+            `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+             VALUES ('acme/api', 1, 'b.ts|x|y', 't', 'r', 'minor', 0, ?, ?)`,
+          )
+          .run('c'.repeat(40), NOW - 3 * DAY),
+    ],
+    [
+      'a check',
+      () => db.prepare('UPDATE pr_checks SET checked_at = ? WHERE number = 1').run(NOW - 3 * DAY),
+    ],
+    [
+      'a question',
+      () =>
+        db
+          .prepare(
+            `INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from) VALUES ('acme/api', 1, ?, 'answered', 'q', ?, 'window')`,
+          )
+          .run('c'.repeat(40), NOW - 3 * DAY),
+    ],
+    [
+      'a history row',
+      () =>
+        db
+          .prepare(
+            `INSERT INTO events (at, kind, repo, number, detail) VALUES (?, 'pass', 'acme/api', 1, 'x')`,
+          )
+          .run(NOW - 3 * DAY),
+    ],
+  ]
+  for (const [name, write] of newer) {
+    it(`keeps every row when ${name} is newer than the close, and clears the stamp`, () => {
+      closed()
+      write()
+      const before = rowsOf()
+      store.sweepRetention(NOW, 7)
+      assert.deepEqual(rowsOf(), before)
+      assert.equal(has('review_records', 1), true)
+      assert.equal(
+        db.prepare('SELECT closed_at FROM pull_retention WHERE number = 1').get()?.['closed_at'],
+        null,
+      )
+    })
+  }
+})
+
+describe('the approval record', () => {
+  it('outlives the pull request it was written for', () => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 90, record: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), false)
+    assert.equal(has('approval_log', 1), true)
+  })
+
+  it('is bounded by 50,000 rows, the newest kept', () => {
+    seedPull(db, { number: 1, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    db.exec(
+      `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 50005)
+       INSERT INTO approval_log (repo, number, head_sha, logged_at) SELECT 'acme/api', i, '${'a'.repeat(40)}', ${NOW} FROM n`,
+    )
+    store.sweepRetention(NOW, 7)
+    assert.equal(counts(db)['approval_log'], 50_000)
+    assert.equal(has('approval_log', 1), false, 'the oldest went')
+    assert.equal(has('approval_log', 50_005), true)
+  })
+})
+
+describe('a clock that jumped forward', () => {
+  it('sweeps normally when the clock is within a day of the newest row, and skips, removing nothing, past it', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
+    seedPull(db, { number: 2, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    const before = counts(db)
+    const skipped = store.sweepRetention(NOW + 2 * DAY, 7)
+    assert.deepEqual([skipped.skipped, skipped.deleted], [true, {}])
+    assert.deepEqual(counts(db), before)
+    const normal = store.sweepRetention(NOW + DAY - 1, 7)
+    assert.equal(normal.skipped, false)
+    assert.equal(has('jobs', 1), false)
+  })
+
+  it('does not skip an empty database', () => {
+    assert.equal(store.sweepRetention(NOW, 7).skipped, false)
+  })
+})
+
+describe('a pull request nothing has touched', () => {
+  it('keeps one with an owner dismissal, and forgets one without, after 200 quiet days', () => {
+    seedPull(db, { number: 1, quietDays: 200, dismissal: true })
+    seedPull(db, { number: 2, quietDays: 200 })
+    seedPull(db, { number: 3, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), true)
+    assert.equal(has('dismissed_findings', 1), true)
+    assert.equal(has('jobs', 2), false)
+  })
+})
+
+describe('the history cap counts rows, not ids', () => {
+  it('keeps the newest N rows when the ids have gaps, in the sweep and as rows are written', () => {
+    for (let n = 1; n <= 10; n++) {
+      db.prepare(`INSERT INTO events (id, at, kind, detail) VALUES (?, ?, 'pass', 'x')`).run(
+        n * 10,
+        NOW,
+      )
+    }
+    store.setRetention({ historyRowsKept: 4, notificationsKept: null })
+    store.sweepRetention(NOW, 7)
+    assert.deepEqual(
+      db
+        .prepare('SELECT id FROM events ORDER BY id')
+        .all()
+        .map((r) => r['id']),
+      [70, 80, 90, 100],
+    )
+    store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'new' }, NOW)
+    assert.deepEqual(
+      db
+        .prepare('SELECT id FROM events ORDER BY id')
+        .all()
+        .map((r) => r['id'])
+        .slice(0, 2),
+      [80, 90],
+    )
+    assert.equal(counts(db)['events'], 4)
   })
 })

@@ -29,7 +29,8 @@
 //   holds_per_pass               held approvals re-checked each pass
 //   confirmations_per_pass       pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
 //   claim_sweep_jobs             stale jobs one claim retires before it stops looking for a reviewable one
-//   history_rows_kept            rows of `prowlet log` kept (20,000 until set; 0 keeps them all); older ones are removed as new ones arrive
+//   history_rows_kept            rows of `prowlet log` kept (20,000 until set; 0 keeps them all); older ones are removed as new ones arrive,
+//                                  and a closed pull request's rows go with it 30 days after the close, so the count is not the only bound
 //   notifications_kept           handled notifications kept (5,000 until set; 0 keeps them all); older ones are removed as new ones arrive
 //   reserve_requests             GitHub requests left alone: when a response shows fewer than this remain in the hour, the
 //                                  background passes stop and wait for the reset (reserve.ts)

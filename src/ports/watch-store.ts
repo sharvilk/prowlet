@@ -1417,7 +1417,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
   try {
     opened = new DatabaseSync(path)
     opened.exec(
-      'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
+      'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;',
     )
     migrate(opened)
     // The inbox's per-repository count names this index, and a statement is prepared when it is first read: a missing
@@ -1529,7 +1529,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       event.detail,
     )
     if (keep.historyRowsKept !== null) {
-      run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyRowsKept)
+      run(
+        `DELETE FROM events WHERE id < (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+        keep.historyRowsKept - 1,
+      )
     }
   }
 

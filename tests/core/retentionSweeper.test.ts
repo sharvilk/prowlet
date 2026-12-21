@@ -9,14 +9,18 @@ const rig = () => {
   const clock = fixedClock(1_000_000)
   const calls: { at: number; days: number }[] = []
   const said: string[] = []
-  const fault = { fails: false }
+  const fault = {
+    fails: false,
+    skipped: false,
+    deleted: {} as Record<string, number>,
+  }
   let days = 7
   const sweeper = createRetentionSweeper({
     store: {
       sweepRetention: (at, keep) => {
         calls.push({ at, days: keep })
         if (fault.fails) throw new Error('the database is locked')
-        return { deleted: {} }
+        return { deleted: fault.deleted, skipped: fault.skipped }
       },
     },
     clock,
@@ -61,5 +65,37 @@ describe('the retention sweeper', () => {
     r.sweeper.run()
     assert.equal(r.said.length, 2)
     assert.equal(r.calls.length, 4, 'a failure does not stop the later sweeps')
+  })
+
+  it('tells once what the first sweep that removed anything removed, and not the later ones', () => {
+    const r = rig()
+    r.sweeper.run()
+    assert.deepEqual(r.said, [], 'a sweep that removed nothing says nothing')
+    r.fault.deleted = { review_records: 120, jobs: 30 }
+    r.tick()
+    r.sweeper.run()
+    assert.deepEqual(r.said, [
+      'the retention sweep removed rows past their time: review_records 120, jobs 30',
+    ])
+    r.tick()
+    r.sweeper.run()
+    assert.equal(r.said.length, 1)
+  })
+
+  it('says once that a sweep was skipped for a jumped clock, and again after one that was not', () => {
+    const r = rig()
+    r.fault.skipped = true
+    r.sweeper.run()
+    r.tick()
+    r.sweeper.run()
+    assert.equal(r.said.length, 1)
+    assert.match(r.said[0] as string, /skipped: the clock reads more than a day past/)
+    r.fault.skipped = false
+    r.tick()
+    r.sweeper.run()
+    r.fault.skipped = true
+    r.tick()
+    r.sweeper.run()
+    assert.equal(r.said.length, 2)
   })
 })

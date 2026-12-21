@@ -137,12 +137,16 @@ export type PullFacts = {
   number: number
   /** When it was found closed or merged; null while it is open or its state was never read. */
   closedAt: number | null
-  /** The newest time any row of the pull request was written or read; 0 when none says. */
+  /** The newest time a job, check, dismissal, question, record, hold, request, notification or history row of the pull request was written; 0 when none says. The head-move pass's own reads are not counted. */
   lastActivityAt: number
+  /** When the head-move pass last read the pull request; 0 when it never did. */
+  lastReadAt: number
   /** A rule still needs a row: an unfinished job, an unforgotten outcome, an unsettled hold, a request for changes still standing, a question waiting, a check still pending. */
   live: boolean
   /** The first start's listing marked it as already there, which must keep holding while it may still be open. */
   firstStartListing: boolean
+  /** The owner dismissed a finding on it: that must keep holding while the pull request may still be open. */
+  dismissed: boolean
 }
 
 export type SweepPlan = {
@@ -155,7 +159,9 @@ export type SweepPlan = {
 /**
  * Which pull requests the sweep removes, from the facts. A pull request with a live row is never listed. One never seen
  * closed counts as closed at its last activity once that is `DORMANT_PULL_DAYS` old, unless the first start's listing
- * holds it (only a close lifts that). With `keepReviewDays` 0 nothing is listed.
+ * or an owner dismissal holds it (only a close lifts that). A close stamp counts only while nothing of the pull
+ * request is newer than it: a pull request written to after it was found closed has been reopened. With
+ * `keepReviewDays` 0 nothing is listed.
  */
 export function planSweep(
   now: number,
@@ -165,15 +171,17 @@ export function planSweep(
   const dormantBefore = now - DORMANT_PULL_DAYS * DAY_MS
   const settled: RetentionRow[] = pulls
     .filter((pull) => !pull.live)
-    .map((pull) => ({
-      repo: pull.repo,
-      number: pull.number,
-      closedAt:
-        pull.closedAt ??
-        (!pull.firstStartListing && pull.lastActivityAt <= dormantBefore
-          ? pull.lastActivityAt
-          : null),
-    }))
+    .map((pull) => {
+      if (pull.closedAt !== null && pull.lastActivityAt <= pull.closedAt) {
+        return { repo: pull.repo, number: pull.number, closedAt: pull.closedAt }
+      }
+      const quiet = Math.max(pull.lastActivityAt, pull.lastReadAt) <= dormantBefore
+      return {
+        repo: pull.repo,
+        number: pull.number,
+        closedAt: quiet && !pull.firstStartListing && !pull.dismissed ? pull.lastActivityAt : null,
+      }
+    })
   return {
     dropRecords: pullsPastRetention(now, keepReviewDays, settled),
     forget: pullsPastRetention(
@@ -189,6 +197,12 @@ export const USAGE_KEEP_DAYS = 400
 
 /** How many local days of the daily review count are kept; only today's is read, the rest is margin for a change of time zone. */
 export const REVIEW_DAYS_KEPT = 35
+
+/** The approval record is bounded only by this many rows (one per approved head), far beyond normal use: it is what stops a head being approved twice. */
+export const APPROVAL_LOG_ROWS_KEPT = 50_000
+
+/** The sweep does nothing when the clock reads more than this past the newest time the database holds: a clock that jumped forward would otherwise age everything. */
+export const CLOCK_JUMP_MS = DAY_MS
 
 /** The sweep runs once at start and then at most this often. */
 export const SWEEP_EVERY_MS = 3_600_000

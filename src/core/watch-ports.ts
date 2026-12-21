@@ -251,7 +251,8 @@ export type PullRetention = {
 }
 
 /** What one sweep removed: the rows lost by each table that lost any. */
-export type RetentionSweep = { deleted: Record<string, number> }
+/** `skipped` is true when the sweep did nothing because the clock reads more than a day past the newest time the database holds. */
+export type RetentionSweep = { deleted: Record<string, number>; skipped: boolean }
 
 /** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
 export type StoredApprovalHold = {

@@ -89,9 +89,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   starts and then at most once an hour, removes the review record and the questions of every pull request that closed
   `keep_review_days` ago (7 days unless you set it; 0 keeps them for ever), and a month after the close, or that many
   days when longer, every other row about it: its jobs, checks, dismissals, approval and request records, history and
-  notifications. A pull request that is still open, one with a job waiting or running, an approval being held, a
-  request for changes standing or a question waiting is never touched, and a dismissal keeps holding on every later
-  review of an open pull request. The pass-usage rows are kept for 400 days and the daily review counts for 35.
+  notifications. A pull request with a job waiting or running, an approval being held, a request for changes standing
+  or a question waiting, or one the first start listed as already there, is never touched until it closes; one on which
+  you dismissed a finding is kept until it closes too, so the dismissal keeps holding; and one that was reopened or
+  pushed to after it closed is kept. The approval record is never removed with a pull request. The first start after
+  the upgrade removes everything already past these windows at once and says so in one line. The pass-usage rows are kept for 400 days (`prowlet usage --days` says so when asked for more) and the daily review counts for 35.
   `history_rows_kept` now defaults to 20,000 and `notifications_kept` to 5,000, so `prowlet log` and the handled
   notifications no longer grow for ever; set either to 0 for the old keep-everything behaviour. Before this change the
   database grew without limit (about 0.25 MB a day, measured on one machine) and `keep_review_days` was read but

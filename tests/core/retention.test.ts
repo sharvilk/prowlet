@@ -106,9 +106,11 @@ describe('planSweep', () => {
   const facts = (over: Partial<PullFacts> & { number: number }): PullFacts => ({
     repo: 'acme/api',
     closedAt: null,
-    lastActivityAt: NOW,
+    lastActivityAt: 0,
     live: false,
     firstStartListing: false,
+    dismissed: false,
+    lastReadAt: 0,
     ...over,
   })
   const numbers = (list: { number: number }[]): number[] => list.map((p) => p.number)
@@ -149,5 +151,15 @@ describe('planSweep', () => {
     ])
     assert.deepEqual(numbers(plan.forget), [1])
     assert.deepEqual(numbers(plan.dropRecords), [1])
+  })
+
+  it('counts a close stamp only while nothing is newer than it, and never calls a pull request with a dismissal dormant', () => {
+    const quiet = NOW - 200 * DAY
+    const plan = planSweep(NOW, 7, [
+      facts({ number: 1, closedAt: NOW - 40 * DAY, lastActivityAt: NOW - 2 * DAY }),
+      facts({ number: 2, lastActivityAt: quiet, dismissed: true }),
+      facts({ number: 3, lastActivityAt: quiet, lastReadAt: NOW - DAY }),
+    ])
+    assert.deepEqual(plan, { dropRecords: [], forget: [] })
   })
 })

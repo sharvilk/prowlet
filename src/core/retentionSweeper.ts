@@ -17,14 +17,31 @@ export type RetentionSweeperDeps = {
 export function createRetentionSweeper(deps: RetentionSweeperDeps): { run(): void } {
   let nextAt = 0
   let failing = false
+  let skipping = false
+  let toldRemoved = false
   return {
     run(): void {
       const now = deps.clock.now()
       if (now < nextAt) return
       nextAt = now + SWEEP_EVERY_MS
       try {
-        deps.store.sweepRetention(now, deps.keepReviewDays())
+        const swept = deps.store.sweepRetention(now, deps.keepReviewDays())
         failing = false
+        if (swept.skipped) {
+          if (!skipping) {
+            deps.say(
+              'the retention sweep was skipped: the clock reads more than a day past the newest row in the database; it sweeps again once PRowlet has written something newer',
+            )
+          }
+          skipping = true
+        } else {
+          skipping = false
+          const parts = Object.entries(swept.deleted).map(([table, n]) => `${table} ${n}`)
+          if (!toldRemoved && parts.length > 0) {
+            toldRemoved = true
+            deps.say(`the retention sweep removed rows past their time: ${parts.join(', ')}`)
+          }
+        }
       } catch (error) {
         if (!failing) {
           deps.say(
