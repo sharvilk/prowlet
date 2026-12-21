@@ -90,7 +90,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   request in it and stopped git from ever shrinking it. Now a review's references are removed when the review ends, however it ends
   (posted, failed, superseded, dropped, stopped), and a question's when its answer is done. Once no review or question is
   using a copy, git tidies it in the background, on its own threshold, keeping anything fetched in the last day. A tidy
-  never delays or fails a review; if one fails it is written once to the log. Copies made by earlier versions are cleaned
+  never fails a review, and a review that starts while one runs waits for it (normally a moment, at most about five minutes); if one fails it is written once to the log, and a clone whose tidy runs out of time is left alone for a day. Copies made by earlier versions are cleaned
   the first time one is tidied, so the space the old references held comes back. `[clones] max_gib` still has no default:
   a copy now stays about the size of its repository.
 

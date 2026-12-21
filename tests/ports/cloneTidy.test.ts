@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
-import type { ProcessPort } from '../../src/core/ports.js'
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { withCheckout } from '../../src/core/runner.js'
 import { settled } from '../../src/ports/cloneUse.js'
 import { nodeProcesses } from '../../src/ports/process.js'
@@ -30,7 +30,11 @@ type World = {
   base: string
   /** A new head for the pull request, as the origin serves it. */
   push(number: number): Promise<string>
-  access(over?: { processes?: ProcessPort; warn?: (line: string) => void }): RepoAccess
+  access(over?: {
+    processes?: ProcessPort
+    warn?: (line: string) => void
+    tidyTimeoutMs?: number
+  }): RepoAccess
   pull(number: number, head: string): Parameters<RepoAccess['prepare']>[0]
 }
 
@@ -77,6 +81,7 @@ async function world(): Promise<World> {
         account: () => 'octo-owner',
         remoteUrl: () => `file://${origin}`,
         ...(over.warn === undefined ? {} : { warn: over.warn }),
+        ...(over.tidyTimeoutMs === undefined ? {} : { tidyTimeoutMs: over.tidyTimeoutMs }),
       })
     },
     pull: (number, head) => ({
@@ -405,6 +410,7 @@ describe('a tidy has a bound', () => {
     await settled()
     assert.ok(Date.now() - started < 30_000, 'the sweep did not take long')
     assert.deepEqual(await refsOf(w.clone), [])
+    // The time bound above is loose; this call count is the real guard: one `update-ref` per stale ref would be 3000 calls.
     // The sweep is one update-ref for all of them (the review's own release makes the others).
     assert.ok(seen.filter((c) => c === 'update-ref').length <= 4, seen.join(','))
   })
@@ -441,5 +447,143 @@ describe('a tidy has a bound', () => {
     await access.release(third)
     await settled()
     assert.equal(seen.includes('gc'), true)
+  })
+})
+
+/** Real git, except that a call whose arguments include `word` is answered with `answer`; update-ref input is recorded. */
+function answering(word: string, answer: Partial<Ran>) {
+  const stdins: string[] = []
+  const calls: string[] = []
+  const processes: ProcessPort = {
+    async run(file, args, options) {
+      const sub = args.find((a) => ['gc', 'for-each-ref', 'update-ref', 'fetch'].includes(a))
+      if (file === 'git' && sub !== undefined) calls.push(sub)
+      if (file === 'git' && args.includes('update-ref') && options.stdin !== undefined) {
+        stdins.push(options.stdin)
+      }
+      if (file === 'git' && args.includes(word)) {
+        return {
+          exit: { code: 0, signal: null },
+          stdout: '',
+          stderr: '',
+          truncated: false,
+          timedOut: false,
+          aborted: false,
+          killed: false,
+          ...answer,
+        }
+      }
+      return nodeProcesses.run(file, args, options)
+    },
+  }
+  return { processes, stdins, calls }
+}
+
+describe('a damaged clone folder inside another work tree', () => {
+  it('is never tidied through the repository above it', async () => {
+    const host = join(dir, 'host-tree')
+    await mkdir(host, { recursive: true })
+    await git(host, 'init', '--quiet', '--initial-branch=main')
+    await git(host, 'config', 'user.email', 'a@example.com')
+    await git(host, 'config', 'user.name', 'a')
+    // More packs than the tidy's own threshold, so a tidy that reached this repository would repack it.
+    for (let n = 0; n < 12; n++) {
+      await writeFile(join(host, `file${n}.txt`), `${n}\n`)
+      await git(host, 'add', '.')
+      await git(host, 'commit', '--quiet', '-m', `c${n}`)
+      await git(host, 'repack', '--quiet')
+    }
+    // A five-day-old commit nothing reaches: a prune with a one-day window would remove it.
+    const tree = await git(host, 'write-tree')
+    const dangling = await git(host, 'commit-tree', tree, '-m', 'dangling')
+    const looseFile = join(host, '.git', 'objects', dangling.slice(0, 2), dangling.slice(2))
+    const old = new Date(Date.now() - 5 * 24 * 3600 * 1000)
+    await utimes(looseFile, old, old)
+    const packsBefore = (await readdir(join(host, '.git', 'objects', 'pack'))).sort()
+    const clone = join(host, 'clones', 'acme', 'api.git')
+    await mkdir(clone, { recursive: true })
+    const warnings: string[] = []
+    const access = createRepoAccess({
+      processes: nodeProcesses,
+      programs: { find: async () => '/opt/fake/gh' },
+      env: { HOME: host, PATH: process.env['PATH'] },
+      clonesDir: join(host, 'clones'),
+      maxClonesBytes: null,
+      timeouts: DEFAULT_TIMEOUTS,
+      account: () => 'octo-owner',
+      remoteUrl: () => 'file:///nonexistent',
+      warn: (line) => warnings.push(line),
+    })
+    const result = await access.prepare({
+      owner: 'acme',
+      name: 'api',
+      number: 7,
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+    })
+    assert.equal(result.ok, false)
+    await settled()
+    assert.deepEqual((await readdir(join(host, '.git', 'objects', 'pack'))).sort(), packsBefore)
+    await git(host, 'cat-file', '-e', dangling)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0] ?? '', /not a bare repository/)
+  })
+})
+
+describe('a review pins what it uses', () => {
+  it('holds the head and the base with refs even when both are already in the clone, and drops them on release', async () => {
+    const w = await world()
+    const access = w.access()
+    const pull = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(pull)).ok, true)
+    await access.release(pull)
+    await settled()
+    // The clone now has both commits and no ref reaches the head: the next prepare fetches nothing.
+    const again = await access.prepare(pull)
+    assert.equal(again.ok, true)
+    const held = (await git(w.clone, 'for-each-ref', '--format=%(objectname)', 'refs/prowlet/hold'))
+      .split('\n')
+      .sort()
+    assert.deepEqual(held, [w.base, pull.headSha].sort())
+    await access.release(pull)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), [])
+  })
+})
+
+describe('a tidy list or deadline that goes wrong', () => {
+  it('removes the whole lines of a listing cut at the output cap and leaves the rest', async () => {
+    const w = await world()
+    const cut = answering('for-each-ref', {
+      exit: { code: null, signal: 'SIGTERM' },
+      stdout: 'refs/prowlet/pull/1\nrefs/prowlet/pull/2\nrefs/prowl',
+      stdoutTruncated: true,
+    })
+    const access = w.access({ processes: cut.processes })
+    const pull = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(pull)).ok, true)
+    await access.release(pull)
+    await settled()
+    assert.deepEqual(cut.stdins, ['delete refs/prowlet/pull/1\ndelete refs/prowlet/pull/2\n'])
+  })
+
+  it('does not tidy a clone again for a day after a tidy ran out of time, and says so once', async () => {
+    const w = await world()
+    const warnings: string[] = []
+    const hung = answering('gc', { exit: { code: null, signal: 'SIGTERM' }, timedOut: true })
+    const access = w.access({
+      processes: hung.processes,
+      warn: (line) => warnings.push(line),
+      tidyTimeoutMs: 400,
+    })
+    for (let n = 0; n < 3; n++) {
+      const pull = w.pull(7, await w.push(7))
+      assert.equal((await access.prepare(pull)).ok, true)
+      await access.release(pull)
+      await settled()
+    }
+    assert.equal(hung.calls.filter((c) => c === 'gc').length, 1, 'only the first tidy ran gc')
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0] ?? '', /not tried again for 24 hours/)
   })
 })

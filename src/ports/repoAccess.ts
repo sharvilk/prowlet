@@ -33,7 +33,7 @@ import { DEFAULT_LIMITS as SCAN_LIMITS } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
 import { cloneDirFor, folderBytes, isFolder, makeClone } from './cloneStore.js'
-import { enter, firstFailure, leave } from './cloneUse.js'
+import { backOff, backedOff, enter, firstFailure, leave } from './cloneUse.js'
 
 const GIT_TIMEOUT_MS = 2 * 60_000
 /** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
@@ -66,11 +66,20 @@ const TIDY_PRUNE_AFTER = '1.day.ago'
 /** The refs a fetch for a pull request lives under, and the older names that earlier versions left behind. */
 const HOLD_REFS = 'refs/prowlet/hold'
 const STALE_REF_FOLDERS = [HOLD_REFS, 'refs/prowlet/pull', 'refs/prowlet/base']
+/** A tidy that ran out of time is not tried again on that clone for this long. */
+const TIDY_BACKOFF_MS = 24 * 60 * 60_000
 /** The most refs one tidy removes; a clone with more is cleared over several tidies. */
 const MAX_STALE_REFS = 5000
 const GITHUB_HTTPS = 'https://github.com'
 const GITHUB_HOST = 'github.com'
 const SAFE_PATH = /^[A-Za-z0-9_./@+:-]+$/
+
+/** A tidy ran past its deadline (git ended, or no time left for the next call). */
+class TidyTimeout extends Error {
+  constructor() {
+    super('the tidy ran out of time')
+  }
+}
 
 function gitEnvFor(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const env: Record<string, string> = {
@@ -143,6 +152,8 @@ export type RepoAccessDeps = {
   remoteUrl?: (owner: string, name: string) => string
   /** Told once per clone, with a sentence, when tidying it fails; the review that ran is not affected. */
   warn?: (line: string) => void
+  /** How long one tidy of a clone may take in all; five minutes unless a test says otherwise. */
+  tidyTimeoutMs?: number
 }
 
 export type RepoAccess = RepoReader & {
@@ -159,6 +170,8 @@ export type RepoAccess = RepoReader & {
       timeoutMs?: number
       stdoutCap?: number
       stdin?: string
+      /** Name the clone with `--git-dir` instead of `-C`, so git never searches the folders above it for a repository. */
+      bare?: boolean
     },
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
@@ -179,7 +192,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
   /** `dir` is where git runs (`-C`), or null for a command that names its own target (clone). */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
-    const where = dir === null ? [] : ['-C', dir]
+    const where = dir === null ? [] : options.bare === true ? ['--git-dir', dir] : ['-C', dir]
     try {
       const ran = await deps.processes.run(
         'git',
@@ -277,6 +290,26 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   const claimKey = (pull: PullCommits): string =>
     [pull.owner, pull.name, pull.number, pull.headSha, pull.baseSha].join('\0').toLowerCase()
 
+  /**
+   * Points a hold ref at a commit the clone already has, so every object a review uses is referenced while it
+   * runs (a gc left running by an earlier service cannot prune an old unreachable head under it). Null when held.
+   */
+  const pin = async (
+    dir: string,
+    claim: Claim,
+    ref: string,
+    commit: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ ok: false; failure: RepoFailure } | null> => {
+    claim.refs.push(ref)
+    const held = await git(dir, ['update-ref', ref, commit], {
+      bare: true,
+      ...(signal ? { signal } : {}),
+    })
+    if (held.aborted || signal?.aborted) return cancelled
+    return held.code === 0 ? null : refuse('the commit could not be held in the local clone')
+  }
+
   const prepareIn = async (
     pull: PullCommits,
     dir: string,
@@ -349,7 +382,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
       )
     }
 
-    if (!(await has(dir, pull.headSha, signal))) {
+    if (await has(dir, pull.headSha, signal)) {
+      const pinned = await pin(dir, claim, pullRef, pull.headSha, signal)
+      if (pinned !== null) return pinned
+    } else {
       if (signal?.aborted) return cancelled
       claim.refs.push(pullRef)
       const fetched = await fetchInto(dir, `+refs/pull/${pull.number}/head:${pullRef}`, signal)
@@ -369,7 +405,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
         return refuse('the commit is not in the local clone after fetching')
       }
     }
-    if (!(await has(dir, pull.baseSha, signal))) {
+    if (await has(dir, pull.baseSha, signal)) {
+      const pinned = await pin(dir, claim, baseRef, pull.baseSha, signal)
+      if (pinned !== null) return pinned
+    } else {
       if (signal?.aborted) return cancelled
       claim.refs.push(baseRef)
       const fetched = await fetchInto(dir, `${pull.baseSha}:${baseRef}`, signal)
@@ -425,36 +464,50 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
   const giveBack = async (claim: Claim): Promise<void> => {
     for (const ref of claim.refs) {
-      await git(claim.dir, ['update-ref', '-d', ref]).catch(() => undefined)
+      await git(claim.dir, ['update-ref', '-d', ref], { bare: true }).catch(() => undefined)
     }
     leave(claim.dir, () => tidy(claim.dir))
   }
 
   /**
-   * Run with nobody using the clone, inside one deadline of `TIDY_TIMEOUT_MS` for everything it does (a `prepare`
-   * waiting for it waits no longer). Removes the refs an earlier run left behind (a crash, or an older version
-   * that kept one per pull request) in one `update-ref --stdin` call, then lets git's own threshold decide whether
-   * the packs need repacking: `gc --auto` does nothing until there are more than `TIDY_PACK_LIMIT` packs or too
-   * many loose objects, and then repacks and prunes what is unreachable and older than `TIDY_PRUNE_AFTER`. A
-   * failure is reported once per clone and never reaches a review.
+   * Run with nobody using the clone, inside one deadline of `tidyTimeoutMs` for everything it does (a `prepare`
+   * waiting for it waits no longer). Every git call names the clone with `--git-dir`, and the folder must first
+   * say it is a bare repository: a damaged clone folder inside some other work tree (a home folder kept in git)
+   * would otherwise make git tidy that repository instead. Removes the refs an earlier run left behind (a crash,
+   * or an older version that kept one per pull request) in one `update-ref --stdin` call, then lets git's own
+   * threshold decide whether the packs need repacking: `gc --auto` does nothing until there are more than
+   * `TIDY_PACK_LIMIT` packs or too many loose objects, and then repacks and prunes what is unreachable and older
+   * than `TIDY_PRUNE_AFTER`. A tidy that runs out of its time is not tried again on that clone for
+   * `TIDY_BACKOFF_MS`, since every try would be killed and a review that starts meanwhile would wait for it.
+   * A failure is reported once per clone and never reaches a review.
    */
   const tidy = async (dir: string): Promise<void> => {
     // A review refused before a clone existed leaves nothing to tidy.
     if (!(await isFolder(dir))) return
-    const deadline = Date.now() + TIDY_TIMEOUT_MS
-    const step = (): { timeoutMs: number } => {
+    if (backedOff(dir, Date.now())) return
+    const limit = deps.tidyTimeoutMs ?? TIDY_TIMEOUT_MS
+    const deadline = Date.now() + limit
+    const step = (): { timeoutMs: number; bare: true } => {
       const timeoutMs = deadline - Date.now()
-      if (timeoutMs <= 0) throw new Error('the tidy ran out of time')
-      return { timeoutMs }
+      if (timeoutMs <= 0) throw new TidyTimeout()
+      return { timeoutMs, bare: true }
     }
     try {
+      const checked = await git(dir, ['rev-parse', '--is-bare-repository'], step())
+      if (checked.code === null) throw new TidyTimeout()
+      if (checked.code !== 0 || checked.stdout.trim() !== 'true') {
+        throw new Error('the folder is not a bare repository')
+      }
       const listed = await git(
         dir,
         ['for-each-ref', '--format=%(refname)', ...STALE_REF_FOLDERS],
         step(),
       )
-      if (listed.code !== 0) throw new Error('git could not list the refs')
-      // A list cut at the output cap loses its last line, which may be a partial name; the rest waits for the next tidy.
+      // A list cut at the output cap ends git (no exit code): the whole lines before the cut are removed now, the rest at the next tidy.
+      if (listed.code !== 0 && !listed.stdoutTruncated) {
+        if (listed.code === null) throw new TidyTimeout()
+        throw new Error('git could not list the refs')
+      }
       const lines = listed.stdout.split('\n')
       if (listed.stdoutTruncated) lines.pop()
       const stale = lines.filter((ref) => ref.startsWith('refs/prowlet/')).slice(0, MAX_STALE_REFS)
@@ -463,6 +516,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
           ...step(),
           stdin: stale.map((ref) => `delete ${ref}\n`).join(''),
         })
+        if (removed.code === null) throw new TidyTimeout()
         if (removed.code !== 0) throw new Error('git could not remove the stale refs')
       }
       const gc = await git(
@@ -480,10 +534,17 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
         ],
         step(),
       )
+      if (gc.code === null) throw new TidyTimeout()
       if (gc.code !== 0) throw new Error('git gc did not finish')
     } catch (error) {
+      if (error instanceof TidyTimeout) backOff(dir, Date.now() + TIDY_BACKOFF_MS)
       if (firstFailure(dir)) {
-        const why = error instanceof Error ? error.message : 'unknown error'
+        const why =
+          error instanceof TidyTimeout
+            ? `git did not finish in ${Math.round((limit / 60_000) * 10) / 10} minutes, or could not start; not tried again for 24 hours`
+            : error instanceof Error
+              ? error.message
+              : 'unknown error'
         deps.warn?.(`prowlet: could not tidy the clone ${dir} (${why}); reviews go on\n`)
       }
     }

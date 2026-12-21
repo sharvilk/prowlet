@@ -1046,8 +1046,10 @@ commits uses the same rules. The review runner is its first caller and behaves a
                                ─► git clone --bare --no-tags (temporary sibling, renamed in)
     ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
     ─► cloneUse.enter(clone)                   counts this use; waits if the clone is being tidied
-    ─► head in the clone? no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
-    ─► base in the clone? no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
+    ─► head in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-pull <head>   (so every object in use is referenced)
+                          no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
+    ─► base in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-base <base>
+                          no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
  release(pull)                             git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
                                             the last use out starts the tidy (below), which release does not wait for
  diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
@@ -1091,7 +1093,7 @@ gate lists this file as the one that may find `gh`.
 
 ## reviewRunner.ts, cloneStore.ts and cloneUse.ts: the review panel on one queued job
 
-`gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl? })`
+`gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl?, warn? })`
 returns the `ReviewRunner` that `run --once` and `start` call. For a job it finds PRowlet's own bare clone of the repository (making it
 the first time), makes sure the pull request's commits are in it, takes the diff and the list of changed files from git,
 reads the pull request's description and commit messages from GitHub (first, before any clone) and calls `runPanel`. `github` is the app's read-only
@@ -1233,9 +1235,15 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   hand in the clone, and a tidy that outlives its service (below). An unreachable object younger than a day is kept anyway, so
   neither can lose an object that was only just fetched. A tidy that fails (git not startable, `gc` exits non-zero or runs past 5 minutes) is written once per clone, per
   service run, to the error stream (`prowlet.log` under launchd) as `prowlet: could not tidy the clone <path> (<reason>); reviews go on`,
-  and the next last release tries again. It never fails or delays a review. A service stopping does not wait for a tidy, so one still
-  running at that moment can outlive the service, and the lock that kept a second service out, for up to its bound (about 5
-  minutes). That is safe: a service started meanwhile may begin reviews on the clone while the old `gc` finishes, but `gc` keeps
+  and the next last release tries again. A tidy never fails a review, but it can delay one: a review or question that starts while
+  a tidy runs waits for it, normally a moment and at most about 5 minutes 10 seconds. A clone whose tidy ran out of its time (or
+  could not start git) is not tidied again for 24 hours, since each try would be killed and a starting review would wait for it
+  again; the warning says so. Every git call of the tidy, and of `release`, names the clone with `--git-dir`, and the tidy first checks
+  that the folder says it is a bare repository: a damaged clone folder inside some other work tree (a home folder kept in git) is
+  skipped with a warning (`the folder is not a bare repository`), never tidied through the repository above it. A service stopping
+  does not wait for a tidy, and nothing ends the `gc` once the service has exited (git runs in its own process group and the
+  deadline is a timer inside the service), so it can run on after the service, and after the lock that kept a second service out, until
+  it finishes, which for an enormous repository can be longer than 5 minutes. That is safe: a service started meanwhile may begin reviews on the clone while the old `gc` finishes, but `gc` keeps
   every object a ref reaches and every unreachable one younger than a day (a head fetched by the new service is that), replaces
   packs by writing the new one before removing the old, and a reader that finds a pack gone re-reads the list of packs; and git's
   own `gc.pid` lock stops a second `gc` meanwhile. The next tidy finishes any work an interrupted one left.
