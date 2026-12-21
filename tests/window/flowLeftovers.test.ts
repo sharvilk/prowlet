@@ -7,14 +7,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { leftCopies, nodeHolders, pruneRuns } from './flows/leftovers.js'
+import { leftCopies, nodeHolders, pathExists, pruneRuns } from './flows/leftovers.js'
 
 import type { CopyFolder } from './flows/leftovers.js'
 
-const copyFolder = (names: string[], held: string[]): CopyFolder => ({
+const copyFolder = (names: string[], held: string[], gone: string[] = []): CopyFolder => ({
   folder: '/copies',
   list: () => Promise.resolve(names),
   holders: (path) => Promise.resolve(held.some((name) => path.endsWith(name)) ? 1 : 0),
+  exists: (path) => Promise.resolve(!gone.some((name) => path.endsWith(name))),
 })
 
 describe('the Chrome copy check', () => {
@@ -36,11 +37,20 @@ describe('the Chrome copy check', () => {
     assert.deepEqual(left, [])
   })
 
+  it('leaves out a copy that went away while it was looked at', async () => {
+    const left = await leftCopies(
+      copyFolder(['code_sign_clone.quit'], [], ['code_sign_clone.quit']),
+      [],
+    )
+    assert.deepEqual(left, [])
+  })
+
   it('finds nothing where Chrome makes no copies', async () => {
     const none: CopyFolder = {
       folder: null,
       list: () => Promise.reject(new Error('not listed')),
       holders: () => Promise.reject(new Error('not asked')),
+      exists: () => Promise.reject(new Error('not asked')),
     }
     assert.deepEqual(await leftCopies(none, []), [])
   })
@@ -50,6 +60,7 @@ describe('the Chrome copy check', () => {
       folder: '/copies',
       list: () => Promise.resolve(['code_sign_clone.new']),
       holders: () => Promise.reject(new Error('could not tell')),
+      exists: () => Promise.resolve(true),
     }
     await assert.rejects(leftCopies(unsure, []), /could not tell/)
   })
@@ -63,7 +74,12 @@ describe('the copy check with the real lsof', { skip: process.platform !== 'darw
         await mkdir(join(folder, name))
         await writeFile(join(folder, name, 'app'), 'x')
       }
-      const copies: CopyFolder = { folder, list: (f) => readdir(f), holders: nodeHolders }
+      const copies: CopyFolder = {
+        folder,
+        list: (f) => readdir(f),
+        holders: nodeHolders,
+        exists: pathExists,
+      }
       const handle = await open(join(folder, 'code_sign_clone.held', 'app'), 'r')
       try {
         assert.deepEqual(await leftCopies(copies, []), [join(folder, 'code_sign_clone.left')])
@@ -86,36 +102,46 @@ describe('the screenshot runs', () => {
     for (const folder of made) await rm(folder, { recursive: true, force: true })
   })
 
-  it('keeps the newest runs and removes only older run folders', async () => {
+  it('keeps the newest runs and removes only older folders named as the harness names its runs', async () => {
     const root = await mkdtemp(join(tmpdir(), 'prowlet-test-shots-'))
     made.push(root)
-    for (let i = 0; i < 7; i++) {
-      const run = join(root, `run-${i}`)
+    const runs = Array.from({ length: 7 }, (_, i) => `run-shot0${i}`)
+    for (const [i, name] of runs.entries()) {
+      const run = join(root, name)
       await mkdir(run)
       await writeFile(join(run, 'shot.png'), '')
       const at = new Date(Date.UTC(2026, 11, 20, 10, i))
       await utimes(run, at, at)
     }
-    await mkdir(join(root, 'mine'))
+    // Names the harness never makes, however old: a person's own folders under a folder they chose.
+    for (const name of ['mine', 'run-logs', 'run-2025', 'run-0']) {
+      await mkdir(join(root, name))
+      const old = new Date(Date.UTC(2020, 0, 1))
+      await utimes(join(root, name), old, old)
+    }
     await writeFile(join(root, 'run-notes.txt'), '')
     const elsewhere = await mkdtemp(join(tmpdir(), 'prowlet-test-elsewhere-'))
     made.push(elsewhere)
-    await symlink(elsewhere, join(root, 'run-link'))
+    await symlink(elsewhere, join(root, 'run-linkxx'))
 
     const removed = await pruneRuns(root, 3)
 
     assert.deepEqual(
       removed.sort(),
-      ['run-0', 'run-1', 'run-2', 'run-3'].map((n) => join(root, n)),
+      runs.slice(0, 4).map((n) => join(root, n)),
     )
-    assert.deepEqual((await readdir(root)).sort(), [
-      'mine',
-      'run-4',
-      'run-5',
-      'run-6',
-      'run-link',
-      'run-notes.txt',
-    ])
+    assert.deepEqual(
+      (await readdir(root)).sort(),
+      [
+        'mine',
+        'run-0',
+        'run-2025',
+        'run-linkxx',
+        'run-logs',
+        'run-notes.txt',
+        ...runs.slice(4),
+      ].sort(),
+    )
     assert.deepEqual(await readdir(elsewhere), [])
   })
 

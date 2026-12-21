@@ -8,7 +8,7 @@ pnpm window:flows
 ```
 
 It runs every flow and exits 0 only when every step passed. To run the flows whose name contains some text, or to choose
-where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-` folder inside it, keeps the four newest `run-` folders from earlier runs and removes older ones, and touches nothing else there):
+where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-XXXXXX` folder inside it, keeps the four newest such folders from earlier runs and removes older ones, and touches nothing else there: no other name, no link, no file):
 
 ```
 PROWLET_FLOWS_ONLY=palette pnpm window:flows
@@ -69,7 +69,7 @@ The folders a run touches:
 | --- | --- | --- |
 | `<temp>/prowlet-flows-chrome-*` | Chrome's throwaway profile | removed when Chrome ends |
 | `<temp>/prowlet-flows-state-*` | the server's state folder (token, notes) | removed when the server closes, or when it fails to start |
-| `<temp>/prowlet-window-flows/run-*` (or `PROWLET_FLOWS_SHOTS`) | the screenshots | kept for a person to look at; the 5 newest runs stay |
+| `<temp>/prowlet-window-flows/run-XXXXXX` (or under `PROWLET_FLOWS_SHOTS`) | the screenshots | kept for a person to look at; the 5 newest runs stay, and only folders named `run-` plus six letters or digits are ever removed |
 | `$(getconf DARWIN_USER_TEMP_DIR)/../X/com.google.Chrome.code_sign_clone/` (macOS) | the copy of its app Chrome makes at start, about 1.5 GiB by `du` (an APFS clone) | none is made: Chrome starts with `--disable-features=MacAppCodeSignClone`; Chrome closed cleanly also removes its own |
 
 Chrome on macOS copies its app into that last folder when it starts and removes the copy only when it closes cleanly,
@@ -77,8 +77,18 @@ so a Chrome ended by a signal used to leave one behind on every run. Measured on
 by a signal left a copy; a run closed with `Browser.close` left none; a run started with the switch made none even when
 signalled. The check at the end lists the folder before and after and fails the run for a new copy that no process holds
 open (`lsof -t +D`; a copy the owner's own Chrome holds, if it started during the run, is not counted). On Linux, and
-where the folder does not exist, there is nothing to check. `tests/window/flowLeftovers.test.ts` covers the check, with
-the real `lsof` on macOS, and the screenshot limit.
+where the folder does not exist, there is nothing to check. A check that cannot answer (the folder cannot be listed,
+`lsof` gives something other than process ids) is reported as a failure of its own, and the run's summary still prints.
+`tests/window/flowLeftovers.test.ts` covers the check, with the real `lsof` on macOS, and the screenshot limit.
+
+Limits of the check: a copy that goes away while it is looked at is not counted; a copy the owner's own Chrome is still
+making when the run ends (nothing holds it open yet), or one an owner's Chrome left by crashing during the run, would be
+named although this run did not leave it; the failure names the folder, so a person can tell. Run one flows run at a
+time: a second run removes screenshot folders only past the newest four, but the copy check cannot tell two runs' Chromes
+apart.
+
+A Ctrl-C (or SIGTERM) at any point, while Chrome or the server is still starting included, stops what was started and
+removes both folders before the run exits; a second Ctrl-C waits for the same stop.
 
 The owner's own Chrome, its profile and its copy are never read or touched; the run reads only the names in the copy
 folder and asks `lsof` which processes hold a new one.

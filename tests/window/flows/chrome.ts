@@ -214,17 +214,16 @@ export async function startChrome(): Promise<Chrome> {
     return {
       cdp,
       close: async () => {
-        // Chrome may close the connection before it answers, so the answer is not waited on for long.
-        await settlesWithin(
-          cdp.send('Browser.close').catch(() => undefined),
-          CLOSE_GRACE_MS,
-        )
-        cdp.close()
+        // Chrome may close the connection before it answers, so only its exit is waited for, and for at most
+        // CLOSE_GRACE_MS before the signal; the connection's close rejects the call and clears its timer.
+        void cdp.send('Browser.close').catch(() => undefined)
         await stop(CLOSE_GRACE_MS)
+        cdp.close()
       },
     }
   } catch (error) {
-    await stop(0)
+    // The start's own error is the one worth reading, even when the profile could not be removed after it.
+    await stop(0).catch(() => undefined)
     throw error
   }
 }
