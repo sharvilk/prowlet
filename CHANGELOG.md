@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.15] - 2026-12-21
+
 ### Added
 
 - Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
