@@ -109,8 +109,9 @@ export function judgePass(
   rows: readonly ProcessRow[],
   { ownPid, bootAt, servicePidAnswers }: JudgeFacts,
 ): PassVerdict {
-  if (note.servicePid === ownPid) return { kind: 'service-alive' }
+  // First: a note from before this boot names a service that is gone, even when the new service got the same id.
   if (bootAt !== null && note.startedAt < bootAt) return { kind: 'stale' }
+  if (note.servicePid === ownPid) return { kind: 'service-alive' }
   const service = rows.find((row) => row.pid === note.servicePid)
   if (service !== undefined && service.startedAt <= note.startedAt + SERVICE_START_SLACK_MS) {
     return { kind: 'service-alive' }

@@ -111,6 +111,35 @@ describe('judging a note against the process table', () => {
     )
   })
 
+  it('is stale even when its service id is the new service id: the first check, ahead of the own-process one', () => {
+    const boot = T + 60_000
+    assert.deepEqual(
+      judgePass(note({ servicePid: OWN }), [row(1, 1, boot)], facts({ bootAt: boot })),
+      { kind: 'stale' },
+    )
+    // a note from this boot with this process's id is still this process's own
+    assert.deepEqual(
+      judgePass(note({ servicePid: OWN, startedAt: boot + 1_000 }), [], facts({ bootAt: boot })),
+      { kind: 'service-alive' },
+    )
+  })
+
+  it('a start clears such a note and does not hold its job', async () => {
+    const s = await scratch()
+    const dir = await runFolder(s.base, 'run-a')
+    const boot = Date.now() - 60_000
+    writeNote(
+      s,
+      note({ startedAt: boot - 120_000, servicePid: OWN, jobId: 7, folder: join(dir, 'tree') }),
+    )
+    const rig = rigOf([row(1, 1, boot)])
+    const report = await reclaimKilledPasses(deps(s, rig, Date.now()))
+    assert.deepEqual(report.heldJobs, [])
+    assert.equal(report.cleared, 1)
+    assert.equal(report.kept, 0)
+    assert.deepEqual(await readdir(s.passes), [])
+  })
+
   it('reads the boot time from process 1, or knows nothing when the table has none', () => {
     assert.equal(bootTimeOf([row(5, 5, T), row(1, 1, T - 5_000)]), T - 5_000)
     assert.equal(bootTimeOf([row(5, 5, T)]), null)

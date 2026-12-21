@@ -1633,7 +1633,9 @@ sits in `passes` with a note's name is removed like any note (a failure to remov
 
 Ending takes one grace and one wait however many groups there are (about 13 s). The whole of it, the first read of the
 process table and every poll included, is under a 30 s deadline: each `ps` call is given at most the time left, and none is
-started once it has passed, so the real bound is 30 s plus the removal of the folders of the groups that ended. A group that
+started once it has passed, so the real bound is 30 s plus what the deadline does not cover: the process port's own
+10 s grace after a `ps` call's timeout (a `ps` that ignores SIGTERM is killed only after it), the removal of the folders of
+the groups that ended, and the removal of up to 20 old folders. A group that
 is still there is reported, kept, and costs the same again at the next start. Removing the old unowned folders comes last
 and is capped at the 20 oldest per start, so the first start after an upgrade does not delete a whole backlog before it
 serves; the rest go at the next starts.
@@ -1651,9 +1653,16 @@ that service that runs longer than that age would lose its folder. `prowlet doct
 now removes the old ones itself.
 
 Starts are read in UTC: `ps` runs with `TZ=UTC0` and the text is parsed as UTC, so the repeated hour when the clocks go
-back reads as the instant it names, not an hour early. Known limits: a table row that cannot be parsed is dropped, and a
+back reads as the instant it names, not an hour early. Start times are recorded in wall-clock time, so a real backward step
+of the clock between a pass and the next start remains a theoretical limit (it can make a leader look reused: a leak, never a
+wrong signal). Known limits: a table row that cannot be parsed is dropped, and a
 service whose row is dropped is still taken for running when its id answers a signal-0 probe; a group whose leader is gone
 is left running to end at its own accord (a leak of descendants that do not spend), never signalled.
+
+The pass's leader is assumed to be `claude` itself: the group id recorded is the id of the program PRowlet started. A
+`claude_file` or a `claude` found on the PATH that is a wrapper which starts the real `claude` as a child and then exits
+(instead of replacing itself with `exec`) leaves a spending `claude` in a group with no leader. That group is never
+signalled, and its review is put back in the queue beside it. To avoid it, make the wrapper `exec` the real `claude`.
 
 | What a start found | History row (kind `review_requeued`) |
 | --- | --- |
