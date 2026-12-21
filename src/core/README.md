@@ -3477,6 +3477,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
+| `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
@@ -3677,7 +3678,9 @@ reviewed, and otherwise a context. The reads run one after another through `rese
 or GitHub fails is soft, never fatal. The checkout the model reads is made later by `withCheckout` from
 `context.checkout`: `{ kind: 'changed_files', only }` means a checkout of exactly those paths, so nothing outside the diff
 is on disk, and `{ kind: 'none' }` (the clone or the file list could not be read) means no checkout at all. A caller must
-never pass a missing list as `only: undefined`, which would check out the whole tree; "why does this need me" is answered from the
+never pass a missing list as `only: undefined`, which would check out the whole tree. The result also carries `release()`: the clone the context read
+(its refs and its use of it, see `repoPort.ts`) stays in use until the caller has finished with `context.repoDir`, so `answerTurn` calls it in a
+`finally` after the whole answer, and `buildAskContext` releases by itself when it ends with no context (a stop request, a throw). A question like "why does this need me" is answered from the
 facts below as text, not from more files.
 
 What the prompt holds, and where each part comes from:
@@ -3897,6 +3900,9 @@ only when there is one, so a write lock held by another process never stalls the
   which ends `claude`'s process group. The row ends `cancelled` whatever the run brought, and the cost the run reported stays on
   it. A stop of the service itself ends the run the same way, but the row then says `failed` with `restart`, since the owner
   did not cancel it.
+- **Its idle wait does not grow.** The two-second wait chains the service's stop signal into its own controller with
+  `forwardAbort` and removes that one listener when the wait ends, however it ends, so a service that has polled for weeks
+  holds nothing more on its stop signal than one that just started (`AbortSignal.any` here kept a record per poll).
 - **What it never touches.** Its store type holds the chat-turn methods and nothing else: it never records a review failure,
   changes the queue's state, sets or clears the usage-limit pause, holds for a rate limit or moves the circuit breaker. A usage
   limit a question meets fails that question as `usage_limit`; reviews carry on as they were.

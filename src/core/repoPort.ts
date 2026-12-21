@@ -22,6 +22,12 @@ export type PullCommits = {
 export type RepoReader = {
   /** The clone, made when it is not there, with both commits in it. Returns the clone's folder. */
   prepare(pull: PullCommits, signal?: AbortSignal): Promise<RepoOutcome<string>>
+  /**
+   * Gives back what a successful `prepare` of the same pull request took: its refs in the clone and its use of
+   * it. Call it once, after the last read of the clone (the diff, the file list, the checkout), on every path.
+   * A `prepare` that fails has already given back its own. Never rejects.
+   */
+  release(pull: PullCommits): Promise<void>
   /** `git diff <base>...<head>` as text; `maxDiffChars` is the owner's review limit when set, else null. */
   diff(
     dir: string,

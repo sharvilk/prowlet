@@ -44,7 +44,7 @@ refused, so what it points at is never touched.
 `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet`, and `If-None-Match` when given an ETag. There is no
 code path for another method. It returns the status, the headers (lower-case names) and the parsed JSON body, `null` for a 304 and `undefined` for a reply that is not JSON. A 401 makes the token source forget
 its token. A response over 8 MiB, or a failure to reach GitHub (within 30 seconds), is a typed error that never
-contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
+contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Each request has its own controller: the caller's signal is chained into it (`core/forwardAbort.ts`) and the 30-second timer ends it, and both are given back when the request ends, on every path, so a signal that lives as long as the service holds no listener from past requests and no timer outlives its request. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
 
 ## githubWriter.ts: the review writer
 
@@ -1147,13 +1147,23 @@ commits uses the same rules. The review runner is its first caller and behaves a
     ─► clone folder there? no ─► store at or over its cap ─► refused       gh not found / not a valid login ─► refused
                                ─► git clone --bare --no-tags (temporary sibling, renamed in)
     ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
-    ─► head in the clone? no ─► size check ─► git fetch +refs/pull/<n>/head ─► still missing ─► moved (the ref now names another commit) or refused
-    ─► base in the clone? no ─► size check ─► git fetch <base sha>            ─► still missing ─► refused
+    ─► cloneUse.enter(clone)                   counts this use; waits if the clone is being tidied
+    ─► head in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-pull <head>   (so every object in use is referenced, against a gc that starts later)
+                          no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
+    ─► base in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-base <base>
+                          no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
+ release(pull)                             git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
+                                            the last use out starts the tidy (below), which release does not wait for
  diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
                                        the scan reads ─► diff-past-limit (tells which of the two)
  changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
  git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
 ```
+
+`prepare` takes one use of the clone and a successful one must be paired with exactly one `release`, after the last read of the clone
+(the diff, the file list, the checkout, a question's whole answer), on every path: success, failure, abort. A `prepare` that does not
+succeed has already released for itself. `release` never rejects. The review runner releases in a `finally`; a question's context
+carries its own `release`, which `answerTurn` calls in a `finally` (and `buildAskContext` calls itself when it ends with no context).
 
 Every step answers `{ ok: true, value }` or `{ ok: false, failure }`. A failure is `aborted` (a stop request landed during a git
 call, never a refusal), `moved` (the pull ref now names another commit than the one asked for), `diff-past-limit`,
@@ -1183,9 +1193,9 @@ Git ignores the owner's global and system configuration and the owner's attribut
 helper named for that one command, so the token is never in an argument, a file, the remote address or git's environment. The read-only
 gate lists this file as the one that may find `gh`.
 
-## reviewRunner.ts and cloneStore.ts: the review panel on one queued job
+## reviewRunner.ts, cloneStore.ts and cloneUse.ts: the review panel on one queued job
 
-`gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl? })`
+`gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl?, warn? })`
 returns the `ReviewRunner` that `run --once` and `start` call. For a job it finds PRowlet's own bare clone of the repository (making it
 the first time), makes sure the pull request's commits are in it, takes the diff and the list of changed files from git,
 reads the pull request's description and commit messages from GitHub (first, before any clone) and calls `runPanel`. `github` is the app's read-only
@@ -1204,8 +1214,9 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
               ─► git clone --bare --no-tags --quiet -- https://github.com/<owner>/<name>.git <temporary sibling>
                     ok ─► rename into place          failed or stopped ─► remove the temporary folder, failure
     ─► head commit in the clone?     no ─► git fetch --no-tags --no-recurse-submodules --no-auto-gc --quiet origin
-                                           +refs/pull/<n>/head:refs/prowlet/pull/<n>, look again
-    ─► base commit in the clone?     no ─► git fetch ... origin <base sha>:refs/prowlet/base/<base sha>, look again
+                                           +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull, look again
+    ─► base commit in the clone?     no ─► git fetch ... origin <base sha>:refs/prowlet/hold/<id>-base, look again
+    ... the panel, then (in a `finally`) release: delete those refs, give the use back, tidy the clone if it was the last
     ─► git diff --no-ext-diff --no-textconv <base>...<head>      over `max_diff_chars` (when set) or over the 4,000,000
                                                                  characters the pre-trust scan reads ─► failure `too-big`, no retry,
                                                                  before any pass (a cut scan is a hit that can never be posted)
@@ -1285,20 +1296,73 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   The same measurement runs before every fetch into an existing clone: at or over the cap the fetch is refused with
   `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`
   (a store that cannot be measured gives `... could not be measured: not fetching; ...`), so a store grows past the cap by
-  one fetch at most; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). Nothing runs `git gc`
-  or prunes, so objects of a force-pushed branch stay until a person removes the clone. The walk reads
+  one fetch at most; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). A tidy (below) keeps the
+  clone itself from growing, so the cap is about the number of repositories. The walk reads
   each folder's files in parallel but visits folders one after another and costs about 13 seconds per million files (a
   measured figure; there is no background measurer, so every `status`, every new clone and every fetch pays it). A folder or file that
   cannot be read (not one that vanished meanwhile) makes `folderBytes` throw: `status` falls back to `the clone store could
   not be measured`, and a new clone is refused with `the clone store could not be measured: not making a new clone; check
   that every folder under the clones folder is readable`, as if the store were at the cap.
-- **What a fetch keeps.** Each fetch stores the commit under `refs/prowlet/pull/<n>` (forced, since a pull request can be
-  force-pushed) or `refs/prowlet/base/<sha>`. The refs keep the objects from being collected and tell the next fetch what the
-  clone already has, so a later review downloads only new commits. No branch is moved, nothing is checked out, no submodule
-  is fetched and `git gc` never starts (`--no-auto-gc`), so loose objects (a fetch of fewer than 100 objects stays loose) and
-  the refs, one per reviewed pull request and one per distinct base commit, only grow; a person may run `git gc` inside a
-  clone. The clone is a full clone, not a partial one, because the engine's
+- **What a fetch keeps.** Each fetch stores the commit under a ref that belongs to that one `prepare`:
+  `refs/prowlet/hold/<id>-pull` (forced, since a pull request can be force-pushed) and `refs/prowlet/hold/<id>-base`, `<id>`
+  being 12 random hex digits. Two reviews, even of the same pull request, never share a ref, so one ending cannot take away
+  what the other is reading, and no count of who holds what is needed. The refs keep the objects from being collected while
+  the review runs. When the head or base commit is already in the clone nothing is fetched, but the hold ref is still written with
+  `update-ref`, so every object a review uses is referenced. That protects against a gc that starts after the ref is written: a gc
+  already repacking read the refs before, and writing a ref does not refresh an object's age, so one started earlier (by a previous
+  service, see below) can still drop an old unreachable head; the review then fails once and is retried with a fetch, and the broken
+  hold ref is swept by the next tidy. The pin adds one way to refuse a review that would have run before: when the commits are
+  already in the clone, a ref write is now needed, and it fails only when the ref store cannot be written (disk full,
+  permissions), with `the commit could not be held in the local clone`. `release` deletes them (`git update-ref -d`), so a clone keeps no ref for a pull request that is done with
+  (`refs/prowlet/default`, the default branch's tip, is one ref per clone, overwritten by each review). No branch is moved, nothing is checked out, no submodule
+  is fetched and a fetch never runs `git gc` (`--no-auto-gc`). The clone is a full clone, not a partial one, because the engine's
   checkout reads its objects through an alternate and must not trigger a lazy fetch.
+- **Tidying a clone** (`cloneUse.ts`, run by `repoAccess.ts`). A review's checkout borrows the clone's objects, so git may not
+  repack or prune a clone under a running review or question. Every `prepare` enters the clone (`cloneUse.enter`, one count per
+  clone, shared by every part of the service, since the review runner and the chat worker each build their own `RepoAccess`);
+  `release` leaves it. The last one to leave starts the tidy in the background and returns at once: a review is never held for it.
+  A `prepare` that starts while a tidy runs waits for it, and a stop request or a question's timeout ends that wait at once (the
+  `prepare` answers `aborted` and gives its count back). A tidy that has nothing to do takes a moment; one deadline of
+  `TIDY_TIMEOUT_MS` (5 minutes) covers everything a tidy does, each git call getting what is left of it, and git is
+  asked to end at that point and killed after the process port's 10-second grace, so a waiting `prepare` waits at most about
+  5 minutes 10 seconds. The tidy does two things:
+
+  ```text
+   leave(clone) ── last user out ──► tidy(clone)
+                                       1. delete every ref under refs/prowlet/hold, refs/prowlet/pull and refs/prowlet/base
+                                          (what a crash left, and what earlier versions kept: one ref per pull request, forever),
+                                          at most 5,000 per tidy, all in one `git update-ref --stdin` call (one rewrite of the
+                                          packed refs, not one per ref)
+                                       2. git -c gc.autoPackLimit=10 -c gc.pruneExpire=1.day.ago -c gc.autoDetach=false gc --auto
+                                          does nothing until the clone has more than 10 packs or git's own count of loose objects
+                                          (6,700), then repacks and drops what no ref reaches and is over a day old
+  ```
+
+  Why this is safe: nothing in this service is using the clone when a tidy starts or can start while it runs, and the single-instance
+  lock (`lockfile.ts`) keeps a second `prowlet` service out. The one-day window guards what the lock does not: a person running git by
+  hand in the clone, and a tidy that outlives its service (below). An unreachable object younger than a day is kept anyway, so
+  neither can lose an object that was only just fetched. A tidy that fails (git not startable, `gc` exits non-zero or runs past 5 minutes) is written once per clone, per
+  service run, to the error stream (`prowlet.log` under launchd) as `prowlet: could not tidy the clone <path> (<reason>); reviews go on`,
+  and the next last release tries again. A tidy never fails a review, but it can delay one: a review or question that starts while
+  a tidy runs waits for it, normally a moment and at most about 5 minutes 10 seconds. A clone whose tidy ran out of its time (or
+  could not start git, even for a moment) is not tidied again for 24 hours, since each try would be killed and a starting review
+  would wait for it again; the warning says so. That back-off is per clone, kept in memory and cleared by a restart. The warning
+  is given once per clone per run: after it, a different later failure on that clone is not told again in that run. Every git call of the tidy, and of `release`, names the clone with `--git-dir`, and the tidy first checks
+  that the folder says it is a bare repository: a damaged clone folder inside some other work tree (a home folder kept in git) is
+  skipped with a warning (`the folder is not a bare repository`), never tidied through the repository above it. A clone
+  folder that is itself a link to a repository elsewhere is skipped the same way (`the folder is a link`), because that repository
+  is not PRowlet's to repack or prune; `release` still deletes the review's own hold refs there, which PRowlet made. A service stopping
+  does not wait for a tidy, and nothing ends the `gc` once the service has exited (git runs in its own process group and the
+  deadline is a timer inside the service), so it can run on after the service, and after the lock that kept a second service out, until
+  it finishes, which for an enormous repository can be longer than 5 minutes. That is safe: a service started meanwhile may begin reviews on the clone while the old `gc` finishes, but `gc` keeps
+  every object a ref reaches and every unreachable one younger than a day (a head fetched by the new service is that), replaces
+  packs by writing the new one before removing the old, and a reader that finds a pack gone re-reads the list of packs; and git's
+  own `gc.pid` lock stops a second `gc` meanwhile. The next tidy finishes any work an interrupted one left.
+  What remains of a pull request's objects after its refs go is bounded by time (a day of reviews until the next tidy that finds
+  the clone over a threshold), not by how many reviews there have been. Measured on a throwaway clone (40 reviews of one pull
+  request, 150 new files each): old behaviour 41 refs, 41 packs, 1,564 KB, and 724 KB even after a full manual `git gc --prune=now`
+  because the refs pinned every old head; now 0 refs, 5 packs, 788 KB (a day of dead heads still inside the window), and 136 KB
+  once the window passes.
 
 ### Signing git in
 
@@ -1339,7 +1403,7 @@ with `core.hooksPath=/dev/null` and `core.fsmonitor=false` set on the command li
 an environment limited to `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `USER`, `LOGNAME` and `GH_CONFIG_DIR`. Every git call is started in its own session (`group: true`, which is `setsid` on POSIX) with no standard
 input, so git has no controlling terminal and cannot ask for a password on the owner's terminal. The commit ids must be 40
 hex digits and the pull request number a positive whole number before any git runs. A fetch that succeeds but leaves the
-job's head out of the clone, while `refs/prowlet/pull/<n>` holds a different commit, returns `pull-request-moved` (the
+job's head out of the clone, while the review's own ref (`refs/prowlet/hold/<id>-pull`) holds a different commit, returns `pull-request-moved` (the
 pull request was pushed to after the job was claimed): the job goes back with no attempt counted. The repository's `REVIEW.md` is read here, and only when `job.baseRef` equals `job.defaultBranch` (compared exactly, so `Main` is not `main`) and is shorter than 255 characters: GitHub's base branch name is cut at 255, so a name at the cap may be a longer one cut to it and cannot vouch for the default branch (a pull request into any other branch makes no fetch and no tree read and gets no block, because its author can write that branch). After the diff and the file list the runner fetches the default branch's current tip with the clone's usual fetch (`git fetch origin +refs/heads/<default>:refs/prowlet/default`, signed in and limited like the other fetches); a fetch that fails ends the review with `checkout-failed` ("the default branch could not be fetched for its REVIEW.md and instruction files") before any claude run. Reading the tip, not the job's base commit, means a fixed file counts when the same job is asked for again. Then `git ls-tree -z refs/prowlet/default -- REVIEW.md` and `git cat-file blob <id>` run in the clone
 with the same environment, `GIT_SAFE` settings, time limit and output cap as every other call, and the result goes to the
 panel as `reviewMd` for the correctness lens alone (`baseReviewMd.ts` holds the rules). The pull request's head is never read for it. No block is made when the default branch has no `REVIEW.md`,
@@ -1350,7 +1414,7 @@ with the label saying so. Right after the read, before the panel and so before a
 pre-trust scan as source `review-md`: a hit returns the engine failure `review-md-hit` ("the repository's REVIEW.md has steering or hidden text"), which the run loop ends the job with, no retry, and one `needs_you` notification
 naming `REVIEW.md`; none of the file's text is in the result. A git failure on either read (other than the cut above) ends the review with `checkout-failed` ("git could not read the default branch's tree" or "...
 REVIEW.md"), because a review that silently lacked the repository's rules would look like one that had them; a stop request
-returns the `aborted` failure. The reads write nothing but the one ref under `refs/prowlet/`, so `--dry` changes nothing else about them.
+returns the `aborted` failure. The reads write nothing but the one ref `refs/prowlet/default`, so `--dry` changes nothing else about them.
 
 **The repository's instruction files (`repoMemoryRead.ts`).** After the `REVIEW.md` read, for the same pull requests only,
 `readRepoMemory` reads the root `AGENTS`, `CLAUDE`, `CONTRIBUTING` and readme files and `.github/CONTRIBUTING.md` from the
@@ -1380,7 +1444,7 @@ the job goes back with no attempt counted.
 
 ## app.ts: the real files behind the commands
 
-`nodeApp({ env, home, processes, clock, selfPid, rng? })` builds the `AppPorts` the commands use: the paths
+`nodeApp({ env, home, processes, clock, selfPid, rng?, warn? })` (`warn` is where a one-line warning from the service goes; `src/index.ts` gives it the error stream, which `prowlet log` shows when the service runs under launchd) builds the `AppPorts` the commands use: the paths
 (`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` and the `clones` folder; the folder is `~/.prowlet`, or
 `$PROWLET_HOME` when that is an absolute path), `cloneStoreBytes` (the store's size, for `status`), `readConfig` (missing, unreadable, or its text, at most 256 KiB), the state database, the lock, GitHub
 (read-only, one instance, the token from `gh`), the review writer (`approvalWriter()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`

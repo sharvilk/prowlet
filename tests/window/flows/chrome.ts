@@ -1,6 +1,10 @@
 // A headless Chrome driven over the DevTools protocol with Node's own WebSocket: no browser library. One Chrome child
 // process per run, with a throwaway profile folder; `close()` stops it and removes the folder, and the runner calls it
 // on failure too.
+//
+// Chrome on macOS copies its own app into the user's temp area when it starts and removes the copy only when it closes
+// cleanly, so a Chrome ended by a signal leaves one behind. The copy is turned off here, and `close()` asks Chrome to
+// close (`Browser.close`) before it falls back to a signal.
 
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -24,6 +28,24 @@ export const SEND_LIMIT_MS = 30_000
 export type ConsoleLine = { level: string; text: string }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+
+/** How long a Chrome asked to close may take before it is stopped by a signal. */
+const CLOSE_GRACE_MS = 5_000
+/** How long a signalled Chrome may take to end before the run goes on without it. */
+const STOP_WAIT_MS = 15_000
+
+/** True when `done` settles within `ms`; the timer is cleared either way, so nothing waits on it afterwards. */
+async function settlesWithin(done: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  try {
+    return await Promise.race([done.then(() => true), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export class Cdp {
   private next = 1
@@ -131,7 +153,14 @@ export async function startChrome(): Promise<Chrome> {
   const path = chromePath()
   if (path === null) throw new Error('Chrome was not found; the flows need a local Chrome')
   const profile = await mkdtemp(join(tmpdir(), 'prowlet-flows-chrome-'))
-  await writeFile(join(profile, 'First Run'), '')
+  const removeProfile = (): Promise<void> =>
+    rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  try {
+    await writeFile(join(profile, 'First Run'), '')
+  } catch (error) {
+    await removeProfile()
+    throw error
+  }
   // Started through the process port, in its own process group; aborting ends Chrome and every helper it started.
   const stopper = new AbortController()
   const running = nodeProcesses.run(
@@ -148,6 +177,8 @@ export async function startChrome(): Promise<Chrome> {
       '--use-mock-keychain',
       '--password-store=basic',
       '--force-device-scale-factor=1',
+      // No copy of the app in the temp area, so even a Chrome that is killed leaves none behind.
+      '--disable-features=MacAppCodeSignClone',
       'about:blank',
     ],
     {
@@ -158,10 +189,14 @@ export async function startChrome(): Promise<Chrome> {
       signal: stopper.signal,
     },
   )
-  const stop = async (): Promise<void> => {
-    stopper.abort()
-    await Promise.race([running.catch(() => undefined), sleep(15_000)])
-    await rm(profile, { recursive: true, force: true })
+  const ended = running.catch(() => undefined)
+  // Waits `graceMs` for Chrome to end by itself, then signals its whole group; the profile goes either way.
+  const stop = async (graceMs: number): Promise<void> => {
+    if (!(await settlesWithin(ended, graceMs))) {
+      stopper.abort()
+      await settlesWithin(ended, STOP_WAIT_MS)
+    }
+    await removeProfile()
   }
   try {
     let endpoint = ''
@@ -179,12 +214,16 @@ export async function startChrome(): Promise<Chrome> {
     return {
       cdp,
       close: async () => {
+        // Chrome may close the connection before it answers, so only its exit is waited for, and for at most
+        // CLOSE_GRACE_MS before the signal; the connection's close rejects the call and clears its timer.
+        void cdp.send('Browser.close').catch(() => undefined)
+        await stop(CLOSE_GRACE_MS)
         cdp.close()
-        await stop()
       },
     }
   } catch (error) {
-    await stop()
+    // The start's own error is the one worth reading, even when the profile could not be removed after it.
+    await stop(0).catch(() => undefined)
     throw error
   }
 }
