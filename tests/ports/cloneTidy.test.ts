@@ -543,6 +543,11 @@ describe('a clone folder that is a link', () => {
     // The dangling commit below is made in the bare target, which needs its own identity where none is global (CI).
     await git(root, '--git-dir', target, 'config', 'user.email', 'a@example.com')
     await git(root, '--git-dir', target, 'config', 'user.name', 'a')
+    // A push lets the receiving side start its own maintenance in the background, which can rewrite the packs while
+    // the test lists them. Only the receiving side's automatic run is turned off: PRowlet's tidy calls `gc --auto`
+    // itself, which these settings do not stop, so a tidy through the link would still repack the twelve packs.
+    await git(root, '--git-dir', target, 'config', 'receive.autogc', 'false')
+    await git(root, '--git-dir', target, 'config', 'maintenance.auto', 'false')
     for (let n = 0; n < 12; n++) {
       await writeFile(join(work, `file${n}.txt`), `${n}\n`)
       await git(work, 'add', '.')
