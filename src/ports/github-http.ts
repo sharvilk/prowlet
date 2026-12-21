@@ -3,6 +3,7 @@
 // post, review, react or mark a notification read through it. The token is fetched from the token
 // source for each request, sent as a header and never logged or put in an error.
 
+import { forwardAbort } from '../core/forwardAbort.js'
 import { GithubError } from '../core/github-errors.js'
 import type { GetOptions, GithubHttp, HttpResponse, TokenSource } from '../core/watch-ports.js'
 
@@ -39,19 +40,25 @@ export function githubHttp(options: {
 
       let res: Response
       let text: string
+      // One controller per request: the caller's signal is chained into it and the timer ends it. Both are given back
+      // when the request ends, so nothing stays attached to a signal that lives as long as the service, and no
+      // 30-second timer outlives its request.
+      const request = new AbortController()
+      const release = get.signal === undefined ? undefined : forwardAbort(get.signal, request)
+      const timer = setTimeout(() => request.abort(), timeoutMs)
       try {
         res = await fetchImpl(`${baseUrl}${path}`, {
           method: 'GET',
           redirect: get.noRedirect === true ? 'manual' : 'follow',
           headers,
-          signal:
-            get.signal === undefined
-              ? AbortSignal.timeout(timeoutMs)
-              : AbortSignal.any([AbortSignal.timeout(timeoutMs), get.signal]),
+          signal: request.signal,
         })
         text = res.status === 304 ? '' : await res.text()
       } catch {
         throw new GithubError('network', 'could not reach GitHub; will try again')
+      } finally {
+        clearTimeout(timer)
+        release?.()
       }
       if (res.status === 401) options.tokens.invalidate()
       if (text.length > MAX_BODY_CHARS) {

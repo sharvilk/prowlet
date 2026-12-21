@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
 import type { TokenSource } from '../../src/core/watch-ports.js'
 import { githubHttp } from '../../src/ports/github-http.js'
 import type { FetchLike } from '../../src/ports/github-http.js'
+import { watchedSignal } from '../watchedSignal.js'
 
 const SECRET = 'ghp_thisIsATestTokenNotARealOne0123456789'
 
@@ -120,5 +121,81 @@ describe('the GitHub HTTP port', () => {
       githubHttp({ tokens: tokens(), fetchImpl }).get('/user'),
       (e: unknown) => e instanceof GithubError && e.kind === 'bad_response',
     )
+  })
+
+  describe("the caller's signal", () => {
+    /** A fetch that ends only when its signal aborts. */
+    const hanging: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init.signal as AbortSignal
+        if (signal.aborted) return reject(new Error('aborted'))
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+
+    it('holds no listener on a long-lived signal after many requests', async () => {
+      // AbortSignal.any keeps a record on its sources that no listener count can see, so it is watched directly.
+      const any = mock.method(AbortSignal, 'any')
+      try {
+        const source = watchedSignal()
+        const { fetchImpl } = recorder(() => new Response('{}', { status: 200 }))
+        const http = githubHttp({ tokens: tokens(), fetchImpl })
+        for (let call = 0; call < 200; call += 1) {
+          await http.get('/user', { signal: source.signal })
+        }
+        assert.equal(source.attached(), 0)
+        assert.equal(any.mock.callCount(), 0, 'no composite signal is made on the caller signal')
+      } finally {
+        any.mock.restore()
+      }
+    })
+
+    it('leaves no timer behind once a request ends', async () => {
+      const timers = (): number =>
+        process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout').length
+      const { fetchImpl } = recorder(() => new Response('{}', { status: 200 }))
+      const http = githubHttp({ tokens: tokens(), fetchImpl })
+      const before = timers()
+      for (let call = 0; call < 20; call += 1) await http.get('/user')
+      assert.equal(timers(), before)
+    })
+
+    it(
+      'ends a request in flight when the caller aborts, and still lets go of the signal',
+      { timeout: 10_000 },
+      async () => {
+        const source = watchedSignal()
+        const http = githubHttp({ tokens: tokens(), fetchImpl: hanging })
+        const pending = http.get('/user', { signal: source.signal })
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(source.attached(), 1)
+        source.controller.abort()
+        await assert.rejects(
+          pending,
+          (error) => error instanceof GithubError && error.kind === 'network',
+        )
+        assert.equal(source.attached(), 0)
+      },
+    )
+
+    it('ends at once when the caller had already aborted', { timeout: 10_000 }, async () => {
+      const source = watchedSignal()
+      source.controller.abort()
+      const http = githubHttp({ tokens: tokens(), fetchImpl: hanging })
+      await assert.rejects(
+        http.get('/user', { signal: source.signal }),
+        (error) => error instanceof GithubError && error.kind === 'network',
+      )
+      assert.equal(source.attached(), 0)
+    })
+
+    it('still times out, and lets go of the signal when it does', { timeout: 10_000 }, async () => {
+      const source = watchedSignal()
+      const http = githubHttp({ tokens: tokens(), fetchImpl: hanging, timeoutMs: 20 })
+      await assert.rejects(
+        http.get('/user', { signal: source.signal }),
+        (error) => error instanceof GithubError && error.kind === 'network',
+      )
+      assert.equal(source.attached(), 0)
+    })
   })
 })

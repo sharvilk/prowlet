@@ -44,7 +44,7 @@ refused, so what it points at is never touched.
 `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet`, and `If-None-Match` when given an ETag. There is no
 code path for another method. It returns the status, the headers (lower-case names) and the parsed JSON body, `null` for a 304 and `undefined` for a reply that is not JSON. A 401 makes the token source forget
 its token. A response over 8 MiB, or a failure to reach GitHub (within 30 seconds), is a typed error that never
-contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
+contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Each request has its own controller: the caller's signal is chained into it (`core/forwardAbort.ts`) and the 30-second timer ends it, and both are given back when the request ends, on every path, so a signal that lives as long as the service holds no listener from past requests and no timer outlives its request. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
 
 ## githubWriter.ts: the review writer
 
