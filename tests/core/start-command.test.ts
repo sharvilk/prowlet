@@ -122,6 +122,7 @@ type Rig = ReturnType<typeof rig>
 function rig() {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
+  gh.date = () => clock.now()
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/notifications?all=true&per_page=1', (_p, o) =>
@@ -182,6 +183,9 @@ function rig() {
   const optionsSeen: PanelOptions[] = []
   /** What the store was told to keep, in order. */
   const retention: Parameters<WatchStore['setRetention']>[0][] = []
+  /** Each sweep of the store: the time and the keep_review_days it was given; `fails` makes the next ones throw. */
+  const sweeps: { at: number; days: number }[] = []
+  const sweepFault = { fails: false }
   /** The budget each `clearCheck` was asked for, in order. */
   const checkBudgets: (number | null)[] = []
   /** The model each `clearCheck` was asked for, in order. */
@@ -221,6 +225,11 @@ function rig() {
         setRetention: (limits) => {
           retention.push(limits)
           store.setRetention(limits)
+        },
+        sweepRetention: (at, days) => {
+          sweeps.push({ at, days })
+          if (sweepFault.fails) throw new Error('the database is locked')
+          return store.sweepRetention(at, days)
         },
         getState: () => {
           if (state.stateThrows) throw new Error('the state cannot be read')
@@ -327,6 +336,8 @@ function rig() {
     reviewed,
     optionsSeen,
     retention,
+    sweeps,
+    sweepFault,
     checkBudgets,
     checkModels,
     sent,
@@ -735,6 +746,50 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.deepEqual(r.reviewed, ['acme/api#1'], 'the cap of one is reached by the first review')
   })
 
+  describe('the retention sweep', () => {
+    it('runs once GitHub has answered, with keep_review_days from the settings, and not again inside the hour', async () => {
+      const r = rig()
+      r.state.config = `${CONFIG}[rereview]\nkeep_review_days = 3\n`
+      stopOnSleep(r, 3)
+      await r.run('start')
+      assert.ok(r.state.sleeps.length >= 3, 'the loop ran several turns')
+      assert.equal(r.sweeps.length, 1, 'once GitHub has answered, and not again inside the hour')
+      assert.equal(r.sweeps[0]?.days, 3)
+    })
+
+    it('sweeps in the same turn as the responses that made the clock trusted, whatever the poll interval', async () => {
+      const r = rig()
+      r.gh.on(
+        '/notifications?all=true&per_page=1',
+        json(200, [], { etag: 'W/"v1"', 'x-poll-interval': '3600' }),
+      )
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(r.sweeps.length, 1)
+    })
+
+    it('does not sweep in a dry run', async () => {
+      const r = rig()
+      stopOnSleep(r, 3)
+      await r.run('start', '--dry')
+      assert.deepEqual(r.sweeps, [])
+    })
+
+    it('tells a failure once, goes on, and does not stop the service', async () => {
+      const r = rig()
+      r.sweepFault.fails = true
+      stopOnSleep(r, 3)
+      const { code, out } = await r.run('start')
+      assert.equal(code, 143)
+      assert.equal(r.sweeps.length, 1)
+      assert.equal(
+        out.split('the retention sweep failed and removed nothing: the database is locked').length -
+          1,
+        1,
+      )
+    })
+  })
+
   describe('limits, timeouts and retention changed while it runs', () => {
     /** Reviews job 1, rewrites config.toml during it, and reviews job 2: the settings job 2 ran under are the new ones. */
     const changeDuring = async (extra: string) => {
@@ -755,7 +810,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
       const r = await changeDuring('[limits]\nhistory_rows_kept = 500\nnotifications_kept = 40\n')
       const last = r.retention.at(-1)
       assert.deepEqual([last?.historyRowsKept, last?.notificationsKept], [500, 40])
-      assert.equal(r.retention[0]?.historyRowsKept, null, 'it began with no limit')
+      assert.equal(r.retention[0]?.historyRowsKept, 20_000, 'it began with the default')
     })
 
     it('hands the next review the new limits without a restart', async () => {

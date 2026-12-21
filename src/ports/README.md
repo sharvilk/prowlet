@@ -283,7 +283,7 @@ jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, ti
                                         below (all null until a finished review records one)
 events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
-                                        newest `history_rows_kept` rows are kept when that is set (none is removed otherwise): a row past that is removed as a new one is added
+                                        newest `history_rows_kept` rows are kept (20,000 until set; 0 keeps every row): a row past that is removed as a new one is added, and by the retention sweep
 notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
            repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|posted|approved|failed|reminder,
            title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
@@ -295,9 +295,9 @@ notifications id, job_id, kind,       the notification outbox, one row per item 
            last_touched_at,           item a `reminder` row is about), touch_retry_at (when the touched check looks next: the retry after a failed read of GitHub, or the sweep's next look);
            reminded, reminder_of,     written in the transaction of the outcome that caused it
            touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest `notifications_kept` rows are
-                                      kept when that is set (none is removed otherwise), removing only handled ones
+                                      kept (5,000 until set; 0 keeps every row), removing only handled ones; the retention sweep also trims them
 review_days day (primary key, local      how many reviews were started on that local day, for the daily cap; a review
-           `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day, never pruned
+           `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day; the retention sweep removes the rows older than 35 days
 repo_pins  repo (primary key),           the GitHub id of each watched repository, pinned the first time it is read
            repository_id, pinned_at      and never overwritten (below)
 pass_usage id, job_id, attempt, pass,    what each claude run of a review attempt used: attempt counts every attempt at
@@ -468,14 +468,116 @@ The settings that bound a question (`ask_stream`, `ask_model`, `ask_budget_usd`,
 shown by `prowlet status` and `prowlet doctor`; the store takes the timeout as an argument and reads none of them
 (`core/README.md`, "Chat settings").
 
-`pull_retention(repo, number, closed_at, checked_at)` has a row for every pull request with a record (and later every one
-with a question); `saveReviewRecord` makes it with both times empty and never changes an existing one. `closed_at` is
-the time the pull request was found closed or merged and `checked_at` the last time its state was read; both are
-set by a later sweep. `listPullRetention()` returns every row. Retention (`core/retention.ts`) is a pure decision: given
-now, `[rereview] keep_review_days` (7 unless set; 0 keeps for ever) and the rows, `pullsPastRetention` lists the pull
-requests whose `closed_at` is set and at least that many whole days old. Records and questions of those pull requests are
-to be removed, and the pull request's `pull_retention` row with them; the removal is the owner's own local data, not an
-application database shared with others. Nothing removes them yet.
+`pull_retention(repo, number, closed_at, checked_at)` has a row for every pull request with a record or a question
+(`saveReviewRecord` and `enqueueTurn` make it with both times empty and never change an existing one) and, once the
+retention sweep has seen it, for every pull request the head-move pass read as closed or merged. `closed_at` is the time
+of the sweep that first saw the pull request read as closed or merged, and `checked_at` is the `state_at` of that read
+(the state the head-move pass keeps on `head_seen`: `pull_state` `closed` or `merged`); both are set only when a stamp is
+made. `closed_at` is set back to empty when a later read finds the pull request open or when the pull request was written
+to after the stamp, and `checked_at` stays, so a cleared stamp is made again only from a newer close read. `listPullRetention()` returns every row.
+Retention (`core/retention.ts`) is a pure decision: given now, `[rereview] keep_review_days` (7 unless set; 0 keeps for
+ever) and the rows, `pullsPastRetention` lists the pull requests whose `closed_at` is set and at least that many whole
+days old; the sweep removes their records and questions. The rest is [below](#what-is-kept-and-for-how-long).
+
+### What is kept, and for how long
+
+The state database is bounded: no table grows without a limit. `sweepRetention(now, keepReviewDays)` does all the
+removing, in one transaction. The service calls it (`core/retentionSweeper.ts`) once when it starts and then at most
+once an hour from the watch loop, between turns and never inside a review; a failure rolls the whole sweep back, is
+printed once (`the retention sweep failed and removed nothing: ...`), and stops nothing. The first sweep after a start
+that removes anything prints one line with the rows removed per table (an upgraded database loses everything past its
+windows at once); later sweeps are silent. The service never sweeps in a `--dry` run, and runs the first sweep before
+the first turn's own writes.
+
+No fresh trusted time, no sweep. GitHub's own time is the reference for the clock: every successful GitHub response
+carries a `date` header, and the service notes in memory, at most once a minute, the skew (that date minus its clock)
+and when it was read (`core/githubDate.ts`; the port stays pure, the wrapper only reads a header). Nothing of it is
+stored: a skew from an earlier run says nothing about this one. The sweeper is asked at the top of each turn of the watch loop and again right after the turn's own GitHub reads, so a sweep follows the responses that made the skew fresh whatever GitHub's poll interval is (it is never asked inside a review):
+
+```text
+ skew read by this process within the last 10 minutes?
+   no  ──► wait, silently; asked again at the next turn, so a sweep follows within a minute or two of the first
+           response after a start, a wake from sleep or the network coming back
+   yes ──► more than a day either way ──► skip, say so once ("differs from GitHub's by more than a day")
+       └─► within a day ──► sweep (at most once an hour)
+```
+
+What this guards: a clock that jumped forward or back by more than a day (found by the first response after it, and
+the skew read before it is too old to count), a restart after a jump (the rows the start writes at the jumped time are
+not evidence), and a machine that slept (its sweep waits for the first answer, and then runs). A machine offline for
+any time simply waits; no error is raised. What it does not guard: a clock off by less than a day, and a GitHub whose
+`date` header is itself wrong. There is no check against the rows in the database any more: nothing needed it once
+the sweep waits for a fresh skew. `history_rows_kept` and `notifications_kept` are also applied as
+each row is written; both keep the newest N rows by count, so gaps in the ids do not shrink what is kept.
+
+```text
+ head_seen (what the head-move pass read: open, closed, merged, and when)
+      │  1. closed_at stamped on pull_retention with the sweep's own time, the first time the sweep sees that read of it closed
+      ▼
+ facts of every pull request, one grouped read per table:
+      closed_at · last activity (not the head-move pass's own reads) · live? · listed by the first start? · dismissed?
+      │  2. planSweep (core/retention.ts, pure)
+      ▼
+ records and questions ── keep_review_days after the close (default 7; 0 keeps everything, below too)
+ every other row ──────── the later of keep_review_days and 30 days after the close
+      │  3. one DELETE per table, keyed by a temp table of the pull requests
+      ▼
+ 4. the logs, by age or by row count
+ then PRAGMA wal_checkpoint(PASSIVE)
+```
+
+A pull request is **live**, and none of its rows go, while any of these holds: a job is queued, in the backlog or being
+reviewed, or failed with its approval notice still to be told at the next start; a finished job's outcome is still being
+watched (the head-move pass has not forgotten it); an approval hold is not settled; a request for changes is writing or
+standing; a question is asked or running; a check is pending. A job
+in the backlog is live, so the pull requests the first start listed are never swept while they wait: their number is
+bounded by what the owner is asked to review.
+
+The close is stamped with the sweep's own time the first time a sweep sees the head-move pass's read of the pull
+request as closed or merged, not with the time of that read: what the pass writes while it handles a close (it forgets
+the outcome and logs a line, a moment after reading) is then older than the stamp. A database upgraded to this version
+therefore counts its windows from its first sweep. A stamp counts only while nothing of the pull request (a job, check,
+dismissal, question, record, hold, request, notification or history row) is newer than it. A pull request written to
+after the stamp has reopened, and the sweep clears the stamp in the same pass, because the head-move pass reads only pull
+requests with an outcome, a hold or a request, and so may never read the reopening. The state the pass kept on
+`head_seen` is left alone (screens say "closed as of" from it), and `pull_retention.checked_at` keeps the read the stamp
+was made from: a cleared stamp is not made again from that same read, only from a newer read that finds the pull
+request closed. A pull request never seen closed counts as closed at its last
+activity once that, and the pass's last read, are 180 days old, unless it has a `pr_checks.baseline` mark from the
+first start's listing or any owner dismissal: those two hold until a close is seen and its windows pass, so an old
+request is not reviewed as new if it comes back and a dismissal keeps holding. An open pull request that is neither
+dormant nor stamped closed is never swept.
+
+The owner's own decisions are never removed with a pull request: a same-head reopen leaves no trace, so a pull request
+that looks closed may be open again. A dismissal the owner made and did not undo, and a request for changes the owner
+dismissed on GitHub (`dismissed_by_owner`, which keeps PRowlet from requesting changes there again by itself), stay;
+`prowlet reset` carries the same rows (with `approval_log`) for the same reason.
+
+| Table | Bound | Why |
+| --- | --- | --- |
+| `review_records`, `chat_turns` | `keep_review_days` after the pull request closed | the base for asking about a review; the setting's whole meaning |
+| `jobs`, `pr_checks`, `approval_holds`, `head_seen`, `pull_retention`, and the rest of `change_requests` and `dismissed_findings` (a request PRowlet wrote, a dismissal the owner undid) | the later of `keep_review_days` and 30 days after the close, never while live | 30 days is the longest window a screen reads them by (the usage chart's 30 days) |
+| `dismissed_findings` not undone, `change_requests` with `dismissed_by_owner = 1` | the newest 50,000 rows each, never removed with a pull request | the owner's own decisions; a dismissal keeps holding on every later review, and PRowlet does not request changes again by itself where he dismissed its request |
+| `approval_log` | the newest 50,000 rows (one per approved head), never removed with a pull request | it is the record behind "a head is never approved twice", also for a head whose approval the owner dismissed, so it must outlive the pull request's other rows; the cap is far beyond normal use |
+| `events` | the newest `history_rows_kept` (20,000 until set) by count, and a closed pull request's own rows go with it 30 days after the close (or `keep_review_days`, when longer), so the count is not the only bound | a log |
+| `notifications` | the newest `notifications_kept` (5,000 until set) handled rows, a sent notice about PRowlet itself (a tripped breaker, a usage limit, an account problem named by its episode), which nothing marks touched, 30 days after it was sent and only once its condition no longer stands (`conditionStands`: breaker still raised, pause still on, the account failure still the last one), and a closed pull request's handled rows with it; a row still to be sent, and a sent `draft_ready` or `needs_you` row the inbox still lists (not yet seen handled), are never removed | a log; the count trims only rows nothing lists, so the inbox's own 1,000-candidate limit is not what the cap is compared with |
+| `pass_usage` | 400 days by `at` | a log: `prowlet usage` shows what is kept (a little over a year), not every review since the first |
+| `review_days` | 35 days | only today's count is read; the rest is margin for a change of time zone |
+| `kv`, `repo_pins` | none needed | a fixed set of keys, and one row per watched repository |
+| `memory_use` | none needed | one row per note of the owner's, and "last used" must not reset |
+
+With `keep_review_days = 0` no pull request's rows are removed at all; the logs and `pass_usage` are still bounded.
+
+Deleted pages go back to SQLite's free list and later rows reuse them; the file is not vacuumed, so it stops growing
+instead of shrinking, at the size its busiest period needed. The write-ahead log is checkpointed (passive: it never
+waits for a reader, where a truncating checkpoint can wait out the 5 second busy timeout) at the end of each sweep, and
+the 16 MiB `journal_size_limit` set when the file is opened cuts the log file back once it has been fully checkpointed. Worked example, on a copy of a database built over a year (131 pull requests, closed 1 to 364 days ago, 6 open,
+one with a standing request for changes): 129 review records became 10, 131 jobs became 19, 500 review days became 36,
+37 owner dismissals and all 131 approval records stayed, and the second sweep removed nothing.
+
+Errors: `sweepRetention` throws a `StoreError` for a `keepReviewDays` that is not a whole number from 0 or a time that is
+not a non-negative integer, and the SQLite error of the statement that failed (the whole sweep rolled back) otherwise.
+Nothing raises an alert: the service prints the one line above.
 
 ### Usage (version 11)
 
@@ -720,8 +822,8 @@ pull request (any reason but `unreadable` and `forbidden`) moves the pull reques
 a job the head-move pass queued (`rereview = 1`) is spared when the reason is `not_requested` or `teams_unreadable`, the two
 refusals it passes at claim; a dropped or superseded job whose head is accepted again is waiting again.
 
-Repository names are stored lower-case. The token is not stored. PRowlet deletes no job or decision (a job moves to
-`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past `history_rows_kept`, when that is set. Pull request
+Repository names are stored lower-case. The token is not stored. A job moves to
+`superseded`, `dropped`, `done` or `failed` and stays; what removes rows, and when, is [What is kept, and for how long](#what-is-kept-and-for-how-long). Pull request
 titles are stored as data and never printed by a command.
 
 The command line's writes: `requestReview(repo, number, now, draft?)` acts on the pull request's newest job that is not
