@@ -9,7 +9,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -44,7 +43,10 @@ const folder = (): string => {
   return dir
 }
 after(() => {
-  for (const dir of made) rmSync(dir, { recursive: true, force: true })
+  // Some tests make folders that cannot be written; the runner's own removal makes them writable first, and one that
+  // still fails never stops the rest from going.
+  const failed = made.filter((dir) => !runner.removeTree(dir, { write: () => undefined }))
+  assert.deepEqual(failed, [], 'every folder the tests made is removed')
 })
 
 /** Runs the real runner on one suite file with `base` as the system temp folder; resolves to what it did. */
