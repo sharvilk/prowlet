@@ -130,6 +130,38 @@ describe('a hard kill at each step of a review', () => {
     assert.equal(second.store.reviewsOn(DAY), 1)
   })
 
+  it('the old pass is ended before the requeued review starts, so two runs never overlap, and the history says so', async () => {
+    const w = make()
+    const seed = await boot(w)
+    enqueue(seed.store)
+    const first = await killAt(w, 'review', DRAFT)
+    assert.deepEqual(jobStates(first.store), ['reviewing'])
+
+    const order: string[] = []
+    const oldPassRuns = { alive: true }
+    const second = await boot(w, {
+      reviewer: () => {
+        order.push(oldPassRuns.alive ? 'review started while the old pass ran' : 'review started')
+        return panelReview({ kept: [finding('f1')] })
+      },
+      reclaim: () => {
+        order.push(`cleanup saw the job ${jobStates(first.store).join(',')}`)
+        oldPassRuns.alive = false
+        return { ended: 1, cleared: 0, foldersRemoved: 1, kept: 0, problems: [] }
+      },
+    })
+    await second.start(DRAFT, 2)
+    assert.deepEqual(order, ['cleanup saw the job reviewing', 'review started'])
+    assert.deepEqual(jobStates(second.store), ['done'])
+    assert.ok(
+      second.store
+        .listEvents(50)
+        .some((e) =>
+          /ended 1 review process a service that was killed left running/.test(e.detail),
+        ),
+    )
+  })
+
   it('after the review finished, before anything was published: nothing was written, one review is paid twice, one draft', async () => {
     const w = make()
     const seed = await boot(w)

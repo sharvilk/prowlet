@@ -427,6 +427,104 @@ export function nodeWorkspace(
   }
 }
 
+/** The workspace folder under the temp location, or null when it is not one this module may touch (missing, a link, not the owner's, open to others). */
+async function safeBase(tempParent: string): Promise<string | null> {
+  const base = join(tempParent, WORKSPACE_FOLDER)
+  try {
+    const info = await lstat(base)
+    const problem = rejectTempRoot(
+      {
+        isDirectory: info.isDirectory(),
+        isSymbolicLink: info.isSymbolicLink(),
+        uid: info.uid,
+        mode: info.mode,
+      },
+      process.getuid?.(),
+    )
+    return problem === undefined ? base : null
+  } catch {
+    return null
+  }
+}
+
+/** True for a name PRowlet gives its run and check folders. */
+function isOwnName(name: string): boolean {
+  return name.startsWith(RUN_PREFIX) || name.startsWith(CHECK_PREFIX)
+}
+
+/**
+ * The `run-*` or `check-*` folder a pass's working folder belongs to: the folder itself for a check folder, the one that
+ * holds it for a checkout's `tree`. Null for any other path, so only a folder this module makes can be named.
+ */
+export function workspaceFolderOf(folder: string, tempParent: string = tmpdir()): string | null {
+  const base = join(tempParent, WORKSPACE_FOLDER)
+  const candidate = basename(folder) === TREE_NAME ? dirname(folder) : folder
+  return dirname(candidate) === base && isOwnName(basename(candidate)) ? candidate : null
+}
+
+/** One folder is only removed when it is a real folder, not a link, and the owner's. */
+async function removeIfOurs(path: string): Promise<'removed' | 'absent' | 'refused'> {
+  let info
+  try {
+    info = await lstat(path)
+  } catch (error) {
+    return errorCodeOf(error) === 'ENOENT' ? 'absent' : 'refused'
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.()) {
+    return 'refused'
+  }
+  await rm(path, { recursive: true, force: true })
+  return 'removed'
+}
+
+/** Removes the run or check folder a pass's working folder belongs to (see `workspaceFolderOf`). Rejects when it could not be removed. */
+export async function removePassFolder(
+  folder: string,
+  tempParent: string = tmpdir(),
+): Promise<'removed' | 'absent' | 'refused'> {
+  const target = workspaceFolderOf(folder, tempParent)
+  if (target === null || (await safeBase(tempParent)) === null) return 'refused'
+  return removeIfOurs(target)
+}
+
+/**
+ * Removes the `run-*` and `check-*` folders no pass owns (`owned` holds the folders still named by a note) that were last
+ * changed more than `olderThanMs` before `now`. They are only ever made by PRowlet; the workspace folder must be a real,
+ * private folder of the owner's and each folder a real folder of the owner's, or it is left. Returns how many were
+ * removed and a sentence for each that could not be.
+ */
+export async function removeOldWorkspaceFolders(
+  owned: ReadonlySet<string>,
+  olderThanMs: number,
+  now: number,
+  tempParent: string = tmpdir(),
+): Promise<{ removed: number; problems: string[] }> {
+  const base = await safeBase(tempParent)
+  if (base === null) return { removed: 0, problems: [] }
+  let names: string[]
+  try {
+    names = (await readdir(base, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && isOwnName(entry.name))
+      .map((entry) => entry.name)
+  } catch {
+    return { removed: 0, problems: ['the workspace folder could not be read'] }
+  }
+  let removed = 0
+  const problems: string[] = []
+  for (const name of names) {
+    const path = join(base, name)
+    if (owned.has(path)) continue
+    try {
+      const info = await lstat(path)
+      if (now - info.mtimeMs <= olderThanMs) continue
+      if ((await removeIfOurs(path)) === 'removed') removed++
+    } catch (error) {
+      problems.push(`a leftover workspace folder could not be removed (${errorCodeOf(error)})`)
+    }
+  }
+  return { removed, problems }
+}
+
 /** The `run-*` and `check-*` folders left under the temp location's workspace folder: how many and how much disk they use; null when unreadable. */
 export async function workspaceLeftovers(
   tempParent: string = tmpdir(),

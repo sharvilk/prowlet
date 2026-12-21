@@ -35,10 +35,14 @@ import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
 import { gateWriter } from '../core/stopGate.js'
 import { aliasesOf } from '../core/pathAliases.js'
+import { errorCodeOf } from '../core/engineTypes.js'
+import { NOTHING_RECLAIMED } from '../core/passRecovery.js'
 import { runClearCheck } from '../core/runner.js'
 import { nodeFileLines } from './fileLines.js'
 import { createRepoAccess } from './repoAccess.js'
-import { gitReviewRunner } from './reviewRunner.js'
+import { nodePassLedger, PASSES_FOLDER } from './passLedger.js'
+import { reclaimKilledPasses } from './passReclaim.js'
+import { forJob, gitReviewRunner } from './reviewRunner.js'
 import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
 import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
 
@@ -123,6 +127,11 @@ export function nodeApp(deps: {
   }
   let tokenSource: TokenSource | undefined
   let pinned: string | null = null
+  const ledger = nodePassLedger({
+    dir: join(folder, PASSES_FOLDER),
+    now: () => deps.clock.now(),
+    servicePid: deps.selfPid,
+  })
 
   const tokens = (): TokenSource => {
     tokenSource ??= ghTokenSource({
@@ -218,6 +227,25 @@ export function nodeApp(deps: {
 
     workspaceLeftovers: () => workspaceLeftovers(),
 
+    reclaimKilledPasses: async (config) => {
+      try {
+        return await reclaimKilledPasses({
+          passesDir: join(folder, PASSES_FOLDER),
+          processes: deps.processes,
+          now: () => deps.clock.now(),
+          ownPid: deps.selfPid,
+          timeouts: config.timeouts,
+        })
+      } catch (error) {
+        return {
+          ...NOTHING_RECLAIMED,
+          problems: [
+            `leftovers of a killed service could not be cleaned up (${errorCodeOf(error)})`,
+          ],
+        }
+      }
+    },
+
     askIo: async (config) => ({
       processes: deps.processes,
       workspace: nodeWorkspace(deps.processes, deps.env),
@@ -225,6 +253,7 @@ export function nodeApp(deps: {
       env: deps.env,
       stateFolder: paths.folder,
       stateFolderReal: await realStateFolder(paths.folder),
+      passes: forJob(ledger, null),
       repos: createRepoAccess({
         processes: deps.processes,
         programs: nodeProgramFinder,
@@ -249,6 +278,7 @@ export function nodeApp(deps: {
             programs: nodeProgramFinder,
             stateFolder: paths.folder,
             stateFolderReal: await realStateFolder(paths.folder),
+            passes: forJob(ledger, null),
           },
           folder.dir,
           signal,
@@ -269,6 +299,7 @@ export function nodeApp(deps: {
         clonesDir: paths.clones,
         stateFolder: paths.folder,
         stateFolderReal: () => realStateFolder(paths.folder),
+        passes: ledger,
         maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
         limits: config.limits,
         timeouts: config.timeouts,

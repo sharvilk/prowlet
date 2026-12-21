@@ -7,6 +7,7 @@ import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LocalApiHandle, PageFiles } from './localApi.js'
 import type { LockPort } from './lockfile.js'
 import type { OpenLinksWith } from './openLinks.js'
+import type { ReclaimReport } from './passRecovery.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
 import type { AttemptGate } from './stopGate.js'
@@ -72,6 +73,8 @@ export type StartOptions = {
    * (git's diff) asks for more.
    */
   stdoutCap?: number
+  /** Called once, right after the program is spawned, with its process id (the group's id with `group`); not called when it could not be spawned. It must not throw. */
+  onStart?: (started: { pid: number }) => void
 }
 
 /** How a program ended: with an exit code, or by a signal. */
@@ -300,6 +303,12 @@ export type AppPorts = {
   cloneStoreBytes(): Promise<number>
   /** The `run-*` review and `check-*` limit-check workspaces left in PRowlet's temp folder: how many, and their disk space in bytes; null when they cannot be measured. */
   workspaceLeftovers(): Promise<{ count: number; bytes: number } | null>
+  /**
+   * What a start does about the `claude` runs a killed service left: ends the process groups of the runs written down
+   * (`<state folder>/passes`) whose service is gone, removes their workspace folders and the old `run-*` and `check-*`
+   * folders nothing owns. Call it under the lock, before any review starts. It never rejects.
+   */
+  reclaimKilledPasses(config: ProwletConfig): Promise<ReclaimReport>
   /** The engine behind one call, for these settings. */
   reviewer(config: ProwletConfig): ReviewRunner
   /**

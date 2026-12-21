@@ -44,7 +44,8 @@ import {
 } from '../core/publishFacts.js'
 import type { Sleep } from '../core/publishFacts.js'
 import type { ReviewRunner } from '../core/reviewRecord.js'
-import type { WorkspacePort } from '../core/runner.js'
+import type { PassTracker, WorkspacePort } from '../core/runner.js'
+import type { PassLedger } from './passLedger.js'
 import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
@@ -69,6 +70,11 @@ const reviewMdInput = (text: string) => ({
 /** Where the default branch's tip is kept in the clone. */
 const DEFAULT_TIP_REF = 'refs/prowlet/default'
 
+/** The ledger as the runner sees it: each run noted with the job it belongs to. */
+export function forJob(ledger: PassLedger, jobId: number | null): PassTracker {
+  return { begin: (pgid, folder) => ledger.begin({ pgid, folder, jobId }) }
+}
+
 export function gitReviewRunner(deps: {
   processes: ProcessPort
   workspace: WorkspacePort
@@ -91,6 +97,8 @@ export function gitReviewRunner(deps: {
   /** Waits before the one retry of a transient read; a timer unless a test hands in another. */
   sleep?: Sleep
   claudeFile?: string
+  /** Where each `claude` run is written down while it runs, with the job it belongs to. */
+  passes?: PassLedger
   /** PRowlet's state folder, which no pass may read; each pass is started with a deny rule for it. */
   stateFolder?: string
   /** The state folder's real path when it is a link (read at each review); it gets its own deny rule. */
@@ -356,6 +364,7 @@ export function gitReviewRunner(deps: {
     }
 
     const capped = capPullText(text.body, commitMessages, deps.limits)
+    const ledger = deps.passes
     const real = await deps.stateFolderReal?.().catch(() => undefined)
     const result = await runPanel(
       {
@@ -367,6 +376,7 @@ export function gitReviewRunner(deps: {
         ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
         ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
         ...(real === undefined ? {} : { stateFolderReal: real }),
+        ...(ledger === undefined ? {} : { passes: forJob(ledger, job.jobId) }),
       },
       {
         repoDir: dir,

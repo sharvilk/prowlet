@@ -83,6 +83,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
   budget in config.toml, or review it yourself" in `prowlet status`, the window, the notice and the history. A new
   commit, a raised or removed `review_budget_usd` or asking for a review again tries it again.
 
+### Fixed
+
+- A service that is killed in the middle of a review (SIGKILL after the exit timeout, an out-of-memory kill, a crash,
+  power loss) no longer leaves its `claude` running and spending, or its checkout in the temp folder. Each `claude` run is
+  now written down in the state folder while it runs. The next start, before it asks for anything, ends the process
+  group of every run whose service is gone, removes its folder, and removes older `run-*` and `check-*` folders nothing
+  owns (younger ones, and ones a run that still runs owns, are kept), so a review put back in the queue never runs twice
+  at once. A group is ended only when PRowlet wrote it down, its service is gone and its leader started when the pass
+  did; the history says what was ended and removed.
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added

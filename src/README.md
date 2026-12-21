@@ -1021,7 +1021,7 @@ The state database is probed once up front and read again by the service and ver
 | `claude.version` | ``Claude Code <x.y.z> is installed; it has the `--bare` switch (PRowlet's reviews do not use it).`` or `... it has no `--bare` switch.` | `Claude Code's version could not be read.`; ``Claude Code <x.y.z> is installed; claude's help could not be read.``; `` ... was not checked: `claude` was not found.`` | |
 | `claude.autoload` | `The review checkout renames the .env files and bunfig.toml before claude starts.` | | `The review checkout does not rename <the names it misses>; claude may load them from the pull request.` |
 | `claude.changed` (only when it applies) | | ``Claude Code changed from <a> to <b> since the last doctor run; PRowlet has not been checked against the new build.`` (once: the run records the new version) | |
-| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (delete them yourself when no review or check is running; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (a start removes the ones no running pass owns and older than the longest pass timeout; doctor never deletes); `The leftover review workspaces could not be measured.` | |
 
 What is read, and how:
 
@@ -1575,6 +1575,58 @@ a path outside both stays outside). Grep and Glob are counted and never count as
 Nothing the model wrote can lower these numbers' demands: the answer text is not an input to `computeCoverage`, so an
 answer that calls files "not reviewable" or exempt leaves them in `filesNotRead` (a test feeds exactly that). The runner
 does not decide a verdict from coverage; it reports it, and the code that gates a review will read it.
+
+### A killed service's leftovers (`core/passRecovery.ts`, `ports/passLedger.ts`, `ports/passReclaim.ts`)
+
+A service that is stopped cleans up after itself: `withCheckout` removes the run folder on success, failure and abort,
+and the process port ends a pass's whole process group. A service that dies without running its handlers (SIGKILL after
+launchd's exit timeout, an out-of-memory kill, a crash, power loss) cannot. It leaves the `run-*` or `check-*` folder (a
+full checkout) and, because each `claude` pass leads its own process group, a `claude` that keeps running and spending
+until its own timeout; the review is then put back in the queue and a second `claude` starts on the same pull request.
+Two parts close that.
+
+```text
+ pass starts ─► onStart(pid) ─► passes/<startedAt>-<pgid>-<servicePid>.json   (written whole, 0600, synchronously)
+ pass ends, on any path (success, failure, timeout, abort, a rejected spawn) ─► the file is removed
+        ... the service is killed: the file stays ...
+ next start, under the lock, before anything is asked:
+   ps -ax -o pid,pgid,lstart ─► judgePass(note) for each file
+        service still runs (or is this process) ─► nothing touched, note kept
+        group has no process ─► note struck out, its folder removed
+        group's leader started at another time than the pass ─► note struck out, nothing signalled (the number was reused)
+        group is the pass's own and runs ─► SIGTERM, wait up to the process port's grace (10 s), SIGKILL, wait ─► folder removed ─► note struck out
+   then every `run-*` and `check-*` folder no kept note owns and not changed for longer than the longest pass timeout is removed
+ ─► releaseInterruptedReviews puts the job back in the queue (so the second review never starts beside the first)
+```
+
+What is recorded: the group id, when the pass started (epoch ms), the service's process id, the job id (null for a chat
+answer or the usage-limit check) and the working folder. The notes live in `<state folder>/passes`, one small file per pass
+in flight, so the folder never holds more files than there are passes. A `.tmp` file or one that does not read as a note
+(a kill between write and rename) is removed at the next start and signals nothing.
+
+A group is signalled only when every one of these holds: a note PRowlet wrote names it; the group id is a whole number above
+1 and no member is this process; the service that wrote the note is not running (a process with that id that started no
+later than a second after the pass started counts as the service); and the group's leader, when it is still there, started
+between 6 seconds before and 1 second after the note's time (the process table shows starts to the second). A group whose
+leader is gone but which still has members is the pass's own: its number cannot become another group's while it has a
+member. When the process table cannot be read nothing is ended, the notes stay, and the history says so.
+
+Folders are removed only under `<temp>/prowlet-workspaces` when that folder is a real folder of the owner's that is not open
+to others (the same check the checkout makes), and each folder is a real folder (not a link) of the owner's named `run-*`
+or `check-*`; a note's folder outside that is ignored. `prowlet doctor` still lists what is left in its `workspaces`
+check; a start now removes the old ones itself.
+
+| What a start found | History row (kind `review_requeued`) |
+| --- | --- |
+| a pass's group still running | `ended <n> review process(es) a service that was killed left running` |
+| folders removed | `removed <n> leftover workspace folder(s)` |
+| a group that would not end after SIGKILL | `a review process a killed service left (group <id>) would not end`; its note and folder stay for the next start |
+| a folder that could not be removed | `a leftover workspace folder could not be removed (<code>)` |
+| `ps` unreadable | `the process table could not be read, so review processes a killed service left were not looked for` |
+| anything else going wrong | `leftovers of a killed service could not be cleaned up (<code>)` |
+
+Nothing is written when a start finds nothing. `prowlet run --once` does the same under its lock. A review whose old pass
+would not end is still put back in the queue: the start never waits on a process it cannot end, and says so in the history.
 
 ### The review panel (`core/panel.ts`)
 

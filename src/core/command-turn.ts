@@ -69,6 +69,7 @@ import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
+import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
@@ -413,6 +414,18 @@ function finishLoggedApprovals(
     }
   }
   return result
+}
+
+/**
+ * Ends the `claude` runs a killed service left running and removes the folders it left, before anything is asked (so a
+ * review put back in the queue never starts beside the run the dead service left on it). Call it once, under the lock,
+ * before `releaseInterruptedReviews`. What it did, and what it could not do, is one history row.
+ */
+export async function reclaimKilledPasses(state: State): Promise<void> {
+  const report = await state.context.ports.app.reclaimKilledPasses(state.config)
+  const detail = reclaimSentence(report)
+  if (detail === null) return
+  logEvent(state, { kind: 'review_requeued', repo: null, number: null, headSha: null, detail })
 }
 
 /**

@@ -68,6 +68,7 @@ import {
   raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
+  reclaimKilledPasses,
   releaseInterruptedReviews,
   requeueBudgetFailures,
   requeueDryReviews,
@@ -217,6 +218,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   forgetIdentity(state)
+  await reclaimKilledPasses(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)

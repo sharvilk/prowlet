@@ -43,6 +43,7 @@ import {
   raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
+  reclaimKilledPasses,
   releaseInterruptedReviews,
   requeueBudgetFailures,
   requeueDryReviews,
@@ -66,6 +67,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
   const say = (line: string): void => context.io.out(`${line}\n`)
 
   forgetIdentity(state)
+  await reclaimKilledPasses(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)

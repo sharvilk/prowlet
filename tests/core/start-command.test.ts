@@ -1,6 +1,7 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -263,6 +264,7 @@ function rig() {
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+    reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options, signal) => {
       reviewed.push(`${job.repo.owner}/${job.repo.name}#${job.number}`)

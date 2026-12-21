@@ -88,6 +88,7 @@ export const nodeProcesses: ProcessPort = {
         detached: grouped,
         stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       })
+      if (child.pid !== undefined) options.onStart?.({ pid: child.pid })
       const out = child.stdout as Readable // piped above
       const err = child.stderr as Readable
       const atCap = (): void => {

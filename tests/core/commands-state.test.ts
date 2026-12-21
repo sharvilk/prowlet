@@ -1,6 +1,7 @@
 // The stateful commands against a real in-memory state database, a scripted GitHub, a scripted
 // engine and a fake lock: what each prints, what it exits with, what it writes.
 
+import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -185,6 +186,7 @@ function harness(
     submitWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+    reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
     cloneStoreBytes: () =>
       state.cloneBytes instanceof Error
         ? Promise.reject(state.cloneBytes)
