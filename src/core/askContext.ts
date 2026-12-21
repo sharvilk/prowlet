@@ -26,7 +26,7 @@ import type { AskScan } from './askPrompt.js'
 import { readReviewList } from './publishFacts.js'
 import type { Limits } from './limits.js'
 import type { Reserve } from './reserve.js'
-import type { RepoReader } from './repoPort.js'
+import type { PullCommits, RepoReader } from './repoPort.js'
 import { USER_LOGIN, splitRepoKey } from './github-parse.js'
 import type {
   GithubHttp,
@@ -153,7 +153,13 @@ export type AskContext = {
 }
 
 export type AskContextResult =
-  { ok: true; context: AskContext } | { ok: false; kind: 'no_review_record' | 'aborted' }
+  | {
+      ok: true
+      context: AskContext
+      /** Gives the clone back (its refs and its use); call it once, after the checkout is done with `repoDir`. */
+      release: () => Promise<void>
+    }
+  | { ok: false; kind: 'no_review_record' | 'aborted' }
 
 const MAX_NOTICES = 5
 /** Notices asked of the store before keeping those of the reviewed head: reminders for other heads must not push them out. */
@@ -192,6 +198,47 @@ export async function buildAskContext(
   prNumber: number,
   signal?: AbortSignal,
 ): Promise<AskContextResult> {
+  // The clone is taken by `prepare` inside the read below. A read that ends without a context (a stop request,
+  // a throw) gives it back here; a context carries its own release for the caller.
+  const taken: { pull: PullCommits | null } = { pull: null }
+  const tracked: AskContextDeps = {
+    ...deps,
+    repos: {
+      ...deps.repos,
+      async prepare(pull, stop) {
+        const prepared = await deps.repos.prepare(pull, stop)
+        if (prepared.ok) taken.pull = pull
+        return prepared
+      },
+    },
+  }
+  let read: ReadContext
+  try {
+    read = await readAskContext(tracked, repo, prNumber, signal)
+  } catch (error) {
+    if (taken.pull !== null) await deps.repos.release(taken.pull).catch(() => undefined)
+    throw error
+  }
+  const pull = taken.pull
+  if (!read.ok) {
+    if (pull !== null) await deps.repos.release(pull).catch(() => undefined)
+    return read
+  }
+  return {
+    ...read,
+    release: pull === null ? async () => undefined : () => deps.repos.release(pull),
+  }
+}
+
+type ReadContext =
+  { ok: true; context: AskContext } | { ok: false; kind: 'no_review_record' | 'aborted' }
+
+async function readAskContext(
+  deps: AskContextDeps,
+  repo: RepoKey,
+  prNumber: number,
+  signal?: AbortSignal,
+): Promise<ReadContext> {
   const record = deps.store.getLatestReviewRecord(repo, prNumber)
   if (record === null) return { ok: false, kind: 'no_review_record' }
   const notes: string[] = []

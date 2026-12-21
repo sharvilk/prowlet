@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { startChrome } from './chrome.js'
+import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
+import type { CopyFolder } from './leftovers.js'
 import type { Chrome } from './chrome.js'
 import { Page } from './page.js'
 import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
@@ -3049,33 +3051,55 @@ flow(
 
 async function main(): Promise<number> {
   await mkdir(SHOTS_ROOT, { recursive: true })
+  await pruneRuns(SHOTS_ROOT, KEEP_RUNS - 1)
   const SHOTS = await mkdtemp(join(SHOTS_ROOT, 'run-'))
-  let server: Server | null = null
-  let chrome: Chrome | null = null
+  // The copy check needs a listing from before Chrome starts; a listing that fails is reported at the end, never fatal.
+  let copies: CopyFolder | null = null
+  let copiesBefore: string[] = []
+  let copyCheckFailed = ''
+  try {
+    copies = await nodeCopyFolder()
+    copiesBefore = copies.folder === null ? [] : await copies.list(copies.folder)
+  } catch (error) {
+    copyCheckFailed = (error as Error).message
+  }
+  let server: Server
+  let chrome: Chrome
+  // The starts in flight, so a stop that comes during one still ends what it started.
+  let serverStart: Promise<Server> | null = null
+  let chromeStart: Promise<Chrome> | null = null
   let steps = 0
   const failures: string[] = []
-  const stop = async (): Promise<void> => {
-    await chrome?.close().catch(() => undefined)
-    await server?.close().catch(() => undefined)
-    chrome = null
-    server = null
+  let stopping: Promise<void> | null = null
+  const stop = (): Promise<void> => {
+    stopping ??= (async () => {
+      const startedChrome = await (chromeStart ?? Promise.resolve(null)).catch(() => null)
+      await startedChrome?.close().catch(() => undefined)
+      const startedServer = await (serverStart ?? Promise.resolve(null)).catch(() => null)
+      await startedServer?.close().catch(() => undefined)
+    })()
+    return stopping
   }
+  // Every Ctrl-C after the first waits for the same stop, so a second one cannot end node with Chrome still running.
   const onSignal = (): void => {
     void stop().then(() => process.exit(130))
   }
-  process.once('SIGINT', onSignal)
-  process.once('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
   // An error thrown outside the flow (a late event from Chrome, a rejected promise nobody awaited) must not leave
   // Chrome or the server running.
   const onCrash = (error: unknown): void => {
     console.log(`crashed: ${error instanceof Error ? error.message : String(error)}`)
     void stop().then(() => process.exit(1))
   }
-  process.once('uncaughtException', onCrash)
-  process.once('unhandledRejection', onCrash)
+  process.on('uncaughtException', onCrash)
+  process.on('unhandledRejection', onCrash)
   try {
-    server = await startServer()
-    chrome = await startChrome()
+    serverStart = startServer()
+    server = await serverStart
+    if (stopping !== null) throw new Error('stopped before Chrome started')
+    chromeStart = startChrome()
+    chrome = await chromeStart
     const page = await Page.open(chrome.cdp, SHOTS)
     await page.goto(`${server.url}/#c=${await server.mintCode()}`)
     await page.waitFor(
@@ -3142,6 +3166,22 @@ async function main(): Promise<number> {
     }
   } finally {
     await stop()
+  }
+  steps++
+  try {
+    if (copyCheckFailed !== '') throw new Error(copyCheckFailed)
+    const left = copies === null ? [] : await leftCopies(copies, copiesBefore)
+    if (left.length > 0) {
+      failures.push(`the run left a copy of Chrome behind: ${left.join(', ')}`)
+      console.log(`  FAIL  the run left no copy of Chrome\n        ${left.join(', ')}`)
+    } else {
+      console.log('  ok    the run left no copy of Chrome')
+    }
+  } catch (error) {
+    failures.push(`could not check for a copy of Chrome: ${(error as Error).message}`)
+    console.log(
+      `  FAIL  the run left no copy of Chrome\n        could not check: ${(error as Error).message}`,
+    )
   }
   console.log(`\nflows ${flows.length}, steps ${steps}, failures ${failures.length}`)
   console.log(`screenshots: ${SHOTS}`)

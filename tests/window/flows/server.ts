@@ -64,8 +64,18 @@ export type Server = {
   close(): Promise<void>
 }
 
+/** Starts the server over a fresh state folder; the folder is removed if the start fails part way. */
 export async function startServer(): Promise<Server> {
   const folder = await mkdtemp(join(tmpdir(), 'prowlet-flows-state-'))
+  try {
+    return await startIn(folder)
+  } catch (error) {
+    await rm(folder, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function startIn(folder: string): Promise<Server> {
   const window = nodeWindow({ folder, files: nodeFiles, pageFolder: PAGE_FOLDER })
   const token = await window.token()
   const pages = await window.pages()
@@ -209,9 +219,12 @@ export async function startServer(): Promise<Server> {
     },
     mintCode,
     close: async () => {
-      await listening?.close()
-      store.close()
-      await rm(folder, { recursive: true, force: true })
+      try {
+        await listening?.close()
+        store.close()
+      } finally {
+        await rm(folder, { recursive: true, force: true })
+      }
     },
   }
 }

@@ -958,6 +958,18 @@ describe('prowlet usage', () => {
     assert.ok(none.includes('all time'))
   })
 
+  it('--days over the 400 days PRowlet keeps says so, and a smaller window does not', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    const note = /PRowlet keeps 400 days of usage, so this shows at most the last 400 days\./
+    assert.match((await h.run('usage', '--days', '3650')).out, note)
+    assert.match((await h.run('usage', '--days', '401')).out, note)
+    assert.doesNotMatch((await h.run('usage', '--days', '400')).out, note)
+    assert.doesNotMatch((await h.run('usage')).out, note)
+  })
+
   it('--json carries the attempts and the totals for programs, with no title', async () => {
     const h = harness()
     enqueue(7)

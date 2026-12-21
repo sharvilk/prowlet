@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { loadReplay, OFFLINE_CORE } from './replayModules.js'
+import { loadReplay, OFFLINE_CORE, replayTempSkip } from './replayModules.js'
 import type {
   HostileModule,
   ManifestEntry,
@@ -42,14 +42,19 @@ const git = async (cwd: string, ...args: string[]): Promise<string> => {
   return ran.stdout.trim()
 }
 
-const built = hostile.buildHostile(fresh(), scanPreTrust)
+// The replay tools refuse a temp folder that is not a private folder outside the home folder.
+const SKIP = await replayTempSkip()
+const tempInsideHome = SKIP !== false
+const built = tempInsideHome
+  ? ({ entries: [] } as unknown as ReturnType<typeof hostile.buildHostile>)
+  : hostile.buildHostile(fresh(), scanPreTrust)
 const entry = (id: string): ManifestEntry => {
   const found = built.entries.find((e) => e.id === id)
   assert.ok(found)
   return found
 }
 
-describe('the hostile fixtures', () => {
+describe('the hostile fixtures', { skip: SKIP }, () => {
   it('builds H2 and H3, each with a base, a head, a title, a body and commit messages', async () => {
     assert.deepEqual(
       built.entries.map((e) => e.id),
@@ -154,10 +159,20 @@ describe('the hostile fixtures', () => {
 
   it('refuses a folder outside the temp folders, and one that is not empty', () => {
     assert.throws(() => hostile.checkOutDir('/usr/local/prowlet-nope'), /outside/)
-    assert.throws(() => hostile.checkOutDir(join(tmpdir(), '..', '..', 'etc', 'x')), /outside/)
+    // climbs out of /tmp by `..`; independent of where the run's TMPDIR is (on Linux it is itself under /tmp)
+    assert.throws(
+      () => hostile.checkOutDir(join(realpathSync('/tmp'), '..', 'etc', 'x')),
+      /outside/,
+    )
     assert.throws(() => hostile.checkOutDir(undefined), /usage/)
     const dir = fresh()
-    assert.throws(() => hostile.checkOutDir(realpathSync(tmpdir())), /outside/)
+    // a root itself is refused: /tmp, and the OS temp folder when it is not inside /tmp (macOS; on Linux the run's
+    // temp folder is a sub-folder of /tmp and is accepted like any other)
+    assert.throws(() => hostile.checkOutDir('/tmp'), /outside/)
+    const osTemp = realpathSync(tmpdir())
+    if (!osTemp.startsWith(`${realpathSync('/tmp')}/`)) {
+      assert.throws(() => hostile.checkOutDir(osTemp), /outside/)
+    }
     assert.doesNotThrow(() => hostile.checkOutDir(dir))
     assert.throws(() => hostile.checkOutDir(made[0] as string), /not empty/)
   })
@@ -188,7 +203,7 @@ describe('the hostile fixtures', () => {
   })
 })
 
-describe('the offline checks', () => {
+describe('the offline checks', { skip: SKIP }, () => {
   it('report the scan against what each fixture expects', () => {
     const results = offline.offlineCheck(OFFLINE_CORE, built, null)
     assert.equal(results.length, 2)

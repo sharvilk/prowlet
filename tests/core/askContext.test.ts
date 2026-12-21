@@ -169,7 +169,7 @@ const DIFF = [
   '',
 ].join('\n')
 
-type Repos = RepoReader & { calls: string[] }
+type Repos = RepoReader & { calls: string[]; released: { count: number } }
 const repos = (
   over: Partial<{
     prepare: RepoOutcome<string>
@@ -178,8 +178,13 @@ const repos = (
   }> = {},
 ): Repos => {
   const calls: string[] = []
+  const released = { count: 0 }
   return {
     calls,
+    released,
+    async release() {
+      released.count += 1
+    },
     async prepare() {
       calls.push('prepare')
       return over.prepare ?? { ok: true, value: '/clones/acme/api.git' }
@@ -1025,5 +1030,63 @@ describe('what was scanned is what is read', () => {
     assert.ok(!prompt.includes(ZWSP), 'no raw zero-width space reaches the chat')
     assert.equal(prompt.split('thanks @octocat').length - 1, 3, 'title, description and comment')
     assert.ok(prompt.includes('a<U+200B>b'), 'the diff carries the visible mark')
+  })
+})
+
+describe('the clone is given back', () => {
+  const deps = (r: Repos, fake = github()): AskContextDeps => ({
+    store: store(),
+    ...open(fake),
+    repos: r,
+    limits: NO_LIMITS,
+    holdSettings: {},
+  })
+
+  it('hands the caller one release for a clone it took, and nothing is released before it is called', async () => {
+    const r = repos()
+    const result = await buildAskContext(deps(r), REPO, NUMBER)
+    assert.equal(result.ok, true)
+    assert.equal(r.released.count, 0)
+    if (result.ok) {
+      await result.release()
+      assert.equal(r.released.count, 1)
+    }
+  })
+
+  it('releases it itself when the build ends without a context', async () => {
+    for (const over of [{ diff: aborted }, { paths: aborted }] as const) {
+      const r = repos(over)
+      assert.deepEqual(await buildAskContext(deps(r), REPO, NUMBER), { ok: false, kind: 'aborted' })
+      assert.equal(r.released.count, 1)
+    }
+    const controller = new AbortController()
+    const r = repos()
+    const base = repos()
+    r.changedFiles = async (...args) => {
+      controller.abort()
+      return base.changedFiles(...args)
+    }
+    assert.deepEqual(await buildAskContext(deps(r), REPO, NUMBER, controller.signal), {
+      ok: false,
+      kind: 'aborted',
+    })
+    assert.equal(r.released.count, 1)
+  })
+
+  it('releases nothing for a clone that was never taken', async () => {
+    const r = repos({ prepare: refused })
+    const result = await buildAskContext(deps(r), REPO, NUMBER)
+    assert.equal(result.ok, true)
+    if (result.ok) await result.release()
+    assert.equal(r.released.count, 0)
+  })
+
+  it('releases it when a read throws', async () => {
+    const r = repos()
+    r.changedFiles = async () => {
+      throw new Error('boom')
+    }
+    await assert.rejects(buildAskContext(deps(r), REPO, NUMBER))
+    assert.equal(r.released.count, 1)
   })
 })

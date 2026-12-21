@@ -333,7 +333,7 @@ whatever the outcome. On the first start the pass that lists the open requests w
 start; the ones that qualify are kept as backlog, not to be reviewed unless asked`; N counts everything the first search
 listed, including requests that are then skipped (drafts, your own, ...), which the `found:` row counts separately.
 
-Stored in the `events` table (the newest `history_rows_kept` kept, when that is set): what a pass found as counts and what it reported once (first start,
+Stored in the `events` table (the newest `history_rows_kept` kept, 20,000 until set): what a pass found as counts and what it reported once (first start,
 notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
 started, done, failed (the engine's own sentence, `given up after 3 attempts`), stopped, held by a usage limit, a request
 from `review`, a pause or resume, and interrupted reviews put back. Nothing a pull request, GitHub or the model wrote is
@@ -468,13 +468,16 @@ the size-limit sentence, is in `prowlet log`. Reviews resume by themselves withi
 Nothing deletes a clone: free the space by removing a `<name>.git` folder yourself. The store is measured by walking it
 (about 13 seconds per million files, on every `prowlet status`, before every new clone and before every fetch). A folder or file that cannot be
 read makes the size unknown: `prowlet status` then says the store could not be measured, and no new clone is made until it
-can be. Git never garbage-collects a clone (`--no-auto-gc`), so loose objects and the one `refs/prowlet/*` ref per reviewed
-pull request and per base commit only grow; a person may run `git gc` inside a clone. An old `[clones]` table that lists
+can be. A clone does not grow with the number of reviews: each review's copies of the pull request and the base commit
+are refs that exist only while that review runs, and the last review to end on a clone tidies it (see `ports/README.md`,
+"What a fetch keeps"). `max_gib` has no default for that reason: a clone settles at its repository's size plus the last
+day's reviews, the store holds one clone per repository PRowlet reviews, and a default cap would turn a full disk
+into refused reviews for a store that is not growing. An old `[clones]` table that lists
 `"owner/name" = "/path"` is now an error: `prowlet: <path>: line 2: 'clones.acme/api': unknown setting`.
 
 A review that cannot start its engine fails as `checkout-failed` and counts an attempt, with one of these sentences (shown
 by `prowlet queue` and `prowlet log`); a stop request instead gives the job back with no attempt, and so does a pull request that moved between the claim and the
-fetch (the fetch worked and `refs/prowlet/pull/<n>` now holds a different commit than the job's): that is the failure kind
+fetch (the fetch worked and the review's own ref for the pull request now holds a different commit than the job's): that is the failure kind
 `pull-request-moved`, `the pull request moved since it was claimed`, shown by `run --once` as `<repo>#<n> moved since it
 was claimed and is back in the queue` with exit 0; the watcher queues the new head on its next pass:
 

@@ -37,7 +37,9 @@ try {
   refuseIfTokens(process.env)
   options = parseArgs(process.argv.slice(2))
   const scratch = resolve(options.scratch)
-  if (!/^\/(private\/)?tmp\/./.test(scratch) || !isUnderTemp(scratch)) {
+  // This run deletes SCRATCH (at its start and its end), so it accepts only the fixed /tmp and /private/tmp, judged by
+  // real path: never a folder that $TMPDIR names.
+  if (!isUnderTemp(scratch)) {
     throw new Error('SCRATCH must be an absolute path under /tmp')
   }
   options.scratch = scratch

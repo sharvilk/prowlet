@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { USAGE, parseArgs, refuseIfTokens, runReplays } from './driver.mjs'
-import { isUnderTemp } from './temp-guard.mjs'
+import { isUnderTemp, tempRoots } from './temp-guard.mjs'
 
 let args
 try {
@@ -21,8 +21,10 @@ try {
 }
 
 const workDir = resolve(args.workDir)
-if (!isUnderTemp(workDir)) {
-  console.error(`the work folder must be under /tmp (resolved first). ${USAGE}`)
+if (!isUnderTemp(workDir, tempRoots())) {
+  console.error(
+    `the work folder must be under /tmp or the OS temp folder (resolved first). ${USAGE}`,
+  )
   process.exit(2)
 }
 

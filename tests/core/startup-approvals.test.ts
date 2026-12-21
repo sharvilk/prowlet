@@ -579,6 +579,8 @@ describe('a review a crash left with an approval record at start-up', () => {
     const [notice] = real.listRecent(50)
     assert.ok(notice)
     real.markSent(notice.id, T0)
+    // seen handled, so the inbox no longer lists it and the cap may prune it
+    real.markTouched(notice.id, T0 + 1)
     real.setRetention({ historyRowsKept: null, notificationsKept: 1 })
     for (const n of [1, 2]) {
       const other = real.raiseNotification({

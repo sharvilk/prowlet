@@ -49,6 +49,8 @@ import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
+import { createClockWatch, recordGithubDate } from './githubDate.js'
+import { createRetentionSweeper } from './retentionSweeper.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -109,7 +111,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let state = first
   // `[limits] reserve_requests` (reserve.ts): every read is observed; the passes' reads are guarded, a review's own publish reads are not.
   const reserve = createReserve({ clock, limit: () => state.config.limits.reserveRequests })
-  const observed = reserve.observe(app.github())
+  const clockWatch = createClockWatch()
+  const observed = reserve.observe(recordGithubDate(app.github(), { clock, watch: clockWatch }))
   let deps: WatchDeps = {
     http: reserve.guard(observed),
     store,
@@ -249,6 +252,13 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         deadlines: context.ports.deadlines,
         stop,
       })
+  const sweeper = createRetentionSweeper({
+    store,
+    clock,
+    keepReviewDays: () => state.config.rereview.keepReviewDays,
+    say,
+    watch: clockWatch,
+  })
   let prefix = 'pass: nothing new'
   // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
@@ -312,12 +322,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop,
     beside: () => sender?.kick(),
     async watch() {
+      // between turns, once GitHub has answered and agrees with the clock; never in a dry run
+      if (!dry) sweeper.run()
       await turn()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
+      // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
+      if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
       if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {

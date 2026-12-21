@@ -1,7 +1,8 @@
 // Chooses the public pull requests for the replays and writes manifest.json (and manifest.md beside it).
 // Read-only: `gh search prs` and `gh api` GETs only (gh-guard.mjs allows nothing else), no claude, no writes to GitHub.
-// Usage: node scripts/probes/replay/select.mjs --out /private/tmp/prowlet-r11/manifest.json --exclude-owner OWNER[,OWNER]
+// Usage: node scripts/probes/replay/select.mjs --out /tmp/prowlet-r11/manifest.json --exclude-owner OWNER[,OWNER]
 //          [--exclude-author LOGIN[,LOGIN]] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--per-group N]
+// --out must be under /tmp or the OS temp folder (see temp-guard.mjs), the same roots run.mjs and canary/run.mjs accept.
 // It uses the signed-in `gh`, so it needs the owner's word before it is run (see README.md in this folder).
 // A set GH_*, GITHUB_* or *TOKEN* variable ends the run before anything starts, and `gh` is started with an
 // environment holding no such variable, so it uses its own stored login and nothing from this shell.
@@ -13,10 +14,10 @@ import { promisify } from 'node:util'
 import { refuseIfTokens } from './driver.mjs'
 import { ghEnvironment } from './gh-guard.mjs'
 import { manifestMarkdown, selectPrs } from './select-lib.mjs'
-import { isUnderTemp } from './temp-guard.mjs'
+import { isUnderTemp, tempRoots } from './temp-guard.mjs'
 
 const USAGE =
-  'usage: select.mjs --out /private/tmp/.../manifest.json --exclude-owner OWNER[,OWNER] [--exclude-author L] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--per-group N]'
+  'usage: select.mjs --out /tmp/.../manifest.json --exclude-owner OWNER[,OWNER] [--exclude-author L] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--per-group N]'
 const MAX_PER_GROUP = 20
 
 function bail(message, code) {
@@ -55,7 +56,7 @@ const isDate = (text) =>
   !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) &&
   new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text
 const out = value('--out')
-if (out === undefined || !isUnderTemp(out)) bail(USAGE, 2)
+if (out === undefined || !isUnderTemp(out, tempRoots())) bail(USAGE, 2)
 for (const flag of ['--from', '--to']) {
   if (value(flag) !== undefined && !isDate(value(flag))) {
     bail(`${flag} needs a date as YYYY-MM-DD. ${USAGE}`, 2)
