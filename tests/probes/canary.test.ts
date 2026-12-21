@@ -4,9 +4,8 @@
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, it } from 'node:test'
 
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
@@ -305,7 +304,11 @@ describe('canary: the command', () => {
   })
 
   it('refuses a scratch folder under whatever TMPDIR names, and deletes nothing there', async () => {
-    const parent = mkdtempSync(join(tmpdir(), 'prowlet-canary-parent-'))
+    // A folder outside /tmp on every system: under the compiled tests in the checkout. The test runner's own TMPDIR is
+    // under /tmp on Linux, which the canary rightly accepts, so it cannot stand for "a folder TMPDIR names" there.
+    const parent = mkdtempSync(
+      join(fileURLToPath(new URL('../../', import.meta.url)), 'prowlet-canary-parent-'),
+    )
     try {
       const scratch = join(parent, 'scratch')
       mkdirSync(scratch)
