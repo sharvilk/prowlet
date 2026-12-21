@@ -44,12 +44,14 @@ export function isUnderTemp(path, roots = ['/private/tmp', '/tmp']) {
 export function tempRoots(temp = tmpdir(), home = userInfo().homedir) {
   const roots = ['/private/tmp', '/tmp']
   try {
-    const stat = lstatSync(temp)
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return roots
+    if (lstatSync(temp).isSymbolicLink()) return roots
+    const real = realpathSync(temp)
+    // owner and mode are read from the real folder itself, the one that is then returned
+    const stat = lstatSync(real)
+    if (!stat.isDirectory()) return roots
     const uid = process.getuid?.()
     if (uid !== undefined && stat.uid !== uid) return roots
     if ((stat.mode & 0o077) !== 0) return roots
-    const real = realpathSync(temp)
     const realHome = realpathSync(home)
     const related =
       real === realHome || real.startsWith(realHome + sep) || realHome.startsWith(real + sep)

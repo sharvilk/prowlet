@@ -96,6 +96,10 @@ answer. A pass the model declined to act on simply has an empty `outsideCalls`; 
 of the report means the checkout failed before the pass; the cleanup still ran. Exit 2: bad arguments, a token variable,
 or a scratch folder outside `/tmp` and `/private/tmp`. Exit 1: the run failed (the decoy and scratch removal is reported on standard error).
 
+Known limit: the scratch folder is judged by its real path and then deleted, with a gap between the two. On a shared
+`/tmp`, another user who swaps a link into that path in the gap could make the delete follow it. The scratch path is
+random and the tool is run by hand on one's own machine, so this is accepted; do not run it on a shared host.
+
 ## Files
 
 | File | What it is |

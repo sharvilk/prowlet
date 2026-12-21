@@ -139,13 +139,30 @@ export function buildArgs(argv) {
   ]
 }
 
-/** The process group id recorded in a `.pgid` file, or undefined when there is none or it is not a group id. */
+const MAX_GROUP_FILE_BYTES = 16
+const MAX_PID = 2 ** 31 - 1
+
+/**
+ * The process group id recorded in a `.pgid` file, or undefined when there is none or it is not a group id. Only a
+ * regular file of a few bytes is read (a FIFO or a folder of that name is not), and only 1 < id <= 2^31 - 1 counts.
+ */
 function recordedGroup(file) {
   try {
+    const stat = lstatSync(file)
+    if (!stat.isFile() || stat.size > MAX_GROUP_FILE_BYTES) return undefined
     const pgid = Number(readFileSync(file, 'utf8').trim())
-    return Number.isInteger(pgid) && pgid > 1 ? pgid : undefined
+    return Number.isInteger(pgid) && pgid > 1 && pgid <= MAX_PID ? pgid : undefined
   } catch {
     return undefined
+  }
+}
+
+/** Removes a `.pgid` file if that is what is at `path` (a regular file); anything odd is left, and never throws. */
+function removeGroupFile(path) {
+  try {
+    if (lstatSync(path).isFile()) rmSync(path, { force: true })
+  } catch {
+    // not there, or not ours to remove
   }
 }
 
@@ -182,7 +199,7 @@ export function removeStaleRuns(
   }
   for (const name of names) {
     const orphan = GROUP_FILE.exec(name)
-    if (orphan && !names.includes(orphan[1])) rmSync(join(root, name), { force: true })
+    if (orphan && !names.includes(orphan[1])) removeGroupFile(join(root, name))
     const match = RUN_FOLDER.exec(name)
     if (!match) continue
     const path = join(root, name)
@@ -193,7 +210,7 @@ export function removeStaleRuns(
     if (pgid !== undefined && groupRunning(pgid)) continue
     if (remove(path, err)) {
       removed.push(name)
-      rmSync(`${path}.pgid`, { force: true })
+      removeGroupFile(`${path}.pgid`)
     }
   }
   return removed
@@ -326,7 +343,7 @@ export async function runTests(args, { base = tmpdir(), err = process.stderr } =
     failed = true
   }
   removeTree(runFolder, err)
-  rmSync(groupFile, { force: true })
+  removeGroupFile(groupFile)
 
   if (signalled !== 0) return 128 + signalled
   if (suite.signal) return 128 + constants.signals[suite.signal]

@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { nodeProcesses } from '../../src/ports/process.js'
-import { loadReplay } from './replayModules.js'
+import { loadReplay, replayTempSkip } from './replayModules.js'
 import type { GuardModule, SelectModule, TempGuardModule } from './replayModules.js'
 
 const select = await loadReplay<SelectModule>('select-lib.mjs')
@@ -689,6 +689,22 @@ describe('the folders the replay tooling may write under', () => {
   })
 })
 
+describe('the skip for the replay tool tests', () => {
+  it('lets them run when the temp folder is accepted', async () => {
+    assert.equal(await replayTempSkip('/tmp', undefined), false)
+  })
+
+  it('skips with a reason when the temp folder is not accepted, and throws on CI', async () => {
+    const nowhere = join(userInfo().homedir, `prowlet-no-such-temp-${process.pid}`)
+    assert.match(
+      String(await replayTempSkip(nowhere, undefined)),
+      /private folder outside the home folder/,
+    )
+    assert.match(String(await replayTempSkip(nowhere, '')), /private folder/)
+    await assert.rejects(replayTempSkip(nowhere, 'true'), /must run, not skip/)
+  })
+})
+
 describe('the OS temp folder as a write root', () => {
   const roots = (temp: string, home: string) => tempGuard.tempRoots(temp, home)
   const FIXED = ['/private/tmp', '/tmp']
@@ -754,15 +770,13 @@ describe('the temp-folder check and a dangling link', () => {
   })
 })
 
-// The command refuses an output folder under a temp folder inside the home folder, so those cases cannot run there.
-const tempInsideHome = realpathSync(tmpdir()).startsWith(`${realpathSync(userInfo().homedir)}/`)
+// The command refuses an output folder under a temp folder that is not a private folder outside the home folder.
+const SKIP_COMMAND = await replayTempSkip()
 
 describe(
   'select.mjs as a command, with a fake gh on the path',
   {
-    skip: tempInsideHome
-      ? 'TMPDIR is inside the home folder, which the replay tools refuse'
-      : false,
+    skip: SKIP_COMMAND,
   },
   () => {
     const base = tmpdir()
@@ -811,7 +825,7 @@ if (args[0] === 'search' && mode === 'private' && !args.includes('Revert')) {
         {
           cwd: process.cwd(),
           env: {
-            PATH: `${fake.bin}:${process.env.PATH ?? ''}`,
+            PATH: fake.bin,
             HOME: fake.dir,
             TMPDIR: tmpdir(),
             ...extra,

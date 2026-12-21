@@ -3,6 +3,7 @@
 // tests hand them the compiled-from-source ones, and no test needs `dist/`.
 
 import { pathToFileURL } from 'node:url'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { changedFilesOf } from '../../src/core/changedFiles.js'
@@ -199,4 +200,21 @@ export type TempGuardModule = {
   realOf(path: string): string
   isUnderTemp(path: string, roots?: string[]): boolean
   tempRoots(temp?: string, home?: string): string[]
+}
+
+/**
+ * Why the replay tool tests that build or write in the temp folder cannot run here, or false when they can: the tools
+ * refuse a temp folder that is not a private folder of the user outside the home folder. On CI this throws instead, so
+ * the suite cannot shrink without anyone noticing.
+ */
+export async function replayTempSkip(
+  temp: string = tmpdir(),
+  ci: string | undefined = process.env['CI'],
+): Promise<string | false> {
+  const guard = await loadReplay<TempGuardModule>('temp-guard.mjs')
+  if (guard.isUnderTemp(join(temp, 'probe'), guard.tempRoots(temp))) return false
+  const why =
+    'TMPDIR is not a private folder outside the home folder, which the replay tools require'
+  if (ci !== undefined && ci !== '') throw new Error(`${why}; on CI these tests must run, not skip`)
+  return why
 }

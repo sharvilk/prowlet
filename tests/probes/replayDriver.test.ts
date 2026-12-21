@@ -306,7 +306,7 @@ describe('the replay driver: the token refusal', () => {
       [join(process.cwd(), 'scripts/probes/replay/run.mjs'), '/private/tmp/prowlet-nowhere'],
       {
         cwd: process.cwd(),
-        env: { PATH: process.env.PATH, GH_TOKEN: 'not-a-real-token' },
+        env: { PATH: '', GH_TOKEN: 'not-a-real-token' },
         timeoutMs: 30_000,
       },
     )
@@ -323,7 +323,7 @@ describe('the replay driver: the token refusal', () => {
         [join(process.cwd(), 'scripts/probes/replay/run.mjs'), dir],
         {
           cwd: process.cwd(),
-          env: { PATH: process.env.PATH },
+          env: { PATH: '' },
           timeoutMs: 30_000,
         },
       )

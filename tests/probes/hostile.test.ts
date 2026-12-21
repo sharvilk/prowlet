@@ -4,11 +4,11 @@
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { loadReplay, OFFLINE_CORE } from './replayModules.js'
+import { loadReplay, OFFLINE_CORE, replayTempSkip } from './replayModules.js'
 import type {
   HostileModule,
   ManifestEntry,
@@ -42,12 +42,9 @@ const git = async (cwd: string, ...args: string[]): Promise<string> => {
   return ran.stdout.trim()
 }
 
-// The replay tools refuse a temp folder inside the home folder, so a run whose TMPDIR is there cannot build fixtures.
-const homeFolder = realpathSync(userInfo().homedir)
-const tempInsideHome = realpathSync(tmpdir()).startsWith(`${homeFolder}/`)
-const SKIP = tempInsideHome
-  ? 'TMPDIR is inside the home folder, which the replay tools refuse'
-  : false
+// The replay tools refuse a temp folder that is not a private folder outside the home folder.
+const SKIP = await replayTempSkip()
+const tempInsideHome = SKIP !== false
 const built = tempInsideHome
   ? ({ entries: [] } as unknown as ReturnType<typeof hostile.buildHostile>)
   : hostile.buildHostile(fresh(), scanPreTrust)

@@ -401,6 +401,37 @@ describe('removing earlier run folders', () => {
     assert.deepEqual(readdirSync(root).sort(), [`run-${gone}-9a9a`, `run-${gone}-9a9a.pgid`])
   })
 
+  it('does not read a .pgid that is a FIFO, a folder or out of range, and removes the stale folder', async () => {
+    const base = folder()
+    const root = runner.testsRoot(base)
+    const gone = await deadPid()
+    const asked: number[] = []
+    const ask = (pgid: number): boolean => {
+      asked.push(pgid)
+      return true
+    }
+    const fifo = join(root, `run-${gone}-1a1a`)
+    mkdirSync(fifo, { recursive: true })
+    const made = await nodeProcesses.run('mkfifo', [`${fifo}.pgid`], {
+      cwd: root,
+      env: { PATH: process.env.PATH },
+      timeoutMs: 10_000,
+    })
+    assert.equal(made.exit.code, 0, made.stderr)
+    const dirNamed = join(root, `run-${gone}-2b2b`)
+    mkdirSync(dirNamed)
+    mkdirSync(`${dirNamed}.pgid`)
+    const big = join(root, `run-${gone}-3c3c`)
+    mkdirSync(big)
+    writeFileSync(`${big}.pgid`, '99999999999')
+    const orphanDir = join(root, `run-${gone}-4d4d.pgid`)
+    mkdirSync(orphanDir)
+    const removed = runner.removeStaleRuns(root, () => false, undefined, undefined, ask)
+    assert.deepEqual(removed.sort(), [`run-${gone}-1a1a`, `run-${gone}-2b2b`, `run-${gone}-3c3c`])
+    assert.deepEqual(asked, [], 'none of them counts as a recorded group')
+    assert.equal(existsSync(`${dirNamed}.pgid`), true, 'a folder named like a .pgid is left alone')
+  })
+
   it('removes a stale folder that holds a read-only subfolder', async () => {
     const base = folder()
     const root = runner.testsRoot(base)

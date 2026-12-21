@@ -79,6 +79,8 @@ What the runner checks when the suite ends:
 - **A runner that was killed** (SIGKILL) leaves its suite running in its own group. The runner records the suite's group
   id beside the run folder, in `<root>/run-<pid>-<random>.pgid`, and the start-up sweep keeps a folder whose group
   still has processes (it only checks, it never signals that group), removing it on a later start once they are gone.
+  A runner killed in the instant between starting the suite and writing that file leaves a run folder the next start
+  removes, because its runner is gone and no group is recorded; the window is a few microseconds.
 - **If `ps` cannot be run** after the suite, the runner prints `run-tests: could not list the suite's processes (...)`,
   still removes the folder, and fails a passing run; the suite's own failure keeps its exit code.
 - **Exit codes.** The suite's own failure wins and keeps its exit code. A pass with a leftover becomes exit 1. A suite

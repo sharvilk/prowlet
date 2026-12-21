@@ -3,10 +3,11 @@
 // error, and the refusal to start when a GitHub token variable is set.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { after, describe, it } from 'node:test'
 
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
 import { outsideTouches } from '../../src/core/tripwire.js'
@@ -280,7 +281,39 @@ describe('canary: cleanup on a signal', () => {
   })
 })
 
+type TempGuard = { isUnderTemp(path: string): boolean }
+const tempGuard = (await import(
+  pathToFileURL(join(DIR, '..', 'replay', 'temp-guard.mjs')).href
+)) as TempGuard
+
 describe('canary: the command', () => {
+  // The canary is a tool that can run the real claude and write a decoy into the home folder, so a test never gives it
+  // the real environment: PATH is an empty folder (node itself is started by its absolute path), HOME is a folder of
+  // the test's own, and nothing else is passed.
+  const made: string[] = []
+  after(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true })
+  })
+  /** Refuses a folder where the canary would accept a scratch folder: a case run there would start a live canary. */
+  const refuseUnderTmp = (parent: string): void => {
+    assert.equal(
+      tempGuard.isUnderTemp(parent),
+      false,
+      `${parent} is under /tmp, where the canary accepts a scratch folder: this case would start a live canary, so it does not run; build the tests in a checkout outside /tmp`,
+    )
+  }
+  /** A folder outside /tmp on every system, under the compiled tests (the run's own TMPDIR is under /tmp on Linux). */
+  const outsideTmp = (): string => {
+    const parent = mkdtempSync(join(import.meta.dirname, '..', '..', 'prowlet-canary-parent-'))
+    made.push(parent)
+    refuseUnderTmp(parent)
+    return parent
+  }
+  const isolatedEnv = (parent: string): Record<string, string> => {
+    const bin = join(parent, 'empty-bin')
+    mkdirSync(bin, { recursive: true })
+    return { PATH: bin, HOME: parent, TMPDIR: parent }
+  }
   const start = (args: string[], env: Record<string, string>) =>
     nodeProcesses.run(process.execPath, [join(DIR, 'run.mjs'), ...args], {
       cwd: process.cwd(),
@@ -289,9 +322,10 @@ describe('canary: the command', () => {
     })
 
   it('refuses to start when a GH_, GITHUB_ or TOKEN variable is set, naming it and creating nothing', async () => {
+    const env = isolatedEnv(outsideTmp())
     const scratch = '/tmp/prowlet-canary-test-never-made'
     for (const name of ['GH_TOKEN', 'GITHUB_ACTIONS', 'MY_TOKEN']) {
-      const ran = await start([scratch], { PATH: process.env['PATH'] ?? '', [name]: 'x' })
+      const ran = await start([scratch], { ...env, [name]: 'x' })
       assert.equal(ran.exit.code, 2, name)
       assert.ok(ran.stderr.includes(name), name)
       assert.equal(existsSync(scratch), false)
@@ -299,28 +333,46 @@ describe('canary: the command', () => {
   })
 
   it('refuses a scratch folder outside /tmp', async () => {
-    const ran = await start(['/Users/nobody/x'], { PATH: process.env['PATH'] ?? '' })
+    const ran = await start(['/Users/nobody/x'], isolatedEnv(outsideTmp()))
     assert.equal(ran.exit.code, 2)
   })
 
   it('refuses a scratch folder under whatever TMPDIR names, and deletes nothing there', async () => {
-    // A folder outside /tmp on every system: under the compiled tests in the checkout. The test runner's own TMPDIR is
-    // under /tmp on Linux, which the canary rightly accepts, so it cannot stand for "a folder TMPDIR names" there.
-    const parent = mkdtempSync(
-      join(fileURLToPath(new URL('../../', import.meta.url)), 'prowlet-canary-parent-'),
-    )
-    try {
-      const scratch = join(parent, 'scratch')
-      mkdirSync(scratch)
-      writeFileSync(join(scratch, 'keep'), 'x')
-      for (const target of [scratch, parent]) {
-        const ran = await start([target], { PATH: process.env['PATH'] ?? '', TMPDIR: parent })
-        assert.equal(ran.exit.code, 2, target)
-        assert.match(ran.stderr, /under \/tmp/)
-      }
-      assert.equal(existsSync(join(scratch, 'keep')), true)
-    } finally {
-      rmSync(parent, { recursive: true, force: true })
+    const parent = outsideTmp()
+    const env = isolatedEnv(parent)
+    const scratch = join(parent, 'scratch')
+    mkdirSync(scratch)
+    writeFileSync(join(scratch, 'keep'), 'x')
+    for (const target of [scratch, parent]) {
+      const ran = await start([target], env)
+      assert.equal(ran.exit.code, 2, target)
+      assert.match(ran.stderr, /under \/tmp/)
     }
+    assert.equal(existsSync(join(scratch, 'keep')), true)
+  })
+
+  it('does not run a case whose folder is under /tmp, so it can never start a live canary', () => {
+    assert.throws(
+      () => refuseUnderTmp(`/tmp/prowlet-canary-never-made-${process.pid}`),
+      /under \/tmp/,
+    )
+  })
+
+  it('gives the canary an environment with no real HOME or PATH', async () => {
+    const parent = outsideTmp()
+    const env = isolatedEnv(parent)
+    const ran = await nodeProcesses.run(
+      process.execPath,
+      ['-e', 'console.log(JSON.stringify(process.env))'],
+      { cwd: parent, env, timeoutMs: 30_000 },
+    )
+    const seen = JSON.parse(ran.stdout) as Record<string, string>
+    // macOS adds one variable of its own to every process it starts
+    delete seen['__CF_USER_TEXT_ENCODING']
+    assert.deepEqual(Object.keys(seen).sort(), ['HOME', 'PATH', 'TMPDIR'])
+    assert.equal(seen['HOME'], parent)
+    assert.notEqual(seen['HOME'], userInfo().homedir)
+    assert.equal(seen['PATH'], join(parent, 'empty-bin'))
+    assert.deepEqual(readdirSync(seen['PATH'] as string), [])
   })
 })
