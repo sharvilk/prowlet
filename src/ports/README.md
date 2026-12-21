@@ -944,8 +944,8 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 
 ## history.ts: the history for `prowlet reset`
 
-`nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names four files and no others: `state.db`,
-`state.db-wal`, `state.db-shm` and `prowlet.log`, in the state folder.
+`nodeHistory(paths)` is the `HistoryPort` (`app.history`). It names five files and no others: `state.db`,
+`state.db-wal`, `state.db-shm`, `prowlet.log` and `prowlet.log.1`, in the state folder.
 
 ```text
  readOld    state.db ─► opened read-write (migrations run) ─► the caller's start-up recovery ─► WAL checkpoint (TRUNCATE)
@@ -1357,7 +1357,8 @@ commands print, is in [../core/README.md](../core/README.md#prowlet-remember-and
 | `<state folder>/config.toml` | `init` | 0600, in a folder made 0700 | the settings (the webhook address can be a secret) |
 | `~/Library/LaunchAgents/dev.prowlet.service.plist` | `service install`, `init` (macOS) | 0644 | the LaunchAgent that runs `prowlet start` |
 | `~/.config/systemd/user/prowlet.service` | `service install`, `init` (Linux) | 0644 | the systemd user unit that runs `prowlet start` |
-| `<state folder>/prowlet.log` | launchd or systemd, not PRowlet | the manager's | the service's output (the state folder is `~/.prowlet`, or `$PROWLET_HOME`) |
+| `<state folder>/prowlet.log` | launchd or systemd append to it; PRowlet only truncates it, in place (`logBound.ts`) | the manager's | the service's output (the state folder is `~/.prowlet`, or `$PROWLET_HOME`) |
+| `<state folder>/prowlet.log.1` | `start`, through `logBound.ts` | the log's own | the newest part (up to 1 MB) of the log as it was at its last cut |
 
 `files.ts` writes a file whole or not at all: the text goes to a temporary file in the same folder (created exclusively with
 the final mode, then `chmod`ed in case the umask cleared a bit), is flushed, and is renamed over the target; on any failure
@@ -1389,7 +1390,7 @@ launchd and systemd append everything the service prints to `<state folder>/prow
  prowlet.log     truncated to nothing in place: same file, same inode, never renamed or replaced
 ```
 
-So the two files hold at most about 6 MB, and `.1` is always the newest part of the log as it was at the last cut.
+Right after a cut the two files hold about 6 MB at most; between looks (up to a day) the log grows by what the service prints, so it can pass 5 MB by up to a day's output. `.1` is always the newest part of the log as it was at the last cut.
 
 Why truncating in place is safe: the writer holds the file open and appends. systemd's `StandardOutput=append:` is
 documented to open it for appending, and launchd's `StandardOutPath` does too: on a running macOS service the log's
@@ -1401,7 +1402,12 @@ disk makes it longer). `.1` holds the bytes as they are, so text that is not UTF
 line or, when the kept part has no newline, at a whole character. The file is never renamed, because the
 writer would go on writing to the renamed file.
 
-Errors: the log is a link or not a plain file (rejects: "the service log is not a plain file", nothing touched), `.1`
+The file is opened with `O_RDWR | O_NOFOLLOW`, and the handle must be a plain file with the same device and inode as the
+first look, so a link or another file put at the path in between is refused with nothing touched. The kept part begins at a
+whole line: when the byte before it is a newline the first line is kept; when it has no line to begin at (no newline, or a
+single line longer than 1 MB whose newline is its last byte) it begins at the first whole character, so `.1` is never empty.
+
+Errors: the log is a link or not a plain file, or was replaced between the look and the open (rejects: "the service log is not a plain file", nothing touched), `.1`
 cannot be written (the log is left whole), or any other file error. `start` catches each, prints once per run
 `the service log could not be shortened: <path> may keep growing` (never the error text) and tries again the next day.
 Tests: `tests/ports/logBound.test.ts` (real files and a child process appending while the cut runs) and

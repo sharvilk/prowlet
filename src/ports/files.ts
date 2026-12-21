@@ -24,7 +24,7 @@ import type { FilePort } from '../core/ports.js'
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
 /** Writes the whole file or none of it, as `FilePort.writeAtomic` does, from text or from raw bytes. */
-export async function writeFileAtomic(
+export async function writeWholeFile(
   path: string,
   data: string | Uint8Array,
   mode: number,
@@ -71,7 +71,7 @@ export const nodeFiles: FilePort = {
   },
 
   writeAtomic: (path, text, mode, privateFolder = false) =>
-    writeFileAtomic(path, text, mode, privateFolder),
+    writeWholeFile(path, text, mode, privateFolder),
 
   async append(path, text, mode, privateFolder = false) {
     await mkdir(dirname(path), { recursive: true, ...(privateFolder ? { mode: 0o700 } : {}) })

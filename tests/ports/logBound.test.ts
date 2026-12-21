@@ -112,6 +112,50 @@ describe('bounding the service log', () => {
     assert.ok(old.startsWith('ligne '))
   })
 
+  it('keeps the first line when the kept part starts exactly at a line start', async () => {
+    const text = Array.from({ length: 100 }, (_, i) => `${String(i).padStart(8, '0')}\n`).join('')
+    await writeFile(log, text)
+    await boundLog(log, { limit: 500, keep: 45 })
+    assert.equal(await readFile(`${log}.1`, 'utf8'), text.slice(-45))
+  })
+
+  it('keeps a single line longer than the kept part, from a whole character', async () => {
+    await writeFile(log, `${'é'.repeat(300)}\n`)
+    await boundLog(log, { limit: 100, keep: 101 })
+    const old = await readFile(`${log}.1`)
+    assert.ok(old.length > 0, '.1 is not empty')
+    assert.equal(old[0], 0xc3)
+    assert.equal(old.at(-1), 0x0a)
+    assert.ok(!old.toString('utf8').includes('\ufffd'))
+  })
+
+  it('refuses a link put at the path after the first look, and touches nothing', async () => {
+    const target = join(dir, 'elsewhere')
+    await writeFile(target, 'x'.repeat(1000))
+    await writeFile(log, 'y'.repeat(1000))
+    await assert.rejects(
+      boundLog(log, { limit: 10, keep: 5 }, async () => {
+        await rm(log)
+        await symlink(target, log)
+      }),
+    )
+    assert.equal((await readFile(target, 'utf8')).length, 1000)
+    assert.ok(!(await readdir(dir)).includes('prowlet.log.1'))
+  })
+
+  it('refuses another file put at the path after the first look, and touches nothing', async () => {
+    await writeFile(log, 'y'.repeat(1000))
+    await assert.rejects(
+      boundLog(log, { limit: 10, keep: 5 }, async () => {
+        await rm(log)
+        await writeFile(log, 'z'.repeat(2000))
+      }),
+      /replaced/,
+    )
+    assert.equal((await readFile(log, 'utf8')).length, 2000)
+    assert.ok(!(await readdir(dir)).includes('prowlet.log.1'))
+  })
+
   it('does nothing when there is no log', async () => {
     assert.equal(await boundLog(log, { limit: 100, keep: 50 }), 'missing')
     assert.deepEqual(await readdir(dir), [])

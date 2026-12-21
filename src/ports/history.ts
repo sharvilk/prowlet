@@ -5,7 +5,7 @@
 //   readOld   state.db ─► opened read-write (its migrations run, so the old and the new schema agree) ─► the owner's
 //                         switches and the standing approvals read ─► WAL checkpoint (TRUNCATE) ─► closed, which
 //                         removes the -wal and -shm files
-//   moveAside state.db, state.db-wal, state.db-shm, prowlet.log   (each only if present)
+//   moveAside state.db, state.db-wal, state.db-shm, prowlet.log, prowlet.log.1   (each only if present)
 //                         │  a manifest first, then one rename each, in this order
 //                         ▼
 //             <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh, never reused
@@ -213,7 +213,13 @@ export function nodeHistory(
   /** Replaces the rename, to make one fail; only tests pass it. */
   fs: { rename: typeof rename } = { rename },
 ): HistoryPort {
-  const files = [paths.state, `${paths.state}-wal`, `${paths.state}-shm`, paths.log]
+  const files = [
+    paths.state,
+    `${paths.state}-wal`,
+    `${paths.state}-shm`,
+    paths.log,
+    `${paths.log}.1`,
+  ]
   const backups = join(paths.folder, BACKUPS_FOLDER)
 
   /** Puts the moved files back; returns the names that could not be. */
