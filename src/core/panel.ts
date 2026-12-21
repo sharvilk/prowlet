@@ -9,8 +9,9 @@
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
 //        ▼   every lens decides for itself what to read; coverage is then worked out from the Reads
 //   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
-//        │                              review; under the defaults only a lens's major or blocker stops it:
-//        │                              the verifier may still lower a minor or refute a trace candidate);
+//        │                              review; under the default `balanced` mode only a lens's major or blocker
+//        │                              stops it: a minor can be approved with comments, and the verifier may
+//        │                              refute a trace candidate; under `strict` a minor stops it too);
 //        │                              its findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
@@ -79,7 +80,7 @@ import type {
 import type { Rng } from './ports.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { LensesDisagree } from './reviewSettings.js'
-import type { RefutedHolds, TopupMode } from './watch-scope.js'
+import type { ApprovalMode, RefutedHolds, TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
   disprovePrompt,
@@ -150,11 +151,14 @@ export type PanelOptions = {
    */
   refutedHoldsApproval?: RefutedHolds
   /**
-   * The repository's `lowered_holds_approval`; absent means true. While true, any lens finding above a nit stops the
-   * top-up, because a minor the verifier lowers to a nit still holds the approval. Only with an explicit false does a
-   * minor not stop it: the verifier may lower it to a nit that holds nothing, so only a major or a blocker stops it.
+   * The repository's `lowered_holds_approval`; absent means true. While true, a minor the verifier lowers to a nit
+   * still holds the approval, so under `strict` any lens finding above a nit stops the top-up. In `balanced` and
+   * `lenient` a confirmed minor can be approved with comments, so the top-up still runs for one. With an explicit false
+   * only a major or a blocker stops it.
    */
   loweredHoldsApproval?: boolean
+  /** The repository's `approval_mode`; absent means `balanced`, and a value that is not one of the three counts as `strict`. */
+  approvalMode?: ApprovalMode
   /**
    * The findings an earlier review of this pull request made (see earlierFindings.ts). When there are any, a follow-up
    * pass checks each one at this commit, and the ones it does not cite as fixed stay in this review's findings.
@@ -471,7 +475,7 @@ const letStand = (member: PanelFinding): boolean =>
 
 /**
  * Applies the severity the tie-break settled on a unit, and says whether the unit is settled. A member the refuter
- * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds an approval only with `lowered_holds_approval`.
+ * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds an approval unless the repository sets `lowered_holds_approval = false` (the default is true).
  * Settled above a nit, only the members the refuter let stand take that severity (and block); a nit nobody verified
  * stays a nit. A unit with no member let stand has nothing verified to stand on, so it is not settled and stays split.
  */
@@ -976,17 +980,26 @@ async function runPasses(
   // could approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, and
   // the settings allow an approval. The decision comes before the verifier, so it counts only what the verifier cannot
   // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing only when the
-  // repository sets `lowered_holds_approval = false`; otherwise any lens finding above a nit counts), and a trace candidate
+  // repository sets `lowered_holds_approval = false`; with it on, a minor counts only under `strict`, since the other
+  // modes can approve a confirmed minor with comments), and a trace candidate
   // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
   // nothing). A finding that does hold blocks later, at the cost of this one extra read-only pass.
   const afterLenses = coverageOf(coverageCalls)
   const targets = topUpTargets(afterLenses)
   const mode = options.topup ?? 'for_approval'
   const traceHolds = options.refutedHoldsApproval === 'all'
-  const loweredHolds = options.loweredHoldsApproval !== false
+  // A lens minor surely holds only where nothing can approve it: under `strict` (or a mode this version does not
+  // know) a minor that stays a minor blocks, and one lowered to a nit holds too. Under `balanced` and `lenient` a
+  // confirmed minor is approved with comments, so the top-up still runs for it.
+  const mode0: unknown = options.approvalMode
+  const minorHolds =
+    options.loweredHoldsApproval !== false &&
+    mode0 !== undefined &&
+    mode0 !== 'balanced' &&
+    mode0 !== 'lenient'
   const surelyHolds = (lens: LensName, severity: Severity): boolean => {
     if (lens === 'trace') return traceHolds && isAboveNit(severity)
-    return loweredHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
+    return minorHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
   }
   const couldApprove =
     options.approvalPossible !== false &&
@@ -1160,7 +1173,7 @@ async function runPasses(
         finding.verifierReason = verdict.reason
         // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
         // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-        // `lowered_holds_approval` it holds an approval like a refutation.
+        // `lowered_holds_approval = false` it holds an approval like a refutation (true is the default).
         if (verdict.severity !== undefined) {
           if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
           finding.severity = verdict.severity

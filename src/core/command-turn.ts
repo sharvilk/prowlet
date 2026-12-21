@@ -983,6 +983,7 @@ export async function claimAndReview(
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+      approvalMode: repoSettings.approvalMode,
       approvalPossible:
         repoSettings.approve &&
         repoSettings.approveRequiresFullRead &&

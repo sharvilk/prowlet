@@ -45,8 +45,8 @@ export type RepoSettings = {
    */
   approveRequiresFullRead: boolean
   /**
-   * A finding the verifier or the tie-break lowered to a nit holds an approval back when true. When false (the
-   * default) the nit is listed and the review may approve.
+   * A finding the verifier or the tie-break lowered to a nit holds an approval back when true (the default). When
+   * false the nit is listed and the review may approve.
    */
   loweredHoldsApproval: boolean
   /**
@@ -346,7 +346,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
       Object.assign(settings, requestChanges)
       const refuted = value['refuted_holds_approval']
       if (refuted !== undefined) {
-        // Like lowered_holds_approval: "lens" is the default and "all" the stricter value, so both are allowed on a pattern.
+        // "lens" is the default and "all" the stricter value, so both are allowed on a pattern.
         if (refuted !== 'lens' && refuted !== 'all') {
           return fail(`'repos.${pattern}.refuted_holds_approval' must be "lens" or "all"`)
         }

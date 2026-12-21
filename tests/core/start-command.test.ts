@@ -3715,6 +3715,7 @@ describe('the review panel in the run loop', () => {
       topup: 'for_approval',
       refutedHoldsApproval: 'lens',
       loweredHoldsApproval: true,
+      approvalMode: 'balanced',
       approvalPossible: false,
       trace: true,
       traceModel: 'opus',

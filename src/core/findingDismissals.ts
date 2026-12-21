@@ -252,25 +252,10 @@ export function sameProblemSentence(others: readonly HoldingFinding[]): string {
 }
 
 /**
- * Whether a review record has a finding that holds the approval and that no live dismissal reaches now. A review that
- * approved (or would have) because the owner dismissed every finding it holds leaves a record like that once one of
- * the dismissals is undone, or no longer reaches its finding. A finding one of the owner's notes set aside is not
- * counted: it rests on its note, which the held approval is checked against separately.
- */
-export function holdsWithoutDismissal(
-  record: ViewedRecord,
-  settings: HoldSettings,
-  dismissals: readonly StoredDismissal[],
-): boolean {
-  return holdingFindingsOf(record, settings, dismissals).some(
-    (finding) => finding.dismissed === null && finding.setAsideByNote === null,
-  )
-}
-
-/**
  * Why a held approval's findings hold it again, or null when none does: `dismissal` when a finding the owner had
  * dismissed (a dismissal exists for it, live or undone) holds again, `lowered` when what holds is a nit that was lowered
- * and no dismissal ever existed for it (the repository's setting now makes it hold), else `dismissal`.
+ * and no dismissal ever existed for it (the repository's setting now makes it hold), else `dismissal`. A finding one of
+ * the owner's notes set aside is not counted: it rests on its note, which the held approval is checked against separately.
  */
 export function holdAgainReason(
   record: ViewedRecord,

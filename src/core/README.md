@@ -133,7 +133,7 @@ refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding
 approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question that is rated above minor, is a security question or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
-topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
+topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 # A request for changes is made only where an exact entry says `request_changes = true` with `publish = "post"` (see
@@ -1413,7 +1413,7 @@ so folding never hides a security finding from the mode. A finding is a security
 `security` or the security lens reported it, an intent finding when its lens is `intent` or any pass tagged it `claim`
 (the change does not do, or only partly does, what the pull request says) and it is not a security finding; the verdict keeps the four
 parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
-counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
+counted, so a plain nit never holds an approval, whatever its category or lens; the one exception is a finding lowered from above a nit, which holds unless `lowered_holds_approval = false`. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
 a hand-built or damaged verdict never approves.
 
@@ -1438,7 +1438,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a finding lowered to a nit, `lowered_holds_approval = false` (not the default) | Comment | approve with comments (within the cap) | approve with comments |
 | Minors and a lowered finding, `lowered_holds_approval = true` (the default) | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
-| Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
+| Any security finding above a nit (a plain nit never holds an approval, in any mode; a lowered one does by default) | Comment | Comment | Comment |
 | Any finding above a nit that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up) | Comment | Comment | Comment |
 | An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not security, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (5 minors and questions in all at most) | approve with comments |

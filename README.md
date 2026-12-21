@@ -267,9 +267,10 @@ default is `balanced`.
 | An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not security, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments (up to 5 minors in all) | approves with comments |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
+| A finding lowered to a nit (unless `lowered_holds_approval = false`) | Comment | Comment | Comment |
 | A request for changes still standing: PRowlet's own, another reviewer's (unless `hold_for_others = false`), or one you wrote by hand | Comment | Comment | Comment |
 
-A nit never holds an approval, in any mode and whatever its category or lens. Minors are counted after findings of one root cause are merged into one entry (a folded entry weighs as the most serious finding it absorbed). A finding the checks rated on both sides
+A plain nit never holds an approval, in any mode and whatever its category or lens. The one exception is a finding the verifier or the tie-break lowered from above a nit to a nit: it holds the approval unless the repository sets `lowered_holds_approval = false`. Minors are counted after findings of one root cause are merged into one entry (a folded entry weighs as the most serious finding it absorbed). A finding the checks rated on both sides
 of the nit line (a nit against a minor) counts at the higher severity: it is a minor, never a hand-over to you, in every
 mode. An approval with comments is posted as one approval whose first line is "Approved. A few things worth a look:",
 with the minors as inline comments on the changed lines (and in the body where a finding has no line) and the nits one line each in the closed section at the end of the body, and you
@@ -505,8 +506,9 @@ reviewer opened never sends a review to you: the footer says which files were re
 approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review
 posts as a Comment with one line saying why it was not approved). The top-up pass runs only where an approval could
 follow (`topup = "for_approval"`, the default; `"always"` and `"never"` are the other values); since it decides before
-the verifier, only a lens's major or blocker stops it under the default settings, because a minor may still be lowered
-to a nit. A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
+the verifier, only a lens's major or blocker stops it under the default `balanced` mode, because a minor can still be
+approved with comments (under `strict`, a minor stops it too while `lowered_holds_approval` is on, since a minor may be
+lowered to a nit that holds). A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
 that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's
 switch-off and a tool the sandbox does not allow count an attempt and go through the circuit breaker; a read outside the
