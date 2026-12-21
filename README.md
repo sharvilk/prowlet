@@ -263,7 +263,7 @@ default is `balanced`.
 | 6 or more minors | Comment | Comment | approves with comments |
 | A major or a blocker | Comment | Comment | Comment |
 | A security finding above a nit (a finding the security lens reported counts too, whatever its category) | Comment | Comment | Comment |
-| A finding above a nit that the pull request does not do what it says (from the intent lens, or tagged as such by any other pass) | Comment | Comment | Comment |
+| A finding above a nit that the pull request does not do what it says (from the intent lens at any severity, or a major or blocker tagged as such by any other pass; a tagged minor counts as one minor) | Comment | Comment | Comment |
 | An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not security, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments (up to 5 minors in all) | approves with comments |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
@@ -299,7 +299,7 @@ request_changes_other    = "blocker"   # "blocker" (default) | "major" | "never"
 `request_changes = true` is refused on an `owner/*` entry, so is any level key, and so is a level below `major`: a
 `minor` or a nit never requests changes. A level of `"never"` switches a kind off. The three kinds are a **security**
 finding (the security category, or reported by the security lens), a finding that **the pull request does not do what it
-says** (the intent lens, or tagged as such), and everything else, checked in that order.
+says** (the intent lens, or tagged as such, at any severity), and everything else, checked in that order. For a request for changes a tagged minor is still of this kind; for an approval it counts as a minor.
 
 A review requests changes only when all of this holds, and the last four are read again right before the request is
 written:
@@ -401,7 +401,7 @@ evidence: only code the pass has read clears a finding.
  the review's own findings + the ones that stayed ─► the gate and the approval mode decide as for any review
 ```
 
-A finding that stays is counted like any other finding (a security or an unmet-claim finding keeps that weight), and one
+A finding that stays is counted like any other finding (a security finding, an intent-lens finding or an unmet-claim major or blocker keeps that weight), and one
 that reports the same problem as a new finding of the review is one entry at the higher severity. So an earlier finding
 is cleared only by a cited fix and otherwise carried: it is listed again. Two different problems under one title in one
 file are two earlier findings, each with its own cited fix. A nit from a record written before PRowlet kept whether a nit

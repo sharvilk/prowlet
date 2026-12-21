@@ -1,0 +1,149 @@
+// A finding tagged as an unmet claim of the pull request's text weighs as intent only at major or blocker; the
+// intent lens weighs as intent at every severity. Shown as a golden table of the weight, then of the decision the
+// weight gives under each approval mode, and of the callers that keep the older meaning.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { kindOf } from '../../src/core/changeRequest.js'
+import { isIntentFinding, isIntentOrClaimFinding } from '../../src/core/findings.js'
+import type { Finding } from '../../src/core/findings.js'
+import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { approvesWithMinors } from '../../src/core/publication-policy.js'
+import { openApproval } from '../approvalFixtures.js'
+import { finding } from '../findingFixtures.js'
+import { HEAD, outcomeOf } from '../publishStepRig.js'
+
+type Severity = 'minor' | 'major' | 'blocker'
+const SEVERITIES: readonly Severity[] = ['minor', 'major', 'blocker']
+
+const on = (f: Finding, lens: 'intent' | 'trace' | 'correctness' | 'security') => ({
+  ...f,
+  source: { pass: 'reviewer' as const, lens },
+})
+
+describe('which findings weigh as intent', () => {
+  // [lens, claim, severity, weighs as intent]
+  const TABLE: readonly (readonly [string, boolean, Severity, boolean])[] = [
+    ['intent', false, 'minor', true],
+    ['intent', false, 'major', true],
+    ['intent', true, 'minor', true],
+    ['intent', true, 'blocker', true],
+    ['trace', false, 'minor', false],
+    ['trace', false, 'major', false],
+    ['trace', true, 'minor', false],
+    ['trace', true, 'major', true],
+    ['trace', true, 'blocker', true],
+    ['correctness', true, 'minor', false],
+    ['correctness', true, 'major', true],
+  ]
+
+  it('is the golden table', () => {
+    for (const [lens, claim, severity, expected] of TABLE) {
+      assert.equal(isIntentFinding(lens, claim, severity), expected, `${lens} ${claim} ${severity}`)
+    }
+  })
+
+  it('is the same through the panel verdict: the intent count and the minor count', () => {
+    for (const [lens, claim, severity, expected] of TABLE) {
+      const v = panelVerdict(
+        outcomeOf({
+          kept: [
+            on(finding('F1', { severity, claim }), lens as 'intent' | 'trace' | 'correctness'),
+          ],
+        }).panel,
+      )
+      assert.ok(v.ok, `${lens} ${claim} ${severity}`)
+      assert.equal(v.verdict.blockingIntent, expected ? 1 : 0, `${lens} ${claim} ${severity}`)
+      assert.equal(
+        v.verdict.blockingMinors,
+        !expected && severity === 'minor' ? 1 : 0,
+        `${lens} ${claim} ${severity}`,
+      )
+    }
+  })
+})
+
+describe('what the weight decides under each approval mode', () => {
+  const decide = (
+    lens: 'intent' | 'trace',
+    claim: boolean,
+    severity: Severity,
+    mode: 'balanced' | 'lenient' | 'strict',
+  ): boolean => {
+    const v = panelVerdict(
+      outcomeOf({ kept: [on(finding('F1', { severity, claim }), lens)] }).panel,
+    )
+    assert.ok(v.ok)
+    return approvesWithMinors(v.verdict, openApproval(HEAD, { approvalMode: mode }))
+  }
+
+  it('a claim-tagged trace minor approves with comments in balanced and lenient, never in strict', () => {
+    assert.equal(decide('trace', true, 'minor', 'balanced'), true)
+    assert.equal(decide('trace', true, 'minor', 'lenient'), true)
+    assert.equal(decide('trace', true, 'minor', 'strict'), false)
+  })
+
+  it('a claim-tagged trace major or blocker, and any intent-lens finding, never approve with minors', () => {
+    for (const mode of ['balanced', 'lenient', 'strict'] as const) {
+      for (const severity of ['major', 'blocker'] as const) {
+        assert.equal(decide('trace', true, severity, mode), false, `${severity} ${mode}`)
+      }
+      assert.equal(decide('intent', false, 'minor', mode), false, `intent ${mode}`)
+      assert.equal(decide('intent', true, 'minor', mode), false, `intent claim ${mode}`)
+    }
+  })
+
+  it('six claim-tagged minors stop a balanced approval like any six minors', () => {
+    const kept = [1, 2, 3, 4, 5, 6].map((n) =>
+      on(finding(`F${n}`, { severity: 'minor', claim: true, line: 10 + n }), 'trace'),
+    )
+    const v = panelVerdict(outcomeOf({ kept }).panel)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blockingMinors, 6)
+    assert.equal(approvesWithMinors(v.verdict, null), false)
+    assert.equal(
+      approvesWithMinors(v.verdict, openApproval(HEAD, { approvalMode: 'lenient' })),
+      true,
+    )
+  })
+
+  it('a claim-tagged security finding stays security', () => {
+    const v = panelVerdict(
+      outcomeOf({
+        kept: [
+          on(finding('F1', { severity: 'minor', claim: true, category: 'security' }), 'trace'),
+        ],
+      }).panel,
+    )
+    assert.ok(v.ok)
+    assert.equal(v.verdict.blockingSecurity, 1)
+    assert.equal(approvesWithMinors(v.verdict, null), false)
+  })
+})
+
+describe('the callers that keep the older meaning', () => {
+  it('a request for changes still reads a claim-tagged minor as an intent finding', () => {
+    for (const severity of SEVERITIES) {
+      assert.equal(isIntentOrClaimFinding('trace', true), true)
+      assert.equal(
+        kindOf({ category: 'correctness', lens: 'trace', claim: true }),
+        'intent',
+        severity,
+      )
+    }
+    assert.equal(kindOf({ category: 'correctness', lens: 'trace', claim: false }), 'other')
+    assert.equal(kindOf({ category: 'correctness', lens: 'intent', claim: false }), 'intent')
+  })
+
+  it('a claim-tagged minor question is still not a plain minor question', () => {
+    const panel = outcomeOf({
+      unexamined: [finding('Q1', { severity: 'minor', claim: true })],
+    }).panel
+    const v = panelVerdict(panel)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.questions, 1)
+    assert.equal(v.verdict.questionMinors, 0)
+    assert.equal(approvesWithMinors(v.verdict, null), false)
+  })
+})

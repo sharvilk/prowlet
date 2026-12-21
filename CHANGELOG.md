@@ -67,6 +67,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
+  when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
+  with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
+  listed and still says it is about the pull request's own description. Everything from the intent check, and every
+  major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
+  files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 - The state database moves from version 26 to 28: a review record can say it was a request for changes, and a request
   remembers the problems already fixed and whether it was dismissed on GitHub. An older PRowlet will not open it.
 - A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or

@@ -829,14 +829,24 @@ describe('a review that checks the earlier findings', () => {
     )
   })
 
-  it('a carried unmet-claim finding counts as intent', async () => {
-    const earlier = earlierOf({ severity: 'minor', claim: true })
-    const { panel } = await review({ earlier, followup: { answers: [] } })
-    const verdict = panelVerdict(panel)
-    assert.ok(verdict.ok)
-    if (!verdict.ok) return
-    assert.equal(verdict.verdict.blockingIntent, 1)
-    assert.equal(decisionOf(panel).kind, 'comment')
+  it('a carried unmet-claim major counts as intent, and a carried unmet-claim minor as a minor', async () => {
+    for (const [severity, intent, minors] of [
+      ['major', 1, 0],
+      ['minor', 0, 1],
+    ] as const) {
+      const earlier = earlierOf({ severity, claim: true })
+      const { panel } = await review({ earlier, followup: { answers: [] } })
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok, severity)
+      if (!verdict.ok) return
+      assert.equal(verdict.verdict.blockingIntent, intent, severity)
+      assert.equal(verdict.verdict.blockingMinors, minors, severity)
+    }
+    const major = await review({
+      earlier: earlierOf({ severity: 'major', claim: true }),
+      followup: { answers: [] },
+    })
+    assert.equal(decisionOf(major.panel).kind, 'comment')
   })
 
   it('with no cited fix the finding stays although the description says everything is fixed, and the prompt tells the check that is no evidence', async () => {
