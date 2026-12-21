@@ -201,6 +201,9 @@ export const REVIEW_DAYS_KEPT = 35
 /** The approval record is bounded only by this many rows (one per approved head), far beyond normal use: it is what stops a head being approved twice. */
 export const APPROVAL_LOG_ROWS_KEPT = 50_000
 
+/** The owner's own decisions (dismissed findings, requests for changes he dismissed) are bounded only by this many newest rows each. */
+export const OWNER_DECISION_ROWS_KEPT = 50_000
+
 /** The sweep does nothing when the clock reads more than this past the newest time the database holds: a clock that jumped forward would otherwise age everything. */
 export const CLOCK_JUMP_MS = DAY_MS
 

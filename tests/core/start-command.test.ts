@@ -755,6 +755,13 @@ describe('prowlet start re-reads config.toml every turn', () => {
       assert.deepEqual(r.sweeps, [{ at: T0, days: 3 }])
     })
 
+    it('does not sweep in a dry run', async () => {
+      const r = rig()
+      stopOnSleep(r, 3)
+      await r.run('start', '--dry')
+      assert.deepEqual(r.sweeps, [])
+    })
+
     it('tells a failure once, goes on, and does not stop the service', async () => {
       const r = rig()
       r.sweepFault.fails = true

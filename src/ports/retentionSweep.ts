@@ -16,6 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   APPROVAL_LOG_ROWS_KEPT,
   CLOCK_JUMP_MS,
+  OWNER_DECISION_ROWS_KEPT,
   planSweep,
   REVIEW_DAYS_KEPT,
   USAGE_KEEP_DAYS,
@@ -35,8 +36,13 @@ export type SweepInput = {
 }
 
 /** A job, check, hold or request in one of these states is work a rule has not finished with. */
-const LIVE_JOB =
-  "state IN ('queued', 'backlog', 'reviewing') OR (outcome IS NOT NULL AND outcome_forgotten_at IS NULL)"
+const LIVE_JOB = `state IN ('queued', 'backlog', 'reviewing')
+  OR (outcome IS NOT NULL AND outcome_forgotten_at IS NULL)
+  OR (state = 'failed' AND failure = 'approval:unrecorded-untold')`
+
+/** A notification the inbox still lists: sent, and not yet seen handled. Never trimmed, by count or with its pull request. */
+export const IN_INBOX = `(kind IN ('draft_ready', 'needs_you') AND dry = 0
+  AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at)))`
 
 const key = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`
 
@@ -126,10 +132,10 @@ function readFacts(db: DatabaseSync): PullFacts[] {
     },
   )
   each(
-    'SELECT lower(repo) AS repo, number, MAX(dismissed_at) AS at FROM dismissed_findings GROUP BY 1, 2',
+    'SELECT lower(repo) AS repo, number, MAX(dismissed_at) AS at, MAX(revoked_at IS NULL) AS standing FROM dismissed_findings GROUP BY 1, 2',
     (f, r) => {
       newest(f, r['at'])
-      f.dismissed = true
+      if (r['standing'] === 1) f.dismissed = true
     },
   )
   each(
@@ -175,20 +181,23 @@ function dayBefore(now: number, days: number): string {
 }
 
 /** The newest time any table holds, or null for an empty database. A running service writes one at least every search. */
-function newestTime(db: DatabaseSync): number | null {
+function newestTime(db: DatabaseSync, now: number): number | null {
+  // a time more than a day past `now` is not evidence of anything (a far-future value would switch the guard off)
+  const cap = now + CLOCK_JUMP_MS
   const row = db
     .prepare(
       `SELECT MAX(
-         COALESCE((SELECT MAX(at) FROM events), 0),
-         COALESCE((SELECT MAX(updated_at) FROM jobs), 0),
-         COALESCE((SELECT MAX(checked_at) FROM pr_checks), 0),
-         COALESCE((SELECT MAX(last_read_at) FROM head_seen), 0),
-         COALESCE((SELECT MAX(created_at) FROM notifications), 0),
-         COALESCE((SELECT MAX(at) FROM pass_usage), 0),
-         COALESCE((SELECT CAST(value AS INTEGER) FROM kv WHERE key = 'lastSearchAt' AND value GLOB '[0-9]*'), 0)
+         COALESCE((SELECT MAX(at) FROM events WHERE at <= ?1), 0),
+         COALESCE((SELECT MAX(updated_at) FROM jobs WHERE updated_at <= ?1), 0),
+         COALESCE((SELECT MAX(checked_at) FROM pr_checks WHERE checked_at <= ?1), 0),
+         COALESCE((SELECT MAX(last_read_at) FROM head_seen WHERE last_read_at <= ?1), 0),
+         COALESCE((SELECT MAX(created_at) FROM notifications WHERE created_at <= ?1), 0),
+         COALESCE((SELECT MAX(at) FROM pass_usage WHERE at <= ?1), 0),
+         COALESCE((SELECT CAST(value AS INTEGER) FROM kv WHERE key = 'lastSearchAt' AND value GLOB '[0-9]*'
+                     AND CAST(value AS INTEGER) <= ?1), 0)
        ) AS newest`,
     )
-    .get() as { newest: number }
+    .get(cap) as { newest: number }
   return row.newest > 0 ? row.newest : null
 }
 
@@ -200,7 +209,7 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
   }
   db.exec('BEGIN IMMEDIATE')
   try {
-    const newest = newestTime(db)
+    const newest = newestTime(db, now)
     if (newest !== null && now - newest > CLOCK_JUMP_MS) {
       db.exec('ROLLBACK')
       return { deleted, skipped: true }
@@ -212,32 +221,36 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
            SELECT 1 FROM head_seen h WHERE h.repo = lower(pull_retention.repo) AND h.number = pull_retention.number
              AND h.pull_state = 'open')`,
     )
-    db.exec(
-      `UPDATE pull_retention SET
-           closed_at = (SELECT h.state_at FROM head_seen h WHERE h.repo = lower(pull_retention.repo)
-             AND h.number = pull_retention.number AND h.pull_state IN ('closed', 'merged') AND h.state_at IS NOT NULL),
-           checked_at = (SELECT h.state_at FROM head_seen h WHERE h.repo = lower(pull_retention.repo)
-             AND h.number = pull_retention.number AND h.pull_state IN ('closed', 'merged') AND h.state_at IS NOT NULL)
+    // The close is stamped with the sweep's own time, the first time the sweep sees it: what the head-move pass wrote
+    // while it handled the close (it forgets the outcome and logs a line, a moment after reading the state) is older
+    // than the stamp, so it is not mistaken for the pull request being written to afterwards.
+    const closedHead = `h.pull_state IN ('closed', 'merged') AND h.state_at IS NOT NULL`
+    db.prepare(
+      `UPDATE pull_retention SET closed_at = ?1, checked_at = ?1
          WHERE closed_at IS NULL AND EXISTS (
            SELECT 1 FROM head_seen h WHERE h.repo = lower(pull_retention.repo) AND h.number = pull_retention.number
-             AND h.pull_state IN ('closed', 'merged') AND h.state_at IS NOT NULL)`,
-    )
-    db.exec(
+             AND ${closedHead})`,
+    ).run(now)
+    db.prepare(
       `INSERT INTO pull_retention (repo, number, closed_at, checked_at)
-         SELECT h.repo, h.number, h.state_at, h.state_at FROM head_seen h
-         WHERE h.pull_state IN ('closed', 'merged') AND h.state_at IS NOT NULL AND NOT EXISTS (
+         SELECT h.repo, h.number, ?1, ?1 FROM head_seen h
+         WHERE ${closedHead} AND NOT EXISTS (
            SELECT 1 FROM pull_retention p WHERE lower(p.repo) = h.repo AND p.number = h.number)`,
-    )
+    ).run(now)
 
     // 2 and 3. the pull requests past their time
     const facts = readFacts(db)
     const plan = planSweep(now, input.keepReviewDays, facts)
-    // a pull request written to after it was found closed has reopened: the stamp goes
+    // A pull request written to after it was found closed has reopened: the stamp goes, and so does the state the
+    // head-move pass kept, so the next sweep does not stamp the old close again.
     const reopened = facts.filter((f) => f.closedAt !== null && f.lastActivityAt > f.closedAt)
     if (reopened.length > 0) {
       listPulls(db, 'sweep_reopened', reopened)
       db.exec(
         `UPDATE pull_retention SET closed_at = NULL WHERE ${inList('sweep_reopened', 'pull_retention')}`,
+      )
+      db.exec(
+        `UPDATE head_seen SET pull_state = NULL, state_at = NULL WHERE ${inList('sweep_reopened', 'head_seen')}`,
       )
       db.exec('DROP TABLE sweep_reopened')
     }
@@ -258,26 +271,32 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
     }
     if (plan.forget.length > 0) {
       listPulls(db, 'sweep_forget', plan.forget)
-      for (const table of [
-        'jobs',
-        'pr_checks',
-        'approval_holds',
-        'change_requests',
-        'dismissed_findings',
-        'review_records',
-        'chat_turns',
-        'events',
-        'head_seen',
-        'pull_retention',
-      ]) {
-        count(table, removed(db, `DELETE FROM ${table} WHERE ${inList('sweep_forget', table)}`))
+      // The owner's own decisions are never removed with a pull request, which may be open again without any trace
+      // (a same-head reopen writes nothing): a dismissal not undone, and a request for changes the owner dismissed.
+      for (const [table, keepIf] of [
+        ['jobs', ''],
+        ['pr_checks', ''],
+        ['approval_holds', ''],
+        ['change_requests', ' AND dismissed_by_owner = 0'],
+        ['dismissed_findings', ' AND revoked_at IS NOT NULL'],
+        ['review_records', ''],
+        ['chat_turns', ''],
+        ['events', ''],
+        ['head_seen', ''],
+        ['pull_retention', ''],
+      ] as const) {
+        count(
+          table,
+          removed(db, `DELETE FROM ${table} WHERE ${inList('sweep_forget', table)}${keepIf}`),
+        )
       }
       // a handled notification goes with its pull request; one still to be sent stays until it is sent
       count(
         'notifications',
         removed(
           db,
-          `DELETE FROM notifications WHERE (notified_at IS NOT NULL OR dry = 1) AND ${inList('sweep_forget', 'notifications')}`,
+          `DELETE FROM notifications WHERE (notified_at IS NOT NULL OR dry = 1) AND NOT ${IN_INBOX}
+             AND ${inList('sweep_forget', 'notifications')}`,
         ),
       )
       db.exec('DROP TABLE sweep_forget')
@@ -301,6 +320,24 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
         APPROVAL_LOG_ROWS_KEPT - 1,
       ),
     )
+    // the owner's decisions are bounded only by a count far beyond use, the newest kept
+    count(
+      'dismissed_findings',
+      removed(
+        db,
+        'DELETE FROM dismissed_findings WHERE id < (SELECT id FROM dismissed_findings ORDER BY id DESC LIMIT 1 OFFSET ?)',
+        OWNER_DECISION_ROWS_KEPT - 1,
+      ),
+    )
+    count(
+      'change_requests',
+      removed(
+        db,
+        `DELETE FROM change_requests WHERE dismissed_by_owner = 1
+           AND id < (SELECT id FROM change_requests WHERE dismissed_by_owner = 1 ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+        OWNER_DECISION_ROWS_KEPT - 1,
+      ),
+    )
     if (input.historyRowsKept !== null) {
       count(
         'events',
@@ -318,7 +355,7 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
           db,
           `DELETE FROM notifications
              WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
-               AND (notified_at IS NOT NULL OR dry = 1)`,
+               AND (notified_at IS NOT NULL OR dry = 1) AND NOT ${IN_INBOX}`,
           input.notificationsKept,
         ),
       )

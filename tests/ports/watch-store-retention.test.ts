@@ -48,7 +48,6 @@ const ALL_PULL_TABLES = [
   'events',
   'notifications',
   'head_seen',
-  'dismissed_findings',
 ] as const
 
 describe('records and questions: keep_review_days after the close', () => {
@@ -61,17 +60,32 @@ describe('records and questions: keep_review_days after the close', () => {
     assert.equal(has('pull_retention', 1), true)
   })
 
-  it('keeps them inside the window, and the closing time is the one first read, not the last', () => {
+  it('keeps them inside the window', () => {
     seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 6, record: true })
     store.sweepRetention(NOW, 7)
     assert.equal(has('review_records', 1), true)
-    db.prepare('UPDATE head_seen SET state_at = ?').run(NOW)
     store.sweepRetention(later(2 * DAY), 7)
+    assert.equal(has('review_records', 1), false, 'stamped 6 days ago; 2 more days pass 7')
+  })
+
+  it('stamps a close with its own time the first time it sees it, so the pass lines written after the read do not undo it', () => {
+    // read closed 40 days ago, its forgetting line 3 ms later, another line 4 s later: an upgraded database, never stamped
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 40, record: true, unstamped: true })
+    db.prepare(
+      `INSERT INTO events (at, kind, repo, number, detail) VALUES (?, 'pass', 'acme/api', 1, 'x')`,
+    ).run(NOW - 40 * DAY + 4_000)
+    store.sweepRetention(NOW, 7)
     assert.equal(
-      has('review_records', 1),
-      false,
-      'closed_at was stamped at 6 days; 2 more days pass 7',
+      db.prepare('SELECT closed_at FROM pull_retention WHERE number = 1').get()?.['closed_at'],
+      NOW,
     )
+    assert.equal(has('jobs', 1), true, 'the windows count from the first sweep')
+    assert.equal(has('review_records', 1), true)
+    store.sweepRetention(later(8 * DAY), 7)
+    assert.equal(has('review_records', 1), false)
+    assert.equal(has('jobs', 1), true)
+    store.sweepRetention(later(31 * DAY), 7)
+    assert.equal(has('jobs', 1), false, 'and the month passes: the stamp was never cleared')
   })
 
   it('removes nothing at 0 days, which keeps for ever', () => {
@@ -465,5 +479,134 @@ describe('the history cap counts rows, not ids', () => {
       [80, 90],
     )
     assert.equal(counts(db)['events'], 4)
+  })
+})
+
+describe('the owner’s own decisions', () => {
+  const owner = {
+    dismissal: true,
+    revokedDismissal: true,
+    ownerDismissedRequest: true,
+    request: 'cleared',
+  } as const
+
+  for (const days of [31, 400]) {
+    it(`outlive a pull request that reopened without a trace, ${days} days after its first close`, () => {
+      seedPull(db, { number: 1, state: 'merged', stateDaysAgo: days, record: true, ...owner })
+      store.sweepRetention(later(0), 7)
+      assert.equal(has('jobs', 1), false, 'the rest of its rows go')
+      assert.equal(
+        (
+          db.prepare('SELECT COUNT(*) AS n FROM dismissed_findings WHERE number = 1').get() as {
+            n: number
+          }
+        ).n,
+        1,
+        'the dismissal he made and did not undo stays, the undone one goes',
+      )
+      assert.equal(
+        db.prepare('SELECT revoked_at FROM dismissed_findings WHERE number = 1').get()?.[
+          'revoked_at'
+        ],
+        null,
+      )
+      assert.equal(store.hasOwnerDismissedRequest('acme/api', 1), true)
+      assert.equal(
+        (
+          db.prepare('SELECT COUNT(*) AS n FROM change_requests WHERE number = 1').get() as {
+            n: number
+          }
+        ).n,
+        1,
+        'only his dismissed request stays, not the ledger row PRowlet wrote',
+      )
+    })
+  }
+
+  it('are bounded by 50,000 rows each, the newest kept', () => {
+    seedPull(db, {
+      number: 1,
+      state: 'open',
+      stateDaysAgo: 0,
+      outcomeWatched: true,
+      ownerDismissedRequest: true,
+      dismissal: true,
+    })
+    db.exec(
+      `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 50005)
+       INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+         SELECT 'acme/api', i, 'f', 't', 'r', 'minor', 0, '${'a'.repeat(40)}', ${NOW} FROM n;
+       WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 50005)
+       INSERT INTO change_requests (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at, dismissed_by_owner)
+         SELECT 1, 'acme/api', i, '${'a'.repeat(40)}', '5001', 'cleared', ${NOW}, ${NOW}, 1 FROM n`,
+    )
+    store.sweepRetention(NOW, 7)
+    const n = (t: string): number =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n
+    assert.equal(n('dismissed_findings'), 50_000)
+    assert.equal(n('change_requests'), 50_000 - 0)
+  })
+})
+
+describe('what is still in the inbox, and a failed job still to be told', () => {
+  it('never trims a notification the inbox still lists, by count or with its pull request, and trims the handled', () => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 40, record: true, inInbox: true })
+    seedPull(db, { number: 2, state: 'merged', stateDaysAgo: 40, record: true })
+    for (let n = 3; n <= 6; n++)
+      seedPull(db, { number: n, state: 'open', stateDaysAgo: 0, outcomeWatched: true })
+    store.setRetention({ historyRowsKept: null, notificationsKept: 1 })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('notifications', 1), true, 'sent and not yet seen handled')
+    assert.equal(has('notifications', 2), false)
+    assert.equal(
+      (
+        db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE number >= 3').get() as {
+          n: number
+        }
+      ).n,
+      1,
+      'the newest one handled row is all the count keeps',
+    )
+  })
+
+  it('does not trim an inbox item as a notification is written either', () => {
+    seedPull(db, { number: 1, state: 'open', stateDaysAgo: 0, outcomeWatched: true, inInbox: true })
+    store.setRetention({ historyRowsKept: null, notificationsKept: 1 })
+    for (let n = 2; n <= 4; n++) {
+      store.raiseNotification({
+        jobId: null,
+        kind: 'needs_you',
+        repo: 'acme/api',
+        number: n,
+        headSha: null,
+        title: 't',
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: NOW,
+      })
+    }
+    assert.equal(has('notifications', 1), true)
+  })
+
+  it('keeps every row of a pull request that has a failed job whose approval notice waits for the next start', () => {
+    seedPull(db, { number: 1, state: 'merged', stateDaysAgo: 40, record: true, untold: true })
+    store.sweepRetention(NOW, 7)
+    assert.equal(has('jobs', 1), true)
+    assert.equal(has('review_records', 1), true)
+  })
+})
+
+describe('the clock guard', () => {
+  it('ignores a time more than a day ahead of the sweep, so a far-future value does not switch it off', () => {
+    seedPull(db, { number: 1, state: 'closed', stateDaysAgo: 40, record: true })
+    store.patchState({ lastSearchAt: NOW + 500 * DAY })
+    const before = counts(db)
+    const swept = store.sweepRetention(NOW + 400 * DAY, 7)
+    assert.equal(swept.skipped, true)
+    assert.deepEqual(counts(db), before)
   })
 })

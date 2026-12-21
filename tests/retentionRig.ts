@@ -65,6 +65,16 @@ export type PullSeed = {
   request?: 'standing' | 'cleared'
   hold?: 'open' | 'settled'
   notification?: boolean
+  /** The pull request was read closed but no sweep has stamped it yet (an upgraded database). */
+  unstamped?: boolean
+  /** A dismissal the owner made and undid. */
+  revokedDismissal?: boolean
+  /** A request for changes the owner dismissed by hand, settled. */
+  ownerDismissedRequest?: boolean
+  /** The job failed and its approval notice waits for the next start. */
+  untold?: boolean
+  /** The notification is sent and the inbox has not seen it handled. */
+  inInbox?: boolean
 }
 
 let nextJob = 1000
@@ -83,81 +93,101 @@ export function seedPull(db: DatabaseSync, seed: PullSeed): number {
     n,
     seed.check === 'pending' ? 'pending' : 'accepted',
     seed.baseline === true ? 1 : 0,
-    at,
-    at,
+    at - 9_000,
+    at - 5_000,
   )
   const outcome = seed.record === true || seed.outcomeWatched === true ? 'posted' : null
   db.prepare(
     `INSERT INTO jobs (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, created_at,
-       updated_at, outcome, outcome_at, outcome_forgotten_at)
-     VALUES (?, ?, ?, ?, ?, 'main', 'a title', 'sam', 'user', ?, 'search', ?, ?, ?, ?, ?)`,
+       updated_at, outcome, outcome_at, outcome_forgotten_at, failure)
+     VALUES (?, ?, ?, ?, ?, 'main', 'a title', 'sam', 'user', ?, 'search', ?, ?, ?, ?, ?, ?)`,
   ).run(
     jobId,
     repo,
     n,
     HEAD,
     BASE,
-    seed.jobState ?? 'done',
-    at,
-    at,
+    seed.untold === true ? 'failed' : (seed.jobState ?? 'done'),
+    at - 9_000,
+    at - 2_000,
     outcome,
-    outcome === null ? null : at,
-    outcome === null || seed.outcomeWatched === true ? null : at,
+    outcome === null ? null : at - 2_000,
+    outcome === null || seed.outcomeWatched === true ? null : at + 2,
+    seed.untold === true ? 'approval:unrecorded-untold' : null,
   )
   if (seed.state !== undefined) {
     db.prepare(
       `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at, pull_state, state_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(repo.toLowerCase(), n, HEAD, at, at, seed.state, at)
+    ).run(repo.toLowerCase(), n, HEAD, at - 8_000, at, seed.state, at)
+    if (seed.state !== 'open' && seed.unstamped !== true) {
+      // an earlier sweep stamped the close with its own time, a little after the pass read it
+      db.prepare('INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)').run(repo, n)
+      db.prepare(
+        'UPDATE pull_retention SET closed_at = ?, checked_at = ? WHERE repo = ? AND number = ?',
+      ).run(at + 60_000, at + 60_000, repo, n)
+    }
   }
   if (seed.record === true) {
     db.prepare(
       `INSERT INTO review_records (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings,
          coverage, lenses, posted_kind, created_at)
        VALUES (?, ?, ?, ?, ?, 'PASS', '[]', '', '[]', '{}', '[]', 'comment', ?)`,
-    ).run(jobId, repo, n, HEAD, BASE, at)
+    ).run(jobId, repo, n, HEAD, BASE, at - 1_000)
     db.prepare('INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)').run(repo, n)
   }
   if (seed.turn !== undefined) {
     db.prepare(
       `INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
        VALUES (?, ?, ?, ?, 'why?', ?, 'window')`,
-    ).run(repo, n, HEAD, seed.turn, at)
+    ).run(repo, n, HEAD, seed.turn, at - 7_000)
     db.prepare('INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)').run(repo, n)
   }
   if (seed.dismissal === true) {
     db.prepare(
       `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
        VALUES (?, ?, 'a.ts|correctness|t', 't', 'fine', 'minor', 0, ?, ?)`,
-    ).run(repo, n, HEAD, at)
+    ).run(repo, n, HEAD, at - 500)
+  }
+  if (seed.revokedDismissal === true) {
+    db.prepare(
+      `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at, revoked_at)
+       VALUES (?, ?, 'b.ts|correctness|u', 'u', 'fine', 'minor', 0, ?, ?, ?)`,
+    ).run(repo, n, HEAD, at - 600, at - 400)
   }
   db.prepare(
     'INSERT INTO approval_log (repo, number, head_sha, logged_at) VALUES (?, ?, ?, ?)',
-  ).run(repo, n, HEAD, at)
+  ).run(repo, n, HEAD, at - 3_000)
   if (seed.request !== undefined) {
     db.prepare(
       `INSERT INTO change_requests (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at)
        VALUES (?, ?, ?, ?, '5001', ?, ?, ?)`,
-    ).run(jobId, repo, n, HEAD, seed.request, at, at)
+    ).run(jobId, repo, n, HEAD, seed.request, at - 2_500, at)
+  }
+  if (seed.ownerDismissedRequest === true) {
+    db.prepare(
+      `INSERT INTO change_requests (job_id, repo, number, head_sha, repository_id, state, logged_at, next_check_at, dismissed_by_owner)
+       VALUES (?, ?, ?, ?, '5001', 'cleared', ?, ?, 1)`,
+    ).run(jobId, repo, n, HEAD, at - 2_400, at)
   }
   if (seed.hold !== undefined) {
     db.prepare(
       `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, settled_at)
        VALUES (?, 'held', ?, ?, ?, 'main', '5001', ?, ?, ?)`,
-    ).run(jobId, repo, n, HEAD, at, at, seed.hold === 'settled' ? at : null)
+    ).run(jobId, repo, n, HEAD, at - 2_500, at, seed.hold === 'settled' ? at : null)
   }
   db.prepare(
     `INSERT INTO events (at, kind, repo, number, detail) VALUES (?, 'review_done', ?, ?, 'done')`,
-  ).run(at, repo, n)
+  ).run(at + 3, repo, n)
   if (seed.notification !== false) {
     db.prepare(
-      `INSERT INTO notifications (job_id, kind, repo, number, title, created_at, notified_at)
-       VALUES (?, 'draft_ready', ?, ?, 'a title', ?, ?)`,
-    ).run(jobId, repo, n, at, at)
+      `INSERT INTO notifications (job_id, kind, repo, number, title, created_at, notified_at, last_touched_at)
+       VALUES (?, 'draft_ready', ?, ?, 'a title', ?, ?, ?)`,
+    ).run(jobId, repo, n, at - 1_500, at - 1_000, seed.inInbox === true ? null : at + 10)
   }
   db.prepare(
     `INSERT INTO pass_usage (job_id, attempt, pass, at, outcome, repo, number) VALUES (?, 1, 'correctness', ?, 'done', ?, ?)`,
-  ).run(jobId, at, repo, n)
+  ).run(jobId, at - 1_800, repo, n)
   return jobId
 }
 

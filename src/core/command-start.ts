@@ -317,8 +317,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop,
     beside: () => sender?.kick(),
     async watch() {
+      // before the turn's own writes, so a clock that jumped is seen against the last run's rows; never in a dry run
+      if (!dry) sweeper.run()
       await turn()
-      sweeper.run()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null

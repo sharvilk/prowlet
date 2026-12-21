@@ -75,7 +75,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
-import { sweepRetention } from './retentionSweep.js'
+import { IN_INBOX, sweepRetention } from './retentionSweep.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
 import { loadSqlite } from './sqlite.js'
 
@@ -1504,7 +1504,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(
         `DELETE FROM notifications
          WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
-           AND (notified_at IS NOT NULL OR dry = 1)`,
+           AND (notified_at IS NOT NULL OR dry = 1) AND NOT ${IN_INBOX}`,
         keep.notificationsKept,
       )
     }

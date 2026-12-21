@@ -2,7 +2,7 @@
 // It is called between turns, never inside a review, and it never throws: a failed sweep is told once (and again only
 // after a sweep has worked in between), and the service and every review go on.
 
-import { SWEEP_EVERY_MS } from './retention.js'
+import { CLOCK_JUMP_MS, SWEEP_EVERY_MS } from './retention.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -15,15 +15,35 @@ export type RetentionSweeperDeps = {
 }
 
 export function createRetentionSweeper(deps: RetentionSweeperDeps): { run(): void } {
-  let nextAt = 0
+  let nextAt = -Infinity
   let failing = false
   let skipping = false
   let toldRemoved = false
+  let toldDrift = false
+  // without a timer of its own a clock is its own reference, and no drift can show
+  const monotonic = (): number => deps.clock.monotonic?.() ?? deps.clock.now()
+  /** The wall and monotonic times of the last sweep the clocks agreed for (or of the first). */
+  let base: { wall: number; mono: number } | null = null
   return {
     run(): void {
       const now = deps.clock.now()
-      if (now < nextAt) return
-      nextAt = now + SWEEP_EVERY_MS
+      const mono = monotonic()
+      // the hour is counted on the timer, so a wall clock that jumped cannot postpone the next sweep for months
+      if (mono < nextAt) return
+      nextAt = mono + SWEEP_EVERY_MS
+      // Within a process the wall clock must have moved as far as the timer since the last agreed sweep. A jump (or a
+      // sleep of more than a day, which stops the timer) shows as a gap, and the sweep waits while it lasts.
+      if (base !== null && Math.abs(now - base.wall - (mono - base.mono)) > CLOCK_JUMP_MS) {
+        if (!toldDrift) {
+          deps.say(
+            "the retention sweep was skipped: the clock moved more than a day beyond the machine's own timer since the last sweep; it sweeps again when they agree, or after a restart",
+          )
+        }
+        toldDrift = true
+        return
+      }
+      toldDrift = false
+      base = { wall: now, mono }
       try {
         const swept = deps.store.sweepRetention(now, deps.keepReviewDays())
         failing = false
