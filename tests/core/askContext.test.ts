@@ -12,7 +12,7 @@ import { createReserve } from '../../src/core/reserve.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import type { RepoOutcome, RepoReader } from '../../src/core/repoPort.js'
 import type { QueuedJob } from '../../src/core/watch-types.js'
-import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
+import type { StoredChangeRequest, StoredReviewRecord } from '../../src/core/watch-ports.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { pullJson, sha } from '../fixtures/github.js'
 
@@ -126,6 +126,7 @@ const store = (
     },
     jobs: [],
   }),
+  newestChangeRequest: () => null,
   listOpenApprovalHolds: () => [
     {
       jobId: 1,
@@ -826,6 +827,58 @@ describe('what PRowlet itself recorded about the request', () => {
     assert.ok(
       !split(renderAskContext(context)).outside.includes('record of how this review was asked for'),
     )
+  })
+})
+
+describe("PRowlet's own request for changes in the chat's facts", () => {
+  const ledger = (over: Partial<StoredChangeRequest>): StoredChangeRequest => ({
+    jobId: 1,
+    repo: REPO,
+    number: NUMBER,
+    headSha: HEAD,
+    repositoryId: '5001',
+    state: 'standing',
+    reviewId: 9,
+    loggedAt: Date.parse('2026-12-01T10:00:00Z'),
+    standingAt: Date.parse('2026-12-01T10:01:00Z'),
+    settledAt: null,
+    settledWhy: null,
+    refusedAt: null,
+    nextCheckAt: 0,
+    findingKeys: [],
+    fixedKeys: [],
+    ...over,
+  })
+
+  it('says a request stands when the ledger says so, so the chat never has to guess', async () => {
+    const context = await build(github(), {}, record(), { newestChangeRequest: () => ledger({}) })
+    assert.equal(context.changeRequest?.stands, true)
+    assert.match(
+      split(renderAskContext(context)).outside,
+      /PRowlet's own request for changes \(2026-12-01T10:01:00.000Z\): request stands; PRowlet's request for changes on commit \w{7} is still on the pull request\./,
+    )
+  })
+
+  it('says a request was taken back, and why', async () => {
+    const context = await build(github(), {}, record(), {
+      newestChangeRequest: () =>
+        ledger({
+          state: 'cleared',
+          settledAt: Date.parse('2026-12-02T10:00:00Z'),
+          settledWhy: 'fixed',
+        }),
+    })
+    assert.equal(context.changeRequest?.stands, false)
+    assert.match(
+      split(renderAskContext(context)).outside,
+      /request taken back; .*is taken back: the problems it listed/,
+    )
+  })
+
+  it('says nothing of a request when PRowlet never wrote one there', async () => {
+    const context = await build(github())
+    assert.equal(context.changeRequest, null)
+    assert.ok(!split(renderAskContext(context)).outside.includes('own request for changes'))
   })
 })
 

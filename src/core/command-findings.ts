@@ -58,8 +58,8 @@ const DISMISS_SYNOPSIS =
 const UNDISMISS_SYNOPSIS =
   'undismiss-finding <owner/repo#N | link> <id> [--head <sha> --ref <code>]'
 
-export const FINDING_DISMISSED_LOG = (id: string): string =>
-  `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval`
+export const FINDING_DISMISSED_LOG = (id: string, requested = false): string =>
+  `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval${requested ? ' and no longer requests changes' : ''}`
 export const FINDING_UNDISMISSED_LOG = (id: string): string =>
   `you undid the dismissal of finding ${id} of this pull request: it holds the approval again`
 
@@ -80,6 +80,7 @@ function read(
     holdSettingsOf(config, ref.repo),
     store.listDismissals(ref.repo, ref.number),
     config.publishing.foldDuplicates,
+    store.liveChangeRequest(ref.repo, ref.number)?.findingKeys ?? [],
   )
   if (view === null) {
     return {
@@ -122,6 +123,11 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
       lines.push(
         `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
       )
+      if (finding.restsRequest) {
+        lines.push(
+          "      requests changes: PRowlet's request for changes on this pull request rests on it",
+        )
+      }
       if (finding.setAsideByNote !== null) {
         lines.push(
           `      set aside by note ${finding.setAsideByNote}; it holds again once the note is removed`,
@@ -397,7 +403,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
           repo: ref.repo,
           number: ref.number,
           headSha: view.head,
-          detail: FINDING_DISMISSED_LOG(finding.id),
+          detail: FINDING_DISMISSED_LOG(finding.id, finding.restsRequest),
         },
         now,
       )
@@ -405,7 +411,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
       const same = sameProblemSentence(linkedStillHolding(view.holding, finding))
       context.io.out(
-        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
+        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
       )
       if (!remember) return EXIT_OK
       const note = await noteFor(store, finding, now)

@@ -242,7 +242,7 @@ Not found, could not start, took too long, and printed-something-that-is-not-a-t
 a temporary folder. The folder is created 0700 and the file 0600 before SQLite opens it, so its `-wal` and `-shm`
 companions have the same owner-only mode. `busy_timeout = 5000` is set first, then `journal_mode = WAL`, so a second PRowlet opening the file at the same moment waits up to 5 s instead of failing with "database is locked".
 
-`openWatchStateReadOnly(path)` (used by `doctor`) opens an existing file read-only and gives `getState()`, `listJobs(states)` and `close()`: no migration, no mode change. A schema newer than this build knows is refused with a `StoreError` whose code is `newer-schema`; SQLite refusing the file (not a database, corrupt) carries `sqlite-<number>`; a file that opens but whose tables are missing or damaged (an empty file) fails at the first read with a `StoreError` that has no code. `doctor` turns each of these into one fixed sentence and never prints SQLite's text.
+`openWatchStateReadOnly(path)` (used by `doctor`) opens an existing file read-only and gives `getState()`, `listJobs(states)`, `listStandingChangeRequests()` (the live request rows, none when the file predates the ledger) and `close()`: no migration, no mode change. A schema newer than this build knows is refused with a `StoreError` whose code is `newer-schema`; SQLite refusing the file (not a database, corrupt) carries `sqlite-<number>`; a file that opens but whose tables are missing or damaged (an empty file) fails at the first read with a `StoreError` that has no code. `doctor` turns each of these into one fixed sentence and never prints SQLite's text.
 
 Migrations are numbered, run together in one write transaction, and the number done is the file's `PRAGMA user_version`,
 which is read again after the write lock is taken: a second process opening the same older file at the same moment finds
@@ -572,9 +572,11 @@ PRowlet's only when its id is in a live row, and nothing is ever dismissed on an
 `logChangeRequest` commits with `synchronous = FULL` (and a full fsync on macOS), as the approval record does: the search for
 a request that may have landed starts from this row, so it must survive a power loss. `listLiveChangeRequests(limit, now)`
 gives the due rows, `listStandingChangeRequests` every live row (for `pause`, `status` and the reset), `changeRequestIds`
-the review ids of every row of the pull request, live or settled, that are PRowlet's own, and `hasStuckChangeRequest(repo)` whether a live row of the
+the review ids of every row of the pull request, live or settled, that are PRowlet's own, `newestChangeRequest(repo, number)` the pull request's newest row in any state (what the screens say of whether a request stands or was taken back; read only), and `hasStuckChangeRequest(repo)` whether a live row of the
 repository has a refused dismissal. Nothing is deleted: a settled row stays, and is not pruned. A request and its job are
 separate: the job's own outcome is `posted`, one per reviewed head, while the request spans heads.
+
+**A request in the counts.** There is no column for it: a notification row of kind `posted` whose summary starts with `Requested changes: ` is a request for changes. `countNotificationsSince` and `countReviewsEndedSince` count such a row as `requested`, never as `posted` (a `CASE` on the same words, grouped by the result), and `listNotificationsOfKindSince('requested', ...)` lists those rows while `'posted'` leaves them out; no other kind is touched whatever its summary says. No stored shape changed, so the schema version is the same.
 
 Only a live row stands in the way of a new one: a job whose request was settled (dismissed by hand, say) writes a fresh row for
 the same head, and `logChangeRequest` answers `already` only while a `writing` or `standing` row exists for the pull request.

@@ -36,6 +36,8 @@ export function result(
 export type StateView = {
   getState(): WatchState
   listJobs(states: readonly QueueState[]): QueuedJob[]
+  /** The requests for changes PRowlet has standing, from the request ledger. */
+  listStandingChangeRequests(): { repo: string; number: number }[]
 }
 
 /**

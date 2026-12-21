@@ -15,7 +15,7 @@
 
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
-import { cleanLine, describeCounts, headline, quoteTitle } from './notifyEvent.js'
+import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
 import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
 import { entriesOf, pullKey, selectedRow } from './tui-state.js'
@@ -253,7 +253,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
       span(selected ? `${lead}${MARKER} ` : `${lead}  `, tone('bright')),
       span(`${name}  `, tone('text')),
       span(
-        `${headline(item.kind).toLowerCase()}  `,
+        `${headline(item.kind, item.why).toLowerCase()}  `,
         tone(row.section === 'needs' ? 'bright' : 'normal'),
       ),
       span(`${formatAge(item.ageMs)} ago`, tone('normal')),
@@ -389,7 +389,7 @@ function box(title: string, content: Line[], width: number, height: number): Lin
 }
 
 const OUTCOMES_LEGEND =
-  'counts reviews that ended approved, as a comment, with no findings or failed; drafts and items that need you are counted in needs you'
+  'counts reviews that ended approved, as a comment, as a request for changes, with no findings or failed; drafts and items that need you are counted in needs you'
 
 const metric = (label: string, value: string, tone: Tone = 'text'): Line => [
   span(label.padEnd(11), 'normal'),
@@ -464,6 +464,7 @@ function dashboardLines(state: UiState, width: number): Line[] {
     const rows: [string, number][] = [
       ['approved', o.approved],
       ['comment', o.comment],
+      ...(o.requested > 0 ? ([['requested', o.requested]] as [string, number][]) : []),
       ['no findings', o.noFindings],
       ['failed', o.failed],
     ]
@@ -567,6 +568,23 @@ const OUTCOMES: Record<string, string> = {
   needs_you: 'needs you, no draft written',
   draft: 'a private draft left for you',
   posted: 'a Comment review posted',
+}
+
+/** An outcome in words; a posted one is a request for changes when that commit's review notice says so. */
+function outcomeWords(
+  outcome: { kind: string; headSha: string },
+  pull: PullView | undefined,
+): string {
+  if (
+    outcome.kind === 'posted' &&
+    (pull?.notifications ?? []).some(
+      (n) =>
+        n.kind === 'posted' && !n.dry && n.commit === outcome.headSha && isRequestSummary(n.why),
+    )
+  ) {
+    return 'requested changes'
+  }
+  return OUTCOMES[outcome.kind] ?? outcome.kind
 }
 
 const JOB_STATES: Record<string, string> = {
@@ -679,7 +697,10 @@ function detailLines(state: UiState, width: number): Line[] {
   const lines: Line[] = [
     [
       span(`${MARGIN}${safe(who(item) === '' ? 'PRowlet' : who(item))}`, 'bright'),
-      span(`  ${headline(item.kind).toLowerCase()}  ${formatAge(item.ageMs)} ago`, 'normal'),
+      span(
+        `  ${headline(item.kind, item.why).toLowerCase()}  ${formatAge(item.ageMs)} ago`,
+        'normal',
+      ),
     ],
     ...(title === '' ? [] : paragraph(quoteTitle(title), 'text', width)),
     ...(item.url === null ? [] : paragraph(item.url, 'normal', width)),
@@ -703,10 +724,7 @@ function detailLines(state: UiState, width: number): Line[] {
   for (const outcome of pull?.outcomes ?? []) {
     read.push([
       span(`${MARGIN}  head ${shortSha(safe(outcome.headSha))}  `, 'text'),
-      span(
-        `${OUTCOMES[outcome.kind] ?? outcome.kind}  ${formatAge(now - outcome.at)} ago`,
-        'normal',
-      ),
+      span(`${outcomeWords(outcome, pull)}  ${formatAge(now - outcome.at)} ago`, 'normal'),
     ])
   }
   lines.push(

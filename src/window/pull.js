@@ -23,6 +23,7 @@ import {
   pullActions,
   rememberButton,
   reviewWords,
+  shownKind,
   timeNode,
 } from './render.js'
 
@@ -34,6 +35,12 @@ const OUTCOME_WORDS = {
   draft: 'Left a private draft',
   posted: 'Posted a comment review',
 }
+/** An outcome in words: a posted one is a request for changes when that commit's notice says so. */
+const outcomeWords = (o, doc) =>
+  o.kind === 'posted' &&
+  doc.notifications.some((n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested')
+    ? 'Requested changes on GitHub'
+    : (OUTCOME_WORDS[o.kind] ?? 'Did something')
 /** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
 const jobWord = (j, doc) =>
   j.state === 'done' && doc.story?.notRun === true && j.headSha === doc.story.head
@@ -193,6 +200,13 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
+    hold !== null && hold.f.restsRequest === true
+      ? h(
+          'p',
+          { class: 'finding-note' },
+          "PRowlet's request for changes on this pull request rests on this finding.",
+        )
+      : null,
     isSetAside(finding) && typeof finding.setAsideByNote === 'string'
       ? h(
           'p',
@@ -635,6 +649,17 @@ function reviewBlock(doc, detail, now, shown) {
           doc.story?.held ? h('span', {}, ` · ${doc.story.held}`) : null,
           h('span', { class: 'quiet' }, ` · reviewed commit ${short(story.commit)}`),
         ),
+    doc.request === undefined || doc.request === null
+      ? null
+      : h(
+          'p',
+          {
+            class: 'outcome-line request-line',
+            'data-request': doc.request.stands ? 'stands' : 'over',
+          },
+          h('span', { class: 'tag t-req' }, doc.request.label),
+          h('span', {}, ` ${doc.request.detail}`),
+        ),
     story !== null && story.moved
       ? h(
           'p',
@@ -790,14 +815,14 @@ function timelinePanel(doc, now) {
       at: Date.parse(o.at),
       commit: o.headSha,
       iso: o.at,
-      parts: [OUTCOME_WORDS[o.kind] ?? 'Did something'],
+      parts: [outcomeWords(o, doc)],
       says: [o.kind],
     })),
     ...doc.notifications.map((n) => ({
       at: Date.parse(n.at),
       commit: n.commit ?? null,
       iso: n.at,
-      parts: [n.dry ? `${kindWords(n.kind)} (dry run)` : kindWords(n.kind)],
+      parts: [n.dry ? `${kindWords(n.kind, n.why)} (dry run)` : kindWords(n.kind, n.why)],
       repeats: NOTICE_REPEATS[n.kind] ?? null,
     })),
     ...doc.activity.map((a) => ({

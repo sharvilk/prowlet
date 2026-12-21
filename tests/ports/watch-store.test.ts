@@ -4332,6 +4332,7 @@ describe('what Home reads of the last day (migration 20)', () => {
       no_findings: 0,
       approved: 1,
       posted: 1,
+      requested: 0,
       failed: 1,
     })
     assert.equal(store.countNotificationsSince(0).approved, 2)
@@ -4402,7 +4403,7 @@ describe('what Home reads of the last day (migration 20)', () => {
     assert.doesNotMatch(counted, /SCAN/)
     assert.equal((counted.match(/TEMP B-TREE/g) ?? []).length, 1)
     // A list of one kind follows the same index, in the order it is read, so no sort is made.
-    const listed = plan(LIST_KIND_SINCE_SQL, 0, 'posted', 10)
+    const listed = plan(LIST_KIND_SINCE_SQL, 0, 'posted', 0, 10)
     assert.match(listed, /SEARCH notifications USING INDEX notifications_by_time/)
     assert.doesNotMatch(listed, /SCAN|TEMP B-TREE/)
     // Finished rows by repository: the rows are found by the time index; the GROUP BY's own tree is the only one.

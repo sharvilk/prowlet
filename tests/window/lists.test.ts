@@ -218,7 +218,7 @@ const finDoc = (rows: unknown[], over: Record<string, unknown> = {}) => ({
   generatedAt: ago(0),
   name: 'changes',
   total: rows.length,
-  outcomes: { commented: rows.length, approved: 27, noFindings: 15, failed: 6 },
+  outcomes: { commented: rows.length, requested: 0, approved: 27, noFindings: 15, failed: 6 },
   truncated: false,
   rows,
   ...over,
@@ -1431,5 +1431,82 @@ describe('what happened since, on Changes asked and Approved', () => {
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     assert.equal(textOf(byClass(view, 'kpi')[3] ?? null), 'Kept0kept from approval')
+  })
+})
+
+describe('the Requested changes list', () => {
+  const route = () => render.parseRoute('#/posted/requested')
+  const request = (stands: boolean) => ({
+    stands,
+    label: stands ? 'Request stands' : 'Request taken back',
+    detail: stands
+      ? "PRowlet's request for changes on commit a1a1a1a is still on the pull request."
+      : "PRowlet's request for changes on commit a1a1a1a is taken back: you dismissed the findings it rested on.",
+    head: 'a'.repeat(40),
+    at: ago(MIN),
+  })
+  const doc = finDoc(
+    [
+      fin(1, {
+        why: 'Requested changes: 1 blocker.',
+        counts: { blocker: 1 },
+        request: request(true),
+      }),
+      fin(2, { why: 'Requested changes: 2 major.', counts: null, request: request(false) }),
+    ],
+    {
+      name: 'requested',
+      total: 2,
+      outcomes: { commented: 38, requested: 2, approved: 27, noFindings: 15, failed: 6 },
+    },
+  )
+
+  it('is a route of its own, with its own title and tone', () => {
+    assert.equal(route()['name'], 'finished')
+    assert.equal(route()['title'], 'Requested changes')
+    assert.equal(route()['api'], '/api/lists/requested')
+    assert.equal(render.FINISHED_ROUTES['requested']?.outcome, 'requested')
+    assert.equal(render.LIST_HREF['requested'], '#/posted/requested')
+  })
+
+  it('says each row is a request and whether it stands or was taken back, and not a Comment', () => {
+    const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
+    const h1 = flat(view).find((n) => n.tag === 'h1')
+    assert.equal(textOf(h1 ?? null), 'Requested changes 2')
+    const text = words(view)
+    assert.match(text, /Request stands/)
+    assert.match(text, /Request taken back/)
+    assert.match(text, /Requested changes: 1 blocker\./)
+    assert.doesNotMatch(text, /Comment posted/)
+    assert.match(text, /PRowlet requested changes on each of these/)
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+  })
+
+  it('shows its tab only when it has rows or is the list on show, and counts it apart from Commented', () => {
+    const withRequests = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
+    const tabs = byClass(withRequests, 'ftab').concat(byClass(withRequests, 'ftab on'))
+    const named = tabs.map((t) => textOf(t))
+    assert.ok(named.includes('Requested changes2'))
+    assert.ok(named.includes('Commented38'))
+    const none = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      render.parseRoute('#/posted/comments'),
+    )
+    const noneTabs = byClass(none, 'ftab')
+      .concat(byClass(none, 'ftab on'))
+      .map((t) => textOf(t))
+    assert.ok(!noneTabs.some((t) => t.startsWith('Requested changes')))
+  })
+
+  it('tells a Comment row from a request row by its words in the Commented list too', () => {
+    const view = lists.finishedView(
+      finDoc([fin(1, { why: 'Not approved because: a check is failing.' })]),
+      NOW,
+      lists.newListsUi(null),
+      render.parseRoute('#/posted/comments'),
+    )
+    assert.doesNotMatch(words(view), /Requested changes/)
   })
 })

@@ -854,6 +854,7 @@ export const PALETTE_VIEWS = [
   ['Your call', LIST_HREF.call],
   ['Approved', LIST_HREF.approved],
   ['Commented', LIST_HREF.changes],
+  ['Requested changes', LIST_HREF.requested],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
   ['Activity', '#/activity'],
@@ -1092,7 +1093,9 @@ export function paletteView(results, index) {
             ? [
                 h('span', { class: 'mono' }, pullLabel(item.repo, item.number)),
                 h('span', { class: 'palette-title' }, item.label ?? ''),
-                item.item === null ? null : kindTag(item.item.kind, item.item.counts),
+                item.item === null
+                  ? null
+                  : kindTag(item.item.kind, item.item.counts, item.item.why),
               ]
             : h('span', { class: 'palette-title' }, item.label),
         )

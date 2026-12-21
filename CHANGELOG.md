@@ -12,6 +12,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
+  "Requested changes", apart from Commented (a tab, a sidebar row and a row, each shown only when one finished), and a
+  new list, Requested changes, shows each request with whether it still stands or was taken back, and why. A pull
+  request's page says the same under its review and marks the finding a standing request rests on. So do
+  `prowlet findings` (and dismissing that finding says it no longer requests changes), the terminal screen, the menu
+  bar (which does not treat a request as something that needs you), the desktop notice ("Requested changes"), the
+  webhook text, `prowlet inbox` and the chat. A request is never counted as a Comment or an approval.
+- `prowlet doctor` checks each repository that asks for requests: that the entry is its own and posts, and whether its
+  default branch limits who may dismiss reviews (when it might, it says your account may not be able to take back a
+  request for changes there, and why). It also says when `prowlet request-changes` is off, and when a request still
+  stands where the repository no longer asks for them. It only reads.
 - PRowlet can request changes, on a repository you opt in by name and only for a problem its verifier confirmed. Set
   `request_changes = true` and `publish = "post"` in the repository's own entry (a wildcard entry is refused), and a
   review that has a confirmed security finding at major or above, or a confirmed finding of any other kind at blocker

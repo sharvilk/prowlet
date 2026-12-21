@@ -245,7 +245,13 @@ export type AppPorts = {
   openStateReadOnly(): Promise<
     Pick<
       WatchStore,
-      'getState' | 'listJobs' | 'listPins' | 'listNoteUse' | 'listRecordedRepositoryIds' | 'close'
+      | 'getState'
+      | 'listJobs'
+      | 'listStandingChangeRequests'
+      | 'listPins'
+      | 'listNoteUse'
+      | 'listRecordedRepositoryIds'
+      | 'close'
     >
   >
   lock: LockPort

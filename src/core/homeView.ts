@@ -53,9 +53,9 @@ export const HOME_REPOS = 50
 /** One finished review as Home lists it, with where the pull request's review stands now. */
 export type HomeFinished = HomeItem & { review: ReviewNow | null }
 
-/** The four lists of what ended, each the newest rows of its kind in the last 24 hours. */
+/** The five lists of what ended, each the newest rows of its kind in the last 24 hours (`requested` is the requests for changes, never counted as Comments). */
 export type FinishedLists = Record<
-  'commented' | 'approved' | 'noFindings' | 'failed',
+  'commented' | 'requested' | 'approved' | 'noFindings' | 'failed',
   HomeFinished[]
 >
 
@@ -295,6 +295,7 @@ export type HomeView = {
   /** True counts of what ended in the last 24 hours, by list (what waits on the owner now is `kpis.needsYou.total`). */
   outcomes24h: {
     commented: number
+    requested: number
     approved: number
     noFindings: number
     failed: number
@@ -307,6 +308,7 @@ export type HomeView = {
    */
   doneToday: {
     commented: number
+    requested: number
     approved: number
     draftsLeft: number
     noFindings: number
@@ -320,6 +322,7 @@ export type HomeView = {
    */
   endedToday: {
     commented: number
+    requested: number
     approved: number
     draftsLeft: number
     noFindings: number
@@ -432,6 +435,7 @@ export function homeView(input: HomeInput): HomeView {
     growing,
     outcomes24h: {
       commented: c.posted,
+      requested: c.requested,
       approved: c.approved,
       noFindings: c.no_findings,
       failed: c.failed,
@@ -439,6 +443,7 @@ export function homeView(input: HomeInput): HomeView {
     finished: input.finished,
     doneToday: {
       commented: d.posted,
+      requested: d.requested,
       approved: d.approved,
       draftsLeft: d.draft_ready,
       noFindings: d.no_findings,
@@ -447,6 +452,7 @@ export function homeView(input: HomeInput): HomeView {
     },
     endedToday: {
       commented: e.posted,
+      requested: e.requested,
       approved: e.approved,
       draftsLeft: e.draft_ready,
       noFindings: e.no_findings,

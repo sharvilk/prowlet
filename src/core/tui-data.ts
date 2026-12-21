@@ -7,6 +7,7 @@
 // for an item that needs the owner. A reason no record carries is not a group (see `UNSUPPORTED_GROUPS`).
 
 import { engineReason, failureSentence } from './history.js'
+import { isRequestSummary } from './notifyEvent.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
 import type { StoredNotification } from './notifications.js'
 import type { InboxItem } from './views.js'
@@ -97,7 +98,13 @@ export type DashboardData = {
   /** `max_reviews_per_day`; null when there is none. */
   dailyCap: number | null
   /** Today's results (the owner's local day) from the notifications that are not dry runs. */
-  outcomes: { approved: number; comment: number; noFindings: number; failed: number }
+  outcomes: {
+    approved: number
+    comment: number
+    requested: number
+    noFindings: number
+    failed: number
+  }
   /** The notification rows read may not reach back to the start of today: the outcome figures are a floor. */
   outcomesPartial: boolean
   /** Per hour, oldest first, the last `CHART_HOURS` hours ending now: jobs that arrived and reviews that finished. */
@@ -119,12 +126,15 @@ const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 export function dashboardData(input: DashboardInput): DashboardData {
   const { jobs, notifications, now } = input
   const today = localDay(now, input.zone)
-  const outcomes = { approved: 0, comment: 0, noFindings: 0, failed: 0 }
+  const outcomes = { approved: 0, comment: 0, requested: 0, noFindings: 0, failed: 0 }
   for (const n of notifications) {
     if (n.dry || localDay(stamp(n), input.zone) !== today) continue
     if (n.kind === 'approved') outcomes.approved++
-    else if (n.kind === 'posted') outcomes.comment++
-    else if (n.kind === 'no_findings') outcomes.noFindings++
+    else if (n.kind === 'posted') {
+      // a request for changes is a posted review of its own kind, never a Comment
+      if (isRequestSummary(n.summary)) outcomes.requested++
+      else outcomes.comment++
+    } else if (n.kind === 'no_findings') outcomes.noFindings++
     else if (n.kind === 'failed') outcomes.failed++
   }
   const oldest = notifications.reduce<number | null>(

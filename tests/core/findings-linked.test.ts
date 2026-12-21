@@ -508,6 +508,7 @@ const unlisted = (id: string, over: Partial<HoldingFinding> = {}): HoldingFindin
   siblings: [],
   sameProblemWith: [],
   sameProblemAs: null,
+  restsRequest: false,
   ...over,
 })
 

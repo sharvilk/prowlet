@@ -186,8 +186,17 @@ const HEADLINES: Record<NotifyKind, string> = {
   reminder: 'Still waiting',
 }
 
-export function headline(kind: NotifyKind): string {
-  return HEADLINES[kind]
+/** What the summary of a request for changes starts with ("Requested changes: 1 blocker, 2 major."). */
+export const REQUEST_PREFIX = 'Requested changes: '
+
+/** Whether a posted review's summary says it is a request for changes: the one test every surface uses to tell a request from a Comment. */
+export function isRequestSummary(summary: string | null | undefined): boolean {
+  return typeof summary === 'string' && summary.startsWith(REQUEST_PREFIX)
+}
+
+/** The kind's words; a posted review that is a request for changes says so, whatever surface shows it. */
+export function headline(kind: NotifyKind, summary?: string | null): string {
+  return kind === 'posted' && isRequestSummary(summary) ? 'Requested changes' : HEADLINES[kind]
 }
 
 /** `1 major, 2 nits`; empty when there is nothing to count. */
@@ -230,7 +239,7 @@ export function notificationText(event: NotifyEvent): NotificationText {
       detail.length === 0 ? LIMITS.prTitle : Math.min(LIMITS.prTitle, Math.max(room, 12)),
     ),
   )
-  const title = cleanLine(`PRowlet: ${headline(event.kind)}`, LIMITS.title)
+  const title = cleanLine(`PRowlet: ${headline(event.kind, event.summary)}`, LIMITS.title)
   const body = cleanLine([lead, ...detail].filter((p) => p !== '').join(' · '), LIMITS.body)
   return {
     title,
