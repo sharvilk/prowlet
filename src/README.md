@@ -333,7 +333,7 @@ whatever the outcome. On the first start the pass that lists the open requests w
 start; the ones that qualify are kept as backlog, not to be reviewed unless asked`; N counts everything the first search
 listed, including requests that are then skipped (drafts, your own, ...), which the `found:` row counts separately.
 
-Stored in the `events` table (the newest `history_rows_kept` kept, when that is set): what a pass found as counts and what it reported once (first start,
+Stored in the `events` table (the newest `history_rows_kept` kept, 20,000 until set): what a pass found as counts and what it reported once (first start,
 notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
 started, done, failed (the engine's own sentence, `given up after 3 attempts`), stopped, held by a usage limit, a request
 from `review`, a pause or resume, and interrupted reviews put back. Nothing a pull request, GitHub or the model wrote is

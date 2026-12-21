@@ -83,6 +83,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
   budget in config.toml, or review it yourself" in `prowlet status`, the window, the notice and the history. A new
   commit, a raised or removed `review_budget_usd` or asking for a review again tries it again.
 
+### Fixed
+
+- `keep_review_days` now does what it says, and the state database stops growing. A sweep, run once when the service
+  starts and then at most once an hour, removes the review record and the questions of every pull request that closed
+  `keep_review_days` ago (7 days unless you set it; 0 keeps them for ever), and a month after the close, or that many
+  days when longer, every other row about it: its jobs, checks, dismissals, approval and request records, history and
+  notifications. A pull request that is still open, one with a job waiting or running, an approval being held, a
+  request for changes standing or a question waiting is never touched, and a dismissal keeps holding on every later
+  review of an open pull request. The pass-usage rows are kept for 400 days and the daily review counts for 35.
+  `history_rows_kept` now defaults to 20,000 and `notifications_kept` to 5,000, so `prowlet log` and the handled
+  notifications no longer grow for ever; set either to 0 for the old keep-everything behaviour. Before this change the
+  database grew without limit (about 0.25 MB a day, measured on one machine) and `keep_review_days` was read but
+  nothing used it. A sweep that fails removes nothing, is told once, and never stops a review.
+
+
 ## [0.1.0-beta.14] - 2026-12-17
 
 ### Added

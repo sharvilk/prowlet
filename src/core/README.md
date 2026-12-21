@@ -2333,8 +2333,10 @@ again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) be
 about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review the pre-trust scan stopped, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
-`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
-it yet.
+`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`, and `planSweep`, which
+adds the rest of a closed pull request's rows (a month after the close, or `keep_review_days` when longer) and the pull
+requests nothing has touched for 180 days. `retentionSweeper.ts` runs the store's sweep from the watch loop, once at start
+and then at most once an hour, and tells a failure once. The table-by-table bounds are in the ports README, "What is kept, and for how long".
 
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written
@@ -3550,8 +3552,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # holds_per_pass = 10
 # confirmations_per_pass = 200
 # claim_sweep_jobs = 10
-# history_rows_kept = 1000
-# notifications_kept = 1000
+# history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all
+# notifications_kept = 5000   # handled notifications; 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 # asks_per_day = 20            # chat questions a local day
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
@@ -3590,7 +3592,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
-# keep_review_days = 7         # a whole number of days; 0 keeps them for ever
+# keep_review_days = 7         # a whole number of days; 0 keeps them for ever. Also the days after the close that a pull request's questions go
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
