@@ -21,6 +21,8 @@ export const json = (
 export class FakeGithub implements GithubHttp {
   readonly calls: { path: string; options: GetOptions }[] = []
   private routes: { prefix: string; reply: Reply }[] = []
+  /** GitHub's clock: when set, every answer carries it as its `date` header. */
+  date: (() => number) | null = null
 
   on(prefix: string, reply: Reply): this {
     this.routes.unshift({ prefix, reply })
@@ -42,8 +44,11 @@ export class FakeGithub implements GithubHttp {
       r.prefix.endsWith('$') ? path === r.prefix.slice(0, -1) : path.startsWith(r.prefix),
     )
     assert.ok(route, `the test did not expect a request for ${path}`)
+    const reply = typeof route.reply === 'function' ? route.reply(path, options) : route.reply
     return Promise.resolve(
-      typeof route.reply === 'function' ? route.reply(path, options) : route.reply,
+      this.date === null
+        ? reply
+        : { ...reply, headers: { ...reply.headers, date: new Date(this.date()).toUTCString() } },
     )
   }
 }

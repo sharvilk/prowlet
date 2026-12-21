@@ -75,6 +75,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
+import { IN_INBOX, sweepRetention } from './retentionSweep.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
 import { loadSqlite } from './sqlite.js'
 
@@ -1416,7 +1417,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
   try {
     opened = new DatabaseSync(path)
     opened.exec(
-      'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
+      'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;',
     )
     migrate(opened)
     // The inbox's per-repository count names this index, and a statement is prepared when it is first read: a missing
@@ -1503,7 +1504,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(
         `DELETE FROM notifications
          WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
-           AND (notified_at IS NOT NULL OR dry = 1)`,
+           AND (notified_at IS NOT NULL OR dry = 1) AND NOT ${IN_INBOX}`,
         keep.notificationsKept,
       )
     }
@@ -1528,7 +1529,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       event.detail,
     )
     if (keep.historyRowsKept !== null) {
-      run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyRowsKept)
+      run(
+        `DELETE FROM events WHERE id < (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+        keep.historyRowsKept - 1,
+      )
     }
   }
 
@@ -1540,26 +1544,39 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     )
   }
 
+  /** The small values in `kv`, with what is not stored yet at its start value. */
+  const readState = (): WatchState => {
+    const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
+    for (const row of all('SELECT key, value FROM kv')) {
+      try {
+        state[row['key'] as string] = JSON.parse(row['value'] as string)
+      } catch {
+        // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
+        throw new StoreError(
+          `the state database holds an unreadable value for '${String(row['key'])}'`,
+          'sqlite-11',
+        )
+      }
+    }
+    return state as WatchState
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
       keep.notificationsKept = limits.notificationsKept
     },
 
-    getState() {
-      const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
-      for (const row of all('SELECT key, value FROM kv')) {
-        try {
-          state[row['key'] as string] = JSON.parse(row['value'] as string)
-        } catch {
-          // a damaged file as far as a reset is concerned: it takes the same path as a corrupt page
-          throw new StoreError(
-            `the state database holds an unreadable value for '${String(row['key'])}'`,
-            'sqlite-11',
-          )
-        }
+    sweepRetention(now, keepReviewDays) {
+      checkNow(now)
+      if (!Number.isSafeInteger(keepReviewDays) || keepReviewDays < 0) {
+        throw new StoreError('keep_review_days must be a whole number of days from 0')
       }
-      return state as WatchState
+      return sweepRetention(db, { now, keepReviewDays, state: readState, ...keep })
+    },
+
+    getState() {
+      return readState()
     },
 
     patchState(patch) {
