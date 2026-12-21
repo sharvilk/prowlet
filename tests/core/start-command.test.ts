@@ -614,6 +614,17 @@ describe('prowlet start', () => {
     assert.ok(r.state.boundCalls[1]! - T0 >= 24 * 60 * MIN)
   })
 
+  it('looks at the service log again when the clock is set back by days', async () => {
+    const r = rig()
+    r.state.onSleep = (n) => {
+      if (n === 1) r.clock.set(r.clock.now() - 3 * 24 * 60 * MIN)
+      if (n === 4) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.ok(r.state.boundCalls.length >= 2, 'it did not wait three days for the next look')
+    assert.ok(r.state.boundCalls[1]! < T0)
+  })
+
   it('tells once that the service log could not be shortened and goes on', async () => {
     const r = rig()
     r.state.boundLog = () => Promise.reject(new Error('EACCES: /secret/path'))

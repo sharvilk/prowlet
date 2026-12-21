@@ -1395,7 +1395,10 @@ Why truncating in place is safe: the writer holds the file open and appends. sys
 documented to open it for appending, and launchd's `StandardOutPath` does too: on a running macOS service the log's
 two descriptors (standard output and error) carry the append flag (`lsof +fg` shows `AP`), measured on 2026-12-21.
 The tests use a child process that writes as an `O_APPEND` writer. An appending writer's next write lands at the new end, so no hole of zero bytes is left. The one loss
-is a line written in the few milliseconds between the copy and the truncation. The file is never renamed, because the
+is a line written between the moment the size is read and the truncation: the time the 1 MB read and `prowlet.log.1`'s
+write, flushes and rename take (measured on 2026-12-21 on a laptop disk: 5 to 16 ms for the whole cut of a 7 MB log; a slow
+disk makes it longer). `.1` holds the bytes as they are, so text that is not UTF-8 is not altered, and it begins at a whole
+line or, when the kept part has no newline, at a whole character. The file is never renamed, because the
 writer would go on writing to the renamed file.
 
 Errors: the log is a link or not a plain file (rejects: "the service log is not a plain file", nothing touched), `.1`

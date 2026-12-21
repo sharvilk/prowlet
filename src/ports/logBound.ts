@@ -12,11 +12,11 @@
 //
 // The writer holds prowlet.log open for appending (systemd's `append:` documents it; launchd's descriptors carry the
 // append flag on a running service), so after the truncation its next write lands at the new end of the file and leaves no hole. The one thing
-// that can be lost is a line written in the few milliseconds between the copy and the truncation.
+// that can be lost is a line written between reading the size and the truncation (the time .1 takes to write).
 
 import { lstat, open } from 'node:fs/promises'
 
-import { nodeFiles } from './files.js'
+import { writeFileAtomic } from './files.js'
 
 /** A log longer than this many bytes is cut down. */
 export const LOG_LIMIT_BYTES = 5 * 1024 * 1024
@@ -47,20 +47,24 @@ export async function boundLog(
   const handle = await open(path, 'r+')
   try {
     const { size } = await handle.stat()
+    // replaced or shrunk since the first look: not ours to cut
+    if (size <= limit) return 'within'
     const start = Math.max(0, size - keep)
     const tail = Buffer.alloc(size - start)
     const { bytesRead } = await handle.read(tail, 0, tail.length, start)
     let kept = tail.subarray(0, bytesRead)
     if (start > 0) {
-      // the cut usually lands inside a line: begin at the next whole one
+      // the cut usually lands inside a line: begin at the next whole one; with no newline, at the next whole character
       const newline = kept.indexOf(0x0a)
       if (newline >= 0) kept = kept.subarray(newline + 1)
+      else {
+        let skip = 0
+        while (skip < kept.length && (kept[skip]! & 0xc0) === 0x80) skip++
+        kept = kept.subarray(skip)
+      }
     }
-    await nodeFiles.writeAtomic(
-      `${path}${OLD_LOG_SUFFIX}`,
-      kept.toString('utf8'),
-      info.mode & 0o777,
-    )
+    // the bytes as they are: the log may hold text that is not UTF-8
+    await writeFileAtomic(`${path}${OLD_LOG_SUFFIX}`, kept, info.mode & 0o777)
     await handle.truncate(0)
   } finally {
     await handle.close()

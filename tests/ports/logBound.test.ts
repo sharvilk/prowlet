@@ -72,6 +72,46 @@ describe('bounding the service log', () => {
     assert.deepEqual(await readdir(dir), ['prowlet.log'])
   })
 
+  it('leaves a log of exactly the limit as it is', async () => {
+    const text = 'a'.repeat(999) + '\n'
+    await writeFile(log, text)
+    assert.equal(await boundLog(log, { limit: 1000, keep: 500 }), 'within')
+    assert.equal(await readFile(log, 'utf8'), text)
+    assert.deepEqual(await readdir(dir), ['prowlet.log'])
+  })
+
+  it('writes the tail byte for byte, bytes that are not UTF-8 included', async () => {
+    const lines = Array.from({ length: 100 }, (_, i) =>
+      Buffer.concat([Buffer.from(`row ${i} `), Buffer.from([0xff, 0xfe, 0x80]), Buffer.from('\n')]),
+    )
+    const whole = Buffer.concat(lines)
+    await writeFile(log, whole)
+    await boundLog(log, { limit: 500, keep: 300 })
+    const tail = whole.subarray(whole.length - 300)
+    const expected = tail.subarray(tail.indexOf(0x0a) + 1)
+    assert.deepEqual(await readFile(`${log}.1`), expected)
+    assert.ok(expected.includes(0xff))
+  })
+
+  it('starts a tail with no newline on a whole character', async () => {
+    await writeFile(log, 'é'.repeat(300))
+    await boundLog(log, { limit: 100, keep: 101 })
+    const old = await readFile(`${log}.1`)
+    assert.equal(old.length, 100, 'the odd byte of a split character is skipped')
+    assert.equal(old[0], 0xc3)
+    assert.equal(old.toString('utf8'), 'é'.repeat(50))
+  })
+
+  it('keeps multi-byte text whole around the cut', async () => {
+    const text = Array.from({ length: 80 }, (_, i) => `ligne ${i} é€😀 café\n`).join('')
+    await writeFile(log, text)
+    await boundLog(log, { limit: 400, keep: 333 })
+    const old = await readFile(`${log}.1`, 'utf8')
+    assert.ok(!old.includes('\ufffd'))
+    assert.ok(text.endsWith(old))
+    assert.ok(old.startsWith('ligne '))
+  })
+
   it('does nothing when there is no log', async () => {
     assert.equal(await boundLog(log, { limit: 100, keep: 50 }), 'missing')
     assert.deepEqual(await readdir(dir), [])
@@ -163,6 +203,10 @@ describe('bounding the service log', () => {
       '.1 holds whole lines, in order',
     )
     assert.ok(old.at(-1)! < numbers[0]!, '.1 is older than the log')
+    assert.ok(
+      (await stat(`${log}.1`)).size > 50_000 - 200,
+      '.1 holds a whole window, so no older line was dropped',
+    )
   })
 
   it('rejects when the log is not a plain file, and touches nothing', async () => {
@@ -171,6 +215,13 @@ describe('bounding the service log', () => {
     await symlink(target, log)
     await assert.rejects(boundLog(log, { limit: 10, keep: 5 }), /not a plain file/)
     assert.equal((await readFile(target, 'utf8')).length, 1000)
+  })
+
+  it('a failing .1 write leaves no temporary file', async () => {
+    await writeFile(log, Array.from({ length: 100 }, (_, i) => line(i + 1)).join(''))
+    await mkdir(`${log}.1`)
+    await assert.rejects(boundLog(log, { limit: 500, keep: 300 }))
+    assert.deepEqual((await readdir(dir)).sort(), ['prowlet.log', 'prowlet.log.1'])
   })
 
   it('rejects when .1 cannot be written, and leaves the log whole', async () => {

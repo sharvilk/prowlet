@@ -255,7 +255,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let nextLogBoundAt = 0
   let logBoundFailed = false
   const boundLog = async (): Promise<void> => {
-    if (clock.now() < nextLogBoundAt) return
+    // a clock set back by days would otherwise hold the next look for days
+    const now = clock.now()
+    if (now < nextLogBoundAt && now >= nextLogBoundAt - LOG_BOUND_EVERY_MS) return
     nextLogBoundAt = clock.now() + LOG_BOUND_EVERY_MS
     try {
       await app.boundLog()
