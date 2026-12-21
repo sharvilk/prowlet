@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
@@ -527,6 +527,59 @@ describe('a damaged clone folder inside another work tree', () => {
     await git(host, 'cat-file', '-e', dangling)
     assert.equal(warnings.length, 1)
     assert.match(warnings[0] ?? '', /not a bare repository/)
+  })
+})
+
+describe('a clone folder that is a link', () => {
+  it('is not tidied through the link', async () => {
+    const root = join(dir, 'linked')
+    const work = join(root, 'work')
+    const target = join(root, 'elsewhere.git')
+    await mkdir(work, { recursive: true })
+    await git(work, 'init', '--quiet', '--initial-branch=main')
+    await git(work, 'config', 'user.email', 'a@example.com')
+    await git(work, 'config', 'user.name', 'a')
+    await git(root, 'init', '--quiet', '--bare', target)
+    for (let n = 0; n < 12; n++) {
+      await writeFile(join(work, `file${n}.txt`), `${n}\n`)
+      await git(work, 'add', '.')
+      await git(work, 'commit', '--quiet', '-m', `c${n}`)
+      await git(work, 'push', '--quiet', target, 'main')
+      await git(root, '--git-dir', target, 'repack', '--quiet')
+    }
+    const tree = await git(root, '--git-dir', target, 'rev-parse', 'main^{tree}')
+    const dangling = await git(root, '--git-dir', target, 'commit-tree', tree, '-m', 'dangling')
+    const loose = join(target, 'objects', dangling.slice(0, 2), dangling.slice(2))
+    const old = new Date(Date.now() - 5 * 24 * 3600 * 1000)
+    await utimes(loose, old, old)
+    const packsBefore = (await readdir(join(target, 'objects', 'pack'))).sort()
+    const clonesDir = join(root, 'clones')
+    await mkdir(join(clonesDir, 'acme'), { recursive: true })
+    await symlink(target, join(clonesDir, 'acme', 'api.git'))
+    const warnings: string[] = []
+    const access = createRepoAccess({
+      processes: nodeProcesses,
+      programs: { find: async () => '/opt/fake/gh' },
+      env: { HOME: root, PATH: process.env['PATH'] },
+      clonesDir,
+      maxClonesBytes: null,
+      timeouts: DEFAULT_TIMEOUTS,
+      account: () => 'octo-owner',
+      remoteUrl: () => 'file:///nonexistent',
+      warn: (line) => warnings.push(line),
+    })
+    await access.prepare({
+      owner: 'acme',
+      name: 'api',
+      number: 7,
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+    })
+    await settled()
+    assert.deepEqual((await readdir(join(target, 'objects', 'pack'))).sort(), packsBefore)
+    await git(root, '--git-dir', target, 'cat-file', '-e', dangling)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0] ?? '', /is a link/)
   })
 })
 

@@ -24,6 +24,7 @@
 // `aborted` failure, never a refusal.
 
 import { randomBytes } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
@@ -292,7 +293,9 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
   /**
    * Points a hold ref at a commit the clone already has, so every object a review uses is referenced while it
-   * runs (a gc left running by an earlier service cannot prune an old unreachable head under it). Null when held.
+   * runs. That protects against a gc that starts after the pin; a gc already repacking read the refs before it,
+   * and writing a ref does not refresh an object's age, so such a gc can still drop an old unreachable head (the
+   * review then fails once and is retried with a fetch). Null when held.
    */
   const pin = async (
     dir: string,
@@ -493,6 +496,8 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
       return { timeoutMs, bare: true }
     }
     try {
+      // A clone folder that is a link to a repository elsewhere is not PRowlet's to tidy.
+      if ((await lstat(dir)).isSymbolicLink()) throw new Error('the folder is a link')
       const checked = await git(dir, ['rev-parse', '--is-bare-repository'], step())
       if (checked.code === null) throw new TidyTimeout()
       if (checked.code !== 0 || checked.stdout.trim() !== 'true') {

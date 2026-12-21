@@ -1046,7 +1046,7 @@ commits uses the same rules. The review runner is its first caller and behaves a
                                ─► git clone --bare --no-tags (temporary sibling, renamed in)
     ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
     ─► cloneUse.enter(clone)                   counts this use; waits if the clone is being tidied
-    ─► head in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-pull <head>   (so every object in use is referenced)
+    ─► head in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-pull <head>   (so every object in use is referenced, against a gc that starts later)
                           no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
     ─► base in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-base <base>
                           no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
@@ -1205,7 +1205,13 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   `refs/prowlet/hold/<id>-pull` (forced, since a pull request can be force-pushed) and `refs/prowlet/hold/<id>-base`, `<id>`
   being 12 random hex digits. Two reviews, even of the same pull request, never share a ref, so one ending cannot take away
   what the other is reading, and no count of who holds what is needed. The refs keep the objects from being collected while
-  the review runs. `release` deletes them (`git update-ref -d`), so a clone keeps no ref for a pull request that is done with
+  the review runs. When the head or base commit is already in the clone nothing is fetched, but the hold ref is still written with
+  `update-ref`, so every object a review uses is referenced. That protects against a gc that starts after the ref is written: a gc
+  already repacking read the refs before, and writing a ref does not refresh an object's age, so one started earlier (by a previous
+  service, see below) can still drop an old unreachable head; the review then fails once and is retried with a fetch, and the broken
+  hold ref is swept by the next tidy. The pin adds one way to refuse a review that would have run before: when the commits are
+  already in the clone, a ref write is now needed, and it fails only when the ref store cannot be written (disk full,
+  permissions), with `the commit could not be held in the local clone`. `release` deletes them (`git update-ref -d`), so a clone keeps no ref for a pull request that is done with
   (`refs/prowlet/default`, the default branch's tip, is one ref per clone, overwritten by each review). No branch is moved, nothing is checked out, no submodule
   is fetched and a fetch never runs `git gc` (`--no-auto-gc`). The clone is a full clone, not a partial one, because the engine's
   checkout reads its objects through an alternate and must not trigger a lazy fetch.
@@ -1237,10 +1243,13 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   service run, to the error stream (`prowlet.log` under launchd) as `prowlet: could not tidy the clone <path> (<reason>); reviews go on`,
   and the next last release tries again. A tidy never fails a review, but it can delay one: a review or question that starts while
   a tidy runs waits for it, normally a moment and at most about 5 minutes 10 seconds. A clone whose tidy ran out of its time (or
-  could not start git) is not tidied again for 24 hours, since each try would be killed and a starting review would wait for it
-  again; the warning says so. Every git call of the tidy, and of `release`, names the clone with `--git-dir`, and the tidy first checks
+  could not start git, even for a moment) is not tidied again for 24 hours, since each try would be killed and a starting review
+  would wait for it again; the warning says so. That back-off is per clone, kept in memory and cleared by a restart. The warning
+  is given once per clone per run: after it, a different later failure on that clone is not told again in that run. Every git call of the tidy, and of `release`, names the clone with `--git-dir`, and the tidy first checks
   that the folder says it is a bare repository: a damaged clone folder inside some other work tree (a home folder kept in git) is
-  skipped with a warning (`the folder is not a bare repository`), never tidied through the repository above it. A service stopping
+  skipped with a warning (`the folder is not a bare repository`), never tidied through the repository above it. A clone
+  folder that is itself a link to a repository elsewhere is skipped the same way (`the folder is a link`), because that repository
+  is not PRowlet's to repack or prune; `release` still deletes the review's own hold refs there, which PRowlet made. A service stopping
   does not wait for a tidy, and nothing ends the `gc` once the service has exited (git runs in its own process group and the
   deadline is a timer inside the service), so it can run on after the service, and after the lock that kept a second service out, until
   it finishes, which for an enormous repository can be longer than 5 minutes. That is safe: a service started meanwhile may begin reviews on the clone while the old `gc` finishes, but `gc` keeps
