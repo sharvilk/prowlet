@@ -1403,7 +1403,9 @@ line or, when the kept part has no newline, at a whole character. The file is ne
 writer would go on writing to the renamed file.
 
 The file is opened with `O_RDWR | O_NOFOLLOW`, and the handle must be a plain file with the same device and inode as the
-first look, so a link or another file put at the path in between is refused with nothing touched. The kept part begins at a
+first look, so a link or another file put at the path in between is refused with nothing touched. The identity is the device and the
+inode, so a file made after the original was deleted can share its inode on some file systems; the refusal of a link rests on
+`O_NOFOLLOW`, and a regular file at the same inode is a file the owner's own account wrote. The kept part begins at a
 whole line: when the byte before it is a newline the first line is kept; when it has no line to begin at (no newline, or a
 single line longer than 1 MB whose newline is its last byte) it begins at the first whole character, so `.1` is never empty.
 

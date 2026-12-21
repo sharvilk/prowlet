@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -147,8 +157,11 @@ describe('bounding the service log', () => {
     await writeFile(log, 'y'.repeat(1000))
     await assert.rejects(
       boundLog(log, { limit: 10, keep: 5 }, async () => {
-        await rm(log)
+        // the old file stays alive, so the new one cannot be given its inode number
+        const before = await stat(log)
+        await rename(log, `${log}.old`)
         await writeFile(log, 'z'.repeat(2000))
+        assert.notEqual((await stat(log)).ino, before.ino)
       }),
       /replaced/,
     )

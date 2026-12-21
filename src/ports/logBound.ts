@@ -49,7 +49,8 @@ export async function boundLog(
   if (info.size <= limit) return 'within'
   await between()
 
-  // never through a link, and only the file that was looked at
+  // never through a link, and only the file that was looked at. The identity is device and inode: a file made after the
+  // original was deleted can share its inode on some file systems; that is a file the owner's own account wrote.
   const handle = await open(path, constants.O_RDWR | constants.O_NOFOLLOW)
   try {
     const opened = await handle.stat()
