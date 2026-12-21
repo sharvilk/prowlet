@@ -316,15 +316,15 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         const v = value[key]
         if (v === undefined) continue
         // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
-        // value is refused on a pattern. lowered_holds_approval = false is allowed there: it was the default before
-        // it became true, so an existing owner/* entry that spells it out stays valid, and approval itself still has
-        // to be switched on for one named repository. note_aside_holds_approval = true is its default.
+        // value is refused on a pattern: a value looser than the default. lowered_holds_approval defaults to true, so
+        // false is the looser one there; note_aside_holds_approval = true is its default and is allowed.
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||
             (key === 'approve' && v === true) ||
             (key === 'hold_for_others' && v === false) ||
             (key === 'approve_requires_full_read' && v === false) ||
+            (key === 'lowered_holds_approval' && v === false) ||
             (key === 'note_aside_holds_approval' && v === false))
         ) {
           return fail(

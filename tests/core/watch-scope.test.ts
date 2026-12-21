@@ -272,19 +272,17 @@ describe('the allow-list', () => {
     assert.equal(DEFAULT_REPO_SETTINGS.topup, 'for_approval')
   })
 
-  it('reads lowered_holds_approval per repository, true by default, and allows both values on an owner wildcard', () => {
+  it('reads lowered_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {
     const config = ok({
       repos: {
         'acme/api': { lowered_holds_approval: true },
         'acme/web': { lowered_holds_approval: false },
         'acme/*': { lowered_holds_approval: true },
-        'beta/*': { lowered_holds_approval: false },
       },
     })
     assert.equal(resolveRepo(config, 'acme/api').settings.loweredHoldsApproval, true)
     assert.equal(resolveRepo(config, 'acme/web').settings.loweredHoldsApproval, false)
     assert.equal(resolveRepo(config, 'acme/other').settings.loweredHoldsApproval, true)
-    assert.equal(resolveRepo(config, 'beta/any').settings.loweredHoldsApproval, false)
     assert.equal(resolveRepo(ok({}), 'acme/api').settings.loweredHoldsApproval, true)
     assert.equal(DEFAULT_REPO_SETTINGS.loweredHoldsApproval, true)
     for (const bad of ['yes', 'true', 1, 0, null]) {
@@ -294,6 +292,10 @@ describe('the allow-list', () => {
         String(bad),
       )
     }
+    assert.match(
+      error({ repos: { 'acme/*': { lowered_holds_approval: false } } }),
+      /'repos\.acme\/\*\.lowered_holds_approval' is not allowed on an owner\/\* entry: approval is a choice for one named repository/,
+    )
   })
 
   it('reads note_aside_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {

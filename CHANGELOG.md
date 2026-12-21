@@ -65,6 +65,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   nothing new at this level, and that you can also dismiss it. `status` and `off` say "standing requests: none", or that
   the list could not be read, instead of staying silent.
 
+### Breaking
+
+- A `config.toml` that sets `lowered_holds_approval = false` on an `owner/*` entry is now refused, like every other
+  setting that loosens approval on a whole owner. Set it on each repository by name instead.
+
 ### Changed
 
 - A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
