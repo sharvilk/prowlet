@@ -1,0 +1,60 @@
+// Who is using which clone right now, shared by every part of the service that reads a clone (reviews, questions),
+// so that a clone is tidied only while nobody is using it.
+//
+//   enter(dir) ─► users + 1; waits for a tidy that is running on that clone
+//   leave(dir, tidy) ─► users - 1; the last one out starts `tidy` (never awaited by the caller)
+//   settled() ─► resolves when every tidy started so far has ended
+//
+// A running review reads the clone's objects straight from it (its checkout borrows them), so git may not
+// repack or prune the clone under it. Each use enters before it touches the clone and leaves after its last
+// read; a tidy starts only when the count is back to zero, and a use that starts during a tidy waits for it.
+// An entry is dropped when its count is zero and its tidy has ended, so the map holds only clones in use.
+
+type Entry = { users: number; tidying: Promise<void> | null }
+
+const entries = new Map<string, Entry>()
+const running = new Set<Promise<void>>()
+const reported = new Set<string>()
+
+/** Counts one more user of the clone, then waits for a tidy of it that is already running. */
+export async function enter(dir: string): Promise<void> {
+  let entry = entries.get(dir)
+  if (entry === undefined) {
+    entry = { users: 0, tidying: null }
+    entries.set(dir, entry)
+  }
+  entry.users += 1
+  while (entry.tidying !== null) await entry.tidying
+}
+
+/**
+ * One user less. The last one out starts `tidy`, which must not reject; the caller does not wait for it.
+ * Calling it without a matching `enter` does nothing.
+ */
+export function leave(dir: string, tidy: () => Promise<void>): void {
+  const entry = entries.get(dir)
+  if (entry === undefined || entry.users === 0) return
+  entry.users -= 1
+  if (entry.users > 0 || entry.tidying !== null) return
+  const tidying: Promise<void> = tidy()
+    .catch(() => undefined)
+    .finally(() => {
+      entry.tidying = null
+      running.delete(tidying)
+      if (entry.users === 0 && entries.get(dir) === entry) entries.delete(dir)
+    })
+  entry.tidying = tidying
+  running.add(tidying)
+}
+
+/** Resolves when every tidy started so far has ended (a service stopping, and tests, wait on it). */
+export async function settled(): Promise<void> {
+  while (running.size > 0) await Promise.all([...running])
+}
+
+/** True the first time it is asked for a clone, so a tidy that keeps failing is reported once, not at every review. */
+export function firstFailure(dir: string): boolean {
+  if (reported.has(dir)) return false
+  reported.add(dir)
+  return true
+}

@@ -98,6 +98,23 @@ function untouched(world: Rig): void {
   assert.deepEqual(world.nonGet, [], 'the question made a GitHub request that was not a GET')
 }
 
+describe('the clone a question read', () => {
+  it('is given back once after an answer, a failed answer and a stop request', async () => {
+    const answeredRun = await ask({ replies: [stream(OK)] })
+    answered(answeredRun.result)
+    assert.equal(answeredRun.world.repos.released.count, 1)
+
+    const unreadable = await ask({ replies: [] })
+    assert.equal(unreadable.world.repos.released.count, 1)
+
+    const controller = new AbortController()
+    controller.abort()
+    const stopped = await ask({ replies: [stream(OK)] }, TURN.question, controller.signal)
+    assert.equal(stopped.result.kind, 'aborted')
+    assert.equal(stopped.world.repos.released.count, 1)
+  })
+})
+
 describe('what a question runs', () => {
   it('runs claude with the review pass argument vector, apart from the model', async () => {
     const { world, result } = await ask({ replies: [stream(OK)], model: 'sonnet' })

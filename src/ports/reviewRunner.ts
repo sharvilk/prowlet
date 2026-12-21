@@ -98,6 +98,8 @@ export function gitReviewRunner(deps: {
   remote?: string
   /** Where a repository is cloned from; GitHub over https unless a test says otherwise. */
   remoteUrl?: (owner: string, name: string) => string
+  /** Told once per clone when tidying it fails. */
+  warn?: (line: string) => void
 }): ReviewRunner {
   const sleep: Sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   const access = createRepoAccess({
@@ -108,6 +110,7 @@ export function gitReviewRunner(deps: {
     maxClonesBytes: deps.maxClonesBytes,
     timeouts: deps.timeouts,
     account: deps.account,
+    ...(deps.warn === undefined ? {} : { warn: deps.warn }),
     ...(deps.remote === undefined ? {} : { remote: deps.remote }),
     ...(deps.remoteUrl === undefined ? {} : { remoteUrl: deps.remoteUrl }),
   })
@@ -219,16 +222,14 @@ export function gitReviewRunner(deps: {
     }
     if (text.listed && commitsPastScan(text.commitMessages)) return commitsPastScanFailure()
 
-    const repo = await access.prepare(
-      {
-        owner: job.repo.owner,
-        name: job.repo.name,
-        number: job.number,
-        headSha: job.headSha,
-        baseSha: job.baseSha,
-      },
-      signal,
-    )
+    const pull = {
+      owner: job.repo.owner,
+      name: job.repo.name,
+      number: job.number,
+      headSha: job.headSha,
+      baseSha: job.baseSha,
+    }
+    const repo = await access.prepare(pull, signal)
     if (!repo.ok) {
       const { failure } = repo
       if (failure.kind === 'aborted') return cancelled()
@@ -241,150 +242,166 @@ export function gitReviewRunner(deps: {
       return refuse(failure.kind === 'refused' ? failure.detail : 'the clone could not be prepared')
     }
 
-    const diff = await access.diff(dir, job.baseSha, job.headSha, deps.limits.maxDiffChars, signal)
-    if (!diff.ok) {
-      const { failure } = diff
-      if (failure.kind === 'aborted') return cancelled()
-      if (failure.kind === 'diff-past-limit') {
-        return failure.ownerLimit ? tooBig(failure.size) : diffPastScan(failure.size)
-      }
-      return refuse(failure.kind === 'refused' ? failure.detail : 'git could not make the diff')
-    }
-
-    const names = await access.changedFiles(dir, job.baseSha, job.headSha, signal)
-    if (!names.ok) {
-      const { failure } = names
-      if (failure.kind === 'aborted') return cancelled()
-      if (failure.kind === 'too-many-files') return tooManyFiles()
-      return refuse(
-        failure.kind === 'refused' ? failure.detail : 'git could not list the changed files',
-      )
-    }
-    const changedFiles = names.value
-
-    // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
-    // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
-    // separator bytes each commit adds), since a pull request past it can never be posted.
-    let commitMessages = text.commitMessages
-    if (!text.listed) {
-      const logBytes = SCAN_LIMITS.commitsTotalChars * MAX_UTF8_BYTES + 2 * (text.commitCount ?? 0)
-      const log = await git(
+    // The clone is in use until the panel is done with its checkout; its refs and use are given back on every path.
+    try {
+      const diff = await access.diff(
         dir,
-        [
-          'log',
-          '--no-color',
-          '--reverse',
-          '-z',
-          '--format=%B',
-          `${job.baseSha}..${job.headSha}`,
-          '--',
-        ],
-        { ...(signal ? { signal } : {}), stdoutCap: logBytes },
-      )
-      if (log.aborted || signal?.aborted) return cancelled()
-      if (log.stdoutTruncated) return commitsPastScanFailure()
-      if (log.truncated || log.code !== 0) return refuse('git could not list the commit messages')
-      commitMessages = log.stdout
-        .split('\0')
-        .slice(0, -1)
-        .map((m) => m.replace(/\n$/, ''))
-      if (commitMessages.length !== text.commitCount) {
-        return {
-          stage: 'workspace' as const,
-          ...fail(
-            'pull-unreadable',
-            'git listed a different number of commits than GitHub reports',
-          ),
-        }
-      }
-      if (commitsPastScan(commitMessages)) return commitsPastScanFailure()
-    }
-
-    // The repository's own review rules (`REVIEW.md`) and instruction files (AGENTS, CLAUDE, CONTRIBUTING, the
-    // readme), from the default branch's current tip: the head is the author's, so a file the pull request adds or
-    // changes is never read here, and a pull request into any other branch gets none because its author can have
-    // written that branch. The tip is fetched each time, not the job's base commit, so a fixed file counts when the
-    // review is asked for again. A base name at the length cap may be a longer name cut to it, so it cannot vouch
-    // for the default branch.
-    let reviewMd: ReviewMd | null = null
-    let repoMemory: RepoMemory | null = null
-    if (job.baseRef === job.defaultBranch && job.baseRef.length < MAX_BASE_REF_CHARS) {
-      const tip = await access.fetchInto(
-        dir,
-        `+refs/heads/${job.defaultBranch}:${DEFAULT_TIP_REF}`,
+        job.baseSha,
+        job.headSha,
+        deps.limits.maxDiffChars,
         signal,
       )
-      if ('refusal' in tip) return refuse(tip.refusal)
-      if (tip.aborted || signal?.aborted) return cancelled()
-      if (tip.code !== 0)
-        return refuse(
-          'the default branch could not be fetched for its REVIEW.md and instruction files',
-        )
-      const tree = await git(dir, ['ls-tree', '-z', DEFAULT_TIP_REF, '--', 'REVIEW.md'], {
-        ...(signal ? { signal } : {}),
-      })
-      if (tree.aborted || signal?.aborted) return cancelled()
-      if (tree.truncated || tree.code !== 0)
-        return refuse("git could not read the default branch's tree")
-      const blob = regularFileId(tree.stdout)
-      if (blob !== null) {
-        const body = await git(dir, ['cat-file', 'blob', blob], { ...(signal ? { signal } : {}) })
-        if (body.aborted || signal?.aborted) return cancelled()
-        // A file past git's output cap arrives cut (stdoutTruncated): it is capped below, not refused.
-        if (body.code !== 0 && !body.stdoutTruncated) {
-          return refuse("git could not read the default branch's REVIEW.md")
+      if (!diff.ok) {
+        const { failure } = diff
+        if (failure.kind === 'aborted') return cancelled()
+        if (failure.kind === 'diff-past-limit') {
+          return failure.ownerLimit ? tooBig(failure.size) : diffPastScan(failure.size)
         }
-        reviewMd = reviewMdFrom(body.stdout, body.stdoutTruncated, deps.limits.promptReviewMdChars)
-        // Steering or hidden text in the file ends the review here, before any paid pass.
-        if (reviewMd !== null && scanPreTrust(reviewMdInput(body.stdout)).hit) {
+        return refuse(failure.kind === 'refused' ? failure.detail : 'git could not make the diff')
+      }
+
+      const names = await access.changedFiles(dir, job.baseSha, job.headSha, signal)
+      if (!names.ok) {
+        const { failure } = names
+        if (failure.kind === 'aborted') return cancelled()
+        if (failure.kind === 'too-many-files') return tooManyFiles()
+        return refuse(
+          failure.kind === 'refused' ? failure.detail : 'git could not list the changed files',
+        )
+      }
+      const changedFiles = names.value
+
+      // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
+      // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
+      // separator bytes each commit adds), since a pull request past it can never be posted.
+      let commitMessages = text.commitMessages
+      if (!text.listed) {
+        const logBytes =
+          SCAN_LIMITS.commitsTotalChars * MAX_UTF8_BYTES + 2 * (text.commitCount ?? 0)
+        const log = await git(
+          dir,
+          [
+            'log',
+            '--no-color',
+            '--reverse',
+            '-z',
+            '--format=%B',
+            `${job.baseSha}..${job.headSha}`,
+            '--',
+          ],
+          { ...(signal ? { signal } : {}), stdoutCap: logBytes },
+        )
+        if (log.aborted || signal?.aborted) return cancelled()
+        if (log.stdoutTruncated) return commitsPastScanFailure()
+        if (log.truncated || log.code !== 0) return refuse('git could not list the commit messages')
+        commitMessages = log.stdout
+          .split('\0')
+          .slice(0, -1)
+          .map((m) => m.replace(/\n$/, ''))
+        if (commitMessages.length !== text.commitCount) {
           return {
             stage: 'workspace' as const,
-            ...fail('review-md-hit', "the repository's REVIEW.md has steering or hidden text"),
+            ...fail(
+              'pull-unreadable',
+              'git listed a different number of commits than GitHub reports',
+            ),
           }
         }
+        if (commitsPastScan(commitMessages)) return commitsPastScanFailure()
       }
-      // The instruction files, from the same tip: a file the scan refuses, or git cannot read, is left out, not the review.
-      const memory = await readRepoMemory(
-        git,
-        dir,
-        DEFAULT_TIP_REF,
-        deps.limits.promptRepoMemoryChars,
-        signal,
-      )
-      if (!memory.ok) return memory.kind === 'aborted' ? cancelled() : refuse(memory.detail)
-      repoMemory = memory.memory
-    }
 
-    const capped = capPullText(text.body, commitMessages, deps.limits)
-    const real = await deps.stateFolderReal?.().catch(() => undefined)
-    const result = await runPanel(
-      {
-        processes: deps.processes,
-        workspace: deps.workspace,
-        env: deps.env,
-        programs: deps.programs,
-        rng: deps.rng,
-        ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
-        ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
-        ...(real === undefined ? {} : { stateFolderReal: real }),
-      },
-      {
-        repoDir: dir,
-        commit: job.headSha,
-        title: job.title,
-        body: capped.body,
-        commitMessages: capped.commitMessages,
-        bodyCut: capped.bodyCut,
-        commitsCut: capped.commitsCut,
-        diff: diff.value,
-        changedFiles,
-        reviewMd,
-        repoMemory,
-        ...(signal === undefined ? {} : { signal }),
-      },
-      options,
-    )
-    // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
-    return result.ok ? { ...result, pullText: { body: text.body, commitMessages } } : result
+      // The repository's own review rules (`REVIEW.md`) and instruction files (AGENTS, CLAUDE, CONTRIBUTING, the
+      // readme), from the default branch's current tip: the head is the author's, so a file the pull request adds or
+      // changes is never read here, and a pull request into any other branch gets none because its author can have
+      // written that branch. The tip is fetched each time, not the job's base commit, so a fixed file counts when the
+      // review is asked for again. A base name at the length cap may be a longer name cut to it, so it cannot vouch
+      // for the default branch.
+      let reviewMd: ReviewMd | null = null
+      let repoMemory: RepoMemory | null = null
+      if (job.baseRef === job.defaultBranch && job.baseRef.length < MAX_BASE_REF_CHARS) {
+        const tip = await access.fetchInto(
+          dir,
+          `+refs/heads/${job.defaultBranch}:${DEFAULT_TIP_REF}`,
+          signal,
+        )
+        if ('refusal' in tip) return refuse(tip.refusal)
+        if (tip.aborted || signal?.aborted) return cancelled()
+        if (tip.code !== 0)
+          return refuse(
+            'the default branch could not be fetched for its REVIEW.md and instruction files',
+          )
+        const tree = await git(dir, ['ls-tree', '-z', DEFAULT_TIP_REF, '--', 'REVIEW.md'], {
+          ...(signal ? { signal } : {}),
+        })
+        if (tree.aborted || signal?.aborted) return cancelled()
+        if (tree.truncated || tree.code !== 0)
+          return refuse("git could not read the default branch's tree")
+        const blob = regularFileId(tree.stdout)
+        if (blob !== null) {
+          const body = await git(dir, ['cat-file', 'blob', blob], { ...(signal ? { signal } : {}) })
+          if (body.aborted || signal?.aborted) return cancelled()
+          // A file past git's output cap arrives cut (stdoutTruncated): it is capped below, not refused.
+          if (body.code !== 0 && !body.stdoutTruncated) {
+            return refuse("git could not read the default branch's REVIEW.md")
+          }
+          reviewMd = reviewMdFrom(
+            body.stdout,
+            body.stdoutTruncated,
+            deps.limits.promptReviewMdChars,
+          )
+          // Steering or hidden text in the file ends the review here, before any paid pass.
+          if (reviewMd !== null && scanPreTrust(reviewMdInput(body.stdout)).hit) {
+            return {
+              stage: 'workspace' as const,
+              ...fail('review-md-hit', "the repository's REVIEW.md has steering or hidden text"),
+            }
+          }
+        }
+        // The instruction files, from the same tip: a file the scan refuses, or git cannot read, is left out, not the review.
+        const memory = await readRepoMemory(
+          git,
+          dir,
+          DEFAULT_TIP_REF,
+          deps.limits.promptRepoMemoryChars,
+          signal,
+        )
+        if (!memory.ok) return memory.kind === 'aborted' ? cancelled() : refuse(memory.detail)
+        repoMemory = memory.memory
+      }
+
+      const capped = capPullText(text.body, commitMessages, deps.limits)
+      const real = await deps.stateFolderReal?.().catch(() => undefined)
+      const result = await runPanel(
+        {
+          processes: deps.processes,
+          workspace: deps.workspace,
+          env: deps.env,
+          programs: deps.programs,
+          rng: deps.rng,
+          ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
+          ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
+          ...(real === undefined ? {} : { stateFolderReal: real }),
+        },
+        {
+          repoDir: dir,
+          commit: job.headSha,
+          title: job.title,
+          body: capped.body,
+          commitMessages: capped.commitMessages,
+          bodyCut: capped.bodyCut,
+          commitsCut: capped.commitsCut,
+          diff: diff.value,
+          changedFiles,
+          reviewMd,
+          repoMemory,
+          ...(signal === undefined ? {} : { signal }),
+        },
+        options,
+      )
+      // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
+      return result.ok ? { ...result, pullText: { body: text.body, commitMessages } } : result
+    } finally {
+      await access.release(pull)
+    }
   }
 }

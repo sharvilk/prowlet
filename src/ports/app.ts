@@ -99,6 +99,8 @@ export function nodeApp(deps: {
   makeWriter?: typeof githubWriter
   /** Replaces the review runner, to see what it is built with; only tests pass it. */
   makeReviewRunner?: typeof gitReviewRunner
+  /** Where a one-line warning from the service goes (the error stream); nothing is written when not given. */
+  warn?: (line: string) => void
 }): AppPorts {
   const folder = stateFolder(deps.env, deps.home)
   const paths = {
@@ -233,6 +235,7 @@ export function nodeApp(deps: {
         maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
         timeouts: config.timeouts,
         account: () => pinned,
+        ...(deps.warn === undefined ? {} : { warn: deps.warn }),
       }),
       lines: nodeFileLines(),
       emptyFolder: () => makeCheckFolder(),
@@ -275,6 +278,7 @@ export function nodeApp(deps: {
         github: () => app.github(),
         account: () => pinned,
         rng: deps.rng ?? systemRng,
+        ...(deps.warn === undefined ? {} : { warn: deps.warn }),
       }),
   }
   return app

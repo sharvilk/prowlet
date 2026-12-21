@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+
+import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import type { ProcessPort } from '../../src/core/ports.js'
+import { withCheckout } from '../../src/core/runner.js'
+import { settled } from '../../src/ports/cloneUse.js'
+import { nodeProcesses } from '../../src/ports/process.js'
+import { createRepoAccess } from '../../src/ports/repoAccess.js'
+import type { RepoAccess } from '../../src/ports/repoAccess.js'
+import { nodeWorkspace } from '../../src/ports/workspace.js'
+import { git, scratch } from '../hostileFixture.js'
+
+let dir = ''
+before(async () => {
+  dir = await scratch()
+})
+after(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** Files in each head: more objects than git's fetch keeps as loose ones, so every fetch adds a pack. */
+const FILES_PER_HEAD = 150
+
+type World = {
+  origin: string
+  clone: string
+  base: string
+  /** A new head for the pull request, as the origin serves it. */
+  push(number: number): Promise<string>
+  access(over?: { processes?: ProcessPort; warn?: (line: string) => void }): RepoAccess
+  pull(number: number, head: string): Parameters<RepoAccess['prepare']>[0]
+}
+
+let worlds = 0
+async function world(): Promise<World> {
+  const root = join(dir, `world-${(worlds += 1)}`)
+  const origin = join(root, 'origin')
+  await mkdir(origin, { recursive: true })
+  await git(origin, 'init', '--quiet', '--initial-branch=main')
+  await git(origin, 'config', 'user.email', 'a@example.com')
+  await git(origin, 'config', 'user.name', 'a')
+  await writeFile(join(origin, 'app.txt'), 'one\n')
+  await git(origin, 'add', '.')
+  await git(origin, 'commit', '--quiet', '-m', 'base')
+  const base = await git(origin, 'rev-parse', 'HEAD')
+  const clonesDir = join(root, 'clones')
+  let pushed = 0
+  return {
+    origin,
+    clone: join(clonesDir, 'acme', 'api.git'),
+    base,
+    async push(number) {
+      pushed += 1
+      await git(origin, 'checkout', '--quiet', '-B', `pr-${number}`, base)
+      for (let n = 0; n < FILES_PER_HEAD; n++) {
+        await writeFile(join(origin, `f${n}.txt`), `head ${pushed} file ${n}\n`)
+      }
+      await git(origin, 'add', '.')
+      await git(origin, 'commit', '--quiet', '-m', `head ${pushed}`)
+      const head = await git(origin, 'rev-parse', 'HEAD')
+      await git(origin, 'update-ref', `refs/pull/${number}/head`, head)
+      await git(origin, 'checkout', '--quiet', 'main')
+      await git(origin, 'branch', '--quiet', '-D', `pr-${number}`)
+      return head
+    },
+    access(over = {}) {
+      return createRepoAccess({
+        processes: over.processes ?? nodeProcesses,
+        programs: { find: async () => '/opt/fake/gh' },
+        env: { HOME: root, PATH: process.env['PATH'] },
+        clonesDir,
+        maxClonesBytes: null,
+        timeouts: DEFAULT_TIMEOUTS,
+        account: () => 'octo-owner',
+        remoteUrl: () => `file://${origin}`,
+        ...(over.warn === undefined ? {} : { warn: over.warn }),
+      })
+    },
+    pull: (number, head) => ({
+      owner: 'acme',
+      name: 'api',
+      number,
+      headSha: head,
+      baseSha: base,
+    }),
+  }
+}
+
+const refsOf = async (clone: string): Promise<string[]> =>
+  (await git(clone, 'for-each-ref', '--format=%(refname)', 'refs/prowlet'))
+    .split('\n')
+    .filter((ref) => ref !== '')
+
+const packsOf = async (clone: string): Promise<number> =>
+  (await readdir(join(clone, 'objects', 'pack'))).filter((name) => name.endsWith('.pack')).length
+
+const looseOf = async (clone: string): Promise<number> =>
+  Number((await git(clone, 'count-objects')).split(' ')[0])
+
+/** Real git, with a hook to answer or delay a call; every call's subcommand is recorded. */
+function watched(
+  intercept?: (args: readonly string[]) => Promise<'fail' | undefined> | 'fail' | undefined,
+) {
+  const seen: string[] = []
+  const processes: ProcessPort = {
+    async run(file, args, options) {
+      const sub = args.find((a) =>
+        ['gc', 'fetch', 'clone', 'update-ref', 'for-each-ref'].includes(a),
+      )
+      if (file === 'git' && sub !== undefined) seen.push(sub)
+      if (file === 'git' && (await intercept?.(args)) === 'fail') {
+        return {
+          exit: { code: 1, signal: null },
+          stdout: '',
+          stderr: 'no',
+          truncated: false,
+          timedOut: false,
+          aborted: false,
+          killed: false,
+        }
+      }
+      return nodeProcesses.run(file, args, options)
+    },
+  }
+  return { processes, seen }
+}
+
+describe('a clone stops growing with every review', () => {
+  it('keeps no ref and a flat number of packs over 20 reviews of one pull request with a new head each time', async () => {
+    const w = await world()
+    const access = w.access()
+    const packs: number[] = []
+    for (let n = 1; n <= 20; n++) {
+      const head = await w.push(7)
+      const pull = w.pull(7, head)
+      const prepared = await access.prepare(pull)
+      assert.equal(prepared.ok, true, `review ${n} prepared`)
+      // While the review runs, its own refs are in the clone.
+      assert.equal(
+        (await refsOf(w.clone)).filter((r) => r.startsWith('refs/prowlet/hold/')).length > 0,
+        true,
+      )
+      const diff = await access.diff(w.clone, w.base, head, null)
+      assert.equal(diff.ok, true)
+      await access.release(pull)
+      await settled()
+      assert.deepEqual(await refsOf(w.clone), [], `no ref is left after review ${n}`)
+      packs.push(await packsOf(w.clone))
+    }
+    // Git's own threshold (more than 10 packs) repacks; the count never passes it.
+    assert.ok(Math.max(...packs) <= 11, `pack counts: ${packs.join(',')}`)
+    assert.ok(packs.at(-1)! <= 11)
+    // The packs are not the only way a clone grows: loose objects stay far below git's own limit.
+    assert.ok((await looseOf(w.clone)) < 6700)
+  })
+
+  it('removes the refs an earlier version or a crash left behind, once nothing uses the clone', async () => {
+    const w = await world()
+    const access = w.access()
+    const head = await w.push(7)
+    const pull = w.pull(7, head)
+    assert.equal((await access.prepare(pull)).ok, true)
+    await access.release(pull)
+    await settled()
+    await git(w.clone, 'update-ref', 'refs/prowlet/pull/3', head)
+    await git(w.clone, 'update-ref', `refs/prowlet/base/${w.base}`, w.base)
+    await git(w.clone, 'update-ref', 'refs/prowlet/default', w.base)
+    const again = w.pull(8, await w.push(8))
+    assert.equal((await access.prepare(again)).ok, true)
+    await access.release(again)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), ['refs/prowlet/default'])
+  })
+})
+
+describe('a clone that is in use is left alone', () => {
+  it('does not tidy while a review is running, and a checkout started before is whole afterwards', async () => {
+    const w = await world()
+    const { processes, seen } = watched()
+    const access = w.access({ processes })
+    const first = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(first)).ok, true)
+    const env = { PATH: process.env['PATH'] }
+    const deps = {
+      processes: nodeProcesses,
+      workspace: nodeWorkspace(nodeProcesses, env, dir),
+      env,
+      programs: { find: async () => undefined },
+    }
+    let entryCount = 0
+    const result = await withCheckout(
+      deps,
+      { repoDir: w.clone, commit: first.headSha },
+      async (root) => {
+        // Another review of the same repository starts and ends while the first checkout is open.
+        const second = w.pull(8, await w.push(8))
+        assert.equal((await access.prepare(second)).ok, true)
+        await access.release(second)
+        await settled()
+        assert.equal(seen.includes('gc'), false, 'no tidy ran under the running review')
+        const entries = await deps.workspace.list(root)
+        entryCount = entries.length
+        return {}
+      },
+    )
+    assert.equal('stage' in result, false)
+    assert.equal(entryCount >= FILES_PER_HEAD, true)
+    // Every object of the first head is still readable, and its own ref is still there.
+    await git(w.clone, 'cat-file', '-e', `${first.headSha}^{tree}`)
+    assert.equal((await refsOf(w.clone)).length > 0, true)
+    await access.release(first)
+    await settled()
+    assert.equal(seen.includes('gc'), true, 'the clone is tidied once the last review is done')
+    assert.deepEqual(await refsOf(w.clone), [])
+  })
+
+  it('keeps the refs another review of the repository still needs', async () => {
+    const w = await world()
+    const access = w.access()
+    const a = w.pull(7, await w.push(7))
+    const b = w.pull(8, await w.push(8))
+    assert.equal((await access.prepare(a)).ok, true)
+    assert.equal((await access.prepare(b)).ok, true)
+    const both = await refsOf(w.clone)
+    await access.release(a)
+    await settled()
+    const left = await refsOf(w.clone)
+    assert.ok(
+      left.length > 0 && left.length < both.length,
+      'only the released review lost its refs',
+    )
+    // The one still running can still read what it fetched.
+    await git(w.clone, 'cat-file', '-e', `${b.headSha}^{tree}`)
+    assert.equal((await access.diff(w.clone, w.base, b.headSha, null)).ok, true)
+    await access.release(b)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), [])
+  })
+
+  it('keeps one review of a pull request apart from another review of the same pull request', async () => {
+    const w = await world()
+    const access = w.access()
+    const old = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(old)).ok, true)
+    const next = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(next)).ok, true)
+    await access.release(old)
+    await settled()
+    assert.equal((await access.diff(w.clone, w.base, next.headSha, null)).ok, true)
+    assert.ok((await refsOf(w.clone)).length > 0)
+    await access.release(next)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), [])
+  })
+
+  it('makes a review that starts during a tidy wait for it', async () => {
+    const w = await world()
+    let finish: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const { processes } = watched(async (args) => {
+      if (args.includes('gc')) await gate
+      return undefined
+    })
+    const access = w.access({ processes })
+    const first = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(first)).ok, true)
+    await access.release(first)
+    // The tidy is now held at `gc`; a new review must not touch the clone before it ends.
+    const second = w.pull(8, await w.push(8))
+    let prepared = false
+    const waiting = access.prepare(second).then((r) => {
+      prepared = true
+      return r
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(prepared, false)
+    finish()
+    assert.equal((await waiting).ok, true)
+    await access.release(second)
+    await settled()
+  })
+})
+
+describe('a tidy that fails', () => {
+  it('never fails a review, and is reported once per clone', async () => {
+    const w = await world()
+    const warnings: string[] = []
+    const { processes } = watched((args) => (args.includes('gc') ? 'fail' : undefined))
+    const access = w.access({ processes, warn: (line) => warnings.push(line) })
+    for (let n = 0; n < 3; n++) {
+      const pull = w.pull(7, await w.push(7))
+      const prepared = await access.prepare(pull)
+      assert.equal(prepared.ok, true)
+      assert.equal((await access.diff(w.clone, w.base, pull.headSha, null)).ok, true)
+      await access.release(pull)
+      await settled()
+    }
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0] ?? '', /could not tidy the clone/)
+    // The refs were still taken back, since that is not the part that failed.
+    assert.deepEqual(await refsOf(w.clone), [])
+  })
+
+  it('does not fail the review when git cannot even be started for the tidy', async () => {
+    const w = await world()
+    const processes: ProcessPort = {
+      run: async (file, args, options) => {
+        if (args.includes('gc') || args.includes('for-each-ref')) throw new Error('cannot start')
+        return nodeProcesses.run(file, args, options)
+      },
+    }
+    const access = w.access({ processes })
+    const pull = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(pull)).ok, true)
+    await access.release(pull)
+    await settled()
+  })
+})
+
+describe('a prepare that does not succeed gives its use back', () => {
+  it('leaves no ref and no use behind when the head cannot be fetched', async () => {
+    const w = await world()
+    const access = w.access()
+    const gone = w.pull(9, 'b'.repeat(40))
+    const result = await access.prepare(gone)
+    assert.equal(result.ok, false)
+    await settled()
+    assert.deepEqual(await refsOf(w.clone), [])
+    // A later review of the clone is not held up by the failed one.
+    const pull = w.pull(7, await w.push(7))
+    assert.equal((await access.prepare(pull)).ok, true)
+    await access.release(pull)
+    await settled()
+  })
+})

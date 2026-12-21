@@ -185,14 +185,19 @@ export const DIFF = [
   '',
 ].join('\n')
 
-export type Repos = RepoReader & { calls: string[] }
+export type Repos = RepoReader & { calls: string[]; released: { count: number } }
 
 export function repos(
   over: Partial<{ prepare: RepoOutcome<string>; paths: RepoOutcome<string[]>; diff: string }> = {},
 ): Repos {
   const calls: string[] = []
+  const released = { count: 0 }
   return {
     calls,
+    released,
+    async release() {
+      released.count += 1
+    },
     async prepare() {
       calls.push('prepare')
       return over.prepare ?? { ok: true, value: '/clones/acme/api.git' }
