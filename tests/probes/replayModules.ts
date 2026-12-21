@@ -209,12 +209,13 @@ export type TempGuardModule = {
  */
 export async function replayTempSkip(
   temp: string = tmpdir(),
-  ci: string | undefined = process.env['CI'],
+  env: Record<string, string | undefined> = process.env,
 ): Promise<string | false> {
   const guard = await loadReplay<TempGuardModule>('temp-guard.mjs')
   if (guard.isUnderTemp(join(temp, 'probe'), guard.tempRoots(temp))) return false
   const why =
     'TMPDIR is not a private folder outside the home folder, which the replay tools require'
-  if (ci !== undefined && ci !== '') throw new Error(`${why}; on CI these tests must run, not skip`)
+  if (env['CI'] !== undefined && env['CI'] !== '')
+    throw new Error(`${why}; on CI these tests must run, not skip`)
   return why
 }

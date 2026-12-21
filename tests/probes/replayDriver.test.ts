@@ -333,10 +333,13 @@ describe('the replay driver: the token refusal', () => {
     const empty = fresh()
     // macOS has /private/tmp (what /tmp links to); Linux has only /tmp.
     const base = existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
-    const none = await go(join(base, basename(empty)))
-    assert.equal(none.exit.code, 2)
-    assert.match(none.stderr, /no manifest/)
-    rmSync(join(base, basename(empty)), { recursive: true, force: true })
+    try {
+      const none = await go(join(base, basename(empty)))
+      assert.equal(none.exit.code, 2)
+      assert.match(none.stderr, /no manifest/)
+    } finally {
+      rmSync(join(base, basename(empty)), { recursive: true, force: true })
+    }
   })
 })
 

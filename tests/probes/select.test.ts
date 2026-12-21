@@ -691,17 +691,17 @@ describe('the folders the replay tooling may write under', () => {
 
 describe('the skip for the replay tool tests', () => {
   it('lets them run when the temp folder is accepted', async () => {
-    assert.equal(await replayTempSkip('/tmp', undefined), false)
+    assert.equal(await replayTempSkip('/tmp', {}), false)
   })
 
   it('skips with a reason when the temp folder is not accepted, and throws on CI', async () => {
     const nowhere = join(userInfo().homedir, `prowlet-no-such-temp-${process.pid}`)
     assert.match(
-      String(await replayTempSkip(nowhere, undefined)),
+      String(await replayTempSkip(nowhere, {})),
       /private folder outside the home folder/,
     )
-    assert.match(String(await replayTempSkip(nowhere, '')), /private folder/)
-    await assert.rejects(replayTempSkip(nowhere, 'true'), /must run, not skip/)
+    assert.match(String(await replayTempSkip(nowhere, { CI: '' })), /private folder/)
+    await assert.rejects(replayTempSkip(nowhere, { CI: 'true' }), /must run, not skip/)
   })
 })
 
