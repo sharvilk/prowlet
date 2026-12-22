@@ -45,6 +45,7 @@ const ENGINE: EngineKind[] = [
   'bad-verdicts',
   'checkout-failed',
   'pull-request-moved',
+  'head-moved',
   'too-big',
   'sanitize-failed',
   'unreadable-tree',

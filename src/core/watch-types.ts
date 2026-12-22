@@ -390,6 +390,8 @@ export type ReviewJob = {
    * requested reviewers. Absent means false.
    */
   followUp?: boolean
+  /** The owner asked for this review (`prowlet review`, or asked again). Such a review is never stopped for a moved head. Absent means false. */
+  ownerAsked?: boolean
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */
   defaultBranch: string
 }

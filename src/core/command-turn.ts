@@ -38,6 +38,7 @@ import {
   shortSha,
   watchFailureDetail,
 } from './history.js'
+import { headWatch } from './headWatch.js'
 import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalHolds.js'
 import {
   accountMismatchNotification,
@@ -966,6 +967,20 @@ export async function claimAndReview(
   const noteSplit = splitNoteAsideEarlier(split.open, notes, target.repo)
   const earlier = noteSplit.open
   let noteQuoted = false
+  // A review nobody asked for asks, between passes, whether its pull request moved on; a dry run posts nothing and an
+  // owner-asked review is the owner's to cut short, so neither is stopped by it.
+  const moved: { to: string | null } = { to: null }
+  const watch =
+    dry || job.ownerAsked === true
+      ? undefined
+      : headWatch({
+          http: deps.http,
+          owner: job.repo.owner,
+          name: job.repo.name,
+          number: job.number,
+          head: job.headSha,
+          signal: stop,
+        })
   const result = await app.reviewer(config)(
     job,
     {
@@ -980,6 +995,15 @@ export async function claimAndReview(
           }),
       ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
+      ...(watch === undefined
+        ? {}
+        : {
+            headMoved: async () => {
+              const sha = await watch()
+              if (sha !== null) moved.to = sha
+              return sha
+            },
+          }),
       topup: repoSettings.topup,
       readDocsAndTests: repoSettings.readDocsAndTests,
       approvalMode: repoSettings.approvalMode,
@@ -1007,7 +1031,7 @@ export async function claimAndReview(
           ? stop.aborted
             ? 'stopped'
             : 'done'
-          : record.failure.kind === 'aborted'
+          : record.failure.kind === 'aborted' || record.failure.kind === 'head-moved'
             ? 'stopped'
             : 'failed',
       },
@@ -1219,6 +1243,37 @@ export async function claimAndReview(
   }
 
   const { failure } = record
+  if (failure.kind === 'head-moved' && moved.to !== null) {
+    // The pull request has a newer head: this review ends as superseded (nothing was posted, what it spent is
+    // recorded above) and the pull request is read again by the next pass, which queues the new head.
+    const head = moved.to
+    settle(() => {
+      store.retire(job.jobId, 'superseded', null, now)
+      store.recordPending(
+        [
+          {
+            repo: target.repo,
+            number: job.number,
+            source: 'search',
+            listed: false,
+            requestAt: null,
+            eventAt: null,
+            seenUpdatedAt: null,
+          },
+        ],
+        now,
+      )
+    })
+    log({
+      kind: 'review_done',
+      ...target,
+      detail: `stopped: the head moved to ${shortSha(head)} during the review`,
+    })
+    say(
+      `${prefix}; review: ${label} ${shortSha(job.headSha)} stopped, the head moved to ${shortSha(head)}`,
+    )
+    return { code: EXIT_OK, ran: false, moved: true }
+  }
   if (failure.kind === 'aborted') {
     store.abandonClaim(job.jobId, now, ticket.day)
     log({ kind: 'review_requeued', ...target, detail: 'the review was stopped: back in the queue' })

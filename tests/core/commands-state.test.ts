@@ -2163,6 +2163,96 @@ describe('prowlet run --once', () => {
     assert.equal(store.reviewsOn('2026-11-25'), 0)
   })
 
+  describe('a review whose head moved while it ran', () => {
+    const NEW_HEAD = sha(0xc1)
+    const MOVED = 'the pull request moved on during the review'
+
+    /** The pull request's own answer: the claim sees the job's head, every later read sees the new one. */
+    function movesAfterClaim(h: Harness): void {
+      let reads = 0
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: reads++ === 0 ? sha(0xa1) : NEW_HEAD }), {
+          etag: 'W/"p"',
+        }),
+      )
+    }
+
+    /** What the panel does between two passes: asks, and ends the review when told the head moved. */
+    const stopsWhenMoved: ReviewRunner = async (_job, options) => {
+      const moved = await options.headMoved?.()
+      return moved === undefined || moved === null
+        ? okResult(0)
+        : ({
+            ...failResult('head-moved', MOVED),
+            passUsage: [{ pass: 'correctness', usage: NO_USAGE }],
+          } as PanelReviewResult)
+    }
+
+    it('ends the job as superseded with one history line, records its spend and queues the new head', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      const { code, out } = await h.run('run', '--once')
+      assert.equal(code, 0)
+      assert.match(
+        out,
+        new RegExp(`acme/api#1 .* stopped, the head moved to ${NEW_HEAD.slice(0, 7)}`),
+      )
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.headSha, j.state]),
+        [[sha(0xa1), 'superseded']],
+      )
+      assert.deepEqual(
+        store
+          .listEvents(30)
+          .filter((e) => e.detail.startsWith('stopped:'))
+          .map((e) => e.detail),
+        [`stopped: the head moved to ${NEW_HEAD.slice(0, 7)} during the review`],
+      )
+      assert.equal(store.listEvents(30).filter((e) => e.kind === 'review_usage').length, 1)
+      assert.deepEqual(
+        store.listUsage(null).map((u) => [u.pass, u.outcome]),
+        [['correctness', 'stopped']],
+      )
+      assert.equal(store.listRecent(10).length, 0, 'nothing is told to the owner')
+      // The next pass reads the pull request again and queues the new head, which a later claim reviews.
+      h.setReviewer(() => Promise.resolve(okResult(0)))
+      await h.run('run', '--once')
+      assert.ok(
+        store.listJobs().some((j) => j.headSha === NEW_HEAD),
+        'the new head has its own job',
+      )
+    })
+
+    it('asks only a review nobody asked for, and not a dry run', async () => {
+      let given: unknown = 'unset'
+      const note: ReviewRunner = (_job, options) => {
+        given = options.headMoved
+        return Promise.resolve(okResult(0))
+      }
+
+      const plain = harness()
+      enqueue(1)
+      plain.setReviewer(note)
+      await plain.run('run', '--once')
+      assert.equal(typeof given, 'function')
+
+      given = 'unset'
+      store.requestReview('acme/api', 1, T0)
+      assert.equal(store.listJobs()[0]?.promoted, true)
+      plain.setReviewer(note)
+      await plain.run('run', '--once')
+      assert.equal(given, undefined, 'an owner-asked review is never stopped for a moved head')
+
+      given = 'unset'
+      enqueue(2)
+      plain.setReviewer(note)
+      await plain.run('run', '--once', '--dry')
+      assert.equal(given, undefined, 'a dry run is never stopped for a moved head')
+    })
+  })
+
   for (const [signal, exit] of [
     ['SIGINT', 130],
     ['SIGTERM', 143],
