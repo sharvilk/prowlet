@@ -383,7 +383,7 @@ describe('a prepare that does not succeed gives its use back', () => {
       return undefined
     })
     const access = w.access({ processes })
-    // A new head each, so neither finds its commit in the clone.
+    // Both prepares ask for the same head, which is not in the clone yet; the barrier above makes both fetch it.
     const a = w.pull(7, await w.push(7))
     const b = { ...a }
     const [first, second] = await Promise.all([access.prepare(a), access.prepare(b)])
