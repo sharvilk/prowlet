@@ -31,6 +31,12 @@
 //        ▼
 //   decideGate ─► PanelResult
 //
+// A follow-up review under `[rereview] mode = "reuse"` can hand the panel a `delta` (the files changed since the last
+// reviewed head): the finders are shown and told to open only those files and their diff, no top-up or reading pass
+// runs, and the result is marked `delta`. Everything that judges findings, the coverage and the gate still see the
+// whole pull request. An `unchanged` request runs no pass at all and carries the earlier findings. Neither kind of
+// result is ever an approval: the review runner turns a PASS from either into a full review.
+//
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
 // top-up and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
@@ -120,6 +126,7 @@ import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ShownNote } from './noteAside.js'
+import type { SinceLast } from './sinceLast.js'
 import type { RepoMemory } from './repoMemory.js'
 import { withoutQuotedNotes } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
@@ -178,6 +185,12 @@ export type PanelOptions = {
    * pass checks each one at this commit, and the ones it does not cite as fixed stay in this review's findings.
    */
   earlier?: readonly EarlierFinding[]
+  /**
+   * Set when `[rereview] mode` is "reuse" and the last review of this pull request held findings: the head and base
+   * that review read and the files its findings are about. The review runner compares the pull request's patches at
+   * that head with now and gives the panel a `delta` or `unchanged` request, or none (the whole pull request).
+   */
+  since?: SinceLast
   /**
    * The findings the owner dismissed on this pull request, by fingerprint, each with when it was dismissed and the
    * severity and security flag it had. A finding of this review with one of them that the dismissal reaches does not hold
@@ -264,6 +277,18 @@ export type PanelRequest = {
    * look at risky files, and nothing in it can be cited or set a finding aside.
    */
   repoMemory?: RepoMemory | null
+  /**
+   * A follow-up review that reads only what changed since the last reviewed head: the lenses are shown (and told to
+   * open) just these changed files and their diff. The full diff and file list above still decide the gate, the
+   * coverage and the follow-up check of the earlier findings. The result is marked `delta`, runs no top-up or reading
+   * pass, and the caller never lets it approve.
+   */
+  delta?: { files: readonly string[]; diff: string }
+  /**
+   * The pull request's own patches and base are the same as at the last review: no pass runs, the earlier findings
+   * stand, and the result is marked `unchanged`.
+   */
+  unchanged?: true
   signal?: AbortSignal
 }
 
@@ -575,13 +600,15 @@ export async function runPanel(
   for (const file of diff.files) if (file.oldPath !== null) classified.add(file.oldPath)
   const risk = riskFiles([...classified])
 
-  if (gateFacts.diffTruncated || gateFacts.fileListMismatch || request.changedFiles.length === 0) {
+  const stopped =
+    gateFacts.diffTruncated || gateFacts.fileListMismatch || request.changedFiles.length === 0
+  if (stopped || request.unchanged === true) {
     const earlier = options.earlier ?? []
     const names: LensName[] = earlier.length > 0 ? [...LENSES, 'followup'] : [...LENSES]
     const lenses: LensRecord[] = names.map((lens) => ({
       lens,
       ran: false,
-      why: 'stopped before any pass',
+      why: stopped ? 'stopped before any pass' : 'nothing changed since the last review',
     }))
     // No pass ran, so nothing was cleared: every earlier finding stays open, and the record this review leaves holds it.
     const settled = settleEarlier({ earlier, answers: null, founded: () => false })
@@ -592,6 +619,7 @@ export async function runPanel(
       panel: makePanelResult({
         ...gateFacts,
         head: request.commit,
+        ...(stopped ? {} : { scope: 'unchanged' as const }),
         blocking: carried.blocking,
         nits: carried.nits,
         dropped: carried.dropped,
@@ -915,7 +943,19 @@ async function runPasses(
   const paths = coverageOf([])
     .required.filter((file) => file.unreadable === undefined)
     .map((file) => file.path)
-  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
+  // A follow-up that reads only what changed: the finders are shown, and told to open, just those files and their
+  // diff. Everything that judges findings, and the coverage and the gate, keep the whole pull request.
+  const delta = request.delta
+  const deltaKeys = new Set((delta?.files ?? []).map(comparablePath))
+  const inDelta = (path: string): boolean =>
+    delta === undefined || deltaKeys.has(comparablePath(path))
+  const lensPaths = paths.filter(inDelta)
+  const lensRisk = risk.filter((file) => inDelta(file.path))
+  const lensInput =
+    delta === undefined
+      ? input
+      : { title: request.title, diff: delta.diff, sinceLast: true as const }
+  const lensesToRun: LensName[] = lensRisk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
   const authorText = {
@@ -926,6 +966,7 @@ async function runPasses(
     bodyCut: request.bodyCut === true,
     commitsCut: request.commitsCut === true,
   }
+  const finderText = { ...authorText, ...lensInput, paths: lensPaths }
 
   const memoryText = request.repoMemory?.files ?? []
   const noteFacts = (options.notes?.list ?? []).map((n) => ({ id: n.id, fact: n.fact }))
@@ -945,7 +986,7 @@ async function runPasses(
   if (options.trace !== false) {
     const ran = await run(
       'trace',
-      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
+      tracePrompt({ ...finderText, notes: noteFacts, repoMemory: memoryText }),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
@@ -984,17 +1025,17 @@ async function runPasses(
     const prompt =
       lens === 'correctness'
         ? reviewerPrompt({
-            ...input,
-            paths,
+            ...lensInput,
+            paths: lensPaths,
             reviewMd: request.reviewMd ?? null,
             notes: noteFacts,
             repoMemory: memoryText,
           })
         : lens === 'intent'
-          ? intentPrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
+          ? intentPrompt({ ...finderText, notes: noteFacts, repoMemory: memoryText })
           : lens === 'security'
-            ? securityPrompt({ ...input, paths, notes: noteFacts })
-            : scrutinyPrompt(input, risk, noteFacts)
+            ? securityPrompt({ ...lensInput, paths: lensPaths, notes: noteFacts })
+            : scrutinyPrompt(lensInput, lensRisk, noteFacts)
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
@@ -1014,7 +1055,8 @@ async function runPasses(
       readCalls: readCount(ran.value.toolCalls),
     })
   }
-  if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
+  if (lensRisk.length === 0)
+    lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
 
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
@@ -1050,8 +1092,12 @@ async function runPasses(
       findings.some((finding) => surelyHolds(lens, finding.severity)),
     ) &&
     !afterLenses.required.some((file) => file.unreadable !== undefined)
+  // A follow-up that read only part of the pull request never approves, so opening the rest would be paid for in vain.
   const cannotHelp =
-    mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
+    delta !== undefined ||
+    mode === 'never' ||
+    forbiddenRefused > 0 ||
+    (mode === 'for_approval' && !couldApprove)
   if (targets.length > 0 && !cannotHelp) {
     // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
     // the files stay reported as unread, and the lenses' findings stand.
@@ -1367,6 +1413,7 @@ async function runPasses(
   // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
   const budgetLeft = options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd
   const reading =
+    delta !== undefined ||
     options.readDocsAndTests === false ||
     options.approvalPossible === false ||
     forbiddenRefused > 0 ||
@@ -1406,6 +1453,7 @@ async function runPasses(
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
       ...gateFacts,
       head: request.commit,
+      ...(delta === undefined ? {} : { scope: 'delta' as const }),
       blocking,
       nits: byNotes.lists.nits,
       dropped,

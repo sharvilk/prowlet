@@ -112,8 +112,20 @@ export type LensRecord =
   | {
       lens: LensName
       ran: false
-      why: 'no risk files' | 'stopped before any pass' | 'did not finish'
+      why:
+        | 'no risk files'
+        | 'stopped before any pass'
+        | 'did not finish'
+        | 'nothing changed since the last review'
     }
+
+/**
+ * How much of the pull request a review read, when it was less than all of it: `delta` read only the files changed
+ * since the last reviewed head and the files that review's findings are about; `unchanged` read nothing, because the
+ * pull request's own patches and base were the same as at the last review. Absent means the whole pull request.
+ * Neither ever approves.
+ */
+export type ReviewScope = 'delta' | 'unchanged'
 
 /** One claude run of the panel. */
 export type PassRecord = {
@@ -205,6 +217,8 @@ export type PanelResult = {
   reasons: GateReason[]
   /** The commit the panel read: the request's, never a model's claim. */
   head: string
+  /** Set when the review read less than the whole pull request (see `ReviewScope`); such a result is never a PASS. */
+  scope?: ReviewScope
   /** Findings above a nit that the verifier confirmed, or that it was never asked about. */
   blocking: PanelFinding[]
   nits: PanelFinding[]
@@ -328,6 +342,8 @@ export function inconsistencies(result: PanelResult): string[] {
     problems.push('the reasons are empty exactly when the gate is PASS')
   }
   if (result.gate === 'PASS') {
+    if (result.scope !== undefined)
+      problems.push('PASS on a review that read only part of the pull request')
     if (result.blocking.length > 0) problems.push('PASS with a blocking finding')
     if (
       result.coverage.required.length === 0 &&
