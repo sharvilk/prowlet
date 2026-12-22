@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
+  when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
+  with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
+  listed and still says it is about the pull request's own description. Everything from the intent check, and every
+  major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
+  files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+
+## [0.1.0-beta.15] - 2026-12-21
+
 ### Added
 
 - Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
@@ -67,12 +78,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
-  when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
-  with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
-  listed and still says it is about the pull request's own description. Everything from the intent check, and every
-  major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
-  files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 - The state database moves from version 26 to 28: a review record can say it was a request for changes, and a request
   remembers the problems already fixed and whether it was dismissed on GitHub. An older PRowlet will not open it.
 - A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or
@@ -131,6 +136,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   leader is gone is never signalled. A start removes at most 20 old folders, so the first start after an upgrade serves
   at once; the history says what was ended and removed. Another
   PRowlet with its own state folder sharing the temp folder is protected by the 6 hours alone.
+- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
+  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
+  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 
 ## [0.1.0-beta.14] - 2026-12-17
 
@@ -243,9 +251,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
-  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
-  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 - A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
