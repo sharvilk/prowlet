@@ -137,6 +137,15 @@ describe('ci.yml', () => {
     assert.match(job(CI, 'build-test-macos'), /^ {6}- run: pnpm check$/m)
   })
 
+  it('checks the released changelog sections in the required Linux job, after fetching the tags', () => {
+    const linux = job(CI, 'build-test')
+    assert.match(
+      linux,
+      /git fetch --no-tags --depth=1 origin 'refs\/tags\/v\*:refs\/tags\/v\*'\n {10}node scripts\/check-changelog-released\.mjs\n/,
+    )
+    assert.doesNotMatch(job(CI, 'leak-scan'), /check-changelog-released/)
+  })
+
   it('has read-only permissions, cancels superseded pull request runs and gives every commit on main a run of its own', () => {
     assert.deepEqual(topPermissions(CI), ['contents: read'])
     for (const key of jobKeys(CI)) hasNoPermissionsKey(job(CI, key), key)

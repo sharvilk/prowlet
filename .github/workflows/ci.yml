@@ -46,6 +46,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A released version's section of CHANGELOG.md must stay as it was at its tag. Only the tag commits are
+      # fetched (depth 1), which is all the check reads.
+      - name: Released changelog sections are unchanged
+        run: |
+          git fetch --no-tags --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+          node scripts/check-changelog-released.mjs
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm typecheck
