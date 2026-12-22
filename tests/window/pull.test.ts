@@ -169,6 +169,18 @@ describe('the page from a stored review', () => {
     ])
   })
 
+  it('marks a file only the reading pass opened as opened, not reviewed, and the rest as diff only', () => {
+    const nodes = view({
+      detail: detail({
+        filesDiffOnly: ['docs/guide.md', 'src/b.ts'],
+        filesOpenedOnly: ['docs/guide.md'],
+      }),
+    })
+    const rows = nodesOf(nodes, (n) => n.tag === 'li').map(textOf)
+    assert.ok(rows.includes('docs/guide.md opened, not reviewed'), rows.join('|'))
+    assert.ok(rows.includes('src/b.ts diff only'), rows.join('|'))
+  })
+
   it('shows the reason in the words PRowlet stored, with how long it has waited', () => {
     const why = nodesOf(view(), (n) => n.attrs['class'] === 'why')[0]
     assert.ok(why !== undefined)

@@ -20,8 +20,7 @@
 //
 // Flags: `--today`, `--days <n>` (1 to 3650; 7 when none is given), `--all`, and `--json` for programs. At most one
 // of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
-// wraps or scrolls a row; the model name is last because it is the one field with no fixed width. The attempt's own
-// passes and models are in `--json`.
+// wraps or scrolls a row; the model name is last because it is the one field with no fixed width.
 
 import { asksIn, describeAsks } from './askUsage.js'
 import type { CommandContext } from './commands.js'

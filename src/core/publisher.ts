@@ -234,6 +234,8 @@ type Shared = {
   /** Deleted files and exempt binary files, which are never opened; the footer says which they are. */
   deleted: readonly string[]
   binary: readonly string[]
+  /** Files only the reading pass opened: the footer names them as opened, not reviewed. Absent means none. */
+  openedOnly?: readonly string[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
   /**
@@ -837,6 +839,7 @@ function footerFiles(input: ReadInput): string[] {
     ...input.notOpened.map((file) => shown(file)),
     ...input.deleted.map((file) => `${shown(file)} (deleted)`),
     ...input.binary.map((file) => `${shown(file)} (binary, not opened)`),
+    ...(input.openedOnly ?? []).map((file) => `${shown(file)} (opened, not reviewed)`),
   ]
 }
 
@@ -1469,6 +1472,7 @@ function readInput(given: PublishInput): ReadInput | null {
       notOpened,
       deleted,
       binary,
+      openedOnly,
       footerFiles,
       foldNits,
       nitDetail,
@@ -1578,10 +1582,18 @@ function readInput(given: PublishInput): ReadInput | null {
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
     const media = stringList(binary)
+    const opened = openedOnly === undefined ? [] : stringList(openedOnly)
     const notes = readNotes(stateNotes)
     const sinceIn = readSince(since)
     if (sinceIn === null) return null
-    if (lenses === null || skipped === null || gone === null || media === null || notes === null) {
+    if (
+      lenses === null ||
+      skipped === null ||
+      gone === null ||
+      media === null ||
+      opened === null ||
+      notes === null
+    ) {
       return null
     }
     let teamNote: { slug: string | null } | undefined
@@ -1644,6 +1656,7 @@ function readInput(given: PublishInput): ReadInput | null {
       notOpened: skipped,
       deleted: gone,
       binary: media,
+      openedOnly: opened,
       footerFiles: footerFiles ?? null,
       foldNits: foldNits ?? true,
       nitDetail: nitDetail ?? 'title',

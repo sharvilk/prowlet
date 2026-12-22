@@ -506,6 +506,8 @@ type Plan = {
   /** Deleted files and exempt binary files, named as such in the footer. */
   deleted: readonly string[]
   binary: readonly string[]
+  /** Files only the reading pass opened, named as such in the footer. */
+  openedOnly?: readonly string[]
   /** Set when the request reached the owner only through a team. */
   team: { slug: string | null } | undefined
   /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
@@ -732,6 +734,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     notOpened: verdict.notRead,
     deleted: verdict.deleted,
     binary: verdict.binary,
+    openedOnly: verdict.openedNotReviewed,
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     redactions: verdict.verdict.redactions,
@@ -1636,6 +1639,7 @@ async function liveEffect(
     notOpened: p.notOpened,
     deleted: p.deleted,
     binary: p.binary,
+    ...(p.openedOnly === undefined ? {} : { openedOnly: p.openedOnly }),
     footerFiles: input.footerFiles,
     foldNits: input.foldNits,
     nitDetail: input.nitDetail,

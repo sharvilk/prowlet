@@ -176,6 +176,8 @@ export type KeptCoverage = {
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */
   diffOnly: string[]
+  /** The part of `diffOnly` that only the reading pass opened: counted as read by the approval guard, but not reviewed. Absent when none, and on a record made before it was kept. */
+  openedOnly?: string[]
   deleted: string[]
   binary: string[]
 }

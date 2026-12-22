@@ -46,6 +46,7 @@ export const PASS_ORDER: readonly PassName[] = [
   'cross',
   'verifier',
   'tiebreak',
+  'reading',
 ]
 
 export type DetailFinding = {
@@ -118,6 +119,8 @@ export type PullDetail = {
   totalMs: number | null
   filesInFull: string[]
   filesDiffOnly: string[]
+  /** The files in `filesDiffOnly` that the reading pass opened without the review reading them: the page says "opened, not reviewed". */
+  filesOpenedOnly: string[]
   filesCut: boolean
   /** Where the pre-trust scan hit when it stopped this review; null when it did not, and on a record made before the places were kept. */
   scan: ScanStops | null
@@ -338,6 +341,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     totalMs: sum(passes.map((p) => p.durationMs)),
     filesInFull: inFull.slice(0, DETAIL_FILES),
     filesDiffOnly: diffOnly.slice(0, DETAIL_FILES),
+    filesOpenedOnly: (record.coverage.openedOnly ?? []).slice(0, DETAIL_FILES),
     filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
     scan: readScan(record.coverage.scan),
     forAuthor:

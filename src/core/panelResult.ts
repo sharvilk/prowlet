@@ -194,6 +194,12 @@ export type NoteRefusalReason =
 export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
 
 export type PanelResult = {
+  /**
+   * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
+   * review worked from the diff alone for them, so the footer and the kept review list them as opened, not reviewed.
+   * Absent when the pass did not run or covered nothing.
+   */
+  openedNotReviewed?: string[]
   gate: Gate
   /** Empty exactly when the gate is PASS. */
   reasons: GateReason[]
