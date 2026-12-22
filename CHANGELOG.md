@@ -24,6 +24,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   runs; `prowlet usage` counts it with the review's other passes, and the pull request's page lists it as "Reading"
   with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
+
+## [0.1.0-beta.15] - 2026-12-21
+
+### Added
+
 - Every screen now tells a request for changes from a Comment. Home, the sidebar and "Ended today" count a request as
   "Requested changes", apart from Commented (a tab, a sidebar row and a row, each shown only when one finished), and a
   new list, Requested changes, shows each request with whether it still stands or was taken back, and why. A pull
@@ -137,6 +142,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   leader is gone is never signalled. A start removes at most 20 old folders, so the first start after an upgrade serves
   at once; the history says what was ended and removed. Another
   PRowlet with its own state folder sharing the temp folder is protected by the 6 hours alone.
+- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
+  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
+  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 
 ## [0.1.0-beta.14] - 2026-12-17
 
@@ -249,9 +257,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- The background service's log, `prowlet.log`, no longer grows for ever. When it passes 5 MB, at the start and then at
-  most once a day, its newest 1 MB moves to `prowlet.log.1` (replacing the last one) and the log starts again, so the two
-  files hold about 6 MB at most after each cut (the log can pass 5 MB by up to a day's output between looks). If that cannot be done, one line says so and the service goes on.
 - A review with very many nits (and long file names) is no longer refused as too long: the closed nits section lists as
   many as fit and ends with "and K more nits"; the summary still counts them all.
 - An approval you asked for again ("Reviewed again at your request.") that PRowlet posted just before a crash is now
