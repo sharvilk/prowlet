@@ -43,6 +43,7 @@ import {
   raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
+  reclaimKilledPasses,
   releaseInterruptedReviews,
   requeueBudgetFailures,
   requeueDryReviews,
@@ -66,7 +67,8 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
   const say = (line: string): void => context.io.out(`${line}\n`)
 
   forgetIdentity(state)
-  releaseInterruptedReviews(state)
+  const held = await reclaimKilledPasses(state)
+  releaseInterruptedReviews(state, held)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // Under the lock no service runs, so a saved hold was left by one that was killed: it must not hold this review back.

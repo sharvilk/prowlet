@@ -103,6 +103,28 @@ export type ReviewDeps = {
   stateFolder?: string
   /** The state folder's real path when `stateFolder` is a link; it gets its own deny rule. */
   stateFolderReal?: string | undefined
+  /** Writes down each `claude` run when it starts and strikes it out when it ends, so a start after a kill can end what the dead service left. */
+  passes?: PassTracker
+}
+
+/**
+ * `begin` is called with the process group a `claude` run leads and the folder it runs in, just after it is spawned;
+ * the function it returns is called when the run is over, on every path. It never throws.
+ */
+export type PassTracker = { begin(pgid: number, folder: string): () => void }
+
+/** The two callbacks that keep a run on the tracker's list: `onStart` for the process port, `end` for after the run. */
+function tracked(
+  tracker: PassTracker | undefined,
+  folder: string,
+): { onStart: (started: { pid: number }) => void; end: () => void } {
+  let end: (() => void) | undefined
+  return {
+    onStart: ({ pid }) => {
+      end = tracker?.begin(pid, folder)
+    },
+    end: () => end?.(),
+  }
 }
 
 /** The argument vector of every pass and of the clear check: the deny rules are made here, for the folder it runs in. */
@@ -158,6 +180,7 @@ export async function runPass(
   options: Pick<ReviewOptions, 'graceMs'> & { realRoot?: string },
   signal?: AbortSignal,
 ) {
+  const listed = tracked(deps.passes, root)
   try {
     const checkout = options.realRoot === undefined ? root : [root, options.realRoot]
     const ran = await deps.processes.run(
@@ -172,12 +195,15 @@ export async function runPass(
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         stdin: pass.prompt,
         group: true,
+        onStart: listed.onStart,
         ...(signal === undefined ? {} : { signal }),
       },
     )
     return parseStream(ran)
   } catch (error) {
     return fail('spawn-failed', `could not start claude (${errorCodeOf(error)})`)
+  } finally {
+    listed.end()
   }
 }
 
@@ -297,7 +323,7 @@ export const CLEAR_CHECK_TIMEOUT_MS = 60_000
 export async function runClearCheck(
   deps: Pick<
     ReviewDeps,
-    'processes' | 'env' | 'programs' | 'claudeFile' | 'stateFolder' | 'stateFolderReal'
+    'processes' | 'env' | 'programs' | 'claudeFile' | 'stateFolder' | 'stateFolderReal' | 'passes'
   >,
   cwd: string,
   signal?: AbortSignal,
@@ -308,6 +334,7 @@ export async function runClearCheck(
 ): Promise<ClearCheck> {
   const claude = await locateClaude(deps, cwd)
   if (!claude.ok) return { kind: 'failed' }
+  const listed = tracked(deps.passes, cwd)
   const result = await (async () => {
     try {
       const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd, model), {
@@ -317,11 +344,14 @@ export async function runClearCheck(
         stdin: CLEAR_CHECK_PROMPT,
         group: true,
         endAtCap: true,
+        onStart: listed.onStart,
         ...(signal === undefined ? {} : { signal }),
       })
       return parseStream(ran)
     } catch {
       return fail('spawn-failed', 'could not start claude')
+    } finally {
+      listed.end()
     }
   })()
   if (result.ok) return { kind: 'answered' }

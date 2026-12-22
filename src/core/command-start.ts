@@ -49,6 +49,8 @@ import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
+import { createClockWatch, recordGithubDate } from './githubDate.js'
+import { createRetentionSweeper } from './retentionSweeper.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -68,6 +70,7 @@ import {
   raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
+  reclaimKilledPasses,
   releaseInterruptedReviews,
   requeueBudgetFailures,
   requeueDryReviews,
@@ -75,6 +78,9 @@ import {
 } from './command-turn.js'
 
 const SYNOPSIS = 'start [--dry]'
+
+/** How often the loop looks at the size of the service log. */
+const LOG_BOUND_EVERY_MS = 24 * 60 * 60 * 1000
 
 export async function startCommand(context: CommandContext): Promise<number> {
   const { args } = context
@@ -108,7 +114,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let state = first
   // `[limits] reserve_requests` (reserve.ts): every read is observed; the passes' reads are guarded, a review's own publish reads are not.
   const reserve = createReserve({ clock, limit: () => state.config.limits.reserveRequests })
-  const observed = reserve.observe(app.github())
+  const clockWatch = createClockWatch()
+  const observed = reserve.observe(recordGithubDate(app.github(), { clock, watch: clockWatch }))
   let deps: WatchDeps = {
     http: reserve.guard(observed),
     store,
@@ -217,7 +224,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   forgetIdentity(state)
-  releaseInterruptedReviews(state)
+  const held = await reclaimKilledPasses(state)
+  releaseInterruptedReviews(state, held)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the
@@ -247,7 +255,30 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         deadlines: context.ports.deadlines,
         stop,
       })
+  const sweeper = createRetentionSweeper({
+    store,
+    clock,
+    keepReviewDays: () => state.config.rereview.keepReviewDays,
+    say,
+    watch: clockWatch,
+  })
   let prefix = 'pass: nothing new'
+  // The service log is cut down when the loop first turns and then at most once a day; a failure is told once.
+  let nextLogBoundAt = 0
+  let logBoundFailed = false
+  const boundLog = async (): Promise<void> => {
+    // a clock set back by days would otherwise hold the next look for days
+    const now = clock.now()
+    if (now < nextLogBoundAt && now >= nextLogBoundAt - LOG_BOUND_EVERY_MS) return
+    nextLogBoundAt = clock.now() + LOG_BOUND_EVERY_MS
+    try {
+      await app.boundLog()
+    } catch {
+      if (!logBoundFailed)
+        say(`the service log could not be shortened: ${app.paths.log} may keep growing`)
+      logBoundFailed = true
+    }
+  }
   // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
@@ -310,12 +341,17 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop,
     beside: () => sender?.kick(),
     async watch() {
+      // between turns, once GitHub has answered and agrees with the clock; never in a dry run
+      if (!dry) sweeper.run()
       await turn()
+      await boundLog()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
+      // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
+      if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
       if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {

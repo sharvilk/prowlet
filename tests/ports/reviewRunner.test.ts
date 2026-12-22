@@ -25,6 +25,7 @@ import type { ReviewJob } from '../../src/core/watch-types.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { nodeProgramFinder } from '../../src/ports/program.js'
 import { folderBytes } from '../../src/ports/cloneStore.js'
+import { settled } from '../../src/ports/cloneUse.js'
 import { credentialArgs, gitReviewRunner } from '../../src/ports/reviewRunner.js'
 import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
@@ -36,6 +37,7 @@ before(async () => {
   dir = await scratch()
 })
 after(async () => {
+  await settled()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -289,11 +291,19 @@ describe('running the engine on a queued job', () => {
     )
     assert.equal((await stat(w.clonesDir)).mode & 0o777, 0o700)
     assert.equal((await stat(join(w.clonesDir, 'acme'))).mode & 0o777, 0o700)
+    await settled()
     assert.equal(
-      await git(w.bare, 'rev-parse', 'refs/prowlet/pull/7'),
-      w.head,
-      'the fetched head is kept under a ref of PRowlet',
+      await git(
+        w.bare,
+        'for-each-ref',
+        'refs/prowlet/hold',
+        'refs/prowlet/pull',
+        'refs/prowlet/base',
+      ),
+      '',
+      'the review’s own refs are gone once it has ended',
     )
+    await git(w.bare, 'cat-file', '-e', `${w.head}^{commit}`)
     assert.equal(await git(w.bare, 'rev-parse', '--is-bare-repository'), 'true')
   })
 
@@ -1716,7 +1726,17 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     )
     assert.ok(
       verbs.every((verb) =>
-        ['clone', 'fetch', 'cat-file', 'diff', 'ls-tree', 'rev-parse'].includes(verb ?? ''),
+        [
+          'clone',
+          'fetch',
+          'cat-file',
+          'diff',
+          'ls-tree',
+          'rev-parse',
+          'update-ref',
+          'for-each-ref',
+          'gc',
+        ].includes(verb ?? ''),
       ),
       verbs.join(','),
     )
