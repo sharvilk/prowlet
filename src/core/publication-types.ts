@@ -28,7 +28,7 @@ export type ReviewVerdict = {
   blockingMajors: number
   /** Of `blocking`, the findings in the security category or reported by the security lens (above a nit, as every `blocking` one is). */
   blockingSecurity: number
-  /** Of `blocking`, the findings from the intent lens (the pull request does not do what it says) that are not security findings. */
+  /** Of `blocking`, the findings from the intent lens at any severity, and the majors and blockers any pass tagged as not doing what the pull request says, that are not security findings. */
   blockingIntent: number
   /**
    * Of `blocking`, the entries that may ask for changes under the repository's levels: a confirmed finding of a kind

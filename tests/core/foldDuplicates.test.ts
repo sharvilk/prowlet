@@ -390,28 +390,16 @@ describe('folding through the panel verdict', () => {
     assert.equal(folded.verdict.blockingMinors, 0)
   })
 
-  it('counts a correctness minor tagged as an unmet claim as an intent finding that stops a balanced approval', () => {
+  it('counts a correctness minor tagged as an unmet claim as a minor: a balanced approval still goes ahead', () => {
     const tagged = panelVerdict(
       outcomeOf({
         kept: [onLens(finding('F1', { severity: 'minor', claim: true }), 'correctness')],
       }).panel,
     )
     assert.ok(tagged.ok)
-    assert.equal(tagged.verdict.blockingIntent, 1)
-    assert.equal(tagged.verdict.blockingMinors, 0)
-    assert.equal(approvesWithMinors(tagged.verdict, null), false, 'a balanced approval stops')
-
-    const plain = panelVerdict(
-      outcomeOf({ kept: [onLens(finding('F1', { severity: 'minor' }), 'correctness')] }).panel,
-    )
-    assert.ok(plain.ok)
-    assert.equal(plain.verdict.blockingIntent, 0)
-    assert.equal(plain.verdict.blockingMinors, 1)
-    assert.equal(
-      approvesWithMinors(plain.verdict, null),
-      true,
-      'an untagged minor still approves with comments',
-    )
+    assert.equal(tagged.verdict.blockingIntent, 0)
+    assert.equal(tagged.verdict.blockingMinors, 1)
+    assert.equal(approvesWithMinors(tagged.verdict, null), true)
   })
 
   it('counts an intent-lens finding as intent whether or not it is tagged', () => {
@@ -422,13 +410,13 @@ describe('folding through the panel verdict', () => {
     assert.equal(v.verdict.blockingIntent, 1)
   })
 
-  it('counts a folded entry as an intent finding when any member is tagged', () => {
+  it('counts a folded entry as an intent finding when any member is a tagged major', () => {
     const joined = link(
       grouped(
         outcomeOf({
           kept: [
             onLens(finding('F1', { severity: 'minor', line: 11 }), 'correctness'),
-            onLens(finding('F2', { severity: 'minor', line: 12, claim: true }), 'trace'),
+            onLens(finding('F2', { severity: 'major', line: 12, claim: true }), 'trace'),
           ],
         }).panel,
         [['F1', 'F2']],

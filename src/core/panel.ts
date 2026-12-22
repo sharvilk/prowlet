@@ -336,7 +336,7 @@ function findingsAllowApproval(blocking: readonly PanelFinding[], mode: Approval
     (finding) =>
       finding.severity === 'minor' &&
       !isSecurityFinding(finding.category, finding.lens) &&
-      !isIntentFinding(finding.lens, finding.claim),
+      !isIntentFinding(finding.lens, finding.claim, finding.severity),
   )
 }
 
