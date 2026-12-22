@@ -17,6 +17,7 @@ import {
   NEEDS_YOU_SUMMARIES,
   decidePublication,
   decideWithSwitch,
+  loweredNitsHold,
   unlistedExtensionSentence,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
@@ -508,13 +509,20 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       return { ...input, approval: { ...input.approval, loweredHoldsApproval: true } }
     }
 
-    it('by default is one more nit: the review is approved, every other gate being open', () => {
-      assert.deepEqual(on(lowered()), { kind: 'approve', reason: 'clean_pass_opted_in' })
-      const off = lowered()
-      assert.deepEqual(on({ ...off, approval: { ...off.approval, loweredHoldsApproval: false } }), {
-        kind: 'approve',
-        reason: 'clean_pass_opted_in',
-      })
+    const notHolding = (rest: Partial<PolicyInput> = {}): PolicyInput => {
+      const input = lowered(rest)
+      return { ...input, approval: { ...input.approval, loweredHoldsApproval: false } }
+    }
+
+    it('golden table: the setting absent holds, true holds, false does not', () => {
+      const HELD = { kind: 'comment', reason: 'no_blocking', notApproved: 'lowered' }
+      const APPROVED = { kind: 'approve', reason: 'clean_pass_opted_in' }
+      assert.deepEqual(on(lowered()), HELD, 'absent')
+      assert.deepEqual(on(holding()), HELD, 'true')
+      assert.deepEqual(on(notHolding()), APPROVED, 'false')
+      assert.equal(loweredNitsHold(undefined), true)
+      assert.equal(loweredNitsHold(true), true)
+      assert.equal(loweredNitsHold(false), false)
     })
 
     it('a value the policy does not recognise takes the stricter rule: the lowered nit holds', () => {
@@ -532,7 +540,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       }
     })
 
-    it('with lowered_holds_approval on, holds the approval: a Comment that says so', () => {
+    it('holds the approval by default: a Comment that says so', () => {
       assert.deepEqual(on(holding()), {
         kind: 'comment',
         reason: 'no_blocking',
@@ -540,27 +548,27 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       })
     })
 
-    it('with the setting on, says the switch is off while approving is off in code', () => {
-      assert.deepEqual(decideWithSwitch(holding(), false), {
+    it('says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(lowered(), false), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'switch_off',
       })
     })
 
-    it('with the setting on, is a draft when the repository does not post', () => {
-      assert.deepEqual(on(holding({ publish: 'draft' })), {
+    it('is a draft when the repository does not post', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), {
         kind: 'draft',
         reason: 'lowered_findings',
       })
     })
 
-    it('by default, a draft repository leaves the lowered nit as a plain nits draft', () => {
-      assert.deepEqual(on(lowered({ publish: 'draft' })), { kind: 'draft', reason: 'nits' })
+    it('with the setting false, a draft repository leaves the lowered nit as a plain nits draft', () => {
+      assert.deepEqual(on(notHolding({ publish: 'draft' })), { kind: 'draft', reason: 'nits' })
     })
 
-    it('by default, another gate still holds the approval beside a lowered nit', () => {
-      const input = lowered()
+    it('with the setting false, another gate still holds the approval beside a lowered nit', () => {
+      const input = notHolding()
       const unread = { ...input, verdict: { ...input.verdict, unreadFiles: 2 } }
       assert.equal(on(unread).kind, 'comment')
       assert.equal(on({ ...unread, paused: true }).kind, 'draft')
@@ -1404,10 +1412,10 @@ describe('property: approve only when every precondition holds', () => {
         ),
         acceptStaleApproval: pick([false, true]),
         holdForOthers: pickReview([true, false, false]),
-        // absent, the exact default, the other exact value, and values the policy does not recognise
+        // absent, the exact off value, the default, and values the policy does not recognise
         ...present(
           'loweredHoldsApproval',
-          pick<unknown>([undefined, false, false, true, 'false', 0, null]),
+          pick<unknown>([undefined, false, false, true, true, 'false', 0, null]),
         ),
         ...present(
           'refutedHoldsApproval',
@@ -1512,9 +1520,7 @@ describe('property: approve only when every precondition holds', () => {
       (i) =>
         Number.isInteger(i.verdict.lowered) &&
         i.verdict.lowered >= 0 &&
-        (i.verdict.lowered === 0 ||
-          i.approval.loweredHoldsApproval === undefined ||
-          i.approval.loweredHoldsApproval === false),
+        (i.verdict.lowered === 0 || i.approval.loweredHoldsApproval === false),
     ],
     ['no open question', (i) => i.verdict.questions === 0],
     [

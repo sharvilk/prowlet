@@ -141,7 +141,7 @@ export type KeptFinding = {
   verdict: string
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent when it is a major or a blocker (a tagged minor counts as a minor). */
   claim?: true
-  /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval when the repository's `lowered_holds_approval` says so. A nit with no such field comes from an older record and is read as lowered. */
+  /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval unless the repository sets `lowered_holds_approval = false`. A nit with no such field comes from an older record and is read as lowered. */
   lowered?: boolean
   /** Set when other lenses reported on overlapping lines of the same path: the group's id, shared by every member. Posting folds only the members of a group that the examiner linked as one problem; the record keeps every finding. */
   group?: string

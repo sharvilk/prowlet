@@ -2922,10 +2922,16 @@ describe('runPanel: the top-up pass', () => {
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
     })
 
-    it('runs for a lens minor by default: the verifier may lower it to a nit, which holds nothing', async () => {
+    it('runs for a lens minor under lowered_holds_approval = false: the verifier may lower it to a nit, which holds nothing', async () => {
       for (const refutedHoldsApproval of ['lens', 'all'] as const) {
         const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
-        const panel = panelOf(await runPanel(deps, request, traceOpts({ refutedHoldsApproval })))
+        const panel = panelOf(
+          await runPanel(
+            deps,
+            request,
+            traceOpts({ refutedHoldsApproval, loweredHoldsApproval: false }),
+          ),
+        )
         assert.equal(calls.length, 6, refutedHoldsApproval)
         assert.ok(
           panel.passRecords.some((record) => record.pass === 'top-up'),
@@ -2935,14 +2941,44 @@ describe('runPanel: the top-up pass', () => {
       }
     })
 
-    it('is skipped for a lens minor under lowered_holds_approval = true: a lowered nit would still hold', async () => {
-      const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+    it('runs for a lens minor in balanced and lenient mode, by default too: a confirmed minor is approved with comments', async () => {
+      const modes: Partial<PanelOptions>[] = [
+        {},
+        { approvalMode: 'balanced' },
+        { approvalMode: 'lenient' },
+        { loweredHoldsApproval: true, approvalMode: 'balanced' },
+      ]
+      for (const opts of modes) {
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
+        const panel = panelOf(await runPanel(deps, request, traceOpts(opts)))
+        assert.equal(calls.length, 6, JSON.stringify(opts))
+        assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+        assert.deepEqual(panel.coverage.filesNotRead, [])
+      }
+    })
+
+    it('is skipped for a lens minor in strict mode (or a mode it does not know): a lowered nit would still hold', async () => {
+      const modes = ['strict', 'bogus'] as unknown as ApprovalMode[]
+      for (const approvalMode of modes) {
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+        const panel = panelOf(await runPanel(deps, request, traceOpts({ approvalMode })))
+        assert.equal(calls.length, 5, approvalMode)
+        assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+        assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+      }
+    })
+
+    it('runs for a lens minor in strict mode when lowered_holds_approval = false', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
       const panel = panelOf(
-        await runPanel(deps, request, traceOpts({ loweredHoldsApproval: true })),
+        await runPanel(
+          deps,
+          request,
+          traceOpts({ approvalMode: 'strict', loweredHoldsApproval: false }),
+        ),
       )
-      assert.equal(calls.length, 5)
-      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
-      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+      assert.equal(calls.length, 6)
+      assert.deepEqual(panel.coverage.filesNotRead, [])
     })
 
     it('is skipped for a lens major or blocker, whatever the settings', async () => {

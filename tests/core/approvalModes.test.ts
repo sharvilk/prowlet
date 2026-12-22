@@ -240,10 +240,7 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
     it('leaves a standing finding, a held dropped one and a held lowered one to their own outcomes', () => {
       assert.deepEqual(sameWithoutNote({ majors: 1 }, {}), COMMENT)
       assert.equal(notApprovedOf(sameWithoutNote({}, {}, { dropped: 1 })), 'dropped')
-      assert.equal(
-        notApprovedOf(sameWithoutNote({}, { loweredHoldsApproval: true }, { lowered: 1, nits: 1 })),
-        'lowered',
-      )
+      assert.equal(notApprovedOf(sameWithoutNote({}, {}, { lowered: 1, nits: 1 })), 'lowered')
     })
 
     it('a repository that does not post is decided as it would be without notes when approving is also off for it', () => {
@@ -421,11 +418,15 @@ describe('approval modes', () => {
       assert.deepEqual(decide({ minors: 2 }, { refutedHoldsApproval: 'all' }, refuted), COMMENT)
     })
 
-    it('does not approve beside a lowered finding when the repository holds an approval for one', () => {
-      assert.deepEqual(decide({ minors: 2 }, {}, { lowered: 1, nits: 1 }), WITH_COMMENTS)
+    it('does not approve beside a lowered finding unless the repository turns that hold off', () => {
+      assert.deepEqual(decide({ minors: 2 }, {}, { lowered: 1, nits: 1 }), COMMENT)
       assert.deepEqual(
         decide({ minors: 2 }, { loweredHoldsApproval: true }, { lowered: 1, nits: 1 }),
         COMMENT,
+      )
+      assert.deepEqual(
+        decide({ minors: 2 }, { loweredHoldsApproval: false }, { lowered: 1, nits: 1 }),
+        WITH_COMMENTS,
       )
     })
   })
@@ -634,18 +635,18 @@ describe('approval modes, over random verdicts', () => {
       over.refutedTrace = Math.min(over.dropped ?? 0, pick([0, 0, 1, 2]))
       const mode = pick(MODES)
       const refuted = pick(['lens', 'lens', 'all'] as const)
-      const loweredHolds = pick([false, false, true])
+      const loweredHolds = pick([false, true, true, undefined])
       const approval = {
         ...(mode === undefined ? {} : { approvalMode: mode as unknown as 'strict' }),
         refutedHoldsApproval: refuted,
-        loweredHoldsApproval: loweredHolds,
+        ...(loweredHolds === undefined ? {} : { loweredHoldsApproval: loweredHolds }),
       }
       const d = decide(counts, approval, over)
 
       const { minors = 0, majors = 0, security = 0, intent = 0 } = counts
       const holdingDropped =
         (over.dropped ?? 0) - (refuted === 'lens' ? (over.refutedTrace ?? 0) : 0)
-      const loweredHeld = (over.lowered ?? 0) > 0 && loweredHolds
+      const loweredHeld = (over.lowered ?? 0) > 0 && loweredHolds !== false
       const minorQuestions = over.questionMinors ?? 0
       const quiet = (over.questions ?? 0) === minorQuestions && holdingDropped === 0 && !loweredHeld
       const effective = mode === undefined ? 'balanced' : mode

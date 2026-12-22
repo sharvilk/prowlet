@@ -1714,7 +1714,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │        every Read, Grep and Glob call of [0] to [3] is recorded; they make the coverage
    ▼
  code: coverage so far; some required file or hunk still unread, and could an approval follow
-   │     (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, `approve_requires_full_read`
+   │     (no lens major or blocker that would hold an approval, approvals on, `approve = true`, `publish = "post"`, `approve_requires_full_read`
    │     on, nothing unopenable)? `topup = "never"` skips, `"always"` runs whenever a file is unread; a refused
    │     forbidden tool skips it in every mode
    │     no ─► skip [3b]
@@ -1734,7 +1734,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    confirmed keeps; confirmed_with_corrections keeps with the refuter's severity; refuted /
    │                    unsure / missing leaves `blocking` only if it read the file and gave a reason (see "The
    │                    verifier rule"); a correction from above a nit to a nit lists the finding with the nits,
-   │                    marked lowered, and with `lowered_holds_approval = true` it holds an approval like a refuted one; it is never told who found
+   │                    marked lowered, and unless `lowered_holds_approval = false` it holds an approval like a refuted one; it is never told who found
    │                    what, and is shown each finding's lens severity, not the examiner's
    ▼
  code: group findings of different lenses on overlapping lines, coverage of every pass's Reads (the top-up's
@@ -1746,7 +1746,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    per unit, counted only when it opened the unit's file and gave a reason; settled above a nit:
    │                    the members the refuter let stand take it and block, a nit nobody verified stays a nit, a
    │                    dropped member stays dropped, and a unit with no member let stand is not settled; settled as
-   │                    a nit: members become nits marked lowered, which holds an approval only with `lowered_holds_approval`; not settled, or the
+   │                    a nit: members become nits marked lowered, which holds an approval unless `lowered_holds_approval = false`; not settled, or the
    │                    pass failed: the unit stays split and counts at its higher severity. The reason is kept with the finding for the record
    ▼
  code: the full-read guard would still hold an approval, only ordinary documentation and test files are unread (no
@@ -1811,7 +1811,7 @@ What the reviewer opened is information, never a gate. `no_read_call` (no succes
 Read can cover) were gate reasons once and are gone: a review whose lenses opened few or none of the changed files
 decides exactly as one that opened them all, from its findings and the other lines above. The coverage (`PanelResult.coverage`)
 is still counted and reported: the footer says which files came from the diff only, and the repository's
-`lowered_holds_approval` (default false) holds an approval back for a finding lowered to a nit only when true, and `approve_requires_full_read` (default true) holds an approval back while any required file was not read in full (see
+`lowered_holds_approval` (default true) holds an approval back for a finding lowered to a nit unless set to false, and `approve_requires_full_read` (default true) holds an approval back while any required file was not read in full (see
 the publication policy). Before that guard decides, one small read pass may open the unread files when every one of them is an ordinary documentation or test file
 (see "The read pass" in `core/README.md`); `read_docs_and_tests = false` turns it off for a repository.
 

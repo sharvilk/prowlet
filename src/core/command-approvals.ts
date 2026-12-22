@@ -40,8 +40,8 @@ function status({ config, store, context }: State): void {
         ? "hold_for_others off: approves over another reviewer's standing request for changes"
         : "hold_for_others on: another reviewer's standing request for changes holds the approval (hold_for_others = false in this entry turns that off)"
     const lowered =
-      settings.loweredHoldsApproval === true
-        ? '; lowered_holds_approval on: a finding lowered to a nit holds the approval'
+      settings.loweredHoldsApproval === false
+        ? '; lowered_holds_approval off: a finding lowered to a nit does not hold the approval'
         : ''
     const noteAside = !noteAsideHolds(settings.noteAsideHoldsApproval)
       ? '; note_aside_holds_approval off: a review whose findings one of your notes set aside may approve, and says so'

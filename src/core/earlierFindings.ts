@@ -175,7 +175,7 @@ export function keyOfKept(kept: StoredReviewRecord['findings'][number]): string 
  * their bodies are the same; otherwise they stay separate, so each needs its own cited fix. That is the
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
- * `lowered_holds_approval` says they hold. Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
+ * `lowered_holds_approval` says they hold (it does unless it is false). Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
  * are not applied here (see `splitDismissedEarlier`), so the findings view can still list a dismissed finding.
  */
 export function earlierFindingsOf(
