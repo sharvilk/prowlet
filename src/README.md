@@ -1714,7 +1714,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │        every Read, Grep and Glob call of [0] to [3] is recorded; they make the coverage
    ▼
  code: coverage so far; some required file or hunk still unread, and could an approval follow
-   │     (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, `approve_requires_full_read`
+   │     (no lens major or blocker that would hold an approval, approvals on, `approve = true`, `publish = "post"`, `approve_requires_full_read`
    │     on, nothing unopenable)? `topup = "never"` skips, `"always"` runs whenever a file is unread; a refused
    │     forbidden tool skips it in every mode
    │     no ─► skip [3b]

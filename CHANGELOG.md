@@ -10,6 +10,31 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Breaking
+
+- A `config.toml` that sets `lowered_holds_approval = false` on an `owner/*` entry is now refused, like every other
+  setting that loosens approval on a whole owner. Set it on each repository by name instead.
+
+### Changed
+
+- A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
+  does not set `lowered_holds_approval`. Such a review is posted as a Comment, or kept as a private draft where the
+  repository does not post, instead of an approval. The posted Comment says only that approving is left to the
+  reviewer; your own notification names the lowered finding as the reason. On a repository that posts but has not
+  opted into approval, the reason you see is now the lowered finding rather than "approving is not turned on", and the
+  public sentence is "approving is left to the reviewer" rather than "approval is held by the reviewer's settings". On a
+  repository that keeps drafts only the recorded reason changes (the lowered finding instead of plain nits); the draft
+  text is the same. Set
+  `lowered_holds_approval = false` in a repository's entry to get the old behaviour back (a lowered nit is one more
+  nit and may approve). Approvals already posted stay up. `prowlet approvals status` and `prowlet doctor` now show the
+  setting when it is off. An approval PRowlet is holding when you upgrade is decided again under the new default, and
+  its history line says a lowered finding now holds it. Of the maintainer's 42 recorded reviews, the 2 that were
+  approved would not have been.
+- With `approval_mode = "strict"` the extra read-only pass that opens unread files is skipped when a lens reported a
+  minor, because a minor lowered to a nit now holds the approval; in `balanced` and `lenient` it still runs, since a
+  confirmed minor can be approved with comments. A repository that already set `lowered_holds_approval = true` with
+  `balanced` now runs that pass for a lens minor where beta.14 skipped it, a small cost increase.
+
 ## [0.1.0-beta.15] - 2026-12-21
 
 ### Added
@@ -67,28 +92,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   nothing new at this level, and that you can also dismiss it. `status` and `off` say "standing requests: none", or that
   the list could not be read, instead of staying silent.
 
-### Breaking
-
-- A `config.toml` that sets `lowered_holds_approval = false` on an `owner/*` entry is now refused, like every other
-  setting that loosens approval on a whole owner. Set it on each repository by name instead.
-
 ### Changed
 
-- A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
-  does not set `lowered_holds_approval`. Such a review is posted as a Comment, or kept as a private draft where the
-  repository does not post, instead of an approval. The posted Comment says only that approving is left to the
-  reviewer; your own notification names the lowered finding as the reason. On a repository that posts but has not
-  opted into approval, the reason you see is now the lowered finding rather than "approving is not turned on", and the
-  public sentence is "approving is left to the reviewer" rather than "approval is held by the reviewer's settings". A
-  repository that keeps drafts gets the draft that lists the lowered finding instead of the plain nits draft. Set
-  `lowered_holds_approval = false` in a repository's entry to get the old behaviour back (a lowered nit is one more
-  nit and may approve). Approvals already posted stay up. `prowlet approvals status` and `prowlet doctor` now show the
-  setting when it is off. An approval PRowlet is holding when you upgrade is decided again under the new default, and
-  its history line says a lowered finding now holds it. Of the maintainer's 42 recorded reviews, the 2 that were
-  approved would not have been.
-- With `approval_mode = "strict"` the extra read-only pass that opens unread files is skipped when a lens reported a
-  minor, because a minor lowered to a nit now holds the approval; in `balanced` and `lenient` it still runs, since a
-  confirmed minor can be approved with comments.
 - The state database moves from version 26 to 28: a review record can say it was a request for changes, and a request
   remembers the problems already fixed and whether it was dismissed on GitHub. An older PRowlet will not open it.
 - A finding that is true only if something PRowlet cannot see is so (a live database or its schema, a cloud account or

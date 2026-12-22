@@ -991,12 +991,12 @@ async function runPasses(
   // A lens minor surely holds only where nothing can approve it: under `strict` (or a mode this version does not
   // know) a minor that stays a minor blocks, and one lowered to a nit holds too. Under `balanced` and `lenient` a
   // confirmed minor is approved with comments, so the top-up still runs for it.
-  const mode0: unknown = options.approvalMode
+  const approvalMode: unknown = options.approvalMode
   const minorHolds =
     options.loweredHoldsApproval !== false &&
-    mode0 !== undefined &&
-    mode0 !== 'balanced' &&
-    mode0 !== 'lenient'
+    approvalMode !== undefined &&
+    approvalMode !== 'balanced' &&
+    approvalMode !== 'lenient'
   const surelyHolds = (lens: LensName, severity: Severity): boolean => {
     if (lens === 'trace') return traceHolds && isAboveNit(severity)
     return minorHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
@@ -1173,7 +1173,8 @@ async function runPasses(
         finding.verifierReason = verdict.reason
         // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
         // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-        // `lowered_holds_approval = false` it holds an approval like a refutation (true is the default).
+        // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
+        // refutation (true is the default).
         if (verdict.severity !== undefined) {
           if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
           finding.severity = verdict.severity

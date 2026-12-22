@@ -128,7 +128,7 @@ accept_stale_approval = false        # true: approve even where a new push does 
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 note_aside_holds_approval = true     # true (default): a review in which one of the owner's notes set a finding aside never approves, and when that is all that stands in the way it is left to you with a notice; false: it may approve behind every other gate, and what is written says a note set findings aside (not allowed as false on owner/*)
-lowered_holds_approval = true        # true (default): a finding lowered to a nit holds the approval, and any lens finding above a nit stops the top-up; false: it is one more nit and may approve, and a lens minor does not stop the top-up (false is refused on owner/*)
+lowered_holds_approval = true        # true (default): a finding lowered to a nit holds the approval, and under `strict` a lens minor stops the top-up; false: it is one more nit and may approve, and a lens minor does not stop the top-up (false is refused on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
 approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question that is rated above minor, is a security question or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
@@ -6291,7 +6291,8 @@ footer's "Lenses that ran" lists `tiebreak` when it ran.
 Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
 where an approval could follow. It decides before the verifier, so it counts only findings the verifier cannot take off
 the table: a lens minor may still be lowered to a nit (which holds nothing only when `lowered_holds_approval = false`),
-and a trace candidate may still be refuted (which holds nothing under the default `refuted_holds_approval`). A finding
+or, in `balanced` and `lenient` mode, be confirmed and approved with comments, so a lens minor counts only under `strict`
+(or a mode PRowlet does not know) while `lowered_holds_approval` is on; and a trace candidate may still be refuted (which holds nothing under the default `refuted_holds_approval`). A finding
 that does hold in the end blocks the approval anyway, at the cost of this one read-only pass.
 
 ```text
@@ -6300,7 +6301,8 @@ that does hold in the end blocks the approval anyway, at the cost of this one re
                                           ▼
               topup = "never"? ─ yes ─► skip
               topup = "for_approval" (default) and any of: a lens major or blocker (a lens minor counts
-              unless lowered_holds_approval = false, a trace candidate above a nit only under
+              only under strict (or an unknown mode) while lowered_holds_approval is on; in balanced and
+              lenient a confirmed minor can be approved with comments, so it does not stop the pass; a trace candidate above a nit only under
               refuted_holds_approval = "all"), approvals off,
               `approve` not true, `publish` not "post", `approve_requires_full_read` false,
               an unreadable required file ─ yes ─► skip          (topup = "always" ignores these)
