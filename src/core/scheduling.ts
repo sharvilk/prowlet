@@ -50,7 +50,9 @@ import {
 } from './usageLimit.js'
 import type { UsagePause } from './usageLimit.js'
 import { readStoredReserve } from './reserve.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import type { WatchStore } from './watch-ports.js'
+import type { WatchConfig } from './watch-scope.js'
 import { localDay } from './zonedTime.js'
 
 /** Failures that can only come after the model ran and was billed. The others (a signed-out `claude`, an outage, a refused checkout) cost nothing unless their envelope reported a cost. */
@@ -77,6 +79,7 @@ export type SchedulingStore = Pick<
   | 'getState'
   | 'patchState'
   | 'listJobs'
+  | 'pullFirstSeenAt'
   | 'holdForUsageLimit'
   | 'reviewsOn'
   | 'addReviews'
@@ -141,6 +144,8 @@ export function createScheduling(deps: {
   store: SchedulingStore
   sessions: SessionDetector
   config: ScheduleConfig
+  /** The watch settings: each repository's `first_review_wait_minutes`. */
+  watch: WatchConfig
   /** The owner's `[limits]`; the panel's options follow them. */
   limits: Limits
   /** How long each panel pass may run. */
@@ -191,10 +196,12 @@ export function createScheduling(deps: {
   const input = (interactive: InteractiveState) => {
     const now = clock.now()
     const jobs = store.listJobs(['queued', 'reviewing'])
+    const waits = firstReviewWaits(store, deps.watch, now)
     return {
       now,
       config,
-      queued: jobs.filter((j) => j.state === 'queued').length,
+      queued: jobs.filter((j) => j.state === 'queued' && !waits.until.has(j.id)).length,
+      firstReviewReadyAt: waits.earliest,
       running: jobs.some((j) => j.state === 'reviewing'),
       paused: store.getState().paused,
       pausedFor: store.getState().pausedFor,

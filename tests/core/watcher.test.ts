@@ -41,7 +41,11 @@ function config(raw: unknown): WatchConfig {
   assert.ok(parsed.ok, 'the test configuration is valid')
   return parsed.config
 }
-const ALL = config({ watch: { allow: 'all' } })
+/** Everything watched, and a first review starts at once in the claim tests (its wait has its own tests). */
+const ALL = config({
+  watch: { allow: 'all' },
+  repos: { 'acme/*': { first_review_wait_minutes: 0 } },
+})
 
 type Env = {
   gh: FakeGithub
@@ -831,6 +835,18 @@ describe('handing a job to the engine', () => {
     assert.equal(job.via, 'user')
     assert.deepEqual(e.gh.paths('/repos/acme/api/contents'), [], 'a claim never reads REVIEW.md')
     assert.equal(store.listJobs(['reviewing']).length, 1)
+  })
+
+  it('leaves a first review in the queue until its head has stood still, then hands it out', async () => {
+    const e = env(config({ watch: { allow: 'all' } }))
+    await queueOne(e)
+    assert.equal(await claimReviewJob(e.deps), undefined, 'the head is new: it waits')
+    assert.equal(store.listJobs(['queued']).length, 1)
+    assert.equal(store.listJobs(['reviewing']).length, 0)
+    e.clock.set(T0 + 6 * MIN)
+    const job = await claimReviewJob(e.deps)
+    assert.ok(job)
+    assert.equal(job.number, 40)
   })
 
   it('hands a re-review the follow-up flag only when the review it follows was requested and took the owner off the list', async () => {

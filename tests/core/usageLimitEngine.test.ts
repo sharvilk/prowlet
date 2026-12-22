@@ -22,7 +22,7 @@ import {
   SESSION_LIMIT,
   ranWith,
 } from '../fixtures/usageLimit.js'
-import { fixedClock, plainFile } from '../fakes.js'
+import { NO_FIRST_WAIT, fixedClock, plainFile } from '../fakes.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 
 const PANEL_REQUEST: PanelRequest = {
@@ -69,6 +69,7 @@ function outcomeOf(
     store,
     sessions: { detect: async () => 'closed' },
     config: { ...DEFAULT_SCHEDULE, timeZone: 'America/Los_Angeles' },
+    watch: NO_FIRST_WAIT,
     limits: NO_LIMITS,
     timeouts: DEFAULT_TIMEOUTS,
     retries: DEFAULT_RETRIES,

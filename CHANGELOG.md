@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
+  minutes from when PRowlet first saw the pull request. A push in that time starts the wait again, so a burst of
+  pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
+  (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
+  `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
+  `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
+
 ### Added
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file

@@ -54,6 +54,7 @@
 
 import type { ProwletConfig } from './config.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
 import type { ApiNotes } from './memoryStore.js'
@@ -329,6 +330,7 @@ export type ApiStore = Pick<
   WatchStore,
   | 'getState'
   | 'listJobs'
+  | 'pullFirstSeenAt'
   | 'reviewsOn'
   | 'listUsage'
   | 'listJobUsage'
@@ -1108,6 +1110,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       notifications: notifications.rows,
       jobs: jobs.slice(0, PULL_JOBS),
       queue: store.listJobs(['queued', 'reviewing']),
+      firstWaits: firstReviewWaits(store, config.watch, now).until,
       outcomes: store.listOutcomes(key, number),
       events: events.rows,
       state: store.getState(),

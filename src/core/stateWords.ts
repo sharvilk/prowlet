@@ -37,11 +37,17 @@ export type StateWords = {
   review: boolean
 }
 
+/** The words for a first review that waits for its head to stand still, shared by the terminal, the window and `status`. */
+export const stillHeadWords = (minutesLeft: number): string =>
+  `waiting for the head to stand still (${minutesLeft} min left)`
+
 export type StateWordsInput = {
   state: QueueState
   /** Its place in line when queued. */
   place?: number
   held?: 'paused' | 'usage_limit' | null
+  /** Whole minutes left before a first review whose head has not stood still yet may start. */
+  waitMinutes?: number
   /** The failure sentence when failed or dropped; the page gives it once, on the review card, not in the header. */
   failure?: string | null
   /** The commit, shortened. */
@@ -72,6 +78,12 @@ export function stateWords(i: StateWordsInput): StateWords | null {
         return {
           label: `Queued for review${place} (waiting for the usage limit to reset)`,
           next: 'PRowlet starts it on its turn once the limit resets.',
+          review: false,
+        }
+      if (i.waitMinutes !== undefined)
+        return {
+          label: `Queued for review${place} · ${stillHeadWords(i.waitMinutes)}`,
+          next: 'PRowlet starts it once the head has stood still, and at the latest 30 minutes after it first saw the pull request.',
           review: false,
         }
       return {

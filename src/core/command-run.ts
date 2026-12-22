@@ -106,6 +106,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     store,
     sessions: app.sessions(),
     config: config.schedule,
+    watch: config.watch,
     limits: config.limits,
     timeouts: config.timeouts,
     review: config.review,

@@ -14,6 +14,7 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
+import { minutesLeft } from './firstReviewWait.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
@@ -274,7 +275,14 @@ export function readHealth(
  * reviewed. A pull request with neither has none (null).
  */
 export type ReviewNow =
-  { state: 'queued'; place: number; held?: 'paused' | 'usage_limit' } | { state: 'reviewing' }
+  | {
+      state: 'queued'
+      place: number
+      held?: 'paused' | 'usage_limit'
+      /** Whole minutes left before a first review whose head has not stood still yet may start; absent when it is not waiting. */
+      waitMinutes?: number
+    }
+  | { state: 'reviewing' }
 
 /** Why a queued review is not starting: reviews are paused, or the Claude usage limit has not reset; null when nothing holds them. */
 export function reviewHold(state: WatchState, now: number): 'paused' | 'usage_limit' | null {
@@ -308,6 +316,8 @@ export function reviewNow(
   repo: string,
   number: number,
   held: 'paused' | 'usage_limit' | null = null,
+  /** The queued first reviews still waiting for their head to stand still, with the time each may start, and the time now. */
+  wait?: { until: ReadonlyMap<number, number>; now: number },
 ): ReviewNow | null {
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
@@ -315,9 +325,15 @@ export function reviewNow(
   const queued = claimOrder(jobs)
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
-  return held === null
-    ? { state: 'queued', place: at + 1 }
-    : { state: 'queued', place: at + 1, held }
+  const readyAt = wait?.until.get(queued[at]?.id ?? -1)
+  return {
+    state: 'queued',
+    place: at + 1,
+    ...(held === null ? {} : { held }),
+    ...(readyAt === undefined || wait === undefined
+      ? {}
+      : { waitMinutes: minutesLeft(readyAt, wait.now) }),
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -809,6 +825,8 @@ export type PullInput = {
   events: readonly StoredEvent[]
   state: WatchState
   now: number
+  /** The queued first reviews still waiting for their head to stand still (`firstReviewWaits`), by job id, with the time each may start. */
+  firstWaits?: ReadonlyMap<number, number>
   /** The findings that hold its approval and the owner's dismissals, from the newest review record; null or absent when there is none. */
   findings?: FindingsView | null
 }
@@ -867,7 +885,13 @@ export function pullView(input: PullInput): PullView {
         : newestNotification !== undefined
           ? cleanText(newestNotification.title, LIMITS.prTitle)
           : null,
-    review: reviewNow(input.queue ?? input.jobs, repo, number, reviewHold(input.state, now)),
+    review: reviewNow(
+      input.queue ?? input.jobs,
+      repo,
+      number,
+      reviewHold(input.state, now),
+      input.firstWaits === undefined ? undefined : { until: input.firstWaits, now },
+    ),
     jobs: jobs.map((j) => ({
       id: j.id,
       state: j.state,

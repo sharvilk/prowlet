@@ -135,6 +135,7 @@ sensitive_files = "post"             # "post" (default): a change to workflows, 
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
 read_docs_and_tests = true           # true (default): when the full-read guard would hold an approval and every unread file is an ordinary documentation or test file, one small pass opens just those; false: off (allowed on owner/*)
+first_review_wait_minutes = 5        # whole minutes, 0 to 30 (default 5): a first review waits until its head has stood still this long; 0 starts at once (allowed on owner/*; see the first-review wait below)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 # A request for changes is made only where an exact entry says `request_changes = true` with `publish = "post"` (see
@@ -334,7 +335,7 @@ a session is open, in this order, and returns the first that applies:
 | 1 | a job is `reviewing` | wait, `already-running` | no time: when it ends |
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
-| 2 | nothing is `queued` | `idle` | |
+| 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
 | 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end |
 | 3 | a rate-limit signal that was not a usage limit holds reviews (below) | wait, `throttle` | the hold's end |
 | 3 | the request reserve is holding the background reads (see "The request reserve" under "Rate limits"); `status` ignores a saved hold when the service is not running | wait, `request-reserve` | GitHub's hourly reset |
@@ -643,6 +644,34 @@ for no cap`) that `init` and `doctor` will show; the waits are shown by `describ
 "a review is already running", "paused until 2026-11-26 15:46: the Claude session limit was reached", "waiting until
 2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews started today" (only when `max_reviews_per_day` is set), "waiting until ...: a
 Claude Code session is open (checked again soon)". A `review_model` that is not a plain model name is the issue `'schedule.review_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"`. No alerts exist.
+
+### The wait before a first review (`firstReviewWait.ts`)
+
+```text
+ job queued for a head ──► ready at  min( job.createdAt + first_review_wait_minutes * 60000,
+   createdAt = when PRowlet               pr_checks.first_seen_at + 30 minutes )
+   first recorded that head
+        │                                 waits only while: state queued, not a follow-up (rereview),
+        │ a new head is a new job,        not promoted (owner asked), asked = 0, the repository is still
+        │ so its clock restarts           allowed, first_review_wait_minutes > 0
+        ▼
+ firstReviewWaits(store, watch, now) ──► { until: jobId -> ready-at, ids, earliest }   (nothing kept between calls)
+        ├─ scheduling.ts: the queued count excludes these jobs; with none ready, `decide` returns wait `first-review-wait`
+        ├─ watcher.ts claimReviewJob: store.claimNext(now, ids) leaves them in the queue (`id NOT IN` the skipped ids)
+        └─ status, the pull request page and the terminal UI: "waiting for the head to stand still (N min left)"
+```
+
+The decision reads only stored times: `jobs.created_at` (the clock of the head's own job, so a restart cannot reset it)
+and `pr_checks.first_seen_at` (the pull request's first sighting, for the ceiling). There is no timer or map per pull
+request: the scheduler asks again at its own pace, and a waiting job's turn comes back by itself when the time passes.
+The ceiling is the constant `FIRST_REVIEW_CEILING_MS` (30 minutes), also the largest `first_review_wait_minutes`; it is
+not a setting because a longer one would only starve a busy pull request. Nothing about a waiting job reaches the
+history. A pull request that closes, is merged or leaves the owner's list while its job waits has the job dropped by the
+same refusal that drops any waiting job (see "A refusal after queueing"); a job whose repository left the allow-list
+does not wait, so the claim drops it at once. A job put back after a failed claim or a usage limit has an old
+`created_at`, so it never waits again. Follow-ups, owner-asked reviews and `first_review_wait_minutes = 0` bypass the wait
+entirely, so those paths are exactly what they were. The wait only delays the claim: what a review reads, decides and
+posts is unchanged, and a follow-up keeps `[rereview] quiet_minutes`.
 
 ## The loop behind `prowlet start` (`loop.ts`)
 
@@ -3531,6 +3560,7 @@ sensitive_files = "post"       # "hold": a change to sensitive files goes to you
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 read_docs_and_tests = true     # false: no small pass opens unread documentation and test files before the full-read guard decides (default true)
+first_review_wait_minutes = 5  # 0 to 30: how long a new head must stand still before its first review (0: at once)
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]

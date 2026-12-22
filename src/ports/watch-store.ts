@@ -847,6 +847,10 @@ export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_r
 export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORDER BY at, id'
 
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
+/** When PRowlet first found a pull request (see `pullFirstSeenAt`); the primary key makes it one lookup. */
+export const PULL_FIRST_SEEN_SQL =
+  'SELECT first_seen_at AS first_seen FROM pr_checks WHERE repo = ? AND number = ?'
+
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
 
@@ -1820,6 +1824,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_JOBS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toJob)
     },
 
+    pullFirstSeenAt(repo, number) {
+      const row = get(PULL_FIRST_SEEN_SQL, repo, number)
+      const at = row?.['first_seen']
+      return typeof at === 'number' ? at : null
+    },
+
     changeMark() {
       const row = get(
         'SELECT (SELECT data_version FROM pragma_data_version) AS version, total_changes() AS changes',
@@ -1827,13 +1837,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return `${String(row?.['version'])}:${String(row?.['changes'])}`
     },
 
-    claimNext(now) {
+    claimNext(now, skip = []) {
       const row = get(
         `UPDATE jobs SET state = 'reviewing', updated_at = ?
          WHERE id = (SELECT id FROM jobs WHERE state = 'queued'
+                     AND id NOT IN (SELECT value FROM json_each(?))
                      ORDER BY last_failed_at IS NOT NULL, last_failed_at, promoted DESC, created_at, id LIMIT 1)
          RETURNING *`,
         now,
+        JSON.stringify(skip),
       )
       return row === undefined ? undefined : toJob(row)
     },

@@ -8,6 +8,11 @@ import type { RequestLevel, RequestLevels } from './changeRequest.js'
 import type { RepoKey } from './watch-types.js'
 
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
+/** How long a new pull request's head must stand still before its first review starts, unless `first_review_wait_minutes` says otherwise. */
+export const DEFAULT_FIRST_REVIEW_WAIT_MINUTES = 5
+/** The longest `first_review_wait_minutes`: also the ceiling on any first review's wait, counted from when PRowlet first saw the pull request. */
+export const MAX_FIRST_REVIEW_WAIT_MINUTES = 30
+
 export type PublishMode = 'post' | 'draft'
 
 /** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
@@ -88,6 +93,11 @@ export type RepoSettings = {
    */
   readDocsAndTests: boolean
   /**
+   * Whole minutes (0 to 30) the head of a pull request must have stood still before its first review starts; 0 starts
+   * at once. A review the owner asks for and a follow-up never use it.
+   */
+  firstReviewWaitMinutes: number
+  /**
    * The repository may ask for changes on a pull request it finds a serious confirmed problem in. Off unless the
    * repository's own entry turns it on, and then only with `publish = "post"` in the same entry.
    */
@@ -136,6 +146,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   unusualFiles: 'post',
   topup: 'for_approval',
   readDocsAndTests: true,
+  firstReviewWaitMinutes: DEFAULT_FIRST_REVIEW_WAIT_MINUTES,
   requestChanges: false,
   requestLevels: DEFAULT_REQUEST_LEVELS,
 }
@@ -179,6 +190,7 @@ const KNOWN = {
     'publish',
     'topup',
     'read_docs_and_tests',
+    'first_review_wait_minutes',
     'request_changes',
     'request_changes_security',
     'request_changes_intent',
@@ -383,6 +395,21 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.${key}' must be "post" or "hold"`)
         }
         settings[field] = handling
+      }
+      const firstWait = value['first_review_wait_minutes']
+      if (firstWait !== undefined) {
+        // Waiting longer only delays a review and never widens what PRowlet does, so a pattern may set it.
+        if (
+          typeof firstWait !== 'number' ||
+          !Number.isSafeInteger(firstWait) ||
+          firstWait < 0 ||
+          firstWait > MAX_FIRST_REVIEW_WAIT_MINUTES
+        ) {
+          return fail(
+            `'repos.${pattern}.first_review_wait_minutes' must be a whole number of minutes from 0 to ${MAX_FIRST_REVIEW_WAIT_MINUTES}`,
+          )
+        }
+        settings.firstReviewWaitMinutes = firstWait
       }
       const topup = value['topup']
       if (topup !== undefined) {

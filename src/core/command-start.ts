@@ -132,6 +132,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       store,
       sessions: app.sessions(),
       config: state.config.schedule,
+      watch: state.config.watch,
       limits: state.config.limits,
       timeouts: state.config.timeouts,
       review: state.config.review,

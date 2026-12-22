@@ -452,6 +452,37 @@ cites a fix. A review you asked for again never leaves an approval hold for a la
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
 
+### Before a first review: the head stands still
+
+A pull request that asks for your review is not reviewed the moment PRowlet finds it. The review waits until the
+head has stood still for 5 minutes, because a head that is about to be replaced is a review spent on text that never
+gets posted.
+
+```text
+ PRowlet first records a head at T (its own clock, stored; never the commit's date)
+        │  a newer head replaces it ─► the wait starts again from the newer head's own T
+        ▼
+ ready at the earlier of:   T + first_review_wait_minutes (5)
+                            the pull request's first sighting + 30 minutes (the ceiling)
+        │
+        ▼  the next free slot in the queue claims it
+ `prowlet status` meanwhile:  waiting   acme/api#7  waiting for the head to stand still (3 min left)
+```
+
+What waits and what does not. Only a first review you did not ask for waits. A review you ask for yourself
+(`prowlet review`, Review now or Review again in the window) starts at once, and a follow-up after a push keeps its own
+`quiet_minutes` (see below). The ceiling is a fixed 30 minutes from when PRowlet first saw the pull request, so a
+pull request that is pushed to every few minutes still gets its review: it is not a setting, because a longer one only
+starves the pull request and `first_review_wait_minutes` cannot exceed it. The wait is decided from times stored in
+the state database each time the queue is looked at, so a restart neither resets it nor starts a review early, and
+nothing is held in memory per pull request. A pull request closed, merged or taken off your list while it waits is
+dropped as usual and never reviewed. The history says nothing while a job waits; the window shows it as
+"Queued for review · place N · waiting for the head to stand still (N min left)".
+
+`first_review_wait_minutes` goes in a repository's `[repos."owner/name"]` entry (or `owner/*`): whole minutes, 0 to
+30, 5 unless set; `0` starts a first review at once, as before. It is separate from `[rereview] quiet_minutes`, which
+paces follow-ups after a push.
+
 ### After a push: the follow-up review
 
 With `[rereview] on_new_commits` on (the default), a push to a pull request PRowlet has reviewed queues one follow-up
@@ -590,6 +621,7 @@ refused.
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). A sweep, once at start and then at most once an hour, removes the record and the questions of a pull request that closed this many days ago, and a month after the close (or this many days, when longer) every other row about it; a pull request with a job waiting or running, an approval held, a request for changes standing, a question waiting, or one the first start listed as already there, is never touched until it closes, one on which you dismissed a finding is kept until it closes too, and the dismissals you made and the requests for changes you dismissed are never removed. The windows count from the sweep that first sees a close, so a database upgraded to this version counts them from its first sweep; that sweep, at the first start, removes what is past them and says so in one line |
 | `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
+| `[repos."owner/name"]` | `first_review_wait_minutes` (`5`) | whole minutes, 0 to 30, a first review waits until the pull request's head has stood still this long, counted from when PRowlet first recorded that head (a newer head restarts it), and never past 30 minutes from when it first saw the pull request; `0` starts at once. A review you ask for and a follow-up never use it (follow-ups use `[rereview] quiet_minutes`). Allowed on `owner/*`, since waiting widens nothing. See [Before a first review](#before-a-first-review-the-head-stands-still) |
 | `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
 ### What stays fixed
@@ -657,7 +689,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 
 | Command | What it does |
 | --- | --- |
-| `prowlet status` | running? last check, queue, reviews today, questions asked today, what is next |
+| `prowlet status` | running? last check, queue, reviews today, questions asked today, what is next (a first review still waiting for its head to stand still has its own `waiting` row, with the minutes left) |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
 | `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
