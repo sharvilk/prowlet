@@ -2377,6 +2377,15 @@ describe('a hold that waits for running checks and approves with the comments th
     assert.equal((await headMovePass(inside.deps)).approved, 1)
   })
 
+  it('control: the six-hour bound belongs to a hold that waits for checks; a clean review hold of 7 hours still approves', async () => {
+    const r = rig()
+    r.mutable.state = clearState(OLD)
+    speak(2, 'posted', OLD, { hold: true, at: T0 - 7 * 60 * 60_000 })
+    const done = await headMovePass(r.deps)
+    assert.equal(done.approved, 1)
+    assert.equal(r.w.approved().length, 1)
+  })
+
   it('says only that what held the approval back has cleared, which is true whichever gate cleared last', async () => {
     const r = rig()
     minorsHold()
@@ -2470,14 +2479,18 @@ describe('a hold that waits for running checks and approves with the comments th
     /** The one finding the verdict counts. */
     const COUNTED = 'src/a.ts|correctness|the name hides what it holds'
     const counting = (verdict = verdictOf()): HeldMinors => ({ verdict, keys: [COUNTED] })
-    const dismiss = (key = KEY, title = 'The loop skips the last row'): void =>
+    const dismiss = (
+      key = KEY,
+      title = 'The loop skips the last row',
+      severity: 'minor' | 'nit' = 'minor',
+    ): void =>
       void store.dismissFinding({
         repo: REPO,
         number: 2,
         fingerprint: key,
         title,
         reason: 'by design',
-        severity: 'minor',
+        severity,
         security: false,
         headSha: OLD,
         now: T0 - 45_000,
@@ -2523,7 +2536,8 @@ describe('a hold that waits for running checks and approves with the comments th
           minorFinding('f2', title),
         ],
       })
-      dismiss(COUNTED, title)
+      // dismissed at nit, as it was when it was a nit: a minor-severity dismissal would also cover the counted minor
+      dismiss(COUNTED, title, 'nit')
       const before = rig()
       before.mutable.state = RUNNING
       before.mutable.settings = { ...SETTINGS, loweredHoldsApproval: true }

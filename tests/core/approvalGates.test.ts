@@ -17,6 +17,7 @@ import {
   isOwnApprovalBody,
   localApprovalBlock,
   notApprovedSentence,
+  onlyChecksRunning,
   publicNotApprovedSentence,
   publicStateLines,
 } from '../../src/core/approvalGates.js'
@@ -654,5 +655,32 @@ describe('which review bodies are the approval of PRowlet itself', () => {
     ]) {
       assert.equal(isOwnApprovalBody(body), false, JSON.stringify(body))
     }
+  })
+})
+
+describe('onlyChecksRunning', () => {
+  const notesOf = (over: Parameters<typeof clearState>[1]): ReturnType<typeof stateNotes> =>
+    stateNotes(clearState(HEAD, over))
+
+  it('is true when running checks are the one note that blocks', () => {
+    assert.equal(onlyChecksRunning(notesOf({ checks: 'pending' })), true)
+  })
+
+  it('is false beside any other blocking note, although the sentence names only the first', () => {
+    const state = {
+      checks: 'pending' as const,
+      behind: true as const,
+      requiresUpToDate: 'yes' as const,
+    }
+    const notes = notesOf(state)
+    assert.equal(notApprovedSentence('state', notes), 'the checks are still running')
+    assert.equal(onlyChecksRunning(notes), false)
+    assert.equal(onlyChecksRunning(notesOf({ checks: 'pending', conflicts: 'conflicting' })), false)
+    assert.equal(onlyChecksRunning(notesOf({ checks: 'pending', draft: true })), false)
+  })
+
+  it('is false for checks that failed or nothing that blocks', () => {
+    assert.equal(onlyChecksRunning(notesOf({ checks: 'failing' })), false)
+    assert.equal(onlyChecksRunning(notesOf({})), false)
   })
 })

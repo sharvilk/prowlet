@@ -17,7 +17,7 @@
 // are the blocks that can lift by themselves.
 
 import { asciiLower } from './marker.js'
-import { stateBlocks } from './prState.js'
+import { CHECKS_RUNNING_CLAUSE, stateBlocks } from './prState.js'
 import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
 import type { SensitiveKind } from './publication-types.js'
@@ -380,6 +380,16 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
 /** The state notes that stop an approval and are not the owner's own configuration, in a review's order. */
 const blockingNotes = (notes: readonly StateNote[]): StateNote[] =>
   notes.filter((note) => note.blocks && !note.ownerSide && note.because !== undefined)
+
+/**
+ * Whether the checks still running are the only note that stops an approval for the state: exactly one blocking note,
+ * and it is that one. The sentence cannot tell, because it names the first note about the pull request and leaves the
+ * others out.
+ */
+export function onlyChecksRunning(notes: readonly StateNote[]): boolean {
+  const blocking = blockingNotes(notes)
+  return blocking.length === 1 && blocking[0]?.because === CHECKS_RUNNING_CLAUSE
+}
 
 /**
  * The sentence for a short Comment's reason that goes to the owner; for `state` the first blocking note's

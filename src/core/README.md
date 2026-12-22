@@ -1464,7 +1464,9 @@ when it no longer agrees the review goes out as the Comment that lists the findi
 **A hold that waits for running checks.** A review that lists minors the mode would approve with comments, and that only
 checks still running stopped (the gate is `state`, and the blocking state notes are exactly "the checks are still
 running": a conflict, a draft, a behind branch or an unreadable check beside them means no hold), leaves a hold of its
-own beside the Comment it posts. The publish step records it in `posted` (`minorsHeldByChecks`): the outcome is
+own beside the Comment it posts. The publisher says so from the blocking notes themselves (`onlyChecksRunning`: exactly
+one, and it is the running checks; the sentence would not do, since it names only the first note about the pull
+request). The publish step records it in `posted` (`minorsHeldByChecks`): the outcome is
 `holdsApproval` plus `heldMinors`: the review's verdict and the fingerprints of the findings it counted (the listed
 entries, the ones folded into them and its minor questions), as JSON in the `minors` column of `approval_holds`, at
 most `HELD_MINORS_MAX_CHARS` characters in all. The verdict's file lists (`riskFiles`, `notOpened`) are not stored,
@@ -1480,8 +1482,10 @@ waits for them to pass".
  Comment posted (minors listed, checks running)        hold row: kind held, minors = verdict, held_at
         │
         ▼ every due pass, as for any held approval (local gates first, then one read of the pull request)
- head moved / closed / merged / owner no longer asked ─► settled: "the held approval ended: ..."        (nothing written)
+ head moved / closed / merged                             ─► settled: "the held approval ended: ..."        (nothing written)
  older than `CHECKS_HOLD_MAX_MS` (6 hours)               ─► settled as expired, before any gate is read: never approved
+ author or head repository no longer qualifies, or the owner is no longer asked
+                                                         ─► settled: "the held approval ended: ..."        (nothing written)
  the verdict no longer passes `approvesWithMinors` under the settings now (mode strict, a lowered nit that holds, ...),
    is unreadable, names another commit, or any finding stands that the review did not count (compared by fingerprint, so
    swapping one dismissal for another still ends it), or a lowered or refuted finding stands at all (the verdict

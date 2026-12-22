@@ -85,7 +85,7 @@ import type {
   ReviewVerdict,
   SensitiveKind,
 } from './publication-types.js'
-import { CHECKS_RUNNING_CLAUSE, STATE_UNREAD_NOTE, stateNotes } from './prState.js'
+import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
 import type { NitDetail } from './publishingSettings.js'
@@ -1357,14 +1357,14 @@ function minorsHeldByChecks(
   input: PublishStepInput,
   p: Plan,
   notApprovedWhy: NotApprovedWhy | undefined,
-  notApprovedText: string | undefined,
+  checksRunningOnly: boolean,
 ): HeldMinors | null {
   const { decision } = p
   const listsMinors =
     decision.reason === 'approved_with_comments' ||
     (decision.kind === 'comment' && decision.reason === 'findings')
   const why = notApprovedWhy ?? (decision.kind === 'comment' ? decision.notApproved : undefined)
-  if (!listsMinors || why !== 'state' || notApprovedText !== CHECKS_RUNNING_CLAUSE) return null
+  if (!listsMinors || why !== 'state' || !checksRunningOnly) return null
   if (p.verdict === undefined) return null
   // the findings the verdict counted, by the fingerprint the review record gives them
   const listed = [
@@ -1388,6 +1388,7 @@ function posted(
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
   notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
+  checksRunningOnly = false,
 ): PublishStepResult {
   // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
@@ -1401,7 +1402,7 @@ function posted(
     (decision.kind === 'comment' && decision.reason === 'findings')
   // The exception is a review whose minors the mode would approve with comments and that only checks still running
   // held back: it keeps a hold of its own that approves with those comments once the checks pass and every gate holds.
-  const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, notApprovedText)
+  const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, checksRunningOnly)
   const holds =
     p.sensitiveKind === null &&
     input.job.asked === 0 &&
@@ -1898,6 +1899,7 @@ async function liveEffect(
         result.notApproved,
         result.notApprovedSentence,
         result.notRequested,
+        result.checksRunningOnly === true,
       )
     case 'approval_failed': {
       // The record exists, so there is no second attempt: the review is a private draft and an approval that may exist is reconciled later.

@@ -300,6 +300,17 @@ describe('an approval with comments', () => {
       'a conflict beside running checks',
     )
 
+    const behind = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { checks: 'pending', behind: true, requiresUpToDate: 'yes' }),
+      outcome: outcomeOf({ kept: [minor('m1')] }),
+    })
+    assert.equal(
+      (await behind.step()).outcome?.holdsApproval,
+      undefined,
+      'a branch that must be brought up to date beside running checks',
+    )
+
     const failing = build({
       ...APPROVE,
       prState: clearState(HEAD, { checks: 'failing' }),
