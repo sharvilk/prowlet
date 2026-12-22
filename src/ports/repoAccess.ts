@@ -179,6 +179,8 @@ export type RepoAccess = RepoReader & {
 }
 
 export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
+  // `stateFolder` refuses a relative state or home folder before the service starts, so this never fires in a
+  // running service; it keeps a caller that builds the access with some other folder from running git in it.
   if (!isAbsolute(deps.clonesDir))
     throw new Error(`the clones folder must be an absolute path: ${deps.clonesDir}`)
   const env = gitEnvFor(deps.env)
@@ -195,16 +197,19 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   /**
    * `dir` is the clone's git directory, named with `--git-dir` and never `-C`: with `-C`, a clone folder that
    * exists but is not a repository makes git walk up the folders above it and run in whatever repository it
-   * finds there. Null is for a command that names its own target (clone), the only one that may give a `cwd`:
-   * with no git directory and a working folder inside some repository, any other command would run there. The
-   * returned promise rejects for a relative `dir` or a `cwd` on any other command.
+   * finds there. Null is for a command that names its own target (clone), the only one that may run without a
+   * git directory or be given a `cwd`: with neither, any other command would run in the working folder and find
+   * whatever repository lies above it. The returned promise rejects for a relative `dir`, for a null `dir` on
+   * any command but clone, and for a `cwd` on any command but clone.
    */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
     // git runs with the clone as its working folder, so a relative `--git-dir` would be read from inside it.
     if (dir !== null && !isAbsolute(dir))
       throw new Error(`the clone's git directory must be absolute: ${dir}`)
-    if (options.cwd !== undefined && args[0] !== 'clone')
-      throw new Error(`only git clone may be given a working folder, not git ${args[0] ?? ''}`)
+    if ((dir === null || options.cwd !== undefined) && args[0] !== 'clone')
+      throw new Error(
+        `only git clone may run without a git directory or with a working folder, not git ${args[0] ?? ''}`,
+      )
     const where = dir === null ? [] : ['--git-dir', dir]
     try {
       const ran = await deps.processes.run(

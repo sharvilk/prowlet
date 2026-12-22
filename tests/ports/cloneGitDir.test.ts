@@ -174,10 +174,12 @@ describe('the clone path', () => {
     assert.deepEqual(calls, [])
   })
 
-  it('refuses a working folder on any command but clone, so a null directory cannot walk up', async () => {
+  it('refuses a null git directory and a working folder on any command but clone, so no call can walk up', async () => {
     const w = await world()
     const { processes, calls } = recording()
     const access = w.access(processes)
+    await assert.rejects(access.git(null, ['rev-parse']), /only git clone/)
+    await assert.rejects(access.git(null, ['rev-parse', '--absolute-git-dir']), /only git clone/)
     await assert.rejects(
       access.git(null, ['rev-parse', '--is-bare-repository'], { cwd: dir }),
       /only git clone/,
@@ -187,6 +189,10 @@ describe('the clone path', () => {
       /only git clone/,
     )
     assert.deepEqual(calls, [])
+    // the clone, the one null-directory call, still runs
+    const next = recording()
+    assert.equal((await w.access(next.processes).prepare(w.pull)).ok, true)
+    assert.equal(next.calls.filter((c) => subcommandOf(c.args) === 'clone').length, 1)
   })
 
   it('refuses a clones folder that is not absolute when the access is made', async () => {

@@ -10,7 +10,7 @@
 //     profile/                 the owner's notes (profile.ts, core/memory.ts)
 
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
 import type {
@@ -53,10 +53,13 @@ export const MAX_CONFIG_BYTES = 256 * 1024
 export const STATE_HOME_REFUSAL =
   'PROWLET_HOME must be an absolute path; it is set to a relative one'
 
-/** `$PROWLET_HOME` is set to something that is not an absolute path. The message never echoes the value. */
+export const HOME_FOLDER_REFUSAL =
+  'the home folder must be an absolute path; HOME is set to a relative one'
+
+/** `$PROWLET_HOME`, or the home folder when it is what the state folder hangs from, is not an absolute path. The message never echoes the value. */
 export class StateHomeError extends Error {
-  constructor() {
-    super(STATE_HOME_REFUSAL)
+  constructor(message: string = STATE_HOME_REFUSAL) {
+    super(message)
     this.name = 'StateHomeError'
   }
 }
@@ -64,14 +67,19 @@ export class StateHomeError extends Error {
 /**
  * The state folder: `$PROWLET_HOME` when it is an absolute path, else `<home>/.prowlet`. An empty
  * value counts as unset; any other value that is not absolute throws `StateHomeError`, so a
- * relative setting never silently lands in the real folder.
+ * relative setting never silently lands in the real folder. A relative home folder (a relative
+ * `HOME`) is refused the same way when it is the one in use, so every path under the state folder,
+ * the clones folder included, is absolute in a running service.
  */
 export function stateFolder(
   env: Readonly<Record<string, string | undefined>>,
   home: string,
 ): string {
   const override = env['PROWLET_HOME']
-  if (override === undefined || override === '') return join(home, '.prowlet')
+  if (override === undefined || override === '') {
+    if (!isAbsolute(home)) throw new StateHomeError(HOME_FOLDER_REFUSAL)
+    return join(home, '.prowlet')
+  }
   if (!override.startsWith('/')) throw new StateHomeError()
   return override
 }

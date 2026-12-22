@@ -1193,12 +1193,16 @@ carries its own `release`, which `answerTurn` calls in a `finally` (and `buildAs
 The reason is what `-C` does when the clone folder exists but is not a repository: git looks for a repository in that folder, and when it
 finds none it walks up the folders above and runs in the first repository it finds. A clone folder inside a home folder kept
 in git would then be fetched into, written to by `update-ref`, or read for a diff as if it were the clone. `--git-dir` takes the
-folder as the repository or fails (`not a git repository`), so every clone operation on a folder that is not a repository fails (a missing folder fails the same way, with
-`cannot change to` under `-C` and `not a git repository` under `--git-dir`) and nothing outside the clone is touched. The clone's path is always absolute (the state folder is `$PROWLET_HOME`, which must be
-absolute, or the home folder's `.prowlet`), because git runs with the clone as its working folder and would read a relative
-`--git-dir` from inside it; `createRepoAccess` throws at start for a clones folder that is not absolute, and `git(dir, ...)` rejects when `dir` is not
-absolute. `git(...)` also rejects a `cwd` option on any command but `clone`: with no git directory, a working folder inside some
-repository would make another command run there. The only calls without it name their own target: `git clone --bare` (the new folder) and
+folder as the repository or fails (`not a git repository`), so every clone operation on a folder that is not a repository fails and nothing outside the
+clone is touched. A missing folder fails earlier for `git(dir, ...)` calls, because the process is started with the clone as its working folder and
+the start itself fails (no git output at all, a failed call); only the checkout's first call, which runs from the caller's folder, gets git's own
+`not a git repository`. The clone's path is always absolute: the state folder is `$PROWLET_HOME`, which must be
+absolute, or the home folder's `.prowlet`, and `stateFolder` refuses a relative home folder (a relative `HOME`) the same way it refuses a
+relative `PROWLET_HOME`: one stderr line, exit code 2, before the service or any command starts. Git runs with the clone as its working
+folder and would read a relative `--git-dir` from inside it; `createRepoAccess` throws for a clones folder that is not absolute (a defence:
+`stateFolder` guarantees it, so it never fires in a running service), and `git(dir, ...)` rejects when `dir` is not
+absolute. `git(...)` also rejects a null `dir` on any command but `clone`, and a `cwd` option on any command but `clone`: with no git directory,
+the command would run in the working folder (the clones folder, or the `cwd` given) and find whatever repository lies above it. The only calls without it name their own target: `git clone --bare` (the new folder) and
 `git init` (the checkout's private scratch repository). The checkout's other commands run in that scratch repository, which
 they name through `GIT_DIR` in their environment, with the clone attached as an alternate object store, so none of them
 searches upward either. Clones are bare, so a work tree is never needed on one; the only work tree is the checkout's own
@@ -1523,6 +1527,10 @@ $ PROWLET_HOME=state prowlet status; echo $?
 prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
 2
 ```
+
+The home folder gets the same check when the state folder hangs from it (no `PROWLET_HOME`, or an empty one): a relative home
+folder (`os.homedir()` returns a relative `HOME` unchecked) is refused with `prowlet: the home folder must be an absolute path; HOME is set to a relative one` and exit code 2, so
+the service never starts with a relative clones folder.
 
 ## profile.ts: the owner's notes folder
 
