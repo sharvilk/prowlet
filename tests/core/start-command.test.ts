@@ -698,6 +698,27 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.equal(store.listJobs(['done']).length, 1)
   })
 
+  it('a [review] setting changed while the service runs reaches the next review', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[review]\ntrace = true\n`
+    enqueue(1)
+    enqueue(2)
+    let calls = 0
+    r.state.reviewer = () => {
+      calls++
+      if (calls === 1) r.state.config = `${CONFIG}[review]\ntrace = false\n`
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1', 'acme/api#2'])
+    assert.deepEqual(
+      r.optionsSeen.map((o) => o.trace),
+      [true, false],
+    )
+  })
+
   it('a file that no longer reads keeps the last good settings and adds one history row until it is fixed', async () => {
     const r = rig()
     r.state.config = LISTED('acme/api')

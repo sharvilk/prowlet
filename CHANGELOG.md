@@ -57,6 +57,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 
+### Fixed
+
+- Editing the `[review]` table of `config.toml` (`trace`, `trace_model`, `tiebreak_model`, `lenses_disagree`) while the
+  service runs now takes effect on the next review. Before, those edits waited for a restart, although the schedule,
+  limits, timeouts and retries already applied within a turn.
+
 ## [0.1.0-beta.15] - 2026-12-21
 
 ### Added
