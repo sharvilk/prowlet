@@ -846,11 +846,11 @@ export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_r
 /** One job's pass rows, through the unique key on (job, attempt, pass); exported so a test can read its query plan. */
 export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORDER BY at, id'
 
-/** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 /** When PRowlet first found a pull request (see `pullFirstSeenAt`); the primary key makes it one lookup. */
 export const PULL_FIRST_SEEN_SQL =
   'SELECT first_seen_at AS first_seen FROM pr_checks WHERE repo = ? AND number = ?'
 
+/** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
 

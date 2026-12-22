@@ -115,6 +115,8 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       now,
       config.schedule.dailyCap,
       rows,
+      [],
+      firstReviewWaits(store, config.watch, now).until,
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)

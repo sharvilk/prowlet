@@ -385,6 +385,8 @@ export type InboxInput = {
   jobs: readonly QueuedJob[]
   state: WatchState
   now: number
+  /** The queued first reviews still waiting for their head to stand still, by job id, with the time each may start; absent when the caller has none. */
+  firstWaits?: ReadonlyMap<number, number>
   /** What Home reads beyond the lists; absent in a caller that has none (every figure then counts nothing). */
   home?: HomeSource
 }
@@ -456,6 +458,7 @@ export function itemOf(
   now: number,
   jobs: readonly QueuedJob[] = [],
   held: 'paused' | 'usage_limit' | null = null,
+  firstWaits?: ReadonlyMap<number, number>,
 ): InboxItem {
   const at = stamp(n)
   return {
@@ -470,7 +473,16 @@ export function itemOf(
     at,
     ageMs: Math.max(0, now - at),
     url: pullRequestLink(n.repo, n.number),
-    review: n.repo === null || n.number === null ? null : reviewNow(jobs, n.repo, n.number, held),
+    review:
+      n.repo === null || n.number === null
+        ? null
+        : reviewNow(
+            jobs,
+            n.repo,
+            n.number,
+            held,
+            firstWaits === undefined ? undefined : { until: firstWaits, now },
+          ),
   }
 }
 
@@ -547,10 +559,11 @@ function finishedOf(
   now: number,
   jobs: readonly QueuedJob[],
   hold: 'paused' | 'usage_limit' | null,
+  firstWaits?: ReadonlyMap<number, number>,
 ): FinishedLists {
   const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
     (source?.finished[kind] ?? []).slice(0, HOME_FINISHED_ROWS).map((n) => {
-      const item = itemOf(n, now, jobs, hold)
+      const item = itemOf(n, now, jobs, hold, firstWaits)
       return {
         id: item.id,
         kind: item.kind,
@@ -576,6 +589,7 @@ function finishedOf(
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
   const hold = reviewHold(state, now)
+  const firstWaits = input.firstWaits
   const waiting = input.waiting
     .slice(0, INBOX_CANDIDATE_LIMIT)
     .filter((n) => isWaiting(n, state))
@@ -587,7 +601,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
-  const needsYou = live.map((n) => itemOf(n, now, jobs, hold))
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
@@ -610,7 +624,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
-    finished: finishedOf(source, now, jobs, hold),
+    finished: finishedOf(source, now, jobs, hold, input.firstWaits),
     finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
       repo: cleanRepo(r.repo) ?? r.repo,
       n: r.n,
@@ -640,7 +654,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
     needsYou,
-    recent: recent.map((n) => itemOf(n, now, jobs, hold)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits)),
     health,
     home,
   }
@@ -677,6 +691,8 @@ export function readInbox(
   rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
   /** The repositories the settings name (`owner/name`), so the sidebar lists them even when they are quiet. */
   watched: readonly string[] = [],
+  /** The queued first reviews still waiting for their head to stand still (`firstReviewWaits`), by job id. */
+  firstWaits?: ReadonlyMap<number, number>,
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -690,6 +706,7 @@ export function readInbox(
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
       state,
       now,
+      ...(firstWaits === undefined ? {} : { firstWaits }),
       home: {
         zone,
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),

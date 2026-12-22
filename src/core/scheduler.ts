@@ -22,6 +22,7 @@ import type { Timeouts } from './giveUp.js'
 import type { Limits } from './limits.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
+import { minutesLeft } from './firstReviewWait.js'
 import { stillHeadWords } from './stateWords.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
@@ -312,16 +313,9 @@ export function decide(input: DecideInput): NextAction {
       reason: input.pausedFor === 'usage-limit' ? 'paused-usage-limit' : 'paused',
     }
   }
-  if (input.queued === 0) {
-    const ready = input.firstReviewReadyAt
-    if (ready === undefined || ready === null || ready <= now) return { action: 'idle' }
-    return {
-      action: 'wait',
-      until: ready,
-      reason: 'first-review-wait',
-      minutesLeft: Math.max(1, Math.ceil((ready - now) / 60_000)),
-    }
-  }
+  const ready = input.firstReviewReadyAt
+  const stillWaiting = ready !== undefined && ready !== null && ready > now
+  if (input.queued === 0 && !stillWaiting) return { action: 'idle' }
 
   const blocks: ({ until: number } & WaitReason)[] = []
   const pause = input.usagePause
@@ -359,6 +353,14 @@ export function decide(input: DecideInput): NextAction {
       reason: 'daily-cap',
       cap: config.dailyCap,
       done: input.reviewsToday,
+    })
+  }
+  // with nothing else ready, the wait for a head to stand still is one more hold, and the longest hold is the one named
+  if (input.queued === 0 && stillWaiting) {
+    blocks.push({
+      until: ready,
+      reason: 'first-review-wait',
+      minutesLeft: minutesLeft(ready, now),
     })
   }
   let latest: ({ until: number } & WaitReason) | undefined

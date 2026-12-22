@@ -31,7 +31,6 @@ import type { WatchConfig } from '../src/core/watch-scope.js'
 import type { OpenLinksWith } from '../src/core/openLinks.js'
 import type { FileFacts } from '../src/core/runner.js'
 
-/** A clock that only moves when told to. */
 /** Every `acme/*` repository starts its first review at once: for tests that queue a job and expect it to run now. */
 export const NO_FIRST_WAIT: WatchConfig = {
   ...DEFAULT_WATCH_CONFIG,
@@ -39,6 +38,7 @@ export const NO_FIRST_WAIT: WatchConfig = {
   repos: [{ pattern: 'acme/*', settings: { firstReviewWaitMinutes: 0 } }],
 }
 
+/** A clock that only moves when told to. */
 export function fixedClock(start = 1000): { now(): number; set(ms: number): void } {
   let current = start
   return { now: () => current, set: (ms) => void (current = ms) }

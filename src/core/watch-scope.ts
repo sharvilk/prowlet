@@ -7,12 +7,12 @@ import { DEFAULT_REQUEST_LEVELS, REQUEST_LEVEL_VALUES } from './changeRequest.js
 import type { RequestLevel, RequestLevels } from './changeRequest.js'
 import type { RepoKey } from './watch-types.js'
 
-/** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 /** How long a new pull request's head must stand still before its first review starts, unless `first_review_wait_minutes` says otherwise. */
 export const DEFAULT_FIRST_REVIEW_WAIT_MINUTES = 5
 /** The longest `first_review_wait_minutes`: also the ceiling on any first review's wait, counted from when PRowlet first saw the pull request. */
 export const MAX_FIRST_REVIEW_WAIT_MINUTES = 30
 
+/** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
 /** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */

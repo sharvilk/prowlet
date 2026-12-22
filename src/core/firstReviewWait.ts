@@ -59,7 +59,8 @@ export function firstReviewWaits(
   const until = new Map<number, number>()
   let earliest: number | null = null
   for (const job of store.listJobs(['queued'])) {
-    if (!waitsForStillHead(job)) continue
+    // a job stamped after `now` means the clock was set back: it does not wait for a time that has not come
+    if (!waitsForStillHead(job) || job.createdAt > now) continue
     const { allowed, settings } = resolveRepo(watch, job.repo)
     // a repository that left the allow-list does not wait: the claim drops its job at once
     const minutes = settings.firstReviewWaitMinutes

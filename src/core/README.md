@@ -664,7 +664,11 @@ Claude Code session is open (checked again soon)". A `review_model` that is not 
 The decision reads only stored times: `jobs.created_at` (the clock of the head's own job, so a restart cannot reset it)
 and `pr_checks.first_seen_at` (the pull request's first sighting, for the ceiling). There is no timer or map per pull
 request: the scheduler asks again at its own pace, and a waiting job's turn comes back by itself when the time passes.
-The ceiling is the constant `FIRST_REVIEW_CEILING_MS` (30 minutes), also the largest `first_review_wait_minutes`; it is
+A dry run (`createScheduling({ dry })`, `claimReviewJob(deps, true)`) never waits. A job stamped after `now` (the clock was set
+back) does not wait. The pull request's first sighting is read under the job's repository key; `pr_checks` is keyed by the
+name the pull request was listed under, which differs only after a repository rename, and then the lookup finds nothing and
+the ceiling counts from the head's own job. A force-push undone brings back a head whose job row is reused, so it does not
+wait again. The ceiling is the constant `FIRST_REVIEW_CEILING_MS` (30 minutes), also the largest `first_review_wait_minutes`; it is
 not a setting because a longer one would only starve a busy pull request. Nothing about a waiting job reaches the
 history. A pull request that closes, is merged or leaves the owner's list while its job waits has the job dropped by the
 same refusal that drops any waiting job (see "A refusal after queueing"); a job whose repository left the allow-list

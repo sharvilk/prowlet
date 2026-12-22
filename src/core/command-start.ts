@@ -171,9 +171,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     const config = read.config
     if (JSON.stringify(config) === JSON.stringify(state.config)) return
     const scheduleChanged =
-      JSON.stringify([config.schedule, config.limits, config.timeouts, config.retries]) !==
+      JSON.stringify([
+        config.schedule,
+        config.watch,
+        config.limits,
+        config.timeouts,
+        config.retries,
+      ]) !==
       JSON.stringify([
         state.config.schedule,
+        state.config.watch,
         state.config.limits,
         state.config.timeouts,
         state.config.retries,

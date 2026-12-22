@@ -9,12 +9,13 @@ import {
   firstReviewWaits,
   waitsForStillHead,
 } from '../../src/core/firstReviewWait.js'
-import { describeNextAction } from '../../src/core/scheduler.js'
+import { decide, describeNextAction } from '../../src/core/scheduler.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { stateWords } from '../../src/core/stateWords.js'
-import { reviewNow } from '../../src/core/views.js'
+import { itemOf, reviewNow } from '../../src/core/views.js'
+import type { StoredNotification } from '../../src/core/notifications.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig, resolveRepo } from '../../src/core/watch-scope.js'
@@ -174,6 +175,11 @@ describe('the wait before a first review', () => {
     assert.equal(narrowed.ok, true)
     if (!narrowed.ok) return
     assert.equal(waits(T0, narrowed.config).ids.length, 0)
+  })
+
+  it('a clock set back does not stretch the wait: a job stamped in the future does not wait', () => {
+    record(1, 'a1', T0)
+    assert.equal(waits(T0 - 24 * 60 * MIN).ids.length, 0)
   })
 
   it('keeps nothing per pull request in memory: a look leaves no timer and returns fresh values', () => {
@@ -340,5 +346,53 @@ describe('where the wait shows', () => {
       'Queued for review · place 1 · waiting for the head to stand still (3 min left)',
     )
     assert.match(words?.next ?? '', /30 minutes/)
+  })
+})
+
+describe('the wait among the other holds, and on the inbox rows', () => {
+  const base = {
+    now: T0,
+    config: { ...DEFAULT_SCHEDULE, timeZone: 'UTC' },
+    queued: 0,
+    running: false,
+    paused: false,
+    reviewsToday: 0,
+    usagePause: null,
+    interactive: 'closed' as const,
+  }
+
+  it('names the longest hold: a throttle that outlasts the wait is the one shown, and the wait when it is longest', () => {
+    const throttled = decide({
+      ...base,
+      firstReviewReadyAt: T0 + 3 * MIN,
+      throttleUntil: T0 + 60 * MIN,
+    })
+    assert.equal(throttled.action === 'wait' && throttled.reason, 'throttle')
+    const waiting = decide({
+      ...base,
+      firstReviewReadyAt: T0 + 3 * MIN,
+      throttleUntil: T0 + MIN,
+    })
+    assert.equal(waiting.action === 'wait' && waiting.reason, 'first-review-wait')
+  })
+
+  it('an inbox row carries the same wait and place as the pull request page', () => {
+    record(1, 'a1', T0)
+    const jobs = store.listJobs(['queued'])
+    const now = T0 + 2 * MIN
+    const note = {
+      id: 1,
+      jobId: null,
+      kind: 'posted',
+      repo: REPO,
+      number: 1,
+      title: 't',
+      summary: null,
+      counts: null,
+      notifiedAt: now,
+      createdAt: now,
+    } as unknown as StoredNotification
+    const item = itemOf(note, now, jobs, null, waits(now).until)
+    assert.deepEqual(item.review, { state: 'queued', place: 1, waitMinutes: 3 })
   })
 })

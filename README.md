@@ -478,7 +478,10 @@ pull request that is pushed to every few minutes still gets its review: it is no
 starves the pull request and `first_review_wait_minutes` cannot exceed it. The wait is decided from times stored in
 the state database each time the queue is looked at, so a restart neither resets it nor starts a review early, and
 nothing is held in memory per pull request. A pull request closed, merged or taken off your list while it waits is
-dropped as usual and never reviewed. The history says nothing while a job waits; the window shows it as
+dropped as usual and never reviewed. A new head restarts the wait; a head PRowlet already had (a force-push undone)
+reuses its earlier job and does not wait a second time. `prowlet run --once --dry` and `prowlet start --dry` never wait,
+and `prowlet status` cannot tell whether the running service is a dry one, so against a dry service it still shows the
+wait a live one would apply. A clock set back never stretches a wait. The history says nothing while a job waits; the window shows it as
 "Queued for review · place N · waiting for the head to stand still (N min left)".
 
 `first_review_wait_minutes` goes in a repository's `[repos."owner/name"]` entry (or `owner/*`): whole minutes, 0 to

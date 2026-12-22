@@ -57,7 +57,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 - A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
-  minutes from when PRowlet first saw the pull request. A push in that time starts the wait again, so a burst of
+  minutes from when PRowlet first saw the pull request. A push of a new head in that time starts the wait again (a head PRowlet already had, such as a force-push undone, does not wait a second time), so a burst of
   pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
   (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
   `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
