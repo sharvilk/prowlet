@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import type { Limits } from '../../src/core/limits.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
 import type { PanelOptions } from '../../src/core/panel.js'
 import { nodeProcesses } from '../../src/ports/process.js'
@@ -94,7 +95,7 @@ const github = (): FakeGithub => {
 }
 
 /** An origin whose pull request has a head A (all three files changed), then pushes of the kinds the tests need. */
-async function world(name: string) {
+async function world(name: string, limits: Limits = NO_LIMITS) {
   const root = join(dir, name)
   const origin = join(root, 'origin')
   await mkdir(origin, { recursive: true })
@@ -131,8 +132,20 @@ async function world(name: string) {
   await writeFile(claude, STUB(record))
   await chmod(claude, 0o755)
   const env = { HOME: root, PATH: process.env.PATH }
+  const diffArgs: string[][] = []
   const runner = gitReviewRunner({
-    processes: nodeProcesses,
+    processes: {
+      run: (file, args, startOptions) => {
+        if (
+          args.includes('diff') &&
+          args.includes('--no-textconv') &&
+          !args.includes('--name-only')
+        ) {
+          diffArgs.push([...args])
+        }
+        return nodeProcesses.run(file, args, startOptions)
+      },
+    },
     workspace: nodeWorkspace(nodeProcesses, env, root),
     programs: {
       find: (program, pathValue, excludeRoot) =>
@@ -143,7 +156,7 @@ async function world(name: string) {
     env,
     clonesDir: join(root, 'clones'),
     maxClonesBytes: 1024 ** 3,
-    limits: NO_LIMITS,
+    limits,
     timeouts: DEFAULT_TIMEOUTS,
     claudeFile: claude,
     remoteUrl: () => `file://${origin}`,
@@ -171,7 +184,9 @@ async function world(name: string) {
       .map((line) => JSON.parse(line) as string)
   const flag = (path: string) => writeFile(`${record}.finding`, path)
   const trouble = (kind: 'bad' | 'forbidden' | 'hang') => writeFile(`${record}.trouble`, kind)
-  return { origin, base, headA, push, runner, job, prompts, flag, trouble, root }
+  /** The arguments of every `git diff` the runner made, in order (the file list excluded). */
+  const diffs = (): string[][] => diffArgs
+  return { origin, base, headA, push, runner, job, prompts, flag, trouble, root, diffs }
 }
 
 const earlier: EarlierFinding = {
@@ -200,6 +215,8 @@ const since = (w: { headA: string; base: string }) => ({
   baseSha: w.base,
   files: ['other.txt'],
 })
+const shortIds = /^index [0-9a-f]{7}\.\.[0-9a-f]{7} /m
+const longIds = /^index [0-9a-f]{40}\.\.[0-9a-f]{40}/m
 const finderPrompts = (all: string[]): string[] =>
   all.filter((prompt) => !prompt.startsWith('Below are'))
 
@@ -429,7 +446,7 @@ describe('the review runner in "reuse" mode', () => {
     assert.equal(result.panel.scope, 'unchanged')
   })
 
-  it('shows the model full-length blob ids with `since`, and git default short ones without', async () => {
+  it('compares full-index diffs of both heads, but the model reads git default ids in every mode', async () => {
     const withSince = await world('indexSince')
     await withSince.flag('app.txt')
     const headB = await withSince.push({ 'app.txt': 'one\nA\nB\n' })
@@ -439,8 +456,20 @@ describe('the review runner in "reuse" mode', () => {
     )
     assert.ok(delta.ok, JSON.stringify(delta))
     assert.equal(delta.panel.scope, 'delta')
-    const longIds = /^index [0-9a-f]{40}\.\.[0-9a-f]{40} /m
-    assert.ok(finderPrompts(await withSince.prompts()).some((prompt) => longIds.test(prompt)))
+    const shown = await withSince.prompts()
+    assert.ok(finderPrompts(shown).some((prompt) => shortIds.test(prompt)))
+    for (const prompt of shown) assert.doesNotMatch(prompt, longIds)
+    const made = withSince.diffs()
+    assert.equal(
+      made.filter((args) => !args.includes('--full-index')).length,
+      1,
+      'one default diff',
+    )
+    assert.equal(made.filter((args) => args.includes('--full-index')).length, 2, 'the two compared')
+    assert.ok(
+      made[0] !== undefined && !made[0].includes('--full-index'),
+      'the review diff comes first',
+    )
 
     const without = await world('indexFull')
     const headC = await without.push({ 'app.txt': 'one\nA\nB\n' })
@@ -449,9 +478,28 @@ describe('the review runner in "reuse" mode', () => {
     const prompts = finderPrompts(await without.prompts())
     assert.ok(prompts.length > 0)
     for (const prompt of prompts) {
-      assert.match(prompt, /^index [0-9a-f]{7}\.\.[0-9a-f]{7} /m)
-      assert.doesNotMatch(prompt, /^index [0-9a-f]{40}\./m)
+      assert.match(prompt, shortIds)
+      assert.doesNotMatch(prompt, longIds)
     }
+    assert.equal(without.diffs().length, 1)
+    assert.ok(without.diffs().every((args) => !args.includes('--full-index')))
+  })
+
+  it('reviews a follow-up whose default diff just fits max_diff_chars, though full ids would not', async () => {
+    const limits: Limits = { ...NO_LIMITS }
+    const w = await world('limitFits', limits)
+    const head = await w.push({ 'app.txt': 'one\nA\nB\n' })
+    const plain = (await git(w.origin, 'diff', `${w.base}...${head}`)).length + 1
+    const wide = (await git(w.origin, 'diff', '--full-index', `${w.base}...${head}`)).length + 1
+    assert.ok(wide > plain, 'full ids make the diff longer')
+    limits.maxDiffChars = plain
+    const result = await w.runner(w.job(head), options({ earlier: [earlier], since: since(w) }))
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(
+      result.panel.scope,
+      undefined,
+      'the compared diffs are over the limit, so the review is full',
+    )
   })
 
   it('without `since` (mode "full") reads the whole pull request and is told nothing of a follow-up', async () => {

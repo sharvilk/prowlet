@@ -1248,9 +1248,11 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
     ─► git diff [--full-index] --no-ext-diff --no-textconv <base>...<head>      over `max_diff_chars` (when set) or over the 4,000,000
                                                                  characters the pre-trust scan reads ─► failure `too-big`, no retry,
                                                                  before any pass (a cut scan is a hit that can never be posted);
-                                                                 `--full-index` only when the review has a `since` (`[rereview]
-                                                                 mode = "reuse"`): that diff and the earlier head's are compared,
-                                                                 and need exact blob ids; any other review's diff is git's default
+                                                                 the review's own diff is always git's default; `--full-index` is
+                                                                 added only to the two extra diffs a review with a `since`
+                                                                 (`[rereview] mode = "reuse"`) makes to compare patches (the earlier
+                                                                 head's and this head's); either failing or being over a limit makes
+                                                                 the review a full one, on the default diff
     ─► git diff --name-only -z <base>...<head>                   the changed files as git lists them (new path of a rename);
                                                                  a list cut at the output cap ─► `too-big` before any pass, "the pull
                                                                  request changes more files than PRowlet can list for one review;

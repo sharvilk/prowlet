@@ -30,7 +30,7 @@ export type RepoReader = {
   release(pull: PullCommits): Promise<void>
   /**
    * `git diff <base>...<head>` as text; `maxDiffChars` is the owner's review limit when set, else null. With
-   * `fullIndex` the `index` lines carry full-length blob ids (the diffs a follow-up compares); without it the diff is
+   * `fullIndex` the `index` lines carry full-length blob ids (the extra diffs a follow-up makes to compare patches, never the review's own); without it the diff is
    * exactly what git prints by default.
    */
   diff(

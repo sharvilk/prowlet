@@ -123,6 +123,27 @@ describe('patchesByPath', () => {
       )
     })
 
+    it('cuts a delta from the shown diff, not from the compared diffs', () => {
+      const before = patch('a.ts', '1', OLD_A) + patch('z.ts', '2', OLD_A)
+      const after = patch('a.ts', '1', OLD_A) + patch('z.ts', '3', NEW_A)
+      const shown = patch('a.ts', '1') + patch('z.ts', '3')
+      const decided = decideSince({
+        before,
+        after,
+        shown,
+        sameBase: true,
+        findingFiles: [],
+        changedFiles: ['a.ts', 'z.ts', 'y.ts'],
+      })
+      assert.equal(decided.kind, 'delta')
+      const text = decided.kind === 'delta' ? decided.diff : ''
+      assert.ok(text.includes('diff --git a/z.ts'))
+      assert.ok(
+        !text.includes(NEW_A),
+        'the compared diffs carry the long ids; the shown one does not',
+      )
+    })
+
     it('makes decideSince list a pull request whose only change is the swapped binary', () => {
       const text = patch('a.ts', '1')
       const input = {

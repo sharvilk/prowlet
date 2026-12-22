@@ -19,7 +19,9 @@
 //        │     review ends too-big, before any pass, since a cut scan is a hit that can never be posted)
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
 //        └► `options.since` set (a follow-up in "reuse" mode)? hold the earlier reviewed head and base in the clone
-//        │     (fetched once by id when absent), git diff <earlier base>...<earlier head>, and compare the two diffs file by
+//        │     (fetched once by id when absent), git diff --full-index <earlier base>...<earlier head> and the same for the
+//        │     current pair (full-length blob ids, for the comparison only; the review reads the default diff above, so its
+//        │     size is judged as in mode "full"), and compare those two file by
 //        │     file (core/sinceLast.ts): same patches and base ─► `unchanged` (no pass, the earlier findings stand);
 //        │     else the files whose patch changed plus the files the earlier findings are about ─► `delta`; any step
 //        │     that fails, or a delta that is every changed file, ─► the whole pull request, as without `since`
@@ -270,8 +272,6 @@ export function gitReviewRunner(deps: {
         job.headSha,
         deps.limits.maxDiffChars,
         signal,
-        // Only a follow-up that compares patches needs exact blob ids; any other review's diff is git's default.
-        { fullIndex: options.since !== undefined },
       )
       if (!diff.ok) {
         const { failure } = diff
@@ -300,6 +300,8 @@ export function gitReviewRunner(deps: {
         const held = await access.holdEarlier(pull, options.since, signal)
         if (!held.ok && held.failure.kind === 'aborted') return cancelled()
         if (held.ok) {
+          // The comparison needs exact blob ids, so both heads are diffed again with full-length ids, for the
+          // comparison only: the review itself reads the default diff above, whose size is what the limits judge.
           const before = await access.diff(
             dir,
             options.since.baseSha,
@@ -309,10 +311,17 @@ export function gitReviewRunner(deps: {
             { fullIndex: true },
           )
           if (!before.ok && before.failure.kind === 'aborted') return cancelled()
-          if (before.ok) {
+          const after = before.ok
+            ? await access.diff(dir, job.baseSha, job.headSha, deps.limits.maxDiffChars, signal, {
+                fullIndex: true,
+              })
+            : before
+          if (!after.ok && after.failure.kind === 'aborted') return cancelled()
+          if (before.ok && after.ok) {
             since = decideSince({
               before: before.value,
-              after: diff.value,
+              after: after.value,
+              shown: diff.value,
               sameBase: options.since.baseSha === job.baseSha,
               findingFiles: options.since.files,
               changedFiles,

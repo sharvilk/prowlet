@@ -2,7 +2,8 @@
 // Pure: the diffs are text handed in, and git is run elsewhere (ports/reviewRunner.ts).
 //
 //   earlier review (head A, base a)         this review (head B, base b)
-//   git diff a...A  ──┐                     git diff b...B  ──┐
+//   git diff --full-index a...A  ──┐        git diff --full-index b...B  ──┐   (compared only; the review itself reads
+//                                           git's default diff, and a delta's text is cut from that one)
 //                     ▼                                       ▼
 //              patchesByPath                            patchesByPath      one patch per file, `index` lines left out (a binary's kept)
 //                     └──────────────┬────────────────────────┘
@@ -38,7 +39,7 @@ export type SinceLast = {
   files: readonly string[]
 }
 
-/** An `index` line's new-side blob id (full length: both compared diffs are made with `--full-index`), and its mode if it has one. */
+/** An `index` line's new-side blob id (full length: the compared diffs are made with `--full-index`), and its mode if it has one. */
 const NEW_BLOB = /^index [0-9a-f,]+\.\.([0-9a-f]+)( \d+)?$/
 
 /**
@@ -112,6 +113,11 @@ export type SinceInput = {
   findingFiles: readonly string[]
   /** The files git lists as changed now, in git's order. */
   changedFiles: readonly string[]
+  /**
+   * The diff the review itself reads (git's default ids), which the delta's text is cut from. `before` and `after`
+   * are only compared, and carry full-length blob ids. Left out, the delta is cut from `after`.
+   */
+  shown?: string
 }
 
 /** What a follow-up review reads: nothing (the diff is the same), the files that changed, or the whole pull request. */
@@ -130,8 +136,11 @@ export function decideSince(input: SinceInput): SinceDecision {
   const files = input.changedFiles.filter((path) => wanted.has(comparablePath(path)))
   if (files.length === 0 || files.length >= input.changedFiles.length) return { kind: 'full' }
   // A file git lists that the diff text does not show is not something a delta can vouch for.
-  if (files.some((path) => !after.has(comparablePath(path)))) return { kind: 'full' }
-  const diff = files.map((path) => after.get(comparablePath(path))?.raw ?? '').join('\n')
+  const shown = input.shown === undefined ? after : patchesByPath(input.shown)
+  if (files.some((path) => !after.has(comparablePath(path)) || !shown.has(comparablePath(path)))) {
+    return { kind: 'full' }
+  }
+  const diff = files.map((path) => shown.get(comparablePath(path))?.raw ?? '').join('\n')
   return { kind: 'delta', files, diff: `${diff}\n` }
 }
 

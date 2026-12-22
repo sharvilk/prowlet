@@ -6465,9 +6465,11 @@ and an approval never rests on it.
  PanelOptions.since = { A, A's base, the files F1..Fn are about }
         │
         │ reviewRunner.ts: holdEarlier (A and its base in the clone, fetched once by id when absent),
-        │                  git diff <A's base>...A   and   git diff <B's base>...B     (the same size limits as any diff)
-        │                  (both diffs are made with `--full-index`, so every blob id is 40 characters long; a review without
-        │                  `since` gets git's default diff, as before)
+        │                  the review's own diff is git's default, exactly as in mode "full", and the finders read it;
+        │                  for the comparison only, git diff --full-index <A's base>...A and git diff --full-index
+        │                  <B's base>...B (the same size limits as any diff; every blob id is 40 characters long; either one
+        │                  failing or being over a limit makes the review a full one on the default diff, and a delta's text
+        │                  is cut from the default diff, so the model never reads a 40-character id)
         │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out (a file with no hunk,
         │                  a binary, keeps its new blob id and mode, so a swapped binary is a change; the two new ids are
         │                  the same blob only when they are equal)
