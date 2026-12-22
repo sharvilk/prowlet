@@ -59,9 +59,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- Editing the `[review]` table of `config.toml` (`trace`, `trace_model`, `tiebreak_model`, `lenses_disagree`) while the
-  service runs now takes effect on the next review. Before, those edits waited for a restart, although the schedule,
-  limits, timeouts and retries already applied within a turn.
+- Editing `[review]` (`trace`, `trace_model`, `tiebreak_model`) or `[needs_you] lenses_disagree` in `config.toml` while
+  the service runs now takes effect on the next review. Before, those edits waited for a restart, although the
+  schedule, limits, timeouts and retries already applied within a turn.
 
 ## [0.1.0-beta.15] - 2026-12-21
 
