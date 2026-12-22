@@ -1194,7 +1194,9 @@ The reason is what `-C` does when the clone is damaged or missing: git looks for
 finds none it walks up the folders above and runs in the first repository it finds. A clone folder inside a home folder kept
 in git would then be fetched into, written to by `update-ref`, or read for a diff as if it were the clone. `--git-dir` takes the
 folder as the repository or fails (`not a git repository`), so every clone operation on a damaged or missing folder fails and
-nothing outside the clone is touched. The only calls without it name their own target: `git clone --bare` (the new folder) and
+nothing outside the clone is touched. The clone's path is always absolute (the state folder is `$PROWLET_HOME`, which must be
+absolute, or the home folder's `.prowlet`), because git runs with the clone as its working folder and would read a relative
+`--git-dir` from inside it; `git(dir, ...)` throws when `dir` is not absolute. The only calls without it name their own target: `git clone --bare` (the new folder) and
 `git init` (the checkout's private scratch repository). The checkout's other commands run in that scratch repository, which
 they name through `GIT_DIR` in their environment, with the clone attached as an alternate object store, so none of them
 searches upward either. Clones are bare, so a work tree is never needed on one; the only work tree is the checkout's own

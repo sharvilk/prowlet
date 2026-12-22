@@ -25,6 +25,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
@@ -195,6 +196,9 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
    * for a command that names its own target (clone).
    */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
+    // git runs with the clone as its working folder, so a relative `--git-dir` would be read from inside it.
+    if (dir !== null && !isAbsolute(dir))
+      throw new Error(`the clone's git directory must be absolute: ${dir}`)
     const where = dir === null ? [] : ['--git-dir', dir]
     try {
       const ran = await deps.processes.run(
@@ -376,7 +380,6 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
     const checked = await git(dir, ['rev-parse', '--is-bare-repository'], {
       ...(signal ? { signal } : {}),
-      cwd: deps.clonesDir,
     })
     if (checked.aborted || signal?.aborted) return cancelled
     if (checked.code === null) return refuse('git could not check the local clone')

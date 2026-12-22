@@ -163,6 +163,18 @@ describe('every git call on a clone names its git directory', () => {
   })
 })
 
+describe('the clone path', () => {
+  it('must be absolute, because git runs with the clone as its working folder', async () => {
+    const w = await world()
+    const { processes, calls } = recording()
+    await assert.rejects(
+      w.access(processes).git('clones/acme/api.git', ['rev-parse']),
+      /must be absolute/,
+    )
+    assert.deepEqual(calls, [])
+  })
+})
+
 /** Every ref, HEAD and file under a repository's git folder with its size, so any write shows. */
 async function snapshot(repo: string): Promise<string[]> {
   const gitDir = join(repo, '.git')

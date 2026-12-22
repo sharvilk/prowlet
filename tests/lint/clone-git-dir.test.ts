@@ -4,6 +4,17 @@
 // the two files that build its arguments with the clone named (a third one fails by being new). The calls
 // themselves are checked at run time in tests/ports/cloneGitDir.test.ts. It reads code, not comments, so a
 // sentence that explains why is fine; it sees names, not values, so a `-C` built from pieces is out of its scope.
+//
+// What it does not see, plainly:
+//   - A git start through a variable (`.run(GIT, ...)` or a path held in a variable) is not seen; only a literal
+//     'git' as the first argument of `spawn`, `execFile`, `execFileSync` or `run` is.
+//   - Inside the two allowed files, a second start that bypasses `git()` is caught only when it has a literal
+//     `-C`; nothing here checks that `--git-dir` is present. The run-time recorder in tests/ports/cloneGitDir.test.ts
+//     covers the calls the tests make.
+//   - Any `-C` literal in src that is not git's, such as `tar -C`, trips the `-C` check. The rule is to rename the
+//     collision, not to loosen the gate.
+//   - The run-time recorder accepts `GIT_DIR` in a call's environment as naming the git directory, so an ambient
+//     `GIT_DIR` would satisfy it.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -18,7 +29,7 @@ const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
 export const GIT_STARTERS = [join('ports', 'repoAccess.ts'), join('ports', 'workspace.ts')]
 
 const DASH_C = /(['"`])-C\1/
-const STARTS_GIT = /\.run\(\s*(['"`])git\1/
+const STARTS_GIT = /\b(?:spawn|execFile\w*|run)\(\s*(['"`])git\1/
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -62,5 +73,24 @@ describe('git on a clone', () => {
     )
     assert.deepEqual(strays('ports/x.ts', "const flags = ['-Cx', '--color']"), [])
     assert.deepEqual(strays('ports/x.ts', "await processes.run('gh', args, {})"), [])
+  })
+
+  it('sees spawn, execFile, execFileSync and a bare run of git, and not their look-alikes', () => {
+    assert.deepEqual(strays('ports/x.ts', "spawn('git', args)"), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', "const c = child.spawn( 'git', args)"), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', 'await execFile("git", args)'), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', 'execFileSync(`git`, args)'), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', "await run('git', args)"), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', "spawn('git', args)\nconst a = ['-C', d]"), [
+      '-C',
+      'starts git',
+    ])
+    assert.deepEqual(strays(GIT_STARTERS[1] as string, "execFileSync('git', args)"), [])
+    assert.deepEqual(strays('ports/x.ts', "run('github', args)"), [])
+    assert.deepEqual(strays('ports/x.ts', "spawn('gitignore', args)"), [])
+    assert.deepEqual(strays('ports/x.ts', "const f = 'gitignore'"), [])
+    assert.deepEqual(strays('ports/x.ts', "// run('git', args) is not allowed here"), [])
+    assert.deepEqual(strays('ports/x.ts', "await processes.spawn('gh', args)"), [])
+    assert.deepEqual(strays('ports/x.ts', "await rerun('git', args)"), [])
   })
 })
