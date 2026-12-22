@@ -1188,6 +1188,22 @@ commits uses the same rules. The review runner is its first caller and behaves a
 succeed has already released for itself. `release` never rejects. The review runner releases in a `finally`; a question's context
 carries its own `release`, which `answerTurn` calls in a `finally` (and `buildAskContext` calls itself when it ends with no context).
 
+**Every git call on a clone names the clone's git directory.** `git(dir, ...)` runs `git --git-dir <dir> <args>`, never
+`git -C <dir>`, and so do the checkout's first call (`workspace.ts`, which asks the clone where its objects are) and the tidy.
+The reason is what `-C` does when the clone is damaged or missing: git looks for a repository in that folder, and when it
+finds none it walks up the folders above and runs in the first repository it finds. A clone folder inside a home folder kept
+in git would then be fetched into, written to by `update-ref`, or read for a diff as if it were the clone. `--git-dir` takes the
+folder as the repository or fails (`not a git repository`), so every clone operation on a damaged or missing folder fails and
+nothing outside the clone is touched. The only calls without it name their own target: `git clone --bare` (the new folder) and
+`git init` (the checkout's private scratch repository). The checkout's other commands run in that scratch repository, which
+they name through `GIT_DIR` in their environment, with the clone attached as an alternate object store, so none of them
+searches upward either. Clones are bare, so a work tree is never needed on one; the only work tree is the checkout's own
+scratch folder, written by `checkout-index --prefix`. `nodeWorkspace.checkout(repoDir, ...)` therefore takes the clone's git
+directory (for PRowlet's bare clones, the clone folder itself; for an ordinary repository, its `.git` folder). Two gates keep
+this true: `tests/lint/clone-git-dir.test.ts` fails on a `-C` in the source or on a new file that starts git, and
+`tests/ports/cloneGitDir.test.ts` records every git call of prepare, diff, changed files, release with its tidy and checkout against real git, and runs
+the same operations on a damaged clone folder inside another repository, comparing that repository's refs and files before and after.
+
 Every step answers `{ ok: true, value }` or `{ ok: false, failure }`. A failure is `aborted` (a stop request landed during a git
 call, never a refusal), `moved` (the pull ref now names another commit than the one asked for), `diff-past-limit`,
 `too-many-files`, or `refused` with the sentence to show. The review shows each as its failure kind with that sentence; a question's
@@ -1264,7 +1280,8 @@ otherwise check a description it never saw; the failure is an ordinary one (an a
 
 ### A checkout of some files only (`workspace.ts`)
 
-`nodeWorkspace.checkout(repoDir, commit, signal, { only })` writes just the named paths when `only` is given. After `read-tree`
+`nodeWorkspace.checkout(repoDir, commit, signal, { only })` takes `repoDir` as the clone's git directory and names it with `--git-dir` (see "Every git
+call on a clone names the clone's git directory" above); it writes just the named paths when `only` is given. After `read-tree`
 fills the private index, `git ls-files -z` lists it, the list is narrowed to the paths the commit really has (git fails on one it
 has not, such as a file the pull request deleted), and `git checkout-index --force -z --stdin` writes them; the paths go on
 standard input, NUL separated, so none is read as a pattern or an option. An empty narrowed list writes nothing and the tree is

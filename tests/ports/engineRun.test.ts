@@ -93,7 +93,11 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
     const { fixture, records, deps } = await setup('ok')
     const r = await runPanel(
       { ...deps, rng: { next: () => 0 } },
-      panelRequest({ repoDir: fixture.repo, commit: fixture.head, title: 'Add divide' }),
+      panelRequest({
+        repoDir: join(fixture.repo, '.git'),
+        commit: fixture.head,
+        title: 'Add divide',
+      }),
       { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 1.5 },
     )
     assert.ok(r.ok, JSON.stringify(r))
@@ -219,7 +223,7 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
     const { fixture, deps } = await setup('garbage')
     const r = await runPanel(
       { ...deps, rng: { next: () => 0 } },
-      panelRequest({ repoDir: fixture.repo, commit: fixture.head }),
+      panelRequest({ repoDir: join(fixture.repo, '.git'), commit: fixture.head }),
     )
     assert.ok(!r.ok && r.stage === 'correctness' && r.failure.kind === 'bad-findings')
     assert.deepEqual(await readdir(join(dir, WORKSPACE_FOLDER)), [])
@@ -229,7 +233,7 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
     const { fixture, deps } = await setup('missing')
     const r = await runPanel(
       { ...deps, claudeFile: join(dir, 'no-such-claude'), rng: { next: () => 0 } },
-      panelRequest({ repoDir: fixture.repo, commit: fixture.head }),
+      panelRequest({ repoDir: join(fixture.repo, '.git'), commit: fixture.head }),
     )
     assert.ok(!r.ok && r.failure.kind === 'spawn-failed')
     assert.deepEqual(await readdir(join(dir, WORKSPACE_FOLDER)), [])
@@ -300,7 +304,7 @@ describe('a pull request that ships its own claude', () => {
           programs: nodeProgramFinder,
           rng: { next: () => 0 },
         },
-        panelRequest({ repoDir: fixture.repo, commit: head }),
+        panelRequest({ repoDir: join(fixture.repo, '.git'), commit: head }),
       )
       assert.ok(!r.ok && r.failure.kind === 'spawn-failed', `${path}: ${JSON.stringify(r)}`)
       assert.equal(await exists(trap), false, `${path}: the pull request's claude ran`)
@@ -310,7 +314,7 @@ describe('a pull request that ships its own claude', () => {
   it('has the executable survive the sanitizer, so the test above is a real attack', async () => {
     const { fixture, head } = await prepare('survives')
     const ws = nodeWorkspace(nodeProcesses, { PATH: process.env.PATH }, dir)
-    const checkout = await ws.checkout(fixture.repo, head)
+    const checkout = await ws.checkout(join(fixture.repo, '.git'), head)
     assert.ok(checkout.ok)
     if (!checkout.ok) return
     await ws.apply(checkout.value.root, planSanitize(await ws.list(checkout.value.root)))
@@ -333,7 +337,7 @@ describe('a pull request that ships its own claude', () => {
         programs: nodeProgramFinder,
         rng: { next: () => 0 },
       },
-      panelRequest({ repoDir: fixture.repo, commit: head }),
+      panelRequest({ repoDir: join(fixture.repo, '.git'), commit: head }),
     )
     assert.ok(r.ok, JSON.stringify(r))
     assert.equal(await exists(realMarker), true)

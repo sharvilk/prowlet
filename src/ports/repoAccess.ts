@@ -171,8 +171,6 @@ export type RepoAccess = RepoReader & {
       timeoutMs?: number
       stdoutCap?: number
       stdin?: string
-      /** Name the clone with `--git-dir` instead of `-C`, so git never searches the folders above it for a repository. */
-      bare?: boolean
     },
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
@@ -191,9 +189,13 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   })
   const cancelled = { ok: false as const, failure: { kind: 'aborted' as const } }
 
-  /** `dir` is where git runs (`-C`), or null for a command that names its own target (clone). */
+  /**
+   * `dir` is the clone's git directory, named with `--git-dir` and never `-C`: with `-C`, a damaged or missing
+   * clone folder makes git walk up the folders above it and run in whatever repository it finds there. Null is
+   * for a command that names its own target (clone).
+   */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
-    const where = dir === null ? [] : options.bare === true ? ['--git-dir', dir] : ['-C', dir]
+    const where = dir === null ? [] : ['--git-dir', dir]
     try {
       const ran = await deps.processes.run(
         'git',
@@ -306,7 +308,6 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   ): Promise<{ ok: false; failure: RepoFailure } | null> => {
     claim.refs.push(ref)
     const held = await git(dir, ['update-ref', ref, commit], {
-      bare: true,
       ...(signal ? { signal } : {}),
     })
     if (held.aborted || signal?.aborted) return cancelled
@@ -373,7 +374,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
       if (!made) return refuse('the repository could not be cloned')
     }
 
-    const checked = await git(null, ['--git-dir', dir, 'rev-parse', '--is-bare-repository'], {
+    const checked = await git(dir, ['rev-parse', '--is-bare-repository'], {
       ...(signal ? { signal } : {}),
       cwd: deps.clonesDir,
     })
@@ -467,7 +468,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
   const giveBack = async (claim: Claim): Promise<void> => {
     for (const ref of claim.refs) {
-      await git(claim.dir, ['update-ref', '-d', ref], { bare: true }).catch(() => undefined)
+      await git(claim.dir, ['update-ref', '-d', ref]).catch(() => undefined)
     }
     leave(claim.dir, () => tidy(claim.dir))
   }
@@ -490,10 +491,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     if (backedOff(dir, Date.now())) return
     const limit = deps.tidyTimeoutMs ?? TIDY_TIMEOUT_MS
     const deadline = Date.now() + limit
-    const step = (): { timeoutMs: number; bare: true } => {
+    const step = (): { timeoutMs: number } => {
       const timeoutMs = deadline - Date.now()
       if (timeoutMs <= 0) throw new TidyTimeout()
-      return { timeoutMs, bare: true }
+      return { timeoutMs }
     }
     try {
       // A clone folder that is a link to a repository elsewhere is not PRowlet's to tidy.

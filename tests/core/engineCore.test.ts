@@ -281,7 +281,7 @@ describe('git env and the setup commands', () => {
   it('asks the clone only where its objects are, and makes the private repository without a template', () => {
     const env = gitEnv({}, { indexFile: '/i', home: '/h' })
     assert.deepEqual(objectsDirCommand('/repo', env).args.slice(-6), [
-      '-C',
+      '--git-dir',
       '/repo',
       'rev-parse',
       '--path-format=absolute',

@@ -57,6 +57,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 
+### Fixed
+
+- Every git command PRowlet runs on one of its clones now names the clone's git directory explicitly (`git --git-dir`)
+  instead of running `git -C <folder>`. Before, a damaged or missing clone folder that sat inside another git
+  repository (a home folder kept in git, for example) could make git walk up the folders, find that repository and
+  fetch into it, write references in it or read a diff from it. Now such a folder makes the command fail, and nothing
+  outside the clone is touched. Clone handling works as it did for an intact clone.
+
 ## [0.1.0-beta.15] - 2026-12-21
 
 ### Added

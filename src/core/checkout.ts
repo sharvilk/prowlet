@@ -7,7 +7,7 @@
 // .git in the result; submodules come out as empty folders. `git archive` is avoided on purpose: an
 // `export-ignore` line in the pull request's `.gitattributes` would hide files from the review.
 //
-//   git rev-parse --git-path objects   (in the clone)   ─► the clone's object folder
+//   git --git-dir <clone> rev-parse --git-path objects   ─► the clone's object folder (never `-C`, which can walk up to another repository)
 //   git init --template=                (private folder) ─► an empty repository, no hooks, no config
 //   git read-tree <commit>                               ─► the index, objects read via the alternate
 //   git checkout-index --all --prefix=<tree>/            ─► the files
@@ -96,11 +96,23 @@ const SAFE_CONFIG: readonly string[] = [
 
 const BASE: string[] = SAFE_CONFIG.flatMap((setting) => ['-c', setting])
 
-/** Asks the source clone where its objects are; the answer is on standard output. */
+/**
+ * Asks the source clone where its objects are; the answer is on standard output. The clone is named with
+ * `--git-dir`, never `-C`: with `-C`, a damaged or missing clone folder makes git walk up the folders above it and
+ * answer for whatever repository it finds there.
+ */
 export function objectsDirCommand(repoDir: string, env: Record<string, string>): GitCommand {
   return {
     name: 'rev-parse',
-    args: [...BASE, '-C', repoDir, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'],
+    args: [
+      ...BASE,
+      '--git-dir',
+      repoDir,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'objects',
+    ],
     env,
   }
 }

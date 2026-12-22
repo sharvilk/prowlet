@@ -56,14 +56,19 @@ async function checkedOut(
 describe('the narrowed checkout', () => {
   it('writes only the named files, and an instruction file, a link and a hidden instruction name are refused as in a review', async () => {
     const fixture = await hostileRepo(join(dir, 'narrow'))
-    const result = await checkedOut(join(dir, 'narrow-temp'), fixture.repo, fixture.head, [
-      'src/app.js',
-      'CLAUDE.md',
-      '.env',
-      'notes-link.txt',
-      '.claude/settings.json',
-      'does/not/exist.ts',
-    ])
+    const result = await checkedOut(
+      join(dir, 'narrow-temp'),
+      join(fixture.repo, '.git'),
+      fixture.head,
+      [
+        'src/app.js',
+        'CLAUDE.md',
+        '.env',
+        'notes-link.txt',
+        '.claude/settings.json',
+        'does/not/exist.ts',
+      ],
+    )
     assert.ok(result)
     if (result === null) return
     const paths = result.entries.map((e) => e.path)
@@ -85,10 +90,20 @@ describe('the narrowed checkout', () => {
 
   it('writes nothing for an empty list, and the whole tree when no list is given', async () => {
     const fixture = await hostileRepo(join(dir, 'whole'))
-    const none = await checkedOut(join(dir, 'whole-temp'), fixture.repo, fixture.head, [])
+    const none = await checkedOut(
+      join(dir, 'whole-temp'),
+      join(fixture.repo, '.git'),
+      fixture.head,
+      [],
+    )
     assert.ok(none)
     assert.deepEqual(none.entries, [])
-    const all = await checkedOut(join(dir, 'whole-temp'), fixture.repo, fixture.head, undefined)
+    const all = await checkedOut(
+      join(dir, 'whole-temp'),
+      join(fixture.repo, '.git'),
+      fixture.head,
+      undefined,
+    )
     assert.ok(all)
     assert.ok(all.entries.some((e) => e.path === 'src/deep/util.js'))
   })
