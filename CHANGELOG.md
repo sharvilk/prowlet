@@ -59,8 +59,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `CONVENTIONS.md` (Aider's conventions file) and every file under a `memory-bank/` folder (Cline's memory bank) are
   now treated like `AGENTS.md`: a change to one needs your own approval, and the extra pass that opens unread
   documentation files never counts them as plain documentation. The names match in any letter case, and a
-  `memory-bank/` folder inside application code is held too, which errs toward your own approval. Other names, such as
-  `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
+  `memory-bank/` folder inside application code is held too, which errs toward your own approval. A change to
+  `.aider.conf.yml` is held as well: it is the file that makes Aider load `CONVENTIONS.md`, and it can run commands.
+  Other names, such as `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
 
 ## [0.1.0-beta.15] - 2026-12-21
 

@@ -156,7 +156,11 @@ describe('isDocOrTestFile: the exact rules', () => {
     ]) {
       assert.ok(!isDocOrTestFile(file(path)), path)
     }
-    for (const path of ['docs/memory-bank-guide.md', 'docs/conventions-guide.md']) {
+    for (const path of [
+      'docs/memory-bank-guide.md',
+      'docs/conventions-guide.md',
+      'docs/my-memory-bank/x.md',
+    ]) {
       assert.ok(isDocOrTestFile(file(path)), path)
     }
   })

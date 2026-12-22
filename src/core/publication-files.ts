@@ -134,6 +134,7 @@ const INSTRUCTION_FILES = new Set([
   'warp.md',
   'crush.md',
   'conventions.md',
+  '.aider.conf.yml',
   '.cursorrules',
   '.windsurfrules',
   '.clinerules',

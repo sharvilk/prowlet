@@ -11,6 +11,7 @@ import {
   firstSensitiveKind,
   isHashesOnly,
   isOrdinaryFile,
+  kindsOfPath,
   sensitiveKind,
 } from '../../src/core/publication-files.js'
 import {
@@ -2206,8 +2207,27 @@ describe('agent-config and install-time files, and the other additions', () => {
       'src/memory-bank.ts',
       'memory-bank.md',
       'src/conventions.ts',
+      'docs/my-memory-bank/x.md',
+      'docs/aider.conf.yml.md',
+      'aider.conf.yml',
+      'docs/.aider.conf.yml.md',
     ]) {
       assert.equal(kind(p), null, p)
+    }
+  })
+
+  it('.aider.conf.yml is an instruction file at any depth and in any case, and no other kind claims it', () => {
+    for (const p of [
+      '.aider.conf.yml',
+      'packages/x/.aider.conf.yml',
+      '.AIDER.conf.YML',
+      '/./.aider.conf.yml',
+      'sub\\.aider.conf.yml',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      assert.deepEqual(kindsOfPath(p), ['review-instructions'], p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
     }
   })
 
