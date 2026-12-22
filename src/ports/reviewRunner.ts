@@ -270,6 +270,8 @@ export function gitReviewRunner(deps: {
         job.headSha,
         deps.limits.maxDiffChars,
         signal,
+        // Only a follow-up that compares patches needs exact blob ids; any other review's diff is git's default.
+        { fullIndex: options.since !== undefined },
       )
       if (!diff.ok) {
         const { failure } = diff
@@ -304,6 +306,7 @@ export function gitReviewRunner(deps: {
             options.since.headSha,
             deps.limits.maxDiffChars,
             signal,
+            { fullIndex: true },
           )
           if (!before.ok && before.failure.kind === 'aborted') return cancelled()
           if (before.ok) {

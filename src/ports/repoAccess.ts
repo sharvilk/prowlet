@@ -598,7 +598,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
   }
 
-  const diff: RepoAccess['diff'] = async (dir, base, head, maxDiffChars, signal) => {
+  const diff: RepoAccess['diff'] = async (dir, base, head, maxDiffChars, signal, options) => {
     // The diff is the text under review, so its output is not held to the port's 1 MiB cap. Git is ended
     // once its output cannot fit under the smaller of `max_diff_chars` and the size the pre-trust scan
     // reads (past that the scan cuts the diff, which is a hit and can never be posted), so the read has an
@@ -615,7 +615,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
       dir,
       [
         'diff',
-        '--full-index',
+        ...(options?.fullIndex === true ? ['--full-index'] : []),
         '--no-color',
         '--no-ext-diff',
         '--no-textconv',

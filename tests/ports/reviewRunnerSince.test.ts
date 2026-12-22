@@ -417,6 +417,43 @@ describe('the review runner in "reuse" mode', () => {
     assert.ok(!finders[0]?.includes('diff --git a/third.txt'))
   })
 
+  it('makes both compared diffs with full-length blob ids: an unchanged binary stays unchanged', async () => {
+    const w = await world('fullIndexSince')
+    const first = await w.push({ 'img.bin': Buffer.from([0, 1, 2, 3, 0, 9]) })
+    const headB = await w.push(null)
+    const result = await w.runner(
+      w.job(headB),
+      options({ earlier: [earlier], since: { ...since(w), headSha: first } }),
+    )
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.scope, 'unchanged')
+  })
+
+  it('shows the model full-length blob ids with `since`, and git default short ones without', async () => {
+    const withSince = await world('indexSince')
+    await withSince.flag('app.txt')
+    const headB = await withSince.push({ 'app.txt': 'one\nA\nB\n' })
+    const delta = await withSince.runner(
+      withSince.job(headB),
+      options({ earlier: [earlier], since: since(withSince) }),
+    )
+    assert.ok(delta.ok, JSON.stringify(delta))
+    assert.equal(delta.panel.scope, 'delta')
+    const longIds = /^index [0-9a-f]{40}\.\.[0-9a-f]{40} /m
+    assert.ok(finderPrompts(await withSince.prompts()).some((prompt) => longIds.test(prompt)))
+
+    const without = await world('indexFull')
+    const headC = await without.push({ 'app.txt': 'one\nA\nB\n' })
+    const full = await without.runner(without.job(headC), options({ earlier: [earlier] }))
+    assert.ok(full.ok, JSON.stringify(full))
+    const prompts = finderPrompts(await without.prompts())
+    assert.ok(prompts.length > 0)
+    for (const prompt of prompts) {
+      assert.match(prompt, /^index [0-9a-f]{7}\.\.[0-9a-f]{7} /m)
+      assert.doesNotMatch(prompt, /^index [0-9a-f]{40}\./m)
+    }
+  })
+
   it('without `since` (mode "full") reads the whole pull request and is told nothing of a follow-up', async () => {
     const w = await world('full')
     const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })

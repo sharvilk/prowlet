@@ -28,13 +28,18 @@ export type RepoReader = {
    * A `prepare` that fails has already given back its own. Never rejects.
    */
   release(pull: PullCommits): Promise<void>
-  /** `git diff <base>...<head>` as text; `maxDiffChars` is the owner's review limit when set, else null. */
+  /**
+   * `git diff <base>...<head>` as text; `maxDiffChars` is the owner's review limit when set, else null. With
+   * `fullIndex` the `index` lines carry full-length blob ids (the diffs a follow-up compares); without it the diff is
+   * exactly what git prints by default.
+   */
   diff(
     dir: string,
     base: string,
     head: string,
     maxDiffChars: number | null,
     signal?: AbortSignal,
+    options?: { fullIndex?: boolean },
   ): Promise<RepoOutcome<string>>
   /** The changed files, as git lists them. */
   changedFiles(

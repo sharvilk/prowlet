@@ -38,7 +38,7 @@ export type SinceLast = {
   files: readonly string[]
 }
 
-/** An `index` line's new-side blob id (full length: both diffs are made with `--full-index`), and its mode if it has one. */
+/** An `index` line's new-side blob id (full length: both compared diffs are made with `--full-index`), and its mode if it has one. */
 const NEW_BLOB = /^index [0-9a-f,]+\.\.([0-9a-f]+)( \d+)?$/
 
 /**
