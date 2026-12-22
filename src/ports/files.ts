@@ -23,6 +23,43 @@ import type { FilePort } from '../core/ports.js'
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
+/** Writes the whole file or none of it, as `FilePort.writeAtomic` does, from text or from raw bytes. */
+export async function writeWholeFile(
+  path: string,
+  data: string | Uint8Array,
+  mode: number,
+  privateFolder = false,
+): Promise<void> {
+  const folder = dirname(path)
+  await mkdir(folder, { recursive: true, ...(privateFolder ? { mode: 0o700 } : {}) })
+  const temporary = join(folder, `.${randomBytes(6).toString('hex')}.tmp`)
+  try {
+    const handle = await open(temporary, 'wx', mode)
+    try {
+      await handle.writeFile(data)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await chmod(temporary, mode) // the process umask may have cleared bits at creation
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
+  // The rename itself reaches the disk only when the folder is flushed; where that is not possible it is skipped.
+  try {
+    const directory = await open(folder, 'r')
+    try {
+      await directory.sync()
+    } finally {
+      await directory.close()
+    }
+  } catch {
+    // best effort
+  }
+}
+
 export const nodeFiles: FilePort = {
   async read(path) {
     try {
@@ -33,36 +70,8 @@ export const nodeFiles: FilePort = {
     }
   },
 
-  async writeAtomic(path, text, mode, privateFolder = false) {
-    const folder = dirname(path)
-    await mkdir(folder, { recursive: true, ...(privateFolder ? { mode: 0o700 } : {}) })
-    const temporary = join(folder, `.${randomBytes(6).toString('hex')}.tmp`)
-    try {
-      const handle = await open(temporary, 'wx', mode)
-      try {
-        await handle.writeFile(text, 'utf8')
-        await handle.sync()
-      } finally {
-        await handle.close()
-      }
-      await chmod(temporary, mode) // the process umask may have cleared bits at creation
-      await rename(temporary, path)
-    } catch (error) {
-      await rm(temporary, { force: true })
-      throw error
-    }
-    // The rename itself reaches the disk only when the folder is flushed; where that is not possible it is skipped.
-    try {
-      const directory = await open(folder, 'r')
-      try {
-        await directory.sync()
-      } finally {
-        await directory.close()
-      }
-    } catch {
-      // best effort
-    }
-  },
+  writeAtomic: (path, text, mode, privateFolder = false) =>
+    writeWholeFile(path, text, mode, privateFolder),
 
   async append(path, text, mode, privateFolder = false) {
     await mkdir(dirname(path), { recursive: true, ...(privateFolder ? { mode: 0o700 } : {}) })

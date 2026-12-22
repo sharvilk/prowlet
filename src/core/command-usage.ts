@@ -29,6 +29,7 @@ import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usag
 import type { UsageTotals } from './usage.js'
 import type { UsageAttempt } from './usageReport.js'
 import { formatLocal, localDay } from './zonedTime.js'
+import { USAGE_KEEP_DAYS } from './retention.js'
 import { DAY_MS, usageView } from './views.js'
 import type { UsageView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
@@ -207,6 +208,11 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     if (asks.count > 0) out.push(asksLine, '')
     const marked = shown.some((a) => isMarked(a.totals)) || isMarked(totals.allTime)
     if (marked) out.push(`  ${UNREPORTED_NOTE}`)
+    if (window.kind === 'days' && window.days > USAGE_KEEP_DAYS) {
+      out.push(
+        `  PRowlet keeps ${USAGE_KEEP_DAYS} days of usage, so this shows at most the last ${USAGE_KEEP_DAYS} days.`,
+      )
+    }
     out.push(`  ${WINDOW_NOTE}`, `  ${USAGE_NOTE}`)
     context.io.out(`${out.join('\n')}\n`)
     return EXIT_OK
