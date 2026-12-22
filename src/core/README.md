@@ -877,24 +877,29 @@ this a review whose head moved ran every pass and was thrown away at the publish
 ```
 
 - **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
-  request reserve and the 30-second timeout apply. PRowlet holds no newer head of its own while a review runs (the
+  request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed by the run loop's sleeper, which
+  ends the request and its timer): with GitHub hanging, ten boundaries cost about 50 seconds in all, not ten 30-second
+  reads. PRowlet holds no newer head of its own while a review runs (the
   poll and the review take turns in one process), so a local source would always say "not moved". The question sends the
   ETag of its last answer, so a pull request nobody touched is answered with a free 304. At most one request goes out per
   pass boundary, and none once half the budget is spent.
-- **A failed read never stops a review.** A thrown error, a status other than 200 or 304, a 403 from the reserve, or a
-  body whose `head.sha` is not a 40-digit commit id counts as "not moved".
+- **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
+  the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
+  `head.sha` is not a 40-digit or 64-digit commit id (the two the claim accepts) counts as "not moved".
 - **The half-budget guard.** With `review_budget_usd` set, the review is past half when the dollars it has spent are at
   least half of the budget. With no budget, the guard uses the passes' weights from `budget.ts`: the weight of the passes
   that ran against the weight of those that ran plus those still to come (`halfSpent`; the passes still to come always
   count the cross-examination and the verifier, and the tie-break while `lenses_disagree` is `tiebreak`). Worked for the
   trace, the three always-on lenses, the cross-examination and the verifier, with `lenses_disagree = "hold"` (weights
   4, 3, 2, 2, 1.5, 2: 14.5 in all): at the boundary after the trace that is 4 of 14.5, so a review is stopped there;
-  before the security lens, after the trace, the correctness lens and the intent lens, it is 9 of 14.5 and the review
-  finishes. With the tie-break on (weight 2) or the risk lens (weight 2) the total is larger and the guard stops a
+  at the boundary before the intent lens, after the trace and the correctness lens, it is 7 of 14.5 and the review is
+  still stopped; before the security lens, after the trace, the correctness lens and the intent lens, it is 9 of 14.5
+  and the review finishes. With the tie-break on (weight 2) or the risk lens (weight 2) the total is larger and the guard stops a
   review a little later. The guard is what keeps a pull request that is pushed to every few minutes from
   starving: a review that has done most of its work finishes and posts, and the publish step still refuses a moved head.
-- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag, which
-  the store sets whenever an ask is raised, carried to the claimed job as `ownerAsked`) and a dry run are never stopped by this rule; they run as before.
+- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag or its ask
+  count above 0, carried to the claimed job as `ownerAsked`: a row saved again after a refusal was lifted keeps its ask
+  count but is not always promoted, and the ask must not be lost) and a dry run are never stopped by this rule; they run as before.
 - **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
   returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed and
   the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the passes that
@@ -902,7 +907,11 @@ this a review whose head moved ran every pass and was thrown away at the publish
   the pull request is marked pending, and the run ends with exit 0 and the line
   `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a stopped review, unlike an abort, which gives it back:
   the review used the owner's Claude seat, so it counts as a review started, and the new head's review counts again.
-  `prowlet status`, `queue` and the window show it like any superseded review.
+  `prowlet status`, `queue` and the window show it like any superseded review. A stop is not a success: it does not
+  reset the breaker's failure streak, the usage-limit repeat count or the throttle streak, which a review that ran to
+  its end resets.
+  If the owner stops PRowlet just as the answer arrives, the owner's stop wins: the job goes back as for any stop, and
+  the run exits as stopped.
 - **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
   (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
 - **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
@@ -910,8 +919,11 @@ this a review whose head moved ran every pass and was thrown away at the publish
   run loop and is never stored as a job's failure.
 - **What the new head waits for.** Nothing new: the next pass reads the pull request, queues the new head, and the head
   follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
-- **Resource impact.** No timer, listener or collection is added: the check holds one ETag string and one function for the
-  length of one review. A pull request that stays in the way is bounded by the guard above.
+- **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
+  "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
+- **Resource impact.** One timer and one controller per question, both given back when it ends (the sleeper's timer is
+  ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
+  stays in the way is bounded by the guard above.
 
 ## A killed service's leftovers (`passRecovery.ts`)
 

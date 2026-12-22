@@ -862,7 +862,8 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     via: job.via,
     asked: job.asked,
     followUp: job.rereview && job.ownerRequested && job.requestSpent,
-    ownerAsked: job.promoted,
+    // A saved-again row (a refusal lifted, a head that came back) keeps its ask count but may not be promoted.
+    ownerAsked: job.promoted || job.asked > 0,
     defaultBranch,
   }
 }

@@ -2225,6 +2225,45 @@ describe('prowlet run --once', () => {
       )
     })
 
+    it('does not stop a review whose ask was kept by a row saved again with no promotion', async () => {
+      const h = harness()
+      enqueue(1)
+      // asked again, dropped at the claim (the pull request became a draft), then the same head saved again
+      const first = store.claimNext(T0 + 1)!
+      store.finish(first.id, 'done', T0 + 2, 0, false)
+      store.requestReview('acme/api', 1, T0 + 3)
+      const again = store.claimNext(T0 + 4)!
+      store.retire(again.id, 'dropped', 'draft', T0 + 5)
+      store.saveCheck(check(1, { checkedAt: T0 + 6 }), job(1))
+      const queued = store.listJobs().find((j) => j.state === 'queued')
+      assert.deepEqual([queued?.asked, queued?.promoted], [1, false])
+      let given: unknown = 'unset'
+      h.setReviewer((_job, options) => {
+        given = options.headMoved
+        return Promise.resolve(okResult(0))
+      })
+      await h.run('run', '--once')
+      assert.equal(given, undefined)
+    })
+
+    it('exits as stopped when the owner stops the review as the answer arrives', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(async (_job, options) => {
+        const moved = await options.headMoved?.()
+        h.send('SIGINT')
+        return moved === undefined || moved === null ? okResult(0) : failResult('head-moved', MOVED)
+      })
+      const { code, out } = await h.run('run', '--once')
+      assert.equal(code, 130)
+      assert.match(out, /was stopped and is back in the queue\n$/)
+      assert.deepEqual(
+        store.listJobs().map((j) => j.state),
+        ['queued'],
+      )
+    })
+
     it('asks only a review nobody asked for, and not a dry run', async () => {
       let given: unknown = 'unset'
       const note: ReviewRunner = (_job, options) => {

@@ -975,6 +975,7 @@ export async function claimAndReview(
       ? undefined
       : headWatch({
           http: deps.http,
+          sleep: (ms, signal) => context.ports.sleeper.sleep(ms, signal),
           owner: job.repo.owner,
           name: job.repo.name,
           number: job.number,
@@ -1243,7 +1244,8 @@ export async function claimAndReview(
   }
 
   const { failure } = record
-  if (failure.kind === 'head-moved' && moved.to !== null) {
+  // An owner's stop that arrived with the answer wins: the job goes back as for any stop and the run exits as stopped.
+  if (failure.kind === 'head-moved' && moved.to !== null && !stop.aborted) {
     // The pull request has a newer head: this review ends as superseded (nothing was posted, what it spent is
     // recorded above) and the pull request is read again by the next pass, which queues the new head.
     const head = moved.to
@@ -1274,7 +1276,7 @@ export async function claimAndReview(
     )
     return { code: EXIT_OK, ran: false, moved: true }
   }
-  if (failure.kind === 'aborted') {
+  if (failure.kind === 'aborted' || failure.kind === 'head-moved') {
     store.abandonClaim(job.jobId, now, ticket.day)
     log({ kind: 'review_requeued', ...target, detail: 'the review was stopped: back in the queue' })
     say(`${prefix}; review: ${label} was stopped and is back in the queue`)
