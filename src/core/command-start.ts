@@ -79,6 +79,18 @@ import {
 
 const SYNOPSIS = 'start [--dry]'
 
+/**
+ * The config tables the scheduling is built from. Building it and deciding whether a re-read config.toml needs it
+ * rebuilt both go through this, so a table read at build time is always one whose change is noticed.
+ */
+const schedulingInputs = (c: ProwletConfig) => ({
+  schedule: c.schedule,
+  limits: c.limits,
+  timeouts: c.timeouts,
+  review: c.review,
+  retries: c.retries,
+})
+
 /** How often the loop looks at the size of the service log. */
 const LOG_BOUND_EVERY_MS = 24 * 60 * 60 * 1000
 
@@ -126,25 +138,27 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     account: state.config.github.account,
     forgetToken: () => app.forgetToken(),
   }
-  const build = (): Scheduling =>
-    createScheduling({
+  const build = (): Scheduling => {
+    const inputs = schedulingInputs(state.config)
+    return createScheduling({
       clock,
       store,
       sessions: app.sessions(),
-      config: state.config.schedule,
-      limits: state.config.limits,
-      timeouts: state.config.timeouts,
-      review: state.config.review,
-      retries: state.config.retries,
+      config: inputs.schedule,
+      limits: inputs.limits,
+      timeouts: inputs.timeouts,
+      review: inputs.review,
+      retries: inputs.retries,
       rng,
       // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
       clearCheck: app.clearCheck(
-        reviewOptionsFor(state.config.schedule).reviewerBudgetUsd,
-        state.config.schedule.reviewModel ?? null,
+        reviewOptionsFor(inputs.schedule).reviewerBudgetUsd,
+        inputs.schedule.reviewModel ?? null,
       ),
       stop,
       onCondition: (condition) => raiseCondition(state, condition, dry),
     })
+  }
   let scheduling = build()
   let unreadable = false
   const turn = async (): Promise<void> => {
@@ -169,20 +183,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     const config = read.config
     if (JSON.stringify(config) === JSON.stringify(state.config)) return
     const scheduleChanged =
-      JSON.stringify([
-        config.schedule,
-        config.limits,
-        config.timeouts,
-        config.review,
-        config.retries,
-      ]) !==
-      JSON.stringify([
-        state.config.schedule,
-        state.config.limits,
-        state.config.timeouts,
-        state.config.review,
-        state.config.retries,
-      ])
+      JSON.stringify(schedulingInputs(config)) !== JSON.stringify(schedulingInputs(state.config))
     const previous = state.config
     state = { ...state, config }
     deps = {
