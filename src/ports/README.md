@@ -1175,6 +1175,11 @@ commits uses the same rules. The review runner is its first caller and behaves a
                           no ─► size check ─► git fetch +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull ─► still missing ─► moved (the ref now names another commit) or refused
     ─► base in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-base <base>
                           no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
+ holdEarlier(pull, { headSha, baseSha })   after a successful prepare, in "reuse" mode: the earlier reviewed head and its base
+                                            in the clone: held (update-ref refs/prowlet/hold/<id>-earlier-head, -earlier-base) when
+                                            there, else size check ─► git fetch <sha>:<ref> once ─► still missing ─► refused
+                                            ("the earlier reviewed commit is not in the local clone"; the runner then reviews in
+                                            full); a commit id that is not 40 lower-case hex digits ─► refused. The refs go with release.
  release(pull)                             git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
                                             the last use out starts the tidy (below), which release does not wait for
  diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
@@ -1248,6 +1253,13 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
                                                                  request changes more files than PRowlet can list for one review;
                                                                  review it yourself"; any other failure ─► `checkout-failed`, "git
                                                                  could not list the changed files"
+    ─► `options.since` set (a follow-up in `[rereview] mode = "reuse"`):  holdEarlier, then git diff <earlier base>...<earlier head>,
+                                                                 and the two diffs are compared file by file (core/sinceLast.ts):
+                                                                 same patches and base ─► `unchanged` (no pass runs); else the
+                                                                 changed files plus the files the earlier findings are about
+                                                                 ─► `delta`; any step failing, or a delta of every changed file,
+                                                                 ─► the whole pull request. A delta or unchanged result whose gate is
+                                                                 PASS is followed, in the same job, by a full review (both costs added)
     ─► capPullText: description `prompt_body_chars`, each commit message `prompt_commit_chars`, all messages `prompt_commits_total_chars`, only when set (cut lines, never inside a character;
                     the intent prompt's labels say when a cut was made)
     ─► runPanel(deps + rng, { repoDir, commit, title, body, commitMessages, diff, changedFiles }, panelOptions, signal)

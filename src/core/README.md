@@ -3617,6 +3617,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever. Also the days after the close that a pull request's questions go
+# mode = "full"                # "full" reads the whole pull request in every follow-up; "reuse" reads only what changed since the last reviewed head while its findings hold (a Comment at most; see "Reading only what changed")
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
@@ -6447,14 +6448,86 @@ the process port, like every pass.
 The panel's options for it are `readDocsAndTests` (the repository's `read_docs_and_tests`, default true; absent means on),
 `approvalMode` (only to avoid paying for a pass that could not help) and `readTimeoutMs`.
 
+## Reading only what changed (`[rereview] mode = "reuse"`, `sinceLast.ts`, `panel.ts`, `reviewRunner.ts`)
+
+This is the cheaper follow-up. It is off by default: `[rereview] mode` is `"full"` (every review reads the whole pull
+request, as every review did before) or `"reuse"`. Only a follow-up of a review that held findings can reuse anything,
+and an approval never rests on it.
+
+```text
+ head A reviewed (REVISE, findings F1..Fn)        push ─► head B, mode = "reuse"
+        │
+        │ command-turn.ts: sinceFrom(mode, job, newest record, the findings it held)
+        │     none of: mode "full", no record, record not REVISE (PASS or STOP), handed to the owner unread,
+        │     findings unreadable, record of this very head, the owner asked for this head again,
+        │     no finding held, a commit id that is not 40 lower-case hex digits        ─► no `since`: a full review
+        ▼
+ PanelOptions.since = { A, A's base, the files F1..Fn are about }
+        │
+        │ reviewRunner.ts: holdEarlier (A and its base in the clone, fetched once by id when absent),
+        │                  git diff <A's base>...A   and   git diff <B's base>...B     (the same size limits as any diff)
+        │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out
+        ▼
+   same base AND every patch the same AND no file left the pull request ──► UNCHANGED
+        │        no pass runs; the earlier findings are carried (the panel's early-stop path);
+        │        result marked `unchanged`; history line says no review was run
+   else ─► DELTA = files whose patch differs (or are new) + the files F1..Fn are about, that git lists now
+        │        the finders (trace, correctness, intent, security, scrutiny) are shown, and told to open, only these
+        │        files and their diff, with a line saying this is a follow-up; the scrutiny lens runs only for a risky
+        │        file inside the delta; no top-up and no reading pass (they only matter to an approval);
+        │        the follow-up check of F1..Fn, the cross-examination, the verifier and the tie-break are unchanged and
+        │        still see the whole pull request; coverage and the gate still count every changed file
+        │        result marked `delta`
+   no file to read, or the delta is every changed file, or any step above failed ─► a full review
+        ▼
+ the result's gate:  REVISE or STOP ─► kept; posted as a Comment (a private draft where the repository does not post)
+                     PASS (nothing holds) ─► discarded, and the head gets a FULL review in the same job; only that
+                                           one may approve. What both reviews cost is added up (cost, passes, usage).
+```
+
+Patches are compared, never commit ranges. A merge of the base or a rebase moves commits and blob ids but leaves the pull
+request's own patch of a file as it was, so that file is not read again. A moved base with the same patches is not
+`unchanged` (the repository the lenses read changed), but it is a delta of the files the earlier findings are about.
+A force-push is handled by the same comparison: when the earlier head can still be fetched by its id, its patches are
+compared; when the remote will not give it, the review is a full one.
+
+**Where it is stored.** The record of a review that read less than the whole pull request has `coverage.scope`
+(`delta` or `unchanged`) in its stored JSON; a full review has none. No table or column changed. The history line of a
+finished review adds `read only the files changed since the last review and the files its findings are about` or
+`nothing changed in the pull request since the last review, so no review was run and its findings stand`.
+
+**What the owner sees, and every way it can go wrong.**
+
+| Case | What happens | What the user sees |
+| --- | --- | --- |
+| `mode` is not `"full"` or `"reuse"` | the setting keeps `"full"` | `config.toml` error: `'rereview.mode': must be "full" or "reuse"` |
+| the earlier head or its base cannot be had from the remote (a rewritten history) | full review | nothing different, apart from the cost |
+| the earlier diff is over `max_diff_chars` or the scan's size, or git fails | full review | nothing different |
+| the delta is every changed file, or nothing is left to read | full review | nothing different |
+| the delta (or unchanged) result holds nothing (PASS) | a full review follows in the same job | one history line for the review; its cost covers both |
+| the full review that follows fails | the job fails like any review does, and its spent cost includes the first review's | the usual failure line |
+| a stop request during any step | the job goes back in the queue, no attempt counted | as for any stop |
+| the review was a delta | it never approves | a Comment, or a private draft |
+
+There is no new alert: a delta review is an ordinary review in `prowlet usage`, and the follow-up pass, the verifier and
+the gate are unchanged. The panel's own check (`inconsistencies`) names a PASS that read only part of the pull request;
+the runner is what keeps one from being returned.
+
+Worked example. A review of A held two findings, on `a.ts` and `b.ts`. The author pushes B that edits `c.ts` and merges
+the base branch. B's patches of `a.ts`, `b.ts` and `d.ts` equal A's; only `c.ts` differs. The delta is `c.ts` plus `a.ts`
+and `b.ts` (the findings' files); `d.ts` is not shown to the finders. The follow-up check still asks whether F1 and F2
+are fixed, with the whole diff in front of it. If the lenses find nothing new and the check clears both, nothing holds
+and the same job runs a full review of B.
+
 ## The follow-up check (`earlierFindings.ts`, `panel.ts`)
 
 A finding the owner dismissed on the pull request is left out at the start: `splitDismissedEarlier` takes the earlier findings a live dismissal reaches out of the list (they are not asked about and not carried, and the review keeps them as set aside). `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
 
 A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
-anything new. The check is part of the full review, never a replacement for it: every review reads the whole head, and an
-approval rests on a full review of the head under review. The same check runs for a review at a new head and for a review
-the owner asked for again at the same head.
+anything new. The check is part of the full review, never a replacement for it: by default every review reads the whole
+head, and an approval rests on a full review of the head under review (with `[rereview] mode = "reuse"` a follow-up may
+read only what changed, as a Comment at most; see "Reading only what changed"). The same check runs for a review at a new
+head and for a review the owner asked for again at the same head.
 
 ```text
  review_records (newest of the pull request, any head)
@@ -6601,6 +6674,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
+| `sinceLast.ts` | `sinceFrom` (what a follow-up may reuse: the last reviewed head, its base and its findings' files, or nothing), `patchesByPath`, `decideSince` (unchanged, delta or full from the two diffs), `joinReviews` (a full review after a delta that held nothing, with both costs added up) and `scopeSentence` (the history line); see "Reading only what changed" |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |

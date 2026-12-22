@@ -24,6 +24,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   runs; `prowlet usage` counts it with the review's other passes, and the pull request's page lists it as "Reading"
   with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
+- `[rereview] mode`, off by default (`"full"`, which reads the whole pull request in every follow-up, as before).
+  With `mode = "reuse"`, a follow-up of a review that held findings reads only the files whose patch changed since the
+  last reviewed head, plus the files those findings are about; the follow-up check of the earlier findings, the
+  cross-examination and the verifier are unchanged. A push that changes nothing a review could see (the same patches
+  against the same base, as an empty commit or a reworded commit does) runs no review: the earlier findings stand as
+  a Comment, and the history line says so. A review that read only part of the pull request is a Comment at most and
+  never an approval: when nothing holds after it, the head gets a full review in the same job, and only that review may
+  approve. Where the last reviewed head cannot be had from GitHub, or its record cannot be used, the review is a full one.
+  The kept record of such a review says it read less (`coverage.scope`).
 
 ### Breaking
 
