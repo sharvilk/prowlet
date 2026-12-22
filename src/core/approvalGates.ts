@@ -132,6 +132,9 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
 /** What the owner is told, after the sentence of a request that stands, when the Comment left a hold that approves once it is taken back. */
 export const REQUEST_STANDING_WAIT_CLAUSE = ', and an approval waits until it is taken back'
 
+/** What the owner is told, after the sentence of checks still running, when the Comment left a hold that approves with its comments once they pass. */
+export const CHECKS_WAIT_CLAUSE = ', and an approval with these comments waits for them to pass'
+
 /** What a posted Comment tells its reader (the author) in place of an owner-side reason. */
 const PUBLIC_CLAUSES = {
   settings: "approval is held by the reviewer's settings",

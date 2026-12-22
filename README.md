@@ -274,6 +274,8 @@ default is `balanced`.
 | A finding lowered to a nit (unless `lowered_holds_approval = false`) | Comment | Comment | Comment |
 | A request for changes still standing: PRowlet's own, another reviewer's (unless `hold_for_others = false`), or one you wrote by hand | Comment | Comment | Comment |
 
+A review that lists minors the mode approves with comments, and that was stopped only because checks on the pull request were still running, waits for them: it is posted as a Comment as before, and when the checks pass and every gate above holds again PRowlet approves the same commit with a short approval that says the comments are in its earlier review. If the checks fail, the commit changes, the pull request closes or the mode no longer approves those minors, the wait ends and the Comment stands; a wait still going after 6 hours ends too. A conflict, a draft or another reviewer's request for changes does not wait this way.
+
 A plain nit never holds an approval, in any mode and whatever its category or lens. The one exception is a finding the verifier or the tie-break lowered from above a nit to a nit: it holds the approval unless the repository sets `lowered_holds_approval = false`. Minors are counted after findings of one root cause are merged into one entry (a folded entry weighs as the most serious finding it absorbed). A finding the checks rated on both sides
 of the nit line (a nit against a minor) counts at the higher severity: it is a minor, never a hand-over to you, in every
 mode. An approval with comments is posted as one approval whose first line is "Approved. A few things worth a look:",

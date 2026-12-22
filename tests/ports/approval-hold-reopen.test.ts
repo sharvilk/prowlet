@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { HELD_MINORS_MAX_CHARS } from '../../src/core/watch-ports.js'
 import type { NewOutcome, WatchStore } from '../../src/core/watch-ports.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
-import { openWatchStore } from '../../src/ports/watch-store.js'
+import { MIGRATIONS, openWatchStore } from '../../src/ports/watch-store.js'
 import { sha } from '../fixtures/github.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
@@ -165,5 +166,152 @@ describe('a job reviewed again reopens its hold', () => {
       finish(store, id, T0, unconfirmed)
       assert.deepEqual(store.listOpenApprovalHolds(REPO, NUMBER), [])
     })
+  })
+})
+
+describe('a hold that approves with comments keeps its verdict', () => {
+  const verdict = {
+    gate: 'REVISE',
+    reasons: [],
+    reviewedHead: HEAD,
+    blocking: 1,
+    blockingMinors: 1,
+    blockingMajors: 0,
+    blockingSecurity: 0,
+    blockingIntent: 0,
+    dropped: 0,
+    refutedTrace: 0,
+    questions: 0,
+    nits: 0,
+    earlierFixed: 0,
+    earlierStill: 0,
+    earlierUnsure: 0,
+    lowered: 0,
+    notOpened: [],
+    unreadFiles: 0,
+    deletionsUnsearched: false,
+    riskFiles: [],
+    lensesRan: ['intent'],
+    redactions: 0,
+    tooBig: false,
+  }
+
+  it('is read back as it was written, after the database is closed and opened again', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-hold-'))
+    const path = join(folder, 'state.db')
+    try {
+      const first = await openWatchStore(path)
+      const id = queue(first)
+      finish(first, id, T0, { ...held, heldMinors: verdict })
+      first.close()
+      const second = await openWatchStore(path)
+      try {
+        assert.deepEqual(
+          second.listOpenApprovalHolds(REPO, NUMBER).map((h) => [h.jobId, h.kind, h.minors]),
+          [[id, 'held', verdict]],
+        )
+        assert.deepEqual(
+          second.listApprovalHolds(null, T0).map((h) => h.minors),
+          [verdict],
+        )
+      } finally {
+        second.close()
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('is none on a hold that waits for something else, and the new hold of a job replaces the old verdict', async () => {
+    await withStore(async (store, path) => {
+      const id = queue(store)
+      finish(store, id, T0 - 40_000, { ...held, heldMinors: verdict })
+      store.settleApprovalHold(id, T0 - 30_000)
+      await reviewAgain(path)
+      finish(store, id, T0, held)
+      assert.deepEqual(
+        store.listOpenApprovalHolds(REPO, NUMBER).map((h) => h.minors),
+        [null],
+      )
+    })
+  })
+
+  it('reads text that is not a verdict as unreadable, which never approves', async () => {
+    await withStore(async (store, path) => {
+      const id = queue(store)
+      finish(store, id, T0, { ...held, heldMinors: verdict })
+      const sqlite = await loadSqlite()
+      const db = new sqlite.DatabaseSync(path)
+      try {
+        for (const text of ['not json', '[]', '"text"']) {
+          db.prepare('UPDATE approval_holds SET minors = ?').run(text)
+          assert.deepEqual(
+            store.listOpenApprovalHolds(REPO, NUMBER).map((h) => h.minors),
+            ['unreadable'],
+            text,
+          )
+        }
+      } finally {
+        db.close()
+      }
+    })
+  })
+
+  it('is refused on an outcome that holds nothing, and when it is too large', async () => {
+    await withStore(async (store) => {
+      const id = queue(store)
+      assert.throws(
+        () =>
+          finish(store, id, T0, {
+            kind: 'posted',
+            reviewId: 3001,
+            heldMinors: verdict,
+          }),
+        /only a held approval can keep a verdict/,
+      )
+      assert.throws(
+        () =>
+          finish(store, id, T0, {
+            ...held,
+            heldMinors: { ...verdict, reasons: ['x'.repeat(HELD_MINORS_MAX_CHARS)] },
+          }),
+        /too large/,
+      )
+      assert.deepEqual(store.listOpenApprovalHolds(REPO, NUMBER), [])
+    })
+  })
+})
+
+describe('migration 29', () => {
+  it('is only the column that keeps the verdict, and a version 28 file keeps its holds with none', async () => {
+    assert.equal(MIGRATIONS.length, 29)
+    const sql = MIGRATIONS[28] ?? ''
+    assert.match(sql, /ALTER TABLE approval_holds ADD COLUMN minors TEXT;/)
+    assert.doesNotMatch(sql, /DROP |RENAME|DELETE |UPDATE |NOT NULL/)
+
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-hold-'))
+    const path = join(folder, 'state.db')
+    try {
+      const sqlite = await loadSqlite()
+      const raw = new sqlite.DatabaseSync(path)
+      for (const migration of MIGRATIONS.slice(0, 28)) raw.exec(migration)
+      raw.exec('PRAGMA user_version = 28')
+      raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at)
+                VALUES ('acme/api', 3, '${HEAD}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 0, 0, 5, 6, 'posted', 77, '${HEAD}', '5001', 9)`)
+      raw.exec(`INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
+                VALUES (1, 'held', 'acme/api', 3, '${HEAD}', 'main', '5001', 9, 9)`)
+      raw.close()
+      const store = await openWatchStore(path)
+      try {
+        assert.deepEqual(
+          store.listOpenApprovalHolds('acme/api', 3).map((h) => [h.kind, h.minors]),
+          [['held', null]],
+        )
+      } finally {
+        store.close()
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })

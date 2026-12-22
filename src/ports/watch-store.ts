@@ -21,6 +21,7 @@ import type {
 } from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
 import { droppedSentence } from '../core/history.js'
+import type { ReviewVerdict } from '../core/publication-types.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -31,7 +32,11 @@ import type {
 } from '../core/notifications.js'
 import { REQUEST_PREFIX } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
-import { CHANGE_REQUEST_SETTLED, REQUEST_ADOPTED_EPISODE } from '../core/watch-ports.js'
+import {
+  CHANGE_REQUEST_SETTLED,
+  HELD_MINORS_MAX_CHARS,
+  REQUEST_ADOPTED_EPISODE,
+} from '../core/watch-ports.js'
 import type {
   KeptCoverage,
   KeptFinding,
@@ -615,6 +620,12 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE change_requests ADD COLUMN own_dismissal INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE change_requests ADD COLUMN dismissed_by_owner INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 29: a hold that waits for running checks and approves with the comments the review listed keeps the verdict
+  // the minors rule is decided on again (JSON text, bounded). Every earlier hold, and every hold that waits for something
+  // else, has none.
+  `
+  ALTER TABLE approval_holds ADD COLUMN minors TEXT;
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -680,7 +691,21 @@ function holdOf(r: Record<string, unknown>): StoredApprovalHold {
     heldAt: r['held_at'] as number,
     nextCheckAt: r['next_check_at'] as number,
     unread: r['unread'] !== 0,
+    minors: minorsOf(r['minors']),
     reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
+  }
+}
+
+/** The verdict a hold kept, `unreadable` when the stored text is not a JSON object, null when the hold kept none. */
+function minorsOf(text: unknown): StoredApprovalHold['minors'] {
+  if (typeof text !== 'string') return null
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as ReviewVerdict)
+      : 'unreadable'
+  } catch {
+    return 'unreadable'
   }
 }
 
@@ -1095,6 +1120,14 @@ function checkOutcome(outcome: NewOutcome): void {
     (outcome.unconfirmedApproval !== true || outcome.kind !== 'needs_you')
   ) {
     throw new StoreError('only a needs_you outcome can leave an approval unconfirmed')
+  }
+  if (outcome.heldMinors !== undefined) {
+    if (outcome.holdsApproval !== true)
+      throw new StoreError('only a held approval can keep a verdict')
+    const text = JSON.stringify(outcome.heldMinors)
+    if (typeof outcome.heldMinors !== 'object' || text.length > HELD_MINORS_MAX_CHARS) {
+      throw new StoreError('the verdict a held approval keeps is too large')
+    }
   }
   if (outcome.holdsApproval !== undefined && outcome.unconfirmedApproval !== undefined) {
     throw new StoreError('an outcome is held or unconfirmed, not both')
@@ -1956,8 +1989,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             // same head: its approval may still be on GitHub, so it stays unconfirmed and keeps its `held_at`, the
             // start of its give-up day, which a repeat must not push back.
             `INSERT INTO approval_holds
-               (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, unread)
-             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?
+               (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, unread, minors)
+             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ?, ? FROM jobs WHERE id = ?
              ON CONFLICT (job_id) DO UPDATE SET
                kind = CASE WHEN approval_holds.settled_at IS NULL AND approval_holds.kind = 'unconfirmed'
                                 AND approval_holds.head_sha = excluded.head_sha
@@ -1972,6 +2005,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                               THEN approval_holds.held_at ELSE excluded.held_at END,
                next_check_at = excluded.next_check_at,
                unread = excluded.unread,
+               minors = excluded.minors,
                settled_at = NULL`,
             holdKind,
             outcome.postedHead,
@@ -1979,6 +2013,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             now,
             now,
             outcome.heldUnread === true ? 1 : 0,
+            outcome.heldMinors === undefined ? null : JSON.stringify(outcome.heldMinors),
             id,
           )
         }
@@ -2261,7 +2296,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       checkNow(now)
       return all(
-        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread, h.minors,
                 j.review_id AS review_id
          FROM approval_holds h JOIN jobs j ON j.id = h.job_id
          WHERE h.settled_at IS NULL AND h.next_check_at <= ?
@@ -2275,7 +2310,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkRepo(repo)
       checkNumber(number)
       return all(
-        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread, h.minors,
                 j.review_id AS review_id
          FROM approval_holds h JOIN jobs j ON j.id = h.job_id
          WHERE h.settled_at IS NULL AND lower(h.repo) = lower(?) AND h.number = ?

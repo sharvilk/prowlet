@@ -25,7 +25,13 @@ import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { NOTHING_TO_READ } from './panelResult.js'
 import { firstNotOrdinary, firstSensitiveKind, unlistedExtension } from './publication-files.js'
-import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
+import type {
+  ApprovalInput,
+  Decision,
+  NeedsYouReason,
+  PolicyInput,
+  ReviewVerdict,
+} from './publication-types.js'
 import type { ApprovalMode } from './watch-scope.js'
 
 /** Author associations GitHub gives to people the repository already trusts. */
@@ -432,8 +438,14 @@ function changesOf(input: PolicyInput): {
 const approvalOf = (input: PolicyInput): PolicyInput['approval'] | null =>
   isObject(input.approval) ? input.approval : null
 
+/** The repository settings the minors rule reads. */
+type MinorsSettings = Pick<
+  ApprovalInput,
+  'approvalMode' | 'loweredHoldsApproval' | 'refutedHoldsApproval'
+>
+
 /** The repository's approval mode: absent is `balanced`, and any value that is not one of the three is `strict`. */
-function approvalModeOf(approval: PolicyInput['approval'] | null): ApprovalMode {
+function approvalModeOf(approval: MinorsSettings | null): ApprovalMode {
   const mode: unknown = approval?.approvalMode
   if (mode === undefined) return 'balanced'
   return mode === 'balanced' || mode === 'lenient' ? mode : 'strict'
@@ -445,10 +457,7 @@ export function refutedTraceHolds(setting: unknown): boolean {
 }
 
 /** The verifier's dropped findings that hold an approval: with `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing, with "all" every one does; any other value takes the stricter rule. */
-function holdingDroppedOf(
-  verdict: ReviewVerdict,
-  approval: PolicyInput['approval'] | null,
-): number {
+function holdingDroppedOf(verdict: ReviewVerdict, approval: MinorsSettings | null): number {
   return refutedTraceHolds(approval?.refutedHoldsApproval)
     ? verdict.dropped
     : verdict.dropped - verdict.refutedTrace
@@ -459,7 +468,7 @@ export function loweredNitsHold(setting: unknown): boolean {
   return setting !== false
 }
 
-const loweredHoldsOf = (approval: PolicyInput['approval'] | null): boolean =>
+const loweredHoldsOf = (approval: MinorsSettings | null): boolean =>
   loweredNitsHold(approval?.loweredHoldsApproval)
 
 /**
@@ -472,7 +481,7 @@ const loweredHoldsOf = (approval: PolicyInput['approval'] | null): boolean =>
  */
 export function approvesWithMinors(
   verdict: ReviewVerdict,
-  approval: PolicyInput['approval'] | null,
+  approval: MinorsSettings | null,
 ): boolean {
   const mode = approvalModeOf(approval)
   if (mode === 'strict') return false

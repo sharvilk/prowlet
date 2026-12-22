@@ -407,7 +407,7 @@ const HOT_QUERIES = [
 
 describe('migration 26', () => {
   it('adds only the ledger, and the first twenty-five migrations are exactly the released ones', () => {
-    assert.equal(MIGRATIONS.length, 28)
+    assert.equal(MIGRATIONS.length, 29)
     // pinned from the released build's schema: an edit to an old migration changes this and fails here
     const digest = createHash('sha256')
       .update(JSON.stringify(MIGRATIONS.slice(0, 25)))
@@ -456,8 +456,14 @@ describe('migration 26', () => {
     for (const migration of MIGRATIONS.slice(0, 25)) old.exec(migration)
     old.exec('PRAGMA user_version = 25')
     for (const [table, rows] of Object.entries(before)) {
+      // a column added by a later migration (version 29's `approval_holds.minors`) is not in this old file; its rows hold none
+      const present = new Set(
+        (old.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(
+          (c) => c.name,
+        ),
+      )
       for (const row of rows) {
-        const columns = Object.keys(row)
+        const columns = Object.keys(row).filter((c) => present.has(c))
         old
           .prepare(
             `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
@@ -468,6 +474,9 @@ describe('migration 26', () => {
     const schemaBefore = schemaOf(old, [])
     const plansBefore = HOT_QUERIES.map((q) => planOf(old, q))
     const columnsBefore = columnsOf(old)
+    const holdColumnsBefore = (
+      old.prepare('PRAGMA table_info(approval_holds)').all() as { name: string }[]
+    ).map((c) => c.name)
     old.close()
 
     const store = await openWatchStore(path)
@@ -475,7 +484,7 @@ describe('migration 26', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      28,
+      29,
     )
     assert.deepEqual(
       dumpOf(after, ['change_requests']),
@@ -486,9 +495,12 @@ describe('migration 26', () => {
       (after.prepare('SELECT COUNT(*) AS n FROM change_requests').get() as { n: number }).n,
       0,
     )
-    // `review_records` is the one table migration 27 rebuilds (its CHECK is wider): same columns, same index
+    // `review_records` is the one table migration 27 rebuilds (its CHECK is wider): same columns, same index.
+    // `approval_holds` gains the one column of migration 29 and nothing else
     const sameTable = (rows: unknown[]): unknown[] =>
-      rows.filter((r) => (r as { name: string }).name !== 'review_records')
+      rows.filter(
+        (r) => !['review_records', 'approval_holds'].includes((r as { name: string }).name),
+      )
     assert.deepEqual(
       sameTable(
         schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
@@ -496,6 +508,12 @@ describe('migration 26', () => {
       sameTable(schemaBefore),
     )
     assert.deepEqual(columnsOf(after), columnsBefore, 'the same columns, in the same order')
+    const holdColumns = (db: Raw): string[] =>
+      (db.prepare('PRAGMA table_info(approval_holds)').all() as { name: string }[]).map(
+        (c) => c.name,
+      )
+    assert.deepEqual(holdColumns(after).slice(0, -1), holdColumnsBefore, 'the old columns stand')
+    assert.equal(holdColumns(after).at(-1), 'minors')
     assert.deepEqual(
       HOT_QUERIES.map((q) => planOf(after, q)),
       plansBefore,
@@ -546,7 +564,7 @@ const RELEASED_SCHEMA_DIGEST = '7c0689e8cf973b6a73904b7547e1ee8e09825af833344caf
 
 describe('migration 27', () => {
   it('is only the rebuild of review_records, with the one wider CHECK', () => {
-    assert.equal(MIGRATIONS.length, 28)
+    assert.equal(MIGRATIONS.length, 29)
     const sql = MIGRATIONS[26] ?? ''
     assert.match(sql, /CREATE TABLE review_records_next/)
     assert.match(
@@ -618,7 +636,7 @@ describe('migration 27', () => {
 
 describe('migration 28', () => {
   it('is only the column that keeps which findings of a request are fixed', () => {
-    assert.equal(MIGRATIONS.length, 28)
+    assert.equal(MIGRATIONS.length, 29)
     const sql = MIGRATIONS[27] ?? ''
     assert.match(
       sql,

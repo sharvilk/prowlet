@@ -34,13 +34,14 @@
 
 import {
   APPROVED_HEADLINE,
+  APPROVED_WITH_COMMENTS_HEADLINE,
   approvalBlock,
   approvalFactsNow,
   localApprovalBlock,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { approvalsOn, codeSwitch } from './approvalSwitch.js'
-import { holdAgainReason } from './findingDismissals.js'
+import { holdAgainReason, holdingFindingsOf } from './findingDismissals.js'
 import { GithubError } from './github-errors.js'
 import type { PullWithText } from './github-api.js'
 import { asciiLower, markerFor } from './marker.js'
@@ -50,7 +51,12 @@ import type { Clock } from './ports.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PrState } from './prState.js'
 import { footerFirstLine, noteAsideCount, noteAsideLine } from './publisher.js'
-import { NEEDS_YOU_SUMMARIES, TRUSTED_ASSOCIATIONS, noteAsideHolds } from './publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  TRUSTED_ASSOCIATIONS,
+  approvesWithMinors,
+  noteAsideHolds,
+} from './publication-policy.js'
 import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts.js'
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
@@ -71,9 +77,18 @@ export const HOLD_LATER_EVERY_MS = 30 * 60_000
 /** An unconfirmed approval nobody finds is given up on after this long. */
 export const UNCONFIRMED_GIVE_UP_MS = 24 * 60 * 60_000
 
+/**
+ * A hold that waits for running checks to approve with comments ends as the Comment it already is after this long,
+ * whatever it is still waiting for; an approval that every gate lets through is still given.
+ */
+export const CHECKS_HOLD_MAX_MS = 6 * 60 * 60_000
+
 /** The history line when a held approval is approved after what held it back cleared. */
 export const APPROVED_LINE =
   'what held the approval back has cleared: PRowlet approved the reviewed commit'
+/** The history line when a hold that waited for running checks approves with the comments the review listed. */
+export const APPROVED_WITH_COMMENTS_LINE =
+  'the checks finished and every gate holds: PRowlet approved the reviewed commit with the comments its review listed'
 /** The history line when an approval written before a stop is found and recorded. */
 export const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
 const SETTLED_LINES = {
@@ -92,6 +107,12 @@ const SETTLED_LINES = {
     'the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again',
   noteHolds:
     'the held approval ended: a finding was set aside by a note, and this repository holds an approval for that, so the pull request is left to you',
+  checksFailed:
+    'the held approval ended: the checks failed, so the review stays the Comment it posted and the pull request is left to you',
+  checksBound:
+    'the held approval ended: the checks did not settle in time, so the review stays the Comment it posted and the pull request is left to you',
+  minorsRule:
+    'the held approval ended: the repository no longer approves a review with these comments, so the review stays the Comment it posted',
   noRecord: 'the held approval ended: the review it rested on can no longer be found',
   unreadableRecord:
     'the held approval ended: the findings of the review it rested on can no longer be read',
@@ -158,6 +179,8 @@ export type HeldApproval = {
   number: number
   /** How many findings of the held review one of the owner's notes set aside; the body says so with that count. */
   noteAside?: number
+  /** The review listed minors and is approved with its comments: the body says the comments are in that review. */
+  withComments?: boolean
   /** The commit the review read: 40 lower-case hex digits. */
   head: string
   ownerLogin: string
@@ -177,9 +200,13 @@ export async function postHeldApproval(input: HeldApproval): Promise<HeldApprova
   if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
   const noteAside = input.noteAside ?? 0
   const body = [
-    APPROVED_HEADLINE,
-    '',
-    'Whatever held the approval back no longer does.',
+    ...(input.withComments === true
+      ? [
+          APPROVED_WITH_COMMENTS_HEADLINE,
+          '',
+          'The checks have passed since PRowlet reviewed this commit; the comments are in that review.',
+        ]
+      : [APPROVED_HEADLINE, '', 'Whatever held the approval back no longer does.']),
     ...(noteAside > 0 ? ['', noteAsideLine(noteAside)] : []),
     '',
     footerFirstLine(input.ownerLogin, input.head, true),
@@ -498,7 +525,13 @@ export async function reDecideHold(
     return 'done'
   }
   const defer = (): void => {
-    if (!env.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+    if (env.dry) return
+    // a wait for running checks has a bound: past it the review stays the Comment it posted
+    if (hold.minors !== null && clock.now() - hold.heldAt > CHECKS_HOLD_MAX_MS) {
+      settle(env, hold, SETTLED_LINES.checksBound)
+      return
+    }
+    store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
   }
   // The author and the head repository are read from the live pull request, as the publish step reads them.
   if (
@@ -567,11 +600,23 @@ export async function reDecideHold(
     if (!env.dry) settle(env, hold, SETTLED_LINES.unreadableRecord)
     return 'done'
   }
-  // The review set findings aside because the owner had dismissed them: an undone dismissal puts one back in the way.
-  const again = holdAgain(env, hold, record, local.settings)
+  // A hold that waits for running checks approves with the minors its review listed: the minors rule is decided again
+  // on the review's verdict and the repository's settings as they are now, and a dismissal undone since puts a finding
+  // back in the way. Any other hold is a clean review, which a dismissal or a lowered nit puts in the way.
+  const again =
+    hold.minors === null
+      ? holdAgain(env, hold, record, local.settings)
+      : minorsAgain(env, hold, hold.minors, record, local.settings)
   if (again !== null) {
-    if (!env.dry)
-      settle(env, hold, again === 'lowered' ? SETTLED_LINES.lowered : SETTLED_LINES.dismissal)
+    if (!env.dry) {
+      const line =
+        again === 'lowered'
+          ? SETTLED_LINES.lowered
+          : again === 'minors'
+            ? SETTLED_LINES.minorsRule
+            : SETTLED_LINES.dismissal
+      settle(env, hold, line)
+    }
     return 'done'
   }
   // The review set findings aside by the owner's notes: the hold rests on them only while the notes stand and the
@@ -639,6 +684,11 @@ export async function reDecideHold(
     return 'done'
   }
   if (why !== null) {
+    // The checks the hold waited for failed: the review stays the Comment it posted (nothing new is written).
+    if (hold.minors !== null && state !== null && state.checks === 'failing') {
+      if (!env.dry) settle(env, hold, SETTLED_LINES.checksFailed)
+      return 'done'
+    }
     defer()
     return 'done'
   }
@@ -686,6 +736,32 @@ export async function reDecideHold(
   return approve(env, hold, pull.title, noteAsideCount(asideNotes))
 }
 
+/**
+ * Why a hold that waits for running checks no longer approves with its comments, or null: the minors rule does not hold
+ * on the review's verdict under the settings as they are now (or the verdict cannot be read, or is another commit's), or
+ * a finding the owner had dismissed is no longer dismissed and now stands beside the minors the verdict counted.
+ */
+function minorsAgain(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  verdict: NonNullable<StoredApprovalHold['minors']>,
+  record: StoredReviewRecord,
+  settings: PostSettings,
+): 'minors' | 'dismissal' | null {
+  if (verdict === 'unreadable' || verdict.reviewedHead !== hold.headSha) return 'minors'
+  const { approvalMode, loweredHoldsApproval, refutedHoldsApproval } = settings
+  if (!approvesWithMinors(verdict, { approvalMode, loweredHoldsApproval, refutedHoldsApproval })) {
+    return 'minors'
+  }
+  const counted = verdict.blockingMinors + (verdict.questionMinors ?? 0)
+  const standing = holdingFindingsOf(
+    record,
+    { refutedHoldsApproval, loweredHoldsApproval },
+    env.store.listDismissals(hold.repo, hold.number),
+  ).filter((finding) => finding.dismissed === null && finding.setAsideByNote === null)
+  return standing.length > counted ? 'dismissal' : null
+}
+
 /** An approval that may exist and was not found: the hold carries on as an unconfirmed approval, and the owner is told. */
 function leaveUnconfirmed(env: HoldEnv, hold: StoredApprovalHold, title: string): void {
   env.store.leaveApprovalUnconfirmed(hold.jobId, env.clock.now())
@@ -718,6 +794,7 @@ async function approve(
   noteAside: number,
 ): Promise<HoldResult> {
   const { store, clock } = env
+  const withComments = hold.minors !== null
   // The writer is built before the record is written: a failure here leaves no record behind.
   let writer: PassWriter
   try {
@@ -735,10 +812,17 @@ async function approve(
     head: hold.headSha,
     ownerLogin: env.login,
     noteAside,
+    withComments,
     writer,
   })
   if (posted.ok) {
-    recordApproval(env, hold, title, posted.reviewId)
+    recordApproval(
+      env,
+      hold,
+      title,
+      posted.reviewId,
+      withComments ? APPROVED_WITH_COMMENTS_LINE : APPROVED_LINE,
+    )
     return 'done'
   }
   if (AMBIGUOUS.has(posted.kind as WriteFailureKind)) {

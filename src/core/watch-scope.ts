@@ -113,6 +113,8 @@ export type PostSettings = {
   noteAsideHoldsApproval: boolean
   /** The repository's `refuted_holds_approval`. */
   refutedHoldsApproval: RefutedHolds
+  /** The repository's `approval_mode` (default `balanced`): what a held approval that lists minors is decided on again. */
+  approvalMode: ApprovalMode
   /** The repository's `request_changes` (default false). */
   requestChanges: boolean
   /** The repository's three request levels (see `RepoSettings`). */

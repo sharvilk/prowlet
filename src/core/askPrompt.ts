@@ -98,7 +98,7 @@ function facts(context: AskContext): string[] {
   }
   for (const hold of context.holds) {
     lines.push(
-      `Approval ${hold.kind === 'held' ? 'held back' : 'posted but not confirmed'} since ${iso(hold.heldAt)}${hold.unread ? '; the review left required files unread' : ''}`,
+      `Approval ${hold.kind === 'held' ? 'held back' : 'posted but not confirmed'} since ${iso(hold.heldAt)}${hold.minors === null ? '' : "; it approves with the review's comments once the checks pass and every gate holds"}${hold.unread ? '; the review left required files unread' : ''}`,
     )
   }
   if (context.changeRequest !== null) {
