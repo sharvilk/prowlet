@@ -2358,7 +2358,33 @@ describe('a hold that waits for running checks and approves with the comments th
     await headMovePass(late.deps)
     assert.equal(open(), 0)
     nothingWritten(late)
-    assert.ok(lines().some((d) => d.includes('did not settle in time')))
+    assert.ok(lines().some((d) => d.includes('more than 6 hours old')))
+  })
+
+  it('never approves a hold older than its bound, although every gate now holds, and approves one inside it', async () => {
+    const late = rig()
+    late.mutable.state = clearState(OLD)
+    minorsHold({ at: T0 - CHECKS_HOLD_MAX_MS - 60_000 })
+    const done = await headMovePass(late.deps)
+    assert.equal(done.approved, 0)
+    nothingWritten(late)
+    assert.equal(open(), 0)
+    assert.ok(lines().some((d) => d.includes('more than 6 hours old')))
+
+    const inside = rig()
+    inside.mutable.state = clearState(OLD)
+    minorsHold({ n: 3, at: T0 - CHECKS_HOLD_MAX_MS + 60_000 })
+    assert.equal((await headMovePass(inside.deps)).approved, 1)
+  })
+
+  it('says only that what held the approval back has cleared, which is true whichever gate cleared last', async () => {
+    const r = rig()
+    minorsHold()
+    r.mutable.state = clearState(OLD)
+    await headMovePass(r.deps)
+    const body = r.w.approved()[0]?.body ?? ''
+    assert.match(body, /What held the approval back has cleared since PRowlet reviewed this commit/)
+    assert.doesNotMatch(body, /checks have passed/)
   })
 
   it('does not approve when a gate changed meanwhile: the switch off, a standing request, a stale-approval rule', async () => {
@@ -2479,6 +2505,38 @@ describe('a hold that waits for running checks and approves with the comments th
       nothingWritten(r)
       assert.equal(open(), 0)
       assert.ok(lines().some((d) => d.includes('no longer is dismissed')))
+    })
+
+    it('an undone dismissal of a lowered nit that shares the fingerprint of a counted minor ends the hold', async () => {
+      const job = speak(2, 'posted', OLD, { hold: true, record: false, minors: counting() })
+      const title = 'The name hides what it holds'
+      store.saveReviewRecord({
+        ...plainRecord(job, 2),
+        gate: 'REVISE',
+        findings: [
+          {
+            ...minorFinding('f1', title),
+            severity: 'nit' as const,
+            lowered: true,
+            text: `${title}\nA lens rated it minor; the verifier lowered it to a nit. Another body.`,
+          },
+          minorFinding('f2', title),
+        ],
+      })
+      dismiss(COUNTED, title)
+      const before = rig()
+      before.mutable.state = RUNNING
+      before.mutable.settings = { ...SETTINGS, loweredHoldsApproval: true }
+      await headMovePass(before.deps)
+      nothingWritten(before)
+      assert.equal(open(), 1, 'still waiting for the checks')
+      assert.equal(store.revokeDismissal(REPO, 2, COUNTED, T0 - 1000), true)
+      const r = rig()
+      r.mutable.state = clearState(OLD)
+      r.mutable.settings = { ...SETTINGS, loweredHoldsApproval: true }
+      assert.equal((await headMovePass(r.deps)).approved, 0)
+      nothingWritten(r)
+      assert.equal(open(), 0)
     })
 
     it('swapping the dismissals ends the hold: the undone one stands although the count of minors is the same', async () => {

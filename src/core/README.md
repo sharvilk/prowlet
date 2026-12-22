@@ -1467,7 +1467,9 @@ running": a conflict, a draft, a behind branch or an unreadable check beside the
 own beside the Comment it posts. The publish step records it in `posted` (`minorsHeldByChecks`): the outcome is
 `holdsApproval` plus `heldMinors`: the review's verdict and the fingerprints of the findings it counted (the listed
 entries, the ones folded into them and its minor questions), as JSON in the `minors` column of `approval_holds`, at
-most `HELD_MINORS_MAX_CHARS` characters in all. A review whose verdict and keys do not fit is not held and stays the
+most `HELD_MINORS_MAX_CHARS` characters in all. The verdict's file lists (`riskFiles`, `notOpened`) are not stored,
+because the minors rule never reads them, so the limit applies to the minors and their fingerprints: a review with a
+great many minors may be too large to hold. A review whose verdict and keys do not fit is not held and stays the
 Comment it posted. A PASS whose only findings are minor questions is not held either: that decision carries no reason
 for the Comment, so nothing says checks were what stopped it. Nothing is held for a sensitive
 change, a review the owner asked for again, a major, a security or intent finding, a minor the mode would not approve,
@@ -1481,19 +1483,21 @@ waits for them to pass".
  head moved / closed / merged / owner no longer asked ─► settled: "the held approval ended: ..."        (nothing written)
  the verdict no longer passes `approvesWithMinors` under the settings now (mode strict, a lowered nit that holds, ...),
    is unreadable, names another commit, or any finding stands that the review did not count (compared by fingerprint, so
-   swapping one dismissal for another still ends it)                                              ─► settled                                      (nothing written)
+   swapping one dismissal for another still ends it), or a lowered or refuted finding stands at all (the verdict
+   counts only minors, so an undone dismissal of a nit that shares a counted minor's fingerprint ends it)                                              ─► settled                                      (nothing written)
  note set a finding aside and the note is gone / the repository holds an approval for it ─► settled as for any hold
- a gate fails (switch, pause, request standing, ...)   ─► waits; past `CHECKS_HOLD_MAX_MS` (6 hours) it is settled
+ older than `CHECKS_HOLD_MAX_MS` (6 hours)               ─► settled as expired, before any gate is read: never approved
+ a gate fails (switch, pause, request standing, ...)   ─► waits
  checks failing                                          ─► settled: "the checks failed ..."             (nothing written)
- checks still running                                    ─► waits; past `CHECKS_HOLD_MAX_MS` settled     (nothing written)
+ checks still running                                    ─► waits                                        (nothing written)
  every gate holds                                        ─► approve with comments: `postHeldApproval(withComments)`
 ```
 
-The approval it writes opens with `Approved. A few things worth a look:`, says the checks have passed and that the
+The approval it writes opens with `Approved. A few things worth a look:`, says that what held the approval back has cleared (true whichever gate cleared last) and that the
 comments are in PRowlet's earlier review of the commit, carries no inline comments (they are already on the Comment) and
 has the head's marker, so a later push withdraws it like any other approval. Where the hold ends without an approval,
-the Comment that was already posted stands and nothing else is written to GitHub. The bound applies at every wait, not
-to an approval: a hold whose gates all pass is approved even after the bound. The hold is one row with a bound, no timer
+the Comment that was already posted stands and nothing else is written to GitHub. The bound is checked first, on every
+look: a hold older than it never approves, so a pass after the machine slept all night cannot approve an evening's review. The hold is one row with a bound, no timer
 lives in memory, a restart finds it in the database, and the retention sweep removes the row with every other
 `approval_holds` row once its pull request has been closed for a month. `prowlet status`, the window and the finished
 list show it through the Comment's notification (the reason and the waiting clause); the ask prompt names it as an

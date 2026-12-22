@@ -110,7 +110,7 @@ const SETTLED_LINES = {
   checksFailed:
     'the held approval ended: the checks failed, so the review stays the Comment it posted and the pull request is left to you',
   checksBound:
-    'the held approval ended: the checks did not settle in time, so the review stays the Comment it posted and the pull request is left to you',
+    'the held approval expired: it was more than 6 hours old, so the review stays the Comment it posted and the pull request is left to you',
   minorsRule:
     'the held approval ended: the repository no longer approves a review with these comments, so the review stays the Comment it posted',
   noRecord: 'the held approval ended: the review it rested on can no longer be found',
@@ -204,7 +204,7 @@ export async function postHeldApproval(input: HeldApproval): Promise<HeldApprova
       ? [
           APPROVED_WITH_COMMENTS_HEADLINE,
           '',
-          'The checks have passed since PRowlet reviewed this commit; the comments are in that review.',
+          'What held the approval back has cleared since PRowlet reviewed this commit; the comments are in that review.',
         ]
       : [APPROVED_HEADLINE, '', 'Whatever held the approval back no longer does.']),
     ...(noteAside > 0 ? ['', noteAsideLine(noteAside)] : []),
@@ -524,14 +524,14 @@ export async function reDecideHold(
     if (!env.dry) settle(env, hold, SETTLED_LINES.gone)
     return 'done'
   }
+  // A hold that waits for running checks never approves once it is older than its bound, whatever else now holds (a
+  // pass after the machine slept all night must not approve a review from the evening before).
+  if (hold.minors !== null && clock.now() - hold.heldAt > CHECKS_HOLD_MAX_MS) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.checksBound)
+    return 'done'
+  }
   const defer = (): void => {
-    if (env.dry) return
-    // a wait for running checks has a bound: past it the review stays the Comment it posted
-    if (hold.minors !== null && clock.now() - hold.heldAt > CHECKS_HOLD_MAX_MS) {
-      settle(env, hold, SETTLED_LINES.checksBound)
-      return
-    }
-    store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+    if (!env.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
   }
   // The author and the head repository are read from the live pull request, as the publish step reads them.
   if (
@@ -761,7 +761,14 @@ function minorsAgain(
     { refutedHoldsApproval, loweredHoldsApproval },
     env.store.listDismissals(hold.repo, hold.number),
   ).filter((finding) => finding.dismissed === null && finding.setAsideByNote === null)
-  return standing.some((finding) => !counted.has(finding.key)) ? 'dismissal' : null
+  // A hold's verdict counts only minors, so a lowered or refuted finding that stands (a dismissal undone on a nit that
+  // shares a fingerprint with a counted minor) is never one of them, whatever its fingerprint.
+  return standing.some(
+    (finding) =>
+      !counted.has(finding.key) || finding.kind === 'lowered' || finding.kind === 'refuted',
+  )
+    ? 'dismissal'
+    : null
 }
 
 /** An approval that may exist and was not found: the hold carries on as an unconfirmed approval, and the owner is told. */

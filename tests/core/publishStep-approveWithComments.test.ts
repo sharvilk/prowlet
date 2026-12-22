@@ -219,6 +219,22 @@ describe('an approval with comments', () => {
     assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 2)
   })
 
+  it('does not store the file lists, so a review with many risky files is still held', async () => {
+    const riskFiles = Array.from({ length: 200 }, (_, i) => ({
+      path: `deploy/environments/very/long/path/to/file-number-${i}.yml`,
+      kind: 'ci' as const,
+    }))
+    const t = build({
+      ...APPROVE,
+      prState: PENDING,
+      outcome: outcomeOf({ kept: [minor('m1')], riskFiles }),
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.holdsApproval, true)
+    assert.deepEqual(step.outcome?.heldMinors?.verdict.riskFiles, [])
+    assert.deepEqual(step.outcome?.heldMinors?.verdict.notOpened, [])
+  })
+
   it('keeps the verdict of a lenient review with many minors, and holds nothing the mode would not approve', async () => {
     const many = Array.from({ length: 7 }, (_, i) => minor(`m${i + 1}`, { line: 11 + i }))
     const lenient = build({

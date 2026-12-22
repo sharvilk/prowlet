@@ -1373,7 +1373,8 @@ function minorsHeldByChecks(
     ...p.findings.questions,
   ]
   const keys = [...new Set(listed.map((f) => fingerprintOf(f.path, f.category, f.title)))]
-  const held: HeldMinors = { verdict: p.verdict, keys }
+  // the minors rule never reads the file lists, so they are not stored: the limit applies to the minors alone
+  const held: HeldMinors = { verdict: { ...p.verdict, notOpened: [], riskFiles: [] }, keys }
   // a review whose verdict and keys do not fit is not held: it stays the Comment it posted
   return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
 }
