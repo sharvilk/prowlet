@@ -115,6 +115,22 @@ describe('the record of a finished review', () => {
     assert.equal('foldDuplicates' in plain.coverage, false)
   })
 
+  it('records a review that read less than the whole pull request as delta or unchanged, and a full one as neither', () => {
+    const { panel } = panelRun({ kept: [finding('f1')] })
+    for (const scope of ['delta', 'unchanged'] as const) {
+      const rec = buildReviewRecord({
+        job,
+        panel: { ...panel, scope },
+        passUsage: [],
+        step: {},
+        now: 1,
+      })
+      assert.equal(rec.coverage.scope, scope)
+    }
+    const full = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    assert.equal('scope' in full.coverage, false)
+  })
+
   it('keeps the tie-break’s severity and cleaned reason with the finding it settled, and notes it in the text', () => {
     const { panel } = panelRun({ lowered: [finding('f1')] })
     const settled = panel.nits[0]

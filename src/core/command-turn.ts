@@ -64,6 +64,7 @@ import {
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
+import { scopeSentence, sinceFrom } from './sinceLast.js'
 import type { DismissedFacts } from './earlierFindings.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
@@ -955,13 +956,19 @@ export async function claimAndReview(
       { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
     ]),
   )
-  const split = splitDismissedEarlier(
-    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
-      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-    }),
-    dismissed,
-  )
+  const lastRecord = store.getLatestReviewRecord(target.repo, job.number)
+  const heldBefore = earlierFindingsOf(lastRecord, {
+    refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+    loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+  })
+  const split = splitDismissedEarlier(heldBefore, dismissed)
+  // `[rereview] mode = "reuse"`: the runner reads only what changed since that record's head, when it can.
+  const since = sinceFrom({
+    mode: config.rereview.mode,
+    job,
+    record: lastRecord,
+    held: heldBefore,
+  })
   // A finding an earlier review's note set aside stays set aside while that note is still given to reviews.
   const noteSplit = splitNoteAsideEarlier(split.open, notes, target.repo)
   const earlier = noteSplit.open
@@ -971,6 +978,7 @@ export async function claimAndReview(
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
+      ...(since === undefined ? {} : { since }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
       ...(notes.length === 0
         ? {}
@@ -1203,8 +1211,10 @@ export async function claimAndReview(
       noteAsideHolds(repoSettings.noteAsideHoldsApproval),
     )
     const memorySentence = repoMemorySentence(record.panel.repoMemory)
+    const scoped = scopeSentence(record.panel.scope)
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
+      (scoped === '' ? '' : `; ${scoped}`) +
       unfinishedNote(record.panel.lenses) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
       (asideSentence === '' ? '' : `; ${asideSentence}`) +

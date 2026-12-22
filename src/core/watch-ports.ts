@@ -170,6 +170,8 @@ export type KeptCoverage = {
   scan?: ScanStops
   /** Set when the review ended by being handed to the owner unread, or on a notice that it needs them (a safety-scan hit, text aimed at the model, a failed write): it is no evidence that a problem is gone. */
   handedOver?: true
+  /** Set when the review read less than the whole pull request: `delta` read only the files changed since the last reviewed head (and the files its findings are about), `unchanged` read nothing because the patches and the base were the same. Never a full review; absent for one. */
+  scope?: 'delta' | 'unchanged'
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
   /** Files a Read opened with every changed hunk inside the lines read. */

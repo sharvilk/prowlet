@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { decideSince, patchesByPath } from '../../src/core/sinceLast.js'
+import type { PanelReviewResult } from '../../src/core/panel.js'
+import {
+  decideSince,
+  joinReviews,
+  patchesByPath,
+  scopeSentence,
+  sinceFrom,
+} from '../../src/core/sinceLast.js'
+import { NO_USAGE } from '../../src/core/usage.js'
+import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
+import { panelReview } from '../panelFixtures.js'
 
 /** One file's patch as git writes it; `blob` is the new blob id, which a moved base changes. */
 function patch(path: string, line: string, blob = 'bbbbbbb'): string {
@@ -157,5 +167,130 @@ describe('decideSince', () => {
       changedFiles: [composed, 'b.ts', 'c.ts'],
     })
     assert.equal(decision.kind === 'delta' && decision.files.length, 2)
+  })
+})
+
+describe('sinceFrom', () => {
+  const record = (over: Partial<StoredReviewRecord> = {}): StoredReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 1,
+    headSha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'comment',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: 0,
+    ...over,
+  })
+  const input = (over: Partial<Parameters<typeof sinceFrom>[0]> = {}) => ({
+    mode: 'reuse' as const,
+    job: { headSha: 'c'.repeat(40), asked: 0 },
+    record: record(),
+    held: [{ path: 'a.ts' }, { path: 'a.ts' }, { path: 'b.ts' }],
+    ...over,
+  })
+
+  it('names the earlier head, its base and each finding file once', () => {
+    assert.deepEqual(sinceFrom(input()), {
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+      files: ['a.ts', 'b.ts'],
+    })
+  })
+
+  it('names nothing in "full" mode', () => {
+    assert.equal(sinceFrom(input({ mode: 'full' })), undefined)
+  })
+
+  it('names nothing without a record, without findings held, or for a head the owner asked for again', () => {
+    assert.equal(sinceFrom(input({ record: null })), undefined)
+    assert.equal(sinceFrom(input({ held: [] })), undefined)
+    assert.equal(sinceFrom(input({ job: { headSha: 'c'.repeat(40), asked: 1 } })), undefined)
+    assert.equal(sinceFrom(input({ job: { headSha: 'a'.repeat(40), asked: 0 } })), undefined)
+  })
+
+  it('names nothing when the record is not a REVISE, was handed over, is unreadable or has odd ids', () => {
+    for (const over of [
+      { gate: 'PASS' as const },
+      { gate: 'STOP' as const },
+      { findingsUnreadable: true as const },
+      {
+        coverage: {
+          readInFull: [],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+          handedOver: true as const,
+        },
+      },
+      { headSha: 'main' },
+      { baseSha: 'B'.repeat(40) },
+    ]) {
+      assert.equal(sinceFrom(input({ record: record(over) })), undefined, JSON.stringify(over))
+    }
+  })
+})
+
+describe('scopeSentence', () => {
+  it('says what a partial review read, and nothing for a full one', () => {
+    assert.match(scopeSentence('delta'), /only the files changed since the last review/)
+    assert.match(scopeSentence('unchanged'), /no review was run/)
+    assert.equal(scopeSentence(undefined), '')
+  })
+})
+
+describe('joinReviews', () => {
+  const usage = (n: number) =>
+    Array.from({ length: n }, () => ({ pass: 'correctness' as const, usage: NO_USAGE }))
+  const reviewOf = (cost: number, passes: number): PanelReviewResult => {
+    const run = panelReview({})
+    assert.ok(run.ok)
+    const records = Array.from({ length: passes }, () => run.panel.passRecords[0]).filter(
+      (one) => one !== undefined,
+    )
+    return {
+      ...run,
+      panel: { ...run.panel, costUsd: cost, passRecords: records, passes: records.length },
+      passUsage: usage(passes),
+    }
+  }
+
+  it('adds up what both reviews spent and keeps the second review as the result', () => {
+    const first = reviewOf(0.25, 3)
+    const second = reviewOf(0.5, 4)
+    const joined = joinReviews(first, second)
+    assert.ok(joined.ok && second.ok)
+    assert.equal(joined.panel.costUsd, 0.75)
+    assert.equal(joined.panel.passes, joined.panel.passRecords.length)
+    assert.equal(joined.passUsage?.length, 7)
+    assert.equal(joined.panel.gate, second.panel.gate)
+  })
+
+  it('keeps what the first review spent on the failure of the second', () => {
+    const first = reviewOf(0.25, 3)
+    const failed: PanelReviewResult = {
+      ok: false,
+      stage: 'correctness',
+      failure: { kind: 'timeout', detail: 'slow', spentUsd: 0.1 },
+      passUsage: usage(1),
+    }
+    const joined = joinReviews(first, failed)
+    assert.ok(!joined.ok)
+    assert.equal(joined.failure.spentUsd, 0.35)
+    assert.equal(joined.passUsage?.length, 4)
   })
 })

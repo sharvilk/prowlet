@@ -145,6 +145,7 @@ function coverageOf(
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
+    ...(panel.scope === undefined ? {} : { scope: panel.scope }),
     ...answeredFixedOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered.filter((path) => !opened.has(path))),

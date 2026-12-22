@@ -18,6 +18,9 @@
 
 import { comparablePath, parseDiff } from './diffParse.js'
 import type { PanelReviewResult } from './panel.js'
+import type { ReviewScope } from './panelResult.js'
+import type { RereviewMode } from './retention.js'
+import type { StoredReviewRecord } from './watch-ports.js'
 
 /** The earlier reviewed head, as far as the delta needs it. */
 export type SinceLast = {
@@ -130,4 +133,43 @@ export function joinReviews(
     },
     ...passUsage,
   }
+}
+
+const HEX40 = /^[0-9a-f]{40}$/
+
+/**
+ * What a follow-up may reuse, or undefined for a review of the whole pull request: only in "reuse" mode, only when
+ * the newest record is of another head, was a review that held findings (REVISE) and was not handed to the owner
+ * unread, and only when the owner did not ask for this head again. `held` is every finding that record held, before
+ * the owner's dismissals, so the files they are about are read again.
+ */
+export function sinceFrom(input: {
+  mode: RereviewMode
+  job: { headSha: string; asked: number }
+  record: StoredReviewRecord | null
+  held: readonly { path: string }[]
+}): SinceLast | undefined {
+  const { record } = input
+  if (input.mode !== 'reuse' || record === null) return undefined
+  if (record.findingsUnreadable === true || record.gate !== 'REVISE') return undefined
+  if (record.coverage.handedOver === true) return undefined
+  if (record.headSha === input.job.headSha || input.job.asked > 0) return undefined
+  if (!HEX40.test(record.headSha) || !HEX40.test(record.baseSha)) return undefined
+  if (input.held.length === 0) return undefined
+  return {
+    headSha: record.headSha,
+    baseSha: record.baseSha,
+    files: [...new Set(input.held.map((finding) => finding.path))],
+  }
+}
+
+/** What the history line says about a review that read less than the whole pull request; nothing for a full one. */
+export function scopeSentence(scope: ReviewScope | undefined): string {
+  if (scope === 'delta') {
+    return 'read only the files changed since the last review and the files its findings are about'
+  }
+  if (scope === 'unchanged') {
+    return 'nothing changed in the pull request since the last review, so no review was run and its findings stand'
+  }
+  return ''
 }

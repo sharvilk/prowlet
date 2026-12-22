@@ -2722,6 +2722,95 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
   })
 })
 
+describe('a follow-up review under [rereview] mode', () => {
+  const REUSE = { kind: 'text' as const, text: `${WATCH_ALL}[rereview]\nmode = "reuse"\n` }
+  const record = (over: Partial<NewReviewRecord> = {}): NewReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 1,
+    headSha: sha(0xa9),
+    baseSha: sha(0xb1),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/a.ts',
+        line: 11,
+        endLine: null,
+        text: 'The loop skips the last row\nThe final page is never shown.',
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'comment',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - 60 * MIN,
+    ...over,
+  })
+  const optionsOf = async (config: ConfigFile): Promise<PanelOptions> => {
+    const h = harness(config)
+    let seen: PanelOptions | undefined
+    h.setReviewer((_job, options) => {
+      seen = options
+      return Promise.resolve(okResult(0))
+    })
+    await h.run('run', '--once')
+    assert.ok(seen, 'the reviewer ran')
+    return seen
+  }
+
+  it('hands the review the earlier head, its base and the files its findings are about', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const options = await optionsOf(REUSE)
+    assert.deepEqual(options.since, {
+      headSha: sha(0xa9),
+      baseSha: sha(0xb1),
+      files: ['src/a.ts'],
+    })
+  })
+
+  it('hands it nothing in the default mode, so the whole pull request is read', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const options = await optionsOf({ kind: 'text', text: WATCH_ALL })
+    assert.equal(options.since, undefined)
+    assert.equal(options.earlier?.length, 1)
+  })
+
+  const cases: [string, Partial<NewReviewRecord>][] = [
+    ['is of this very head', { headSha: HEAD }],
+    ['was a PASS', { gate: 'PASS', reasons: [] }],
+    ['was a STOP', { gate: 'STOP' }],
+    [
+      'was handed to the owner unread',
+      { coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [], handedOver: true } },
+    ],
+  ]
+  for (const [what, over] of cases) {
+    it(`hands it nothing when the earlier review ${what}`, async () => {
+      enqueue(1)
+      store.saveReviewRecord(record(over))
+      assert.equal((await optionsOf(REUSE)).since, undefined)
+    })
+  }
+})
+
 describe('a review of a repository the owner keeps notes about', () => {
   const NOTES_CONFIG = { kind: 'text' as const, text: WATCH_ALL }
   const notedHarness = async (
