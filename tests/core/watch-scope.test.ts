@@ -61,7 +61,7 @@ describe('the allow-list', () => {
       holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
-      loweredHoldsApproval: false,
+      loweredHoldsApproval: true,
       noteAsideHoldsApproval: true,
       refutedHoldsApproval: 'lens',
       approvalMode: 'balanced',
@@ -80,7 +80,7 @@ describe('the allow-list', () => {
       holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
-      loweredHoldsApproval: false,
+      loweredHoldsApproval: true,
       noteAsideHoldsApproval: true,
       refutedHoldsApproval: 'lens',
       approvalMode: 'balanced',
@@ -302,7 +302,7 @@ describe('the allow-list', () => {
     }
   })
 
-  it('reads lowered_holds_approval per repository, false by default, and allows it on an owner wildcard', () => {
+  it('reads lowered_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {
     const config = ok({
       repos: {
         'acme/api': { lowered_holds_approval: true },
@@ -313,8 +313,8 @@ describe('the allow-list', () => {
     assert.equal(resolveRepo(config, 'acme/api').settings.loweredHoldsApproval, true)
     assert.equal(resolveRepo(config, 'acme/web').settings.loweredHoldsApproval, false)
     assert.equal(resolveRepo(config, 'acme/other').settings.loweredHoldsApproval, true)
-    assert.equal(resolveRepo(ok({}), 'acme/api').settings.loweredHoldsApproval, false)
-    assert.equal(DEFAULT_REPO_SETTINGS.loweredHoldsApproval, false)
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.loweredHoldsApproval, true)
+    assert.equal(DEFAULT_REPO_SETTINGS.loweredHoldsApproval, true)
     for (const bad of ['yes', 'true', 1, 0, null]) {
       assert.match(
         error({ repos: { 'acme/api': { lowered_holds_approval: bad } } }),
@@ -322,6 +322,10 @@ describe('the allow-list', () => {
         String(bad),
       )
     }
+    assert.match(
+      error({ repos: { 'acme/*': { lowered_holds_approval: false } } }),
+      /'repos\.acme\/\*\.lowered_holds_approval' is not allowed on an owner\/\* entry: approval is a choice for one named repository/,
+    )
   })
 
   it('reads note_aside_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {

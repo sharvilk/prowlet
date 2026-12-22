@@ -11,7 +11,7 @@ import type { HoldingFinding } from '../../src/core/findingDismissals.js'
 import {
   findingsViewOf,
   holdingFindingsOf,
-  holdsWithoutDismissal,
+  holdAgainReason,
   labelsOf,
   linkedStillHolding,
   liveDismissals,
@@ -422,7 +422,7 @@ describe('the display changes nothing else', () => {
       splitDismissedEarlier(earlierFindingsOf(rec, {}), facts).open.map((e) => e.path),
       ['src/p2.ts'],
     )
-    assert.equal(holdsWithoutDismissal(rec, {}, rows), true)
+    assert.equal(holdAgainReason(rec, {}, rows), 'dismissal')
     const undone = await run('undismiss-finding', 'acme/api#412', 'F1')
     assert.equal(undone.code, 0)
     assert.doesNotMatch(undone.out, /same problem/)

@@ -685,6 +685,53 @@ describe('re-deciding a review held back by the state alone', () => {
       )
     })
 
+    it('a hold over a lowered nit written under the old default ends with its own line, not the dismissal one', async () => {
+      const r = rig()
+      const job = hold(2, false)
+      const base = recordFor(job)
+      store.saveReviewRecord({
+        ...base,
+        findings: [{ ...base.findings[0]!, severity: 'nit', lowered: true }],
+      })
+      r.mutable.settings = { ...SETTINGS, loweredHoldsApproval: true }
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      const lines = store.listEvents(20).map((e) => e.detail)
+      assert.ok(lines.some((d) => d.includes('a finding lowered to a nit now holds the approval')))
+      assert.ok(!lines.some((d) => d.includes('no longer is dismissed')))
+    })
+
+    it('a lowered nit beside a minor whose dismissal was undone ends the hold with the dismissal line', async () => {
+      const r = rig()
+      const job = hold(2, false)
+      const base = recordFor(job)
+      store.saveReviewRecord({
+        ...base,
+        findings: [
+          base.findings[0]!,
+          {
+            ...base.findings[0]!,
+            id: 'f2',
+            severity: 'nit',
+            lowered: true,
+            text: 'Rename the helper\nThe name is unclear.',
+          },
+        ],
+      })
+      dismiss()
+      r.mutable.settings = { ...SETTINGS, loweredHoldsApproval: true }
+      assert.equal(store.revokeDismissal(REPO, 2, KEY, T0 - 1000), true)
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      const lines = store.listEvents(20).map((e) => e.detail)
+      assert.ok(lines.some((d) => d.includes('no longer is dismissed')))
+      assert.ok(!lines.some((d) => d.includes('a finding lowered to a nit now holds the approval')))
+    })
+
     it('a dismissal that no longer reaches its finding (dismissed as a minor, a major now) ends the hold too', async () => {
       const r = rig()
       const job = hold(2, false)

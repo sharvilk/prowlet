@@ -135,7 +135,7 @@ export type ApprovalStepInput = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
-  /** The repository's `lowered_holds_approval`; absent counts as false. */
+  /** The repository's `lowered_holds_approval`; absent counts as true, and any value but an explicit false holds. */
   loweredHoldsApproval?: boolean
   /** The repository's `note_aside_holds_approval`; absent counts as true. */
   noteAsideHoldsApproval?: boolean

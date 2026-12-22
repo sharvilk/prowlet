@@ -3716,7 +3716,7 @@ describe('the review panel in the run loop', () => {
       readDocsAndTests: true,
       approvalMode: 'balanced',
       refutedHoldsApproval: 'lens',
-      loweredHoldsApproval: false,
+      loweredHoldsApproval: true,
       approvalPossible: false,
       trace: true,
       traceModel: 'opus',
@@ -3749,7 +3749,7 @@ describe('the review panel in the run loop', () => {
 
   it("hands the panel the repository's lowered_holds_approval", async () => {
     const r = rig()
-    r.state.config = `${CONFIG}[repos."acme/api"]\nlowered_holds_approval = true\n`
+    r.state.config = `${CONFIG}[repos."acme/api"]\nlowered_holds_approval = false\n`
     enqueue(1)
     const seen: PanelOptions[] = []
     r.state.reviewer = (_job, options) => {
@@ -3757,7 +3757,7 @@ describe('the review panel in the run loop', () => {
       return Promise.resolve(panelReview())
     }
     await r.run('run', '--once')
-    assert.equal(seen[0]?.loweredHoldsApproval, true)
+    assert.equal(seen[0]?.loweredHoldsApproval, false)
   })
 
   it('a PASS with every file read is the no-findings notice: no draft, no approval', async () => {
@@ -4520,12 +4520,12 @@ describe('approval through the real run loop', () => {
     assert.deepEqual(kinds(), ['approved'])
   })
 
-  it('a review with a lowered nit is approved by default', async () => {
+  it('a review with a lowered nit posts a Comment and does not approve by default', async () => {
     const { r } = setup()
     r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
     await r.run('run', '--once')
-    assert.equal(r.writerDouble.approved().length, 1)
-    assert.deepEqual(kinds(), ['approved'])
+    assert.equal(r.writerDouble.approved().length, 0)
+    assert.deepEqual(kinds(), ['posted'])
   })
 
   describe('a review that set a dismissed finding aside', () => {
@@ -4583,16 +4583,16 @@ describe('approval through the real run loop', () => {
     })
   })
 
-  it('with lowered_holds_approval = true the same review posts a Comment and does not approve', async () => {
+  it('with lowered_holds_approval = false the same review is approved', async () => {
     const r = rig()
-    r.state.config = `${APPROVE_CONFIG}lowered_holds_approval = true\n`
+    r.state.config = `${APPROVE_CONFIG}lowered_holds_approval = false\n`
     store.pinRepository('acme/api', '5001', T0)
     approvable(r)
     enqueue(1)
     r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
     await r.run('run', '--once')
-    assert.equal(r.writerDouble.approved().length, 0)
-    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
   })
 
   describe('a finding the owner’s note set aside', () => {

@@ -364,7 +364,7 @@ describe('earlierFindingsOf: what the newest review record hands the next review
     const list = earlierFindingsOf({
       findings: [
         keptOf({ id: 'F1', severity: 'major', text: 'A major\nBody of the major.' }),
-        keptOf({ id: 'F2', severity: 'nit', text: 'A nit\nBody of the nit.' }),
+        keptOf({ id: 'F2', severity: 'nit', lowered: false, text: 'A nit\nBody of the nit.' }),
         keptOf({
           id: 'F3',
           severity: 'minor',
@@ -1381,9 +1381,14 @@ describe('findings that held the approval without standing are checked again', (
     )
     const lowered = keptOf({ severity: 'nit', lowered: true })
     assert.deepEqual(
-      earlierFindingsOf({ findings: [lowered] }),
+      earlierFindingsOf({ findings: [lowered] }, { loweredHoldsApproval: false }),
       [],
-      'a lowered nit holds only on request',
+      'a lowered nit does not hold when the repository turns that off',
+    )
+    assert.equal(
+      earlierFindingsOf({ findings: [lowered] })[0]?.kind,
+      'lowered',
+      'it holds by default',
     )
     assert.equal(
       earlierFindingsOf({ findings: [lowered] }, { loweredHoldsApproval: true })[0]?.kind,
@@ -1393,14 +1398,15 @@ describe('findings that held the approval without standing are checked again', (
     assert.deepEqual(earlierFindingsOf({ findings: [plain] }, { loweredHoldsApproval: true }), [])
   })
 
-  it('reads a nit from a record that has no `lowered` field as lowered when the setting holds, and as nothing otherwise', () => {
+  it('reads a nit from a record that has no `lowered` field as lowered unless the setting is off, and as nothing then', () => {
     const old = keptOf({ severity: 'nit' })
     assert.equal('lowered' in old, false)
     assert.equal(
       earlierFindingsOf({ findings: [old] }, { loweredHoldsApproval: true })[0]?.kind,
       'lowered',
     )
-    assert.deepEqual(earlierFindingsOf({ findings: [old] }), [])
+    assert.equal(earlierFindingsOf({ findings: [old] })[0]?.kind, 'lowered')
+    assert.deepEqual(earlierFindingsOf({ findings: [old] }, { loweredHoldsApproval: false }), [])
   })
 
   async function reasked(

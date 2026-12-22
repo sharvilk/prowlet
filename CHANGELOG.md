@@ -10,16 +10,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-### Changed
-
-- A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
-  minutes from when PRowlet first saw the pull request. A push in that time starts the wait again, so a burst of
-  pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
-  (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
-  `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
-  The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
-  reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
-
 ### Added
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
@@ -35,14 +25,44 @@ release. This file is not part of the npm package; each GitHub release quotes it
   with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
 
+### Breaking
+
+- A `config.toml` that sets `lowered_holds_approval = false` on an `owner/*` entry is now refused, like every other
+  setting that loosens approval on a whole owner. Set it on each repository by name instead.
+
 ### Changed
 
+- A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
+  does not set `lowered_holds_approval`. Such a review is posted as a Comment, or kept as a private draft where the
+  repository does not post, instead of an approval. The posted Comment says only that approving is left to the
+  reviewer; your own notification names the lowered finding as the reason. On a repository that posts but has not
+  opted into approval, the reason you see is now the lowered finding rather than "approving is not turned on", and the
+  public sentence is "approving is left to the reviewer" rather than "approval is held by the reviewer's settings". On a
+  repository that keeps drafts only the recorded reason changes (the lowered finding instead of plain nits); the draft
+  text is the same. Set
+  `lowered_holds_approval = false` in a repository's entry to get the old behaviour back (a lowered nit is one more
+  nit and may approve). Approvals already posted stay up. `prowlet approvals status` and `prowlet doctor` now show the
+  setting when it is off. An approval PRowlet is holding when you upgrade is decided again under the new default, and
+  its history line says a lowered finding now holds it. Of the maintainer's 42 recorded reviews, the 2 that were
+  approved would not have been.
+- With `approval_mode = "strict"` the extra read-only pass that opens unread files is skipped when a lens reported a
+  minor, because a minor lowered to a nit now holds the approval; in `balanced` and `lenient` it still runs, since a
+  confirmed minor can be approved with comments. A repository that already set `lowered_holds_approval = true` with
+  `balanced` now runs that pass for a lens minor where beta.15 skipped it, a small cost increase. The reading pass for documentation and test files is not run for a review that holds a lowered
+  finding, since the approval is held whatever is read.
 - A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
   when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
   with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
   listed as written. Everything from the intent check, and every
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+- A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
+  minutes from when PRowlet first saw the pull request. A push in that time starts the wait again, so a burst of
+  pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
+  (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
+  `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
+  The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
+  reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
 
 ## [0.1.0-beta.15] - 2026-12-21
 

@@ -454,9 +454,9 @@ function holdingDroppedOf(
     : verdict.dropped - verdict.refutedTrace
 }
 
-/** Whether a finding lowered to a nit holds an approval: only with `lowered_holds_approval = true`; anything but an explicit off from the default is stricter. */
+/** Whether a finding lowered to a nit holds an approval: unless `lowered_holds_approval = false`; an absent or unreadable value holds. */
 export function loweredNitsHold(setting: unknown): boolean {
-  return !(setting === undefined || setting === false)
+  return setting !== false
 }
 
 const loweredHoldsOf = (approval: PolicyInput['approval'] | null): boolean =>

@@ -677,14 +677,17 @@ describe('between the decision and the write, every gate is read again', () => {
     assert.equal(back.logs.length, 0, 'no record of an approval that was never written')
   })
 
-  it('a lowered nit approves by default, and holds the approval with lowered_holds_approval on', async () => {
+  it('a lowered nit holds the approval by default and with lowered_holds_approval on, and approves with it off', async () => {
     const lowered = outcomeOf({ lowered: [major()] })
     const byDefault = build({ ...APPROVE, outcome: lowered })
-    await byDefault.step()
-    assert.equal(byDefault.w.approved().length, 1)
+    await assertCommentInstead(byDefault, 'approving is left to the reviewer')
+    assert.equal(byDefault.logs.length, 0)
     const holding = build({ ...APPROVE, loweredHoldsApproval: true, outcome: lowered })
     await assertCommentInstead(holding, 'approving is left to the reviewer')
     assert.equal(holding.logs.length, 0)
+    const off = build({ ...APPROVE, loweredHoldsApproval: false, outcome: lowered })
+    await off.step()
+    assert.equal(off.w.approved().length, 1)
   })
 
   it('where the Comment’s own look still allows it, the Comment is posted and says why it is not an approval', async () => {

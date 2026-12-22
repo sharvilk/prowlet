@@ -177,8 +177,8 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     )
   })
 
-  it('shows lowered_holds_approval only for a repository that turns it on', async () => {
-    const config = `${ONE}[repos."acme/web"]\napprove = true\nlowered_holds_approval = true\n`
+  it('shows lowered_holds_approval only for a repository that turns it off', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nlowered_holds_approval = false\n`
     const gh = github('acme/api', ok(dismiss), notProtected).on(
       '/repos/acme/web$',
       ok({ default_branch: 'main' }),
@@ -187,7 +187,7 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     const lowered = (repo: string): CheckResult | undefined =>
       out.find((c) => c.id === `approval.lowered.${repo}`)
     assert.equal(lowered('acme/api'), undefined)
-    assert.ok(lowered('acme/web')?.message.includes('lowered_holds_approval is on'))
+    assert.ok(lowered('acme/web')?.message.includes('lowered_holds_approval is off'))
   })
 
   it('shows note_aside_holds_approval only for a repository that turns it off', async () => {
