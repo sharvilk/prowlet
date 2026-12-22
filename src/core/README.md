@@ -877,8 +877,8 @@ this a review whose head moved ran every pass and was thrown away at the publish
 ```
 
 - **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
-  request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed by the run loop's sleeper, which
-  ends the request and its timer): with GitHub hanging, ten boundaries cost about 50 seconds in all, not ten 30-second
+  request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed on the `deadlines` port, kept apart from the loop's pacing sleeper; when it
+  elapses the request and the timer are ended): with GitHub hanging, ten boundaries cost about 50 seconds in all, not ten 30-second
   reads. PRowlet holds no newer head of its own while a review runs (the
   poll and the review take turns in one process), so a local source would always say "not moved". The question sends the
   ETag of its last answer, so a pull request nobody touched is answered with a free 304. At most one request goes out per
@@ -921,7 +921,7 @@ this a review whose head moved ran every pass and was thrown away at the publish
   follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
 - **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
   "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
-- **Resource impact.** One timer and one controller per question, both given back when it ends (the sleeper's timer is
+- **Resource impact.** One timer and one controller per question, both given back when it ends (the deadline's timer is
   ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
   stays in the way is bounded by the guard above.
 

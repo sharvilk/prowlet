@@ -975,7 +975,8 @@ export async function claimAndReview(
       ? undefined
       : headWatch({
           http: deps.http,
-          sleep: (ms, signal) => context.ports.sleeper.sleep(ms, signal),
+          // A time limit runs on the deadlines clock, never the loop's pacing sleeper.
+          sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
           owner: job.repo.owner,
           name: job.repo.name,
           number: job.number,

@@ -12,7 +12,14 @@ import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { TurnOutcome } from '../../src/core/chatTurns.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
-import type { AppPorts, ConfigFile, Ports, ProfilePort, StopSignal } from '../../src/core/ports.js'
+import type {
+  AppPorts,
+  ConfigFile,
+  Ports,
+  ProfilePort,
+  Sleeper,
+  StopSignal,
+} from '../../src/core/ports.js'
 import { notesStore } from '../../src/core/memoryStore.js'
 import { PROFILE, lcg, notesRig } from '../memoryRig.js'
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
@@ -68,6 +75,8 @@ type Harness = {
   setLock(lock: { held: false } | { held: true; pid: number }): void
   setSessions(state: InteractiveState): void
   setReviewer(runner: ReviewRunner): void
+  /** Replaces the clock for time limits (the default never elapses by itself). */
+  setDeadlines(deadlines: Sleeper): void
   setCloneBytes(bytes: number | Error): void
   failOpen(error: Error | null): void
   locks: { acquired: number; released: number }
@@ -128,6 +137,8 @@ function harness(
     cloneBytes: 0 as number | Error,
     reviewer: (() => Promise.reject(new Error('no review was expected'))) as ReviewRunner,
     openError: null as Error | null,
+    /** The clock for time limits: idle (never elapses by itself) unless a test hands it another. */
+    deadlines: idleDeadlines as Sleeper,
   }
   const writerDouble = fakeWriter()
   const reviewed: string[] = []
@@ -203,7 +214,7 @@ function harness(
     clock,
     sleeper: { sleep: () => Promise.resolve() },
     rng: scriptedRng(0.5),
-    deadlines: idleDeadlines,
+    deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
     screen: noScreen,
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
@@ -237,6 +248,7 @@ function harness(
     setLock: (lock) => void (state.lock = lock),
     setSessions: (s) => void (state.sessions = s),
     setReviewer: (r) => void (state.reviewer = r),
+    setDeadlines: (d) => void (state.deadlines = d),
     setCloneBytes: (b) => void (state.cloneBytes = b),
     failOpen: (error) => void (state.openError = error),
     locks: state,
@@ -2261,6 +2273,32 @@ describe('prowlet run --once', () => {
       assert.deepEqual(
         store.listJobs().map((j) => j.state),
         ['queued'],
+      )
+    })
+
+    it('goes on when GitHub does not answer the check before its deadline', async () => {
+      const h = harness()
+      enqueue(1)
+      let claimed = false
+      const answer = h.gh.get.bind(h.gh)
+      h.gh.get = (path, options) =>
+        claimed && path === '/repos/acme/api/pulls/1'
+          ? new Promise(() => undefined)
+          : answer(path, options)
+      h.setDeadlines({ sleep: () => Promise.resolve() })
+      let moved: string | null | undefined = 'unset' as unknown as undefined
+      h.setReviewer(async (_job, options) => {
+        claimed = true
+        moved = await options.headMoved?.()
+        claimed = false // only the check's read hangs; the publish step reads normally
+        return okResult(0)
+      })
+      const { code } = await h.run('run', '--once')
+      assert.equal(code, 0)
+      assert.equal(moved, null)
+      assert.deepEqual(
+        store.listJobs().map((j) => j.state),
+        ['done'],
       )
     })
 

@@ -24,7 +24,7 @@ export const HEAD_CHECK_TIMEOUT_MS = 5_000
  */
 export function headWatch(input: {
   http: GithubHttp
-  /** Times the question out; it resolves at once when the request's signal aborts, which ends its timer. */
+  /** Times the question out (the `deadlines` port's sleep); it resolves at once when the request's signal aborts, which ends its timer. */
   sleep: Sleeper['sleep']
   owner: string
   name: string
