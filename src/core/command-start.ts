@@ -81,7 +81,8 @@ const SYNOPSIS = 'start [--dry]'
 
 /**
  * The config tables the scheduling is built from. Building it and deciding whether a re-read config.toml needs it
- * rebuilt both go through this, so a table read at build time is always one whose change is noticed.
+ * rebuilt both go through this, so a table `build()` reads through it is one whose change is noticed. A new table
+ * belongs here, never read from `state.config` inside `build()`.
  */
 const schedulingInputs = (c: ProwletConfig) => ({
   schedule: c.schedule,
