@@ -17,6 +17,7 @@
 // a moved base changes without the patch changing, so it is left out of the comparison.
 
 import { comparablePath, parseDiff } from './diffParse.js'
+import type { PanelReviewResult } from './panel.js'
 
 /** The earlier reviewed head, as far as the delta needs it. */
 export type SinceLast = {
@@ -97,4 +98,36 @@ export function decideSince(input: SinceInput): SinceDecision {
   if (files.some((path) => !after.has(comparablePath(path)))) return { kind: 'full' }
   const diff = files.map((path) => after.get(comparablePath(path))?.raw ?? '').join('\n')
   return { kind: 'delta', files, diff: `${diff}\n` }
+}
+
+/**
+ * The result of a full review that follows a delta or unchanged one which held nothing: the full review's panel with
+ * what both reviews spent added up (cost, passes and pass records), so the owner's usage and the record show both.
+ * A failure of the full review keeps what the first review spent too.
+ */
+export function joinReviews(
+  first: PanelReviewResult,
+  second: PanelReviewResult,
+): PanelReviewResult {
+  const usage = [...(first.passUsage ?? []), ...(second.passUsage ?? [])]
+  const passUsage = usage.length === 0 ? {} : { passUsage: usage }
+  const spent = first.ok ? first.panel.costUsd : 0
+  if (!second.ok) {
+    const failure =
+      spent > 0
+        ? { ...second.failure, spentUsd: spent + (second.failure.spentUsd ?? 0) }
+        : second.failure
+    return { ...second, failure, ...passUsage }
+  }
+  const passRecords = [...(first.ok ? first.panel.passRecords : []), ...second.panel.passRecords]
+  return {
+    ...second,
+    panel: {
+      ...second.panel,
+      costUsd: spent + second.panel.costUsd,
+      passRecords,
+      passes: passRecords.length,
+    },
+    ...passUsage,
+  }
 }

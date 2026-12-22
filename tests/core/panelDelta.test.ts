@@ -200,22 +200,22 @@ describe('runPanel: a follow-up that reads only what changed', () => {
   })
 
   it('keeps an earlier finding open when the follow-up check cannot clear it, as a full review does', async () => {
-    const { deps } = rig([
+    const { deps, left } = rig([
       none,
       none,
       none,
-      built('{"answers":[{"id":"E1","status":"still","cited":""}]}', ['src/a.ts']),
-      built('{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}', []),
-      built(
-        '{"verdicts":[{"id":"F1","verdict":"confirmed","rests_on":"code","reason":"looked"}]}',
-        ['src/a.ts'],
-      ),
+      built('{"answers":[{"id":"E1","answer":"still","cited":"x"}]}', ['src/a.ts']),
     ])
     const result = await runPanel(deps, delta(['src/b.ts']), {
       ...options,
       earlier: [earlierFinding],
     })
     assert.ok(result.ok)
+    assert.equal(left(), 0, 'the follow-up check ran, over the whole pull request')
+    assert.deepEqual(
+      result.panel.earlier?.entries.map((one) => one.status),
+      ['still'],
+    )
     assert.equal(result.panel.scope, 'delta')
     assert.equal(result.panel.gate, 'REVISE')
     assert.equal(result.panel.blocking.length, 1)

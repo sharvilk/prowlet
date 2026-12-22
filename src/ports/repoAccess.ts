@@ -9,6 +9,8 @@
 //        └► git rev-parse --is-bare-repository  (a folder that is not a bare repository is refused)
 //        └► head in the clone? no ─► git fetch origin +refs/pull/<n>/head   (size check first)
 //        └► base in the clone? no ─► git fetch origin <base>               (size check first)
+//   holdEarlier(pull, earlier)         ─► the earlier reviewed head and base in the clone (a follow-up in "reuse" mode):
+//                                         held when there, else fetched once by id; refs go with `release`
 //   diff(dir, base, head, ownerLimit)  ─► git diff <base>...<head>, ended once it cannot fit the limit
 //   changedFiles(dir, base, head)      ─► git diff --name-only -z <base>...<head>
 //   release(pull)                      ─► deletes the refs this prepare fetched into; the last use of a clone
@@ -28,7 +30,7 @@ import { lstat } from 'node:fs/promises'
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
-import type { PullCommits, RepoFailure, RepoReader } from '../core/repoPort.js'
+import type { PullCommits, RepoFailure, RepoOutcome, RepoReader } from '../core/repoPort.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder } from '../core/ports.js'
@@ -175,6 +177,12 @@ export type RepoAccess = RepoReader & {
       bare?: boolean
     },
   ): Promise<Git>
+  /** Holds the earlier reviewed head and base in the clone for the pull request's current `prepare` (see `holdEarlier` below). */
+  holdEarlier(
+    pull: PullCommits,
+    earlier: { headSha: string; baseSha: string },
+    signal?: AbortSignal,
+  ): Promise<RepoOutcome<string>>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
   fetchInto(dir: string, refspec: string, signal?: AbortSignal): Promise<Git | { refusal: string }>
 }
@@ -454,6 +462,41 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   }
 
   /**
+   * Makes sure the earlier reviewed head and its base commit are in the clone, after a successful `prepare` of the same
+   * pull request: held while they are there, fetched by their ids once when they are not (a head a push replaced is
+   * no longer the pull request's ref). The refs belong to that `prepare` and go with its `release`. A commit the
+   * remote will not give (a rewritten history) is a refusal, and the caller reviews in full.
+   */
+  const holdEarlier: RepoAccess['holdEarlier'] = async (pull, earlier, signal) => {
+    if (!HEX40.test(earlier.headSha) || !HEX40.test(earlier.baseSha)) {
+      return refuse('the earlier review has no usable commit ids')
+    }
+    const claim = claims.get(claimKey(pull))?.at(-1)
+    if (claim === undefined) return refuse('the clone is not held for this pull request')
+    const holdId = randomBytes(6).toString('hex')
+    const wanted = [
+      { commit: earlier.headSha, ref: `${HOLD_REFS}/${holdId}-earlier-head` },
+      { commit: earlier.baseSha, ref: `${HOLD_REFS}/${holdId}-earlier-base` },
+    ]
+    for (const { commit, ref } of wanted) {
+      if (await has(claim.dir, commit, signal)) {
+        const pinned = await pin(claim.dir, claim, ref, commit, signal)
+        if (pinned !== null) return pinned
+        continue
+      }
+      if (signal?.aborted) return cancelled
+      claim.refs.push(ref)
+      const fetched = await fetchInto(claim.dir, `${commit}:${ref}`, signal)
+      if ('refusal' in fetched) return refuse(fetched.refusal)
+      if (fetched.aborted || signal?.aborted) return cancelled
+      if (fetched.code !== 0 || !(await has(claim.dir, commit, signal))) {
+        return refuse('the earlier reviewed commit is not in the local clone')
+      }
+    }
+    return { ok: true, value: claim.dir }
+  }
+
+  /**
    * Deletes the refs this `prepare` fetched into, then gives back its use of the clone. When it was the last
    * use, the clone is tidied in the background: this never waits for that and never fails.
    */
@@ -609,6 +652,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     fetchInto,
     prepare,
     release,
+    holdEarlier,
     diff,
     changedFiles,
   }

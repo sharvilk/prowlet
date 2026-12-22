@@ -18,6 +18,11 @@
 //        │     under the smaller of `max_diff_chars` (when set) and the size the pre-trust scan reads; past the scan's size the
 //        │     review ends too-big, before any pass, since a cut scan is a hit that can never be posted)
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
+//        └► `options.since` set (a follow-up in "reuse" mode)? hold the earlier reviewed head and base in the clone
+//        │     (fetched once by id when absent), git diff <earlier base>...<earlier head>, and compare the two diffs file by
+//        │     file (core/sinceLast.ts): same patches and base ─► `unchanged` (no pass, the earlier findings stand);
+//        │     else the files whose patch changed plus the files the earlier findings are about ─► `delta`; any step
+//        │     that fails, or a delta that is every changed file, ─► the whole pull request, as without `since`
 //        └► pull request into the default branch only: git fetch the default branch's tip, then ls-tree / cat-file its REVIEW.md
 //        │     (the correctness lens's repository rules, see baseReviewMd.ts); a failed fetch ─► checkout-failed;
 //        │     steering or hidden text in it ends the review here, before any claude run;
@@ -25,6 +30,9 @@
 //        │     cannot read, is left out and named in the review's record, never a reason to end the review
 
 //        └► runPanel(..)  ─► PanelReviewResult
+//              a `delta` or `unchanged` result that is a PASS (nothing holds) ─► runPanel again over the whole pull
+//              request in the same job, and the two results' cost, passes and usage are added up: only a full
+//              review may approve
 //
 // The clone, the fetches, the diff and the list of changed files come from `repoAccess.ts`, which holds
 // the rules for them (PRowlet's own git settings, the sign-in helper, the size checks, the bare-repository
@@ -34,6 +42,8 @@
 import { fail } from '../core/engineTypes.js'
 import { runPanel } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
+import { decideSince, joinReviews } from '../core/sinceLast.js'
+import type { SinceDecision } from '../core/sinceLast.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
 import type { Limits } from '../core/limits.js'
@@ -279,6 +289,33 @@ export function gitReviewRunner(deps: {
       }
       const changedFiles = names.value
 
+      // A follow-up in "reuse" mode: what changed since the last reviewed head. Anything that goes wrong in working it
+      // out (the earlier commits cannot be had, its diff is too big) is a full review, never a review of nothing.
+      let since: SinceDecision = { kind: 'full' }
+      if (options.since !== undefined) {
+        const held = await access.holdEarlier(pull, options.since, signal)
+        if (!held.ok && held.failure.kind === 'aborted') return cancelled()
+        if (held.ok) {
+          const before = await access.diff(
+            dir,
+            options.since.baseSha,
+            options.since.headSha,
+            deps.limits.maxDiffChars,
+            signal,
+          )
+          if (!before.ok && before.failure.kind === 'aborted') return cancelled()
+          if (before.ok) {
+            since = decideSince({
+              before: before.value,
+              after: diff.value,
+              sameBase: options.since.baseSha === job.baseSha,
+              findingFiles: options.since.files,
+              changedFiles,
+            })
+          }
+        }
+      }
+
       // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
       // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
       // separator bytes each commit adds), since a pull request past it can never be posted.
@@ -380,34 +417,43 @@ export function gitReviewRunner(deps: {
       const capped = capPullText(text.body, commitMessages, deps.limits)
       const ledger = deps.passes
       const real = await deps.stateFolderReal?.().catch(() => undefined)
-      const result = await runPanel(
-        {
-          processes: deps.processes,
-          workspace: deps.workspace,
-          env: deps.env,
-          programs: deps.programs,
-          rng: deps.rng,
-          ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
-          ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
-          ...(real === undefined ? {} : { stateFolderReal: real }),
-          ...(ledger === undefined ? {} : { passes: forJob(ledger, job.jobId) }),
-        },
-        {
-          repoDir: dir,
-          commit: job.headSha,
-          title: job.title,
-          body: capped.body,
-          commitMessages: capped.commitMessages,
-          bodyCut: capped.bodyCut,
-          commitsCut: capped.commitsCut,
-          diff: diff.value,
-          changedFiles,
-          reviewMd,
-          repoMemory,
-          ...(signal === undefined ? {} : { signal }),
-        },
-        options,
-      )
+      const panelDeps = {
+        processes: deps.processes,
+        workspace: deps.workspace,
+        env: deps.env,
+        programs: deps.programs,
+        rng: deps.rng,
+        ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
+        ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
+        ...(real === undefined ? {} : { stateFolderReal: real }),
+        ...(ledger === undefined ? {} : { passes: forJob(ledger, job.jobId) }),
+      }
+      const wholeRequest = {
+        repoDir: dir,
+        commit: job.headSha,
+        title: job.title,
+        body: capped.body,
+        commitMessages: capped.commitMessages,
+        bodyCut: capped.bodyCut,
+        commitsCut: capped.commitsCut,
+        diff: diff.value,
+        changedFiles,
+        reviewMd,
+        repoMemory,
+        ...(signal === undefined ? {} : { signal }),
+      }
+      const partial =
+        since.kind === 'unchanged'
+          ? { unchanged: true as const }
+          : since.kind === 'delta'
+            ? { delta: { files: since.files, diff: since.diff } }
+            : null
+      let result = await runPanel(panelDeps, { ...wholeRequest, ...(partial ?? {}) }, options)
+      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, the
+      // head gets a full review in the same job, and only that one may approve.
+      if (partial !== null && result.ok && result.panel.gate === 'PASS') {
+        result = joinReviews(result, await runPanel(panelDeps, wholeRequest, options))
+      }
       // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
       return result.ok ? { ...result, pullText: { body: text.body, commitMessages } } : result
     } finally {
