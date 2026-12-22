@@ -89,7 +89,7 @@ describe('waiting for a fresh notice', () => {
     page.notice.innerText = NEW
     assert.equal(await wait(standIn, part), NEW)
     await assert.rejects(wait(standIn, part), /timed out/)
-    // another page has its own record, and a new document takes any matching notice
+    // another page has its own record, so its first wait takes the notice it finds (a new document is the freshNotice test's)
     const other = { ...standIn }
     assert.equal(await wait(other, part), NEW)
   })
