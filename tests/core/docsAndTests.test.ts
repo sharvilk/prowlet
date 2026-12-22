@@ -147,8 +147,17 @@ describe('isDocOrTestFile: the exact rules', () => {
       'charts/app/templates/NOTES.md',
       'db/migrations/notes.md',
       'secrets/README.md',
+      'CONVENTIONS.md',
+      'conventions.md',
+      'docs/Conventions.MD',
+      'memory-bank/projectbrief.md',
+      'Memory-Bank/activeContext.md',
+      'packages/x/memory-bank/progress.md',
     ]) {
       assert.ok(!isDocOrTestFile(file(path)), path)
+    }
+    for (const path of ['docs/memory-bank-guide.md', 'docs/conventions-guide.md']) {
+      assert.ok(isDocOrTestFile(file(path)), path)
     }
   })
 

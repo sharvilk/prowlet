@@ -56,6 +56,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   listed as written. Everything from the intent check, and every
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+- `CONVENTIONS.md` (Aider's conventions file) and every file under a `memory-bank/` folder (Cline's memory bank) are
+  now treated like `AGENTS.md`: a change to one needs your own approval, and the extra pass that opens unread
+  documentation files never counts them as plain documentation. Other names, such as `docs/memory-bank-guide.md` and
+  `CONVENTIONS.txt`, are unchanged.
 
 ## [0.1.0-beta.15] - 2026-12-21
 

@@ -2181,6 +2181,36 @@ describe('agent-config and install-time files, and the other additions', () => {
     }
   })
 
+  it('Aider conventions and Cline memory-bank files are instructions, in any case and at any depth', () => {
+    for (const p of [
+      'CONVENTIONS.md',
+      'conventions.md',
+      'Conventions.MD',
+      'docs/CONVENTIONS.md',
+      'packages/x/CONVENTIONS.md',
+      '/./CONVENTIONS.md',
+      'CONVENTIONſ.md',
+      'memory-bank/projectbrief.md',
+      'Memory-Bank/activeContext.md',
+      'MEMORY-BANK/notes.txt',
+      'packages/x/memory-bank/deep/progress.md',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
+    }
+    for (const p of [
+      'docs/memory-bank-guide.md',
+      'CONVENTIONS.txt',
+      'docs/conventions-guide.md',
+      'src/memory-bank.ts',
+      'memory-bank.md',
+      'src/conventions.ts',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
   it('install-time config and manifests', () => {
     for (const p of [
       'bunfig.toml',
