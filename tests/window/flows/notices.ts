@@ -1,5 +1,5 @@
 // How a flow tells a new notice from the one a step before it left on the screen. The window keeps an action's notice
-// visible for 15 seconds, and it clears it only when the action's answer comes back, so two actions in a row that both say
+// visible until the next answer, a navigation, or 15 seconds, so two actions in a row that both say
 // "your reason is kept as note" look the same to a check of the text alone: the check passes on the old sentence while the
 // new action is still in flight. The page therefore counts every change to the notice, and a flow waits for a change it
 // has not already seen.
@@ -26,18 +26,26 @@ export const WATCH_NOTICE = `(() => {
 /** What a flow has already taken from the notice: the document it was in and how many changes it had counted. */
 export type NoticeSeen = { doc: number; seq: number }
 
-/** Reads the page's counter. */
-export const READ_NOTICE =
-  'window.__notice === undefined ? null : { doc: window.__notice.doc, seq: window.__notice.seq }'
+/** What one read of the page returns: the notice's text and the counter, taken together. `doc` and `seq` are null when the counter is not installed. */
+export type NoticeRead = { text: string; doc: number | null; seq: number | null }
+
+/** Reads the notice's text and the page's counter in one evaluation, so the two describe the same moment. */
+export const READ_NOTICE = `({
+  text: document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText,
+  doc: window.__notice === undefined ? null : window.__notice.doc,
+  seq: window.__notice === undefined ? null : window.__notice.seq,
+})`
 
 /**
  * The expression that is true once the notice is showing `part` and has changed since `seen` was read. A new document
- * (another token) has no earlier notice, so any matching one counts; with nothing seen yet, so does any.
+ * (another token) has no earlier notice, so any matching one counts; with nothing seen yet, so does any. It is never
+ * true when the counter is not installed in the document: a counter script that failed to install makes the wait time
+ * out, so it cannot fall back to the text alone, which is what let an old notice pass.
  */
 export const freshNotice = (part: string, seen: NoticeSeen | null): string => {
-  const fresh =
+  const changed =
     seen === null
       ? 'true'
-      : `window.__notice === undefined || window.__notice.doc !== ${seen.doc} || window.__notice.seq > ${seen.seq}`
-  return `(${fresh}) && !document.getElementById('notice').hidden && document.getElementById('notice').innerText.includes(${JSON.stringify(part)})`
+      : `window.__notice.doc !== ${seen.doc} || window.__notice.seq > ${seen.seq}`
+  return `window.__notice !== undefined && (${changed}) && !document.getElementById('notice').hidden && document.getElementById('notice').innerText.includes(${JSON.stringify(part)})`
 }

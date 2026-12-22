@@ -52,6 +52,12 @@ describe('waiting for a fresh notice', () => {
     assert.equal(holds(page, freshNotice(part, { doc: 7, seq: 3 })), false)
   })
 
+  it('is never satisfied when the counter is not installed, whatever was seen', () => {
+    const page: Page = { window: {}, notice: { hidden: false, innerText: OLD } }
+    assert.equal(holds(page, freshNotice(part, { doc: 7, seq: 3 })), false)
+    assert.equal(holds(page, freshNotice(part, null)), false)
+  })
+
   it('takes a matching notice in a new document, and when nothing was seen yet', () => {
     const page: Page = {
       window: { __notice: { doc: 8, seq: 0 } },

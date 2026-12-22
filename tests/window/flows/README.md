@@ -90,14 +90,16 @@ apart.
 A Ctrl-C (or SIGTERM) at any point, while Chrome or the server is still starting included, stops what was started and
 removes both folders before the run exits; a second Ctrl-C waits for the same stop.
 
-Waiting for a notice (`notices.ts`): the window keeps an action's notice for 15 seconds and clears it only when the next
-action's answer arrives, so two actions in a row that both say "your reason is kept as note" look alike. A wait that
+Waiting for a notice (`notices.ts`): the window keeps an action's notice until the next answer, a navigation, or 15
+seconds, so two actions in a row that both say "your reason is kept as note" look alike. A wait that
 looked only at the text could pass on the first action's sentence while the second was still in flight, and then fail
 its assertion on the sentence that should have followed (the security sentence of a remembered security finding): it
 failed one run in an unknown number and passed the next. Every new document therefore gets a small script that counts
 changes to the `#notice` element under a token for that document; `waitNotice` in `run.ts` waits for a notice that
 matches and has changed since the last one it took. A new document (another token), or a first wait, takes any matching
-notice. `tests/window/flowNotices.test.ts` covers it without a browser.
+notice. A document where the counter script is not installed never satisfies the wait, so the wait times out instead
+of falling back to the text alone. The text and the counter are read in one evaluation. `tests/window/flowNotices.test.ts`
+covers it without a browser.
 
 The owner's own Chrome, its profile and its copy are never read or touched; the run reads only the names in the copy
 folder and asks `lsof` which processes hold a new one.
