@@ -1,6 +1,7 @@
 // The types of the publication policy: what it is given and what it decides. No behaviour here.
 
 import type { NotApprovedWhy } from './approvalGates.js'
+import type { ReviewScope } from './panelResult.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
 import type { RedactionKinds } from './redact.js'
@@ -81,6 +82,8 @@ export type ReviewVerdict = {
   deletionsUnsearched: boolean
   riskFiles: string[]
   lensesRan: string[]
+  /** Set when the review read less than the whole pull request (see `ReviewScope`); absent for a full review. */
+  scope?: ReviewScope
   /**
    * Secrets or paths the redaction step replaced with markers in the review's own text. It never changes a decision: the
    * review goes on with its markers, and the owner is told.
@@ -132,6 +135,12 @@ export type ChangedFile = {
    */
   modes?: (string | null)[]
 }
+
+/** The repository's settings that decide whether a review's minors still allow an approval. */
+export type MinorsSettings = Pick<
+  ApprovalInput,
+  'approvalMode' | 'loweredHoldsApproval' | 'refutedHoldsApproval'
+>
 
 /** What an approval needs besides the review itself: the pull request's state and the two acknowledgements. */
 export type ApprovalInput = {

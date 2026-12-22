@@ -11,6 +11,8 @@ import type { PanelOptions } from '../../src/core/panel.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { nodeProgramFinder } from '../../src/ports/program.js'
 import { settled } from '../../src/ports/cloneUse.js'
+import { wouldApproveUnder } from '../../src/core/sinceLast.js'
+import type { ApprovalOutlook } from '../../src/core/sinceLast.js'
 import { gitReviewRunner } from '../../src/ports/reviewRunner.js'
 import { nodeWorkspace } from '../../src/ports/workspace.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
@@ -29,7 +31,7 @@ after(async () => {
 
 /**
  * A stand-in claude: every prompt is appended to `<record>.all`; each finder opens every file its prompt lists and
- * reports one major finding on `finding` when the file at `<record>.finding` names a path; the cross-examiner agrees,
+ * reports one finding on `finding` when the file at `<record>.finding` names a path (`path` is major, `path:minor` minor); the cross-examiner agrees,
  * the verifier confirms and the follow-up check says every earlier finding still holds.
  */
 const STUB = (record: string): string => `#!${process.execPath}
@@ -69,9 +71,10 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
       lines.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'ls' } }] } })
       lines.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b1', is_error: true, content: 'refused' }] } })
     }
-    const path = fs.existsSync(${JSON.stringify(record + '.finding')}) && input.startsWith('You are reviewing one pull request for correctness')
+    const flagged = fs.existsSync(${JSON.stringify(record + '.finding')}) && input.startsWith('You are reviewing one pull request for correctness')
       ? fs.readFileSync(${JSON.stringify(record + '.finding')}, 'utf8').trim() : ''
-    if (path !== '') answer = JSON.stringify({ findings: [{ id: 'f1', severity: 'major', category: 'correctness', path, title: 'A new problem', body: 'It breaks.' }] })
+    const [path, severity = 'major'] = flagged.split(':')
+    if (path !== '') answer = JSON.stringify({ findings: [{ id: 'f1', severity, category: 'correctness', path, title: 'A new problem', body: 'It breaks.' }] })
   }
   lines.push({ type: 'result', subtype: 'success', is_error: false, result: answer, total_cost_usd: 0.01 })
   process.stdout.write(lines.map((l) => JSON.stringify(l)).join('\\n'))
@@ -322,18 +325,62 @@ describe('the review runner in "reuse" mode', () => {
     assert.ok(finders[1]?.includes('diff --git a/third.txt'))
   })
 
-  it('follows a delta that stops with a full review in the same job', async () => {
+  it('lets a delta that stops on a refused forbidden tool call stand, with no full review', async () => {
     const w = await world('stops')
     await w.trouble('forbidden')
     const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })
     const result = await w.runner(w.job(headB), options({ since: since(w) }))
     assert.ok(result.ok, JSON.stringify(result))
-    assert.equal(result.panel.scope, undefined)
-    assert.equal(result.panel.gate, 'PASS')
+    assert.equal(result.panel.scope, 'delta')
+    assert.equal(result.panel.gate, 'STOP')
+    assert.ok(result.panel.forbiddenRefused > 0)
     const finders = finderPrompts(await w.prompts())
+    assert.equal(finders.length, 3, 'only the delta review ran')
     assert.ok(finders[0]?.includes('only the files that changed'))
-    assert.ok(finders.some((prompt) => prompt.includes('diff --git a/third.txt')))
-    assert.ok(finders.at(-1)?.includes('diff --git a/third.txt'))
+  })
+
+  describe('a delta that holds only a minor finding', () => {
+    const outlook = (over: Partial<ApprovalOutlook> = {}) =>
+      wouldApproveUnder({
+        approve: true,
+        publish: 'post',
+        ownerSwitch: true,
+        foldDuplicates: true,
+        approvalMode: 'balanced',
+        ...over,
+      })
+    const run = async (name: string, over: Partial<ApprovalOutlook>) => {
+      const w = await world(name)
+      await w.flag('app.txt:minor')
+      const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })
+      const result = await w.runner(
+        w.job(headB),
+        options({ since: since(w), wouldApprove: outlook(over) }),
+      )
+      assert.ok(result.ok, JSON.stringify(result))
+      return { result, finders: finderPrompts(await w.prompts()) }
+    }
+
+    it('is followed by a full review when approval is on and the mode accepts the minor', async () => {
+      const { result, finders } = await run('minor-on', {})
+      assert.equal(result.panel.scope, undefined, 'only a full review may approve')
+      assert.equal(finders.length, 6, 'a delta review, then a full one')
+      assert.equal(result.afterReduced, true)
+    })
+
+    it('stands as a Comment when approval is off for the repository', async () => {
+      const { result, finders } = await run('minor-off', { approve: false })
+      assert.equal(result.panel.scope, 'delta')
+      assert.equal(result.panel.gate, 'REVISE')
+      assert.equal(finders.length, 3)
+      assert.equal(result.afterReduced, undefined)
+    })
+
+    it('stands as a Comment under the strict mode', async () => {
+      const { result, finders } = await run('minor-strict', { approvalMode: 'strict' })
+      assert.equal(result.panel.scope, 'delta')
+      assert.equal(finders.length, 3)
+    })
   })
 
   it('does not follow a delta the owner stopped with a full review', async () => {

@@ -64,7 +64,7 @@ import {
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
-import { scopeSentence, sinceFrom } from './sinceLast.js'
+import { AFTER_REDUCED_SENTENCE, scopeSentence, sinceFrom, wouldApproveUnder } from './sinceLast.js'
 import type { DismissedFacts } from './earlierFindings.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
@@ -978,7 +978,20 @@ export async function claimAndReview(
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
-      ...(since === undefined ? {} : { since }),
+      ...(since === undefined
+        ? {}
+        : {
+            since,
+            wouldApprove: wouldApproveUnder({
+              approve: repoSettings.approve,
+              publish: repoSettings.publish,
+              ownerSwitch: approvalsOnAtStart(store),
+              foldDuplicates: config.publishing.foldDuplicates,
+              approvalMode: repoSettings.approvalMode,
+              loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+              refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+            }),
+          }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
       ...(notes.length === 0
         ? {}
@@ -1216,6 +1229,7 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       (scoped === '' ? '' : `; ${scoped}`) +
+      (result.afterReduced === true ? `; ${AFTER_REDUCED_SENTENCE}` : '') +
       unfinishedNote(record.panel.lenses) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
       (asideSentence === '' ? '' : `; ${asideSentence}`) +

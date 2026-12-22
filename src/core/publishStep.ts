@@ -670,7 +670,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     repositoryId: details.approval.baseRepositoryId,
   }
   // The state is read for the decision only where an approval is possible; the same read serves the body's notes.
-  const wantsApproval = input.publish === 'post' && input.approval.approve
+  // A review that read less than the whole pull request never approves, whatever the gates say.
+  const mayApprove = input.approval.approve && input.panel.scope === undefined
+  const wantsApproval = input.publish === 'post' && mayApprove
   // A ledger that cannot be read counts as a request standing: an approval waits rather than go over it.
   const own = ownRequestOf(input)
   const prState = wantsApproval ? await readStateOf(input, repo) : undefined
@@ -678,7 +680,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     verdict: verdict.verdict,
     currentHead: details.pull.headSha,
     facts,
-    optIn: { approve: input.approval.approve, repositoryId: input.approval.repositoryPin },
+    optIn: { approve: mayApprove, repositoryId: input.approval.repositoryPin },
     labels: [...details.pull.labels],
     paused: state.paused,
     files: changedFilesOf(input.diff),

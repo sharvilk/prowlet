@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { ReviewScope } from './panelResult.js'
 import type { ScanStops } from './pretrust.js'
 import type { RepoMemoryRecord } from './repoMemory.js'
 import type {
@@ -171,7 +172,7 @@ export type KeptCoverage = {
   /** Set when the review ended by being handed to the owner unread, or on a notice that it needs them (a safety-scan hit, text aimed at the model, a failed write): it is no evidence that a problem is gone. */
   handedOver?: true
   /** Set when the review read less than the whole pull request: `delta` read only the files changed since the last reviewed head (and the files its findings are about), `unchanged` read nothing because the patches and the base were the same. Never a full review; absent for one. */
-  scope?: 'delta' | 'unchanged'
+  scope?: ReviewScope
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
   /** Files a Read opened with every changed hunk inside the lines read. */

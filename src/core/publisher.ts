@@ -41,6 +41,8 @@ import { USER_LOGIN } from './github-parse.js'
 import { HEX40 } from './hex40.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
+import { REVIEW_SCOPES } from './panelResult.js'
+import type { ReviewScope } from './panelResult.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
 import type { HiddenInCode } from './pretrust.js'
 import { fenceFor } from './prompts.js'
@@ -221,9 +223,7 @@ export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
 })
 
 /** What a follow-up read when it read less than the whole pull request, and the earlier head it was measured from. */
-export type ReducedRead = { scope: 'delta' | 'unchanged'; since: string }
-
-const REDUCED_SCOPES: readonly string[] = ['delta', 'unchanged']
+export type ReducedRead = { scope: ReviewScope; since: string }
 
 /** The footer line that tells a reader what a follow-up read. */
 export function reducedReadLine(reduced: ReducedRead): string {
@@ -881,9 +881,10 @@ function readReduced(value: unknown): ReducedRead | undefined | null {
   if (value === undefined) return undefined
   if (!isRecord(value)) return null
   const { scope, since } = value
-  if (typeof scope !== 'string' || !REDUCED_SCOPES.includes(scope)) return null
+  const known = REVIEW_SCOPES.find((each) => each === scope)
+  if (known === undefined) return null
   if (typeof since !== 'string' || !HEX40.test(since)) return null
-  return { scope: scope as ReducedRead['scope'], since }
+  return { scope: known, since }
 }
 
 const TITLES_ONLY_NOTICE = (n: number): string =>

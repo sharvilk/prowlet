@@ -35,7 +35,8 @@
 // reviewed head): the finders are shown and told to open only those files and their diff, no top-up or reading pass
 // runs, and the result is marked `delta`. Everything that judges findings, the coverage and the gate still see the
 // whole pull request. An `unchanged` request runs no pass at all and carries the earlier findings. Neither kind of
-// result is ever an approval: the review runner turns a PASS from either into a full review.
+// result is ever an approval: the review runner follows a PASS from either, and a REVISE that would be approved under
+// the repository's settings, with a full review. A STOP stands.
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
@@ -126,7 +127,7 @@ import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ShownNote } from './noteAside.js'
-import type { SinceLast } from './sinceLast.js'
+import type { SinceLast, WouldApprove } from './sinceLast.js'
 import type { RepoMemory } from './repoMemory.js'
 import { withoutQuotedNotes } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
@@ -191,6 +192,11 @@ export type PanelOptions = {
    * that head with now and gives the panel a `delta` or `unchanged` request, or none (the whole pull request).
    */
   since?: SinceLast
+  /**
+   * With `since`: whether the repository's approval would accept this reduced result's panel. When it would, the review
+   * runner follows the reduced review with a full one, because only a full review may approve. Absent means never.
+   */
+  wouldApprove?: WouldApprove
   /**
    * The findings the owner dismissed on this pull request, by fingerprint, each with when it was dismissed and the
    * severity and security flag it had. A finding of this review with one of them that the dismissal reaches does not hold
@@ -314,6 +320,8 @@ export type PanelReviewResult = (
   | { ok: false; failure: EngineFailure; stage: PanelStage }
 ) & {
   cleanupWarning?: string
+  /** Set when a reduced review ran first and this result is the full review that followed it (the passes and cost count both). */
+  afterReduced?: true
   /** What every pass that ran used, in order, failed passes included; empty when no pass ran. */
   passUsage?: PassUsage[]
 }

@@ -82,7 +82,7 @@ describe('patchesByPath', () => {
       const one = patchesByPath(binary('index 1111111..2222222 100644')).get('img.png')
       const two = patchesByPath(binary('index 1111111..3333333 100644')).get('img.png')
       const mode = patchesByPath(binary('index 1111111..2222222 100755')).get('img.png')
-      assert.notEqual(one?.compared, two?.compared)
+      assert.notDeepEqual(one?.blobs, two?.blobs)
       assert.notEqual(one?.compared, mode?.compared)
     })
 
@@ -92,6 +92,29 @@ describe('patchesByPath', () => {
       const longer = patchesByPath(binary('index 1111111..222222233 100644')).get('img.png')
       assert.equal(one?.compared, moved?.compared)
       assert.equal(one?.compared, longer?.compared)
+    })
+
+    it('compares the new blob ids as prefixes of each other, not cut to seven characters', () => {
+      const run = (a: string, b: string) =>
+        decideSince({
+          before: binary(`index 1111111..${a} 100644`),
+          after: binary(`index 1111111..${b} 100644`),
+          sameBase: true,
+          findingFiles: [],
+          changedFiles: ['img.png'],
+        }).kind
+      assert.equal(
+        run('abcdef0', 'abcdef012'),
+        'unchanged',
+        'the same blob, abbreviated 7 and 9 long',
+      )
+      assert.equal(run('abcdef012', 'abcdef0'), 'unchanged')
+      assert.equal(
+        run('abcdef01', 'abcdef02'),
+        'full',
+        'two blobs that share their first seven characters',
+      )
+      assert.equal(run('abcdef0', 'abcdef1'), 'full')
     })
 
     it('makes decideSince list a pull request whose only change is the swapped binary', () => {
@@ -337,6 +360,18 @@ describe('joinReviews', () => {
     assert.equal(joined.passUsage?.length, 4)
   })
 
+  it('marks the result as one that follows a reduced review', () => {
+    const joined = joinReviews(reviewOf(0.25, 3), reviewOf(0.5, 4))
+    assert.equal(joined.afterReduced, true)
+  })
+
+  it('returns a first review that refused a forbidden tool call unchanged', () => {
+    const stopped = panelReview({ forbiddenRefused: 1 })
+    assert.ok(stopped.ok)
+    const first = { ...stopped, panel: { ...stopped.panel, scope: 'delta' as const } }
+    assert.equal(joinReviews(first, reviewOf(0.5, 4)), first)
+  })
+
   it('keeps what a first review that failed spent, on the full review that follows', () => {
     const failed: PanelReviewResult = {
       ok: false,
@@ -363,21 +398,46 @@ describe('needsFullReview', () => {
     failure: { kind, detail: 'x' },
   })
 
-  it('follows a review that held nothing, or stopped, with a full one, and leaves a Comment alone', () => {
+  it('follows a PASS with a full one, always', () => {
     assert.equal(needsFullReview(gated('PASS')), true)
-    assert.equal(needsFullReview(gated('STOP')), true)
-    assert.equal(needsFullReview(gated('REVISE')), false)
+    assert.equal(
+      needsFullReview(gated('PASS'), () => false),
+      true,
+    )
   })
 
-  it('follows a failure with a full review, except a stop, a tripwire and the service limits', () => {
+  it('lets a STOP stand, whatever approval would do', () => {
+    assert.equal(needsFullReview(gated('STOP')), false)
+    assert.equal(
+      needsFullReview(gated('STOP'), () => true),
+      false,
+    )
+  })
+
+  it('follows a REVISE with a full review only when approval would accept it', () => {
+    assert.equal(needsFullReview(gated('REVISE')), false)
+    assert.equal(
+      needsFullReview(gated('REVISE'), () => false),
+      false,
+    )
+    assert.equal(
+      needsFullReview(gated('REVISE'), () => true),
+      true,
+    )
+  })
+
+  it('follows a failure with a full review, except a stop, the tripwires, the service limits and the size limits', () => {
     assert.equal(needsFullReview(failed('timeout')), true)
     assert.equal(needsFullReview(failed('not-json')), true)
     for (const kind of [
       'aborted',
       'outside-read',
+      'forbidden-tool',
       'usage-limit',
       'throttle',
       'admin-pause',
+      'budget',
+      'prompt-too-large',
     ] as const) {
       assert.equal(needsFullReview(failed(kind)), false, kind)
     }

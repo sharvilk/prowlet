@@ -62,6 +62,8 @@ type Harness = {
   store: WatchStore
   clock: ReturnType<typeof fixedClock>
   gh: FakeGithub
+  /** Every review the run wrote to GitHub. */
+  writes: ReturnType<typeof fakeWriter>
   setConfig(file: ConfigFile): void
   failLock(error: Error | null): void
   failRelease(error: Error | null): void
@@ -227,6 +229,7 @@ function harness(
     store,
     clock,
     gh,
+    writes: writerDouble,
     reviewed,
     checkBudgets,
     checkModels,
@@ -2809,6 +2812,49 @@ describe('a follow-up review under [rereview] mode', () => {
       assert.equal((await optionsOf(REUSE)).since, undefined)
     })
   }
+
+  it('posts an unchanged review as a Comment that names the earlier head', async () => {
+    const posting = {
+      kind: 'text' as const,
+      text: `${REUSE.text}[repos."acme/api"]\npublish = "post"\n`,
+    }
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const h = harness(posting)
+    h.setReviewer(() => {
+      const run = panelReview({ kept: [finding('f0')] })
+      assert.ok(run.ok)
+      const lenses = run.panel.lenses.map((one) => ({
+        lens: one.lens,
+        ran: false as const,
+        why: 'nothing changed since the last review' as const,
+      }))
+      return Promise.resolve({
+        ...run,
+        panel: { ...run.panel, scope: 'unchanged' as const, lenses },
+      })
+    })
+    await h.run('run', '--once')
+    const posted = h.writes.commented()
+    assert.equal(posted.length, 1)
+    assert.equal(h.writes.approved().length, 0)
+    assert.ok(
+      (posted[0]?.body ?? '').includes(
+        `The pull request's changes are the same as at ${sha(0xa9).slice(0, 7)}, so this follow-up carries that review's findings.`,
+      ),
+      posted[0]?.body,
+    )
+  })
+
+  it('says in the history line that a reduced review was followed by a full one', async () => {
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const h = harness(REUSE)
+    h.setReviewer(() => Promise.resolve({ ...okResult(0), afterReduced: true as const }))
+    await h.run('run', '--once')
+    const log = (await h.run('log')).out
+    assert.match(log, /a reduced review ran first and a full review of the head followed/)
+  })
 })
 
 describe('a review of a repository the owner keeps notes about', () => {

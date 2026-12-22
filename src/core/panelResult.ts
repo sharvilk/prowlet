@@ -125,7 +125,8 @@ export type LensRecord =
  * pull request's own patches and base were the same as at the last review. Absent means the whole pull request.
  * Neither ever approves.
  */
-export type ReviewScope = 'delta' | 'unchanged'
+export const REVIEW_SCOPES = ['delta', 'unchanged'] as const
+export type ReviewScope = (typeof REVIEW_SCOPES)[number]
 
 /** One claude run of the panel. */
 export type PassRecord = {

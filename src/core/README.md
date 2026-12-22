@@ -1282,7 +1282,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
 | 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, `earlierFixed`, `earlierStill`, `earlierUnsure`, ...) is missing or not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
-| 7 | No lens ran | needs-you | `no_lenses` | no |
+| 7 | No lens ran, unless the review is an unchanged follow-up (no pass ran by design) whose gate is REVISE, which goes on to the rules below and is posted as a Comment | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
 | 9 | The author association is missing or not `MEMBER`, `OWNER` or `COLLABORATOR` | needs-you | `untrusted_author` | with findings, and a sound review |
 | 10 | The head is in a fork | needs-you | `fork` | with findings, and a sound review |
@@ -6467,7 +6467,9 @@ and an approval never rests on it.
         │ reviewRunner.ts: holdEarlier (A and its base in the clone, fetched once by id when absent),
         │                  git diff <A's base>...A   and   git diff <B's base>...B     (the same size limits as any diff)
         │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out (a file with no hunk,
-        │                  a binary, keeps its new blob id and mode, so a swapped binary is a change)
+        │                  a binary, keeps its new blob id and mode, so a swapped binary is a change; the two new ids are
+        │                  the same blob when the shorter is a prefix of the longer, since git abbreviates ids to
+        │                  different lengths, and two ids that merely share their first seven characters are not)
         ▼
    same base AND every patch the same AND no file left the pull request ──► UNCHANGED
         │        no pass runs; the earlier findings are carried (the panel's early-stop path);
@@ -6483,19 +6485,36 @@ and an approval never rests on it.
         │        result marked `delta`
    no file to read, or the delta is every changed file, or any step above failed ─► a full review
         ▼
- the result:  REVISE ─► kept; posted as a Comment (a private draft where the repository does not post)
-              PASS (nothing holds), STOP, or a failed pass (a timeout, an answer that cannot be read)
+ the result:  REVISE ─► kept; posted as a Comment (a private draft where the repository does not post), an unchanged
+                       one too (it ran no lens, which is no reason to hand it to the owner)
+                       except a REVISE that approval would accept (approval on for the repository and `publish = "post"`,
+                       the owner's switch on, and `approvesWithMinors` says yes under its approval mode): the head
+                       gets a FULL review in the same job, as for a PASS
+              PASS (nothing holds), or a failed pass (a timeout, an answer that cannot be read)
                     ─► discarded, and the head gets a FULL review in the same job; only that one may approve.
                        What both reviews cost is added up (cost, passes, usage), a failed first review's included.
-              the owner's stop, a tripwire (a pass that opened a path outside its checkout) or a limit that pauses
-              the service (usage limit, throttle, admin pause) ─► no full review; the job ends as it would anyway
+                       The history line of that job says a reduced review ran first, so the passes count both.
+              STOP ─► stands, as a Comment or a hand-over to the owner as for any STOP: a refused forbidden tool call is a
+                      safety signal, and the other stops come from the whole diff and would stop again
+              the owner's stop, a tripwire (a path outside the checkout, a forbidden tool), a limit that pauses the
+              service (usage limit, throttle, admin pause), a spent review budget or a prompt that is too large
+              ─► no full review; the job ends as it would anyway
 ```
+
+Why a reduced REVISE with only minors is followed by a full review where approval is on: under the default `balanced`
+mode a review whose findings are a few minors is approved with comments, and an approval must rest on a full review.
+The review runner asks the same `approvesWithMinors` the publish step uses (through `wouldApproveUnder`, built in
+`command-turn.ts` from the repository's settings), so the two cannot drift. Where approval is off for the repository,
+or the mode is `strict`, a minors-only reduced REVISE stays a Comment and no full review is paid for. The switch in code
+is read only where an approval is decided, so the predicate does not read it: were it ever off, a full review would be
+wasted, never an approval. As defence in
+depth the publish step never approves a result that carries a `scope`, whatever the gates say.
 
 A Comment from a reduced review says what was read, in one footer line (and the same line in the private draft):
 `This follow-up read only the files changed since <sha7>, plus the files its earlier findings are about.` for a delta, or
 `The pull request's changes are the same as at <sha7>, so this follow-up carries that review's findings.` when nothing
 changed. `<sha7>` is the first seven characters of the earlier reviewed head. A full review has no such line, including
-the full review that follows a reduced one that held nothing. The scope comes from the result (`scope`) and the earlier
+the full review that follows a reduced one. The scope comes from the result (`scope`) and the earlier
 head from the job's `since`; the publish step hands both to the publisher.
 
 `unchanged` is deliberately conservative: it also needs the base branch's tip to be the same as at the earlier review. On a
@@ -6514,7 +6533,13 @@ compared; when the remote will not give it, the review is a full one.
 **Where it is stored.** The record of a review that read less than the whole pull request has `coverage.scope`
 (`delta` or `unchanged`) in its stored JSON; a full review has none. No table or column changed. The history line of a
 finished review adds `read only the files changed since the last review and the files its findings are about` or
-`nothing changed in the pull request since the last review, so no review was run and its findings stand`.
+`nothing changed in the pull request since the last review, so no review was run and its findings stand`. A job that ran
+a reduced review and then a full one adds `a reduced review ran first and a full review of the head followed, so the
+passes count both`, so a doubled pass count has a reason.
+
+An unchanged review ran no lens, so every lens record says `ran: false`. The publication policy hands a review with no
+lens that ran to its owner (`no_lenses`), except an unchanged one whose gate is REVISE, which is posted as a Comment;
+the verdict the policy reads carries `scope` for that.
 
 **What the owner sees, and every way it can go wrong.**
 
@@ -6524,10 +6549,14 @@ finished review adds `read only the files changed since the last review and the 
 | the earlier head or its base cannot be had from the remote (a rewritten history) | full review | nothing different, apart from the cost |
 | the earlier diff is over `max_diff_chars` or the scan's size, or git fails | full review | nothing different |
 | the delta is every changed file, or nothing is left to read | full review | nothing different |
-| the delta (or unchanged) result holds nothing (PASS) | a full review follows in the same job | one history line for the review; its cost covers both |
-| the delta fails (a finder timeout, an answer that cannot be read) or stops (for example a finder tried a tool it may not use) | a full review follows in the same job | the same; the failed review's cost is added to the full review's |
-| the delta fails because of a tripwire, a usage limit, a throttle or an admin pause | no full review; the job fails or waits as any review does | the usual failure or waiting line |
-| a binary file was swapped and nothing else changed | not `unchanged`: the binary is in the delta | a Comment with the footer line for a delta |
+| the delta (or unchanged) result holds nothing (PASS) | a full review follows in the same job | one history line for the review, saying a reduced review ran first; its cost covers both |
+| the delta (or unchanged) result is a REVISE of only minors that approval would accept (approval on, `publish = "post"`, the owner's switch on, the mode accepts them) | a full review follows in the same job | the same |
+| the delta result is a REVISE of only minors, and approval is off for the repository or the mode is `strict` | no full review: the Comment stands | a Comment with the footer line |
+| the delta fails (a finder timeout, an answer that cannot be read) | a full review follows in the same job | the same; the failed review's cost is added to the full review's |
+| the delta stops (a STOP, for example a finder tried a tool it may not use) | the STOP stands; no full review | the review of a STOP, as for any STOP |
+| the delta fails because of the owner's stop, a tripwire (a path outside the checkout, a forbidden tool), a usage limit, a throttle, an admin pause, a spent review budget or a prompt too large | no full review; the job fails or waits as any review does | the usual failure or waiting line |
+| a binary file was swapped and nothing else changed | not `unchanged`: the binary is in the delta | a Comment with the footer line for a delta when the delta's findings hold; when nothing holds, the full review described above |
+| an unchanged review of a REVISE | no lens ran, and it is still posted | a Comment with the footer line for an unchanged review |
 | the full review that follows fails | the job fails like any review does, and its spent cost includes the first review's | the usual failure line |
 | a stop request during any step | the job goes back in the queue, no attempt counted | as for any stop |
 | the review was a delta | it never approves | a Comment, or a private draft |
@@ -6697,7 +6726,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
-| `sinceLast.ts` | `sinceFrom` (what a follow-up may reuse: the last reviewed head, its base and its findings' files, or nothing), `patchesByPath`, `decideSince` (unchanged, delta or full from the two diffs), `needsFullReview` (whether a reduced review is followed by a full one), `joinReviews` (a full review after a reduced one, with both costs added up) and `scopeSentence` (the history line); see "Reading only what changed" |
+| `sinceLast.ts` | `sinceFrom` (what a follow-up may reuse: the last reviewed head, its base and its findings' files, or nothing), `patchesByPath`, `decideSince` (unchanged, delta or full from the two diffs), `needsFullReview` (whether a reduced review is followed by a full one: a PASS, a REVISE approval would accept, or a failure not in `NO_SECOND_TRY`; never a STOP), `wouldApproveUnder` (the predicate built from the repository's settings), `joinReviews` (a full review after a reduced one, with both costs added up; a first review that refused a forbidden tool call is returned as it is) and `scopeSentence` (the history line); see "Reading only what changed" |
 | `hex40.ts` | `HEX40`: the one pattern for a full 40-digit commit id, shared by `sinceLast.ts`, `publisher.ts` and the ports |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |

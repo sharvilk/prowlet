@@ -312,6 +312,71 @@ describe('the panel verdict', () => {
     assert.ok(!(await bodyOfStep(whole)).includes('this follow-up'))
   })
 
+  describe('a review that read less than the whole pull request', () => {
+    const earlierHead = 'ab12cd34'.repeat(5)
+    // approval on, the default balanced mode, and a review with only a minor finding
+    const minorsOnly = async (scope: 'delta' | 'unchanged' | undefined) => {
+      const run = outcomeOf({ kept: [finding('m1', { severity: 'minor' })] })
+      const panel = scope === undefined ? run.panel : { ...run.panel, scope }
+      const t = build({
+        publish: 'post',
+        approve: true,
+        outcome: { ...run, panel },
+        earlierHead,
+      })
+      await t.step()
+      return t
+    }
+
+    it('approves a full review with only minors, so the reduced cases below prove something', async () => {
+      const t = await minorsOnly(undefined)
+      assert.equal(t.w.approved().length, 1)
+    })
+
+    for (const scope of ['delta', 'unchanged'] as const) {
+      it(`never approves a ${scope} review, whatever the gates say: a Comment`, async () => {
+        const t = await minorsOnly(scope)
+        assert.equal(t.w.approved().length, 0)
+        assert.equal(t.w.commented().length, 1)
+      })
+    }
+
+    it('posts an unchanged review as a Comment when no lens ran, as runPanel records it', async () => {
+      const run = outcomeOf({ kept: [blocker()], read: ['src/a.ts'] })
+      const lenses = run.panel.lenses.map((one) => ({
+        lens: one.lens,
+        ran: false as const,
+        why: 'nothing changed since the last review' as const,
+      }))
+      const t = build({
+        publish: 'post',
+        outcome: { ...run, panel: { ...run.panel, scope: 'unchanged', lenses } },
+        earlierHead,
+      })
+      const step = await t.step()
+      assert.equal(t.w.commented().length, 1)
+      assert.equal(step.outcome?.kind, 'posted')
+      assert.ok(
+        (t.w.commented()[0]?.body ?? '').includes(
+          "The pull request's changes are the same as at ab12cd3, so this follow-up carries that review's findings.",
+        ),
+      )
+    })
+
+    it('still hands a review in which no lens ran to the owner when it is not an unchanged one', async () => {
+      const run = outcomeOf({ kept: [blocker()], read: ['src/a.ts'] })
+      const lenses = run.panel.lenses.map((one) => ({
+        lens: one.lens,
+        ran: false as const,
+        why: 'did not finish' as const,
+      }))
+      const t = build({ publish: 'post', outcome: { ...run, panel: { ...run.panel, lenses } } })
+      const step = await t.step()
+      assert.equal(reasonOf(step), 'no_lenses')
+      assert.equal(t.w.calls.length, 0)
+    })
+  })
+
   it('shows the lenses that ran and the files not opened in the draft’s footer', async () => {
     const t = build({
       outcome: outcomeOf({

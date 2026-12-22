@@ -30,9 +30,10 @@
 //        │     cannot read, is left out and named in the review's record, never a reason to end the review
 
 //        └► runPanel(..)  ─► PanelReviewResult
-//              a `delta` or `unchanged` result that is a PASS (nothing holds) ─► runPanel again over the whole pull
-//              request in the same job, and the two results' cost, passes and usage are added up: only a full
-//              review may approve
+//              a `delta` or `unchanged` result that is a PASS, or a REVISE the repository's approval would accept
+//              (`options.wouldApprove`), or a failure a full review may not share ─► runPanel again over the whole
+//              pull request in the same job, and the two results' cost, passes and usage are added up: only a full
+//              review may approve. A STOP stands.
 //
 // The clone, the fetches, the diff and the list of changed files come from `repoAccess.ts`, which holds
 // the rules for them (PRowlet's own git settings, the sign-in helper, the size checks, the bare-repository
@@ -450,10 +451,15 @@ export function gitReviewRunner(deps: {
             ? { delta: { files: since.files, diff: since.diff } }
             : null
       let result = await runPanel(panelDeps, { ...wholeRequest, ...(partial ?? {}) }, options)
-      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, or it
-      // failed or stopped, the head gets a full review in the same job, and only that one may approve. The owner's
-      // stop is not a failure to retry.
-      if (partial !== null && signal?.aborted !== true && needsFullReview(result)) {
+      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, when
+      // approval would accept what it found, or when it failed in a way a full review may not share, the head gets a
+      // full review in the same job, and only that one may approve. A stop stands, and so do the owner's stop and the
+      // tripwires (see NO_SECOND_TRY).
+      if (
+        partial !== null &&
+        signal?.aborted !== true &&
+        needsFullReview(result, options.wouldApprove)
+      ) {
         result = joinReviews(result, await runPanel(panelDeps, wholeRequest, options))
       }
       // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
