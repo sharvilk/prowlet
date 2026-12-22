@@ -2263,6 +2263,8 @@ describe('agent-config and install-time files, and the other additions', () => {
       'src/.agents-old/skills/x.md',
       'docs/agents/skills/x.md',
       'docs/.agents.md',
+      '.agents/notes.md',
+      'src/.agents/config.json',
       'src/.cline-old/x.md',
       'src/.clinerules-old/x.md',
       'docs/cline/rules/a.md',
