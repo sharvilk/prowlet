@@ -387,6 +387,7 @@ describe('a prepare that does not succeed gives its use back', () => {
     const a = w.pull(7, await w.push(7))
     const b = { ...a }
     const [first, second] = await Promise.all([access.prepare(a), access.prepare(b)])
+    assert.equal(fetches, 2, 'both prepares fetched the head')
     assert.equal([first.ok, second.ok].filter(Boolean).length, 1, 'exactly one prepare failed')
     await settled()
     const gcBefore = seen.filter((c) => c === 'gc').length
