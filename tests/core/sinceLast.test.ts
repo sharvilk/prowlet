@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import type { FailureKind } from '../../src/core/engineTypes.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
 import {
   decideSince,
   joinReviews,
+  needsFullReview,
   patchesByPath,
   scopeSentence,
   sinceFrom,
@@ -65,6 +67,47 @@ describe('patchesByPath', () => {
       '',
     ].join('\n')
     assert.equal(patchesByPath(odd).size, 1)
+  })
+
+  describe('a file with no hunk, such as a binary', () => {
+    const binary = (index: string): string =>
+      [
+        'diff --git a/img.png b/img.png',
+        index,
+        'Binary files a/img.png and b/img.png differ',
+        '',
+      ].join('\n')
+
+    it('compares its new blob and mode, so a swapped file is a different patch', () => {
+      const one = patchesByPath(binary('index 1111111..2222222 100644')).get('img.png')
+      const two = patchesByPath(binary('index 1111111..3333333 100644')).get('img.png')
+      const mode = patchesByPath(binary('index 1111111..2222222 100755')).get('img.png')
+      assert.notEqual(one?.compared, two?.compared)
+      assert.notEqual(one?.compared, mode?.compared)
+    })
+
+    it('does not compare the old blob, which a moved base changes, or how long git abbreviated the id', () => {
+      const one = patchesByPath(binary('index 1111111..2222222 100644')).get('img.png')
+      const moved = patchesByPath(binary('index 9999999..2222222 100644')).get('img.png')
+      const longer = patchesByPath(binary('index 1111111..222222233 100644')).get('img.png')
+      assert.equal(one?.compared, moved?.compared)
+      assert.equal(one?.compared, longer?.compared)
+    })
+
+    it('makes decideSince list a pull request whose only change is the swapped binary', () => {
+      const text = patch('a.ts', '1')
+      const input = {
+        sameBase: true,
+        findingFiles: [] as string[],
+        changedFiles: ['a.ts', 'img.png', 'z.ts'],
+      }
+      const before = text + patch('z.ts', '2') + binary('index 1111111..2222222 100644')
+      const after = text + patch('z.ts', '2') + binary('index 1111111..3333333 100644')
+      const decided = decideSince({ ...input, before, after })
+      assert.equal(decided.kind, 'delta')
+      assert.deepEqual(decided.kind === 'delta' ? decided.files : [], ['img.png'])
+      assert.deepEqual(decideSince({ ...input, before, after: before }), { kind: 'unchanged' })
+    })
   })
 })
 
@@ -292,5 +335,51 @@ describe('joinReviews', () => {
     assert.ok(!joined.ok)
     assert.equal(joined.failure.spentUsd, 0.35)
     assert.equal(joined.passUsage?.length, 4)
+  })
+
+  it('keeps what a first review that failed spent, on the full review that follows', () => {
+    const failed: PanelReviewResult = {
+      ok: false,
+      stage: 'correctness',
+      failure: { kind: 'timeout', detail: 'slow', spentUsd: 0.1 },
+      passUsage: usage(1),
+    }
+    const joined = joinReviews(failed, reviewOf(0.5, 4))
+    assert.ok(joined.ok)
+    assert.equal(joined.panel.costUsd, 0.6)
+    assert.equal(joined.passUsage?.length, 5)
+  })
+})
+
+describe('needsFullReview', () => {
+  const gated = (gate: 'PASS' | 'REVISE' | 'STOP'): PanelReviewResult => {
+    const run = panelReview({})
+    assert.ok(run.ok)
+    return { ...run, panel: { ...run.panel, gate } }
+  }
+  const failed = (kind: FailureKind): PanelReviewResult => ({
+    ok: false,
+    stage: 'correctness',
+    failure: { kind, detail: 'x' },
+  })
+
+  it('follows a review that held nothing, or stopped, with a full one, and leaves a Comment alone', () => {
+    assert.equal(needsFullReview(gated('PASS')), true)
+    assert.equal(needsFullReview(gated('STOP')), true)
+    assert.equal(needsFullReview(gated('REVISE')), false)
+  })
+
+  it('follows a failure with a full review, except a stop, a tripwire and the service limits', () => {
+    assert.equal(needsFullReview(failed('timeout')), true)
+    assert.equal(needsFullReview(failed('not-json')), true)
+    for (const kind of [
+      'aborted',
+      'outside-read',
+      'usage-limit',
+      'throttle',
+      'admin-pause',
+    ] as const) {
+      assert.equal(needsFullReview(failed(kind)), false, kind)
+    }
   })
 })

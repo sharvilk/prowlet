@@ -1258,8 +1258,10 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
                                                                  same patches and base ─► `unchanged` (no pass runs); else the
                                                                  changed files plus the files the earlier findings are about
                                                                  ─► `delta`; any step failing, or a delta of every changed file,
-                                                                 ─► the whole pull request. A delta or unchanged result whose gate is
-                                                                 PASS is followed, in the same job, by a full review (both costs added)
+                                                                 ─► the whole pull request. A delta or unchanged result that holds
+                                                                 nothing (PASS), stopped (STOP) or failed is followed, in the same
+                                                                 job, by a full review (both costs added), unless the owner stopped
+                                                                 the run or the failure is a tripwire or a service-wide limit
     ─► capPullText: description `prompt_body_chars`, each commit message `prompt_commit_chars`, all messages `prompt_commits_total_chars`, only when set (cut lines, never inside a character;
                     the intent prompt's labels say when a cut was made)
     ─► runPanel(deps + rng, { repoDir, commit, title, body, commitMessages, diff, changedFiles }, panelOptions, signal)

@@ -1073,6 +1073,7 @@ export async function claimAndReview(
       panel: record.panel,
       diff: record.diff,
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
+      ...(since === undefined ? {} : { earlierHead: since.headSha }),
       footerFiles: config.limits.footerFiles,
       foldDuplicates: config.publishing.foldDuplicates,
       foldNits: config.publishing.foldNits,

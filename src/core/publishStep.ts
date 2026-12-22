@@ -96,6 +96,7 @@ import type {
   NotRequestedWhy,
   PublishFindings,
   PublishOutcome,
+  ReducedRead,
   Since,
 } from './publisher.js'
 import {
@@ -219,6 +220,8 @@ export type PublishStepInput = {
   diff: string
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
+  /** The head a follow-up that read less than the whole pull request was measured from: the footer names it. */
+  earlierHead?: string
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, in one file or several, as one entry. */
@@ -508,6 +511,8 @@ type Plan = {
   binary: readonly string[]
   /** Files only the reading pass opened, named as such in the footer. */
   openedOnly?: readonly string[]
+  /** What a follow-up read when it read less than the whole pull request; the footer says it. */
+  reduced?: ReducedRead
   /** Set when the request reached the owner only through a team. */
   team: { slug: string | null } | undefined
   /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
@@ -735,6 +740,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     deleted: verdict.deleted,
     binary: verdict.binary,
     openedOnly: verdict.openedNotReviewed,
+    ...(input.panel.scope === undefined || input.earlierHead === undefined
+      ? {}
+      : { reduced: { scope: input.panel.scope, since: input.earlierHead } }),
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     redactions: verdict.verdict.redactions,
@@ -1640,6 +1648,7 @@ async function liveEffect(
     deleted: p.deleted,
     binary: p.binary,
     ...(p.openedOnly === undefined ? {} : { openedOnly: p.openedOnly }),
+    ...(p.reduced === undefined ? {} : { reduced: p.reduced }),
     footerFiles: input.footerFiles,
     foldNits: input.foldNits,
     nitDetail: input.nitDetail,

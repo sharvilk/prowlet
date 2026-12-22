@@ -4,7 +4,7 @@
 //   earlier review (head A, base a)         this review (head B, base b)
 //   git diff a...A  ──┐                     git diff b...B  ──┐
 //                     ▼                                       ▼
-//              patchesByPath                            patchesByPath      one patch per file, `index` lines left out
+//              patchesByPath                            patchesByPath      one patch per file, `index` lines left out (a binary's kept)
 //                     └──────────────┬────────────────────────┘
 //                                    ▼  decideSince
 //      same base and every patch the same, no file gone ─► unchanged   (no pass runs; the earlier findings stand)
@@ -17,6 +17,8 @@
 // a moved base changes without the patch changing, so it is left out of the comparison.
 
 import { comparablePath, parseDiff } from './diffParse.js'
+import type { FailureKind } from './engineTypes.js'
+import { HEX40 } from './hex40.js'
 import type { PanelReviewResult } from './panel.js'
 import type { ReviewScope } from './panelResult.js'
 import type { RereviewMode } from './retention.js'
@@ -32,7 +34,13 @@ export type SinceLast = {
   files: readonly string[]
 }
 
-/** One file's patch: its text as git wrote it, and the text compared (without the `index` line). */
+/**
+ * An `index` line's new-side blob id, cut to git's shortest abbreviation (so a longer abbreviation in a later run
+ * is still the same text), and its mode if it has one.
+ */
+const NEW_BLOB = /^index [0-9a-f,]+\.\.([0-9a-f]{7})[0-9a-f]*( \d+)?$/
+
+/** One file's patch:its text as git wrote it, and the text compared (without the `index` line). */
 type Patch = { raw: string; compared: string }
 
 /** A diff cut into one patch per file, keyed by the file's path in its comparable form. */
@@ -52,8 +60,15 @@ export function patchesByPath(diff: string): Map<string, Patch> {
     // A section whose path cannot be read is never equal to anything, so it always counts as changed.
     const key = path === undefined ? `\0unread:${index}` : comparablePath(path)
     const header = section.findIndex((line) => line.startsWith('@@'))
+    // The `index` line is left out where hunks show what changed. A section with no hunk (a binary file) is shown by
+    // nothing else, so its new blob and mode are kept: a push that swaps the file is a change.
     const compared = section
-      .filter((line, at) => !(line.startsWith('index ') && (header === -1 || at < header)))
+      .flatMap((line, at) => {
+        if (!line.startsWith('index ') || (header !== -1 && at > header)) return [line]
+        if (header !== -1) return []
+        const match = NEW_BLOB.exec(line)
+        return [match === null ? line : `index ..${match[1]}${match[2] ?? ''}`]
+      })
       .join('\n')
     const seen = patches.get(key)
     patches.set(
@@ -103,10 +118,29 @@ export function decideSince(input: SinceInput): SinceDecision {
   return { kind: 'delta', files, diff: `${diff}\n` }
 }
 
+/** Failures a full review would only repeat or fight: the owner's stop, a tripwire, and the limits that pause the service. */
+const NO_SECOND_TRY: ReadonlySet<FailureKind> = new Set([
+  'aborted',
+  'outside-read',
+  'usage-limit',
+  'throttle',
+  'admin-pause',
+])
+
 /**
- * The result of a full review that follows a delta or unchanged one which held nothing: the full review's panel with
- * what both reviews spent added up (cost, passes and pass records), so the owner's usage and the record show both.
- * A failure of the full review keeps what the first review spent too.
+ * Whether a reduced review's result is followed by a full review of the head: it held nothing (PASS), stopped, or
+ * failed in a way a full review may not share. A Comment (REVISE) stands as it is.
+ */
+export function needsFullReview(result: PanelReviewResult): boolean {
+  if (result.ok) return result.panel.gate !== 'REVISE'
+  return !NO_SECOND_TRY.has(result.failure.kind)
+}
+
+/**
+ * The result of a full review that follows a delta or unchanged one which held nothing, failed or stopped: the full
+ * review's panel with what both reviews spent added up (cost, passes and pass records), so the owner's usage and the
+ * record show both. A failure of the full review keeps what the first review spent too, and so does a first review
+ * that failed.
  */
 export function joinReviews(
   first: PanelReviewResult,
@@ -114,7 +148,7 @@ export function joinReviews(
 ): PanelReviewResult {
   const usage = [...(first.passUsage ?? []), ...(second.passUsage ?? [])]
   const passUsage = usage.length === 0 ? {} : { passUsage: usage }
-  const spent = first.ok ? first.panel.costUsd : 0
+  const spent = first.ok ? first.panel.costUsd : (first.failure.spentUsd ?? 0)
   if (!second.ok) {
     const failure =
       spent > 0
@@ -134,8 +168,6 @@ export function joinReviews(
     ...passUsage,
   }
 }
-
-const HEX40 = /^[0-9a-f]{40}$/
 
 /**
  * What a follow-up may reuse, or undefined for a review of the whole pull request: only in "reuse" mode, only when

@@ -42,7 +42,7 @@
 import { fail } from '../core/engineTypes.js'
 import { runPanel } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
-import { decideSince, joinReviews } from '../core/sinceLast.js'
+import { decideSince, joinReviews, needsFullReview } from '../core/sinceLast.js'
 import type { SinceDecision } from '../core/sinceLast.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
@@ -59,11 +59,12 @@ import type { PassLedger } from './passLedger.js'
 import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
+import { HEX40 } from '../core/hex40.js'
 import { regularFileId, reviewMdFrom } from './baseReviewMd.js'
 import { readRepoMemory } from './repoMemoryRead.js'
 import type { RepoMemory } from '../core/repoMemory.js'
 import { capPullText } from './pullTextCap.js'
-import { HEX40, createRepoAccess } from './repoAccess.js'
+import { createRepoAccess } from './repoAccess.js'
 
 export { credentialArgs } from './repoAccess.js'
 
@@ -449,9 +450,10 @@ export function gitReviewRunner(deps: {
             ? { delta: { files: since.files, diff: since.diff } }
             : null
       let result = await runPanel(panelDeps, { ...wholeRequest, ...(partial ?? {}) }, options)
-      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, the
-      // head gets a full review in the same job, and only that one may approve.
-      if (partial !== null && result.ok && result.panel.gate === 'PASS') {
+      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, or it
+      // failed or stopped, the head gets a full review in the same job, and only that one may approve. The owner's
+      // stop is not a failure to retry.
+      if (partial !== null && signal?.aborted !== true && needsFullReview(result)) {
         result = joinReviews(result, await runPanel(panelDeps, wholeRequest, options))
       }
       // The full text goes on to the publish step, whose pre-trust scan must see what was cut.

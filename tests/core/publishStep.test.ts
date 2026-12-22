@@ -283,6 +283,35 @@ describe('the panel verdict', () => {
     assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.malformed_verdict)
   })
 
+  it('names what a follow-up read, and the earlier head, in the footer when the review read less', async () => {
+    const earlierHead = 'ab12cd34'.repeat(5)
+    const reduced = (scope: 'delta' | 'unchanged', over: { earlierHead?: string } = {}) => {
+      const run = outcomeOf({ kept: [blocker()], read: ['src/a.ts'] })
+      return build({ outcome: { ...run, panel: { ...run.panel, scope } }, ...over })
+    }
+    const bodyOfStep = async (t: ReturnType<typeof build>): Promise<string> => {
+      await t.step()
+      return t.w.created()[0]?.body ?? ''
+    }
+    assert.ok(
+      (await bodyOfStep(reduced('delta', { earlierHead }))).includes(
+        'This follow-up read only the files changed since ab12cd3, plus the files its earlier findings are about.',
+      ),
+    )
+    assert.ok(
+      (await bodyOfStep(reduced('unchanged', { earlierHead }))).includes(
+        "The pull request's changes are the same as at ab12cd3, so this follow-up carries that review's findings.",
+      ),
+    )
+    // no earlier head to name, or a review of the whole pull request: no line
+    assert.ok(!(await bodyOfStep(reduced('delta'))).includes('this follow-up'))
+    const whole = build({
+      outcome: outcomeOf({ kept: [blocker()], read: ['src/a.ts'] }),
+      earlierHead,
+    })
+    assert.ok(!(await bodyOfStep(whole)).includes('this follow-up'))
+  })
+
   it('shows the lenses that ran and the files not opened in the draft’s footer', async () => {
     const t = build({
       outcome: outcomeOf({

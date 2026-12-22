@@ -31,6 +31,7 @@ import { lstat } from 'node:fs/promises'
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
 import type { PullCommits, RepoFailure, RepoOutcome, RepoReader } from '../core/repoPort.js'
+import { HEX40 } from '../core/hex40.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder } from '../core/ports.js'
@@ -41,7 +42,6 @@ import { backOff, backedOff, enter, firstFailure, leave } from './cloneUse.js'
 const GIT_TIMEOUT_MS = 2 * 60_000
 /** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
 const MAX_UTF8_BYTES = 4
-export const HEX40 = /^[0-9a-f]{40}$/
 /** Git's own settings, over the clone's: nothing the clone names may start a program. */
 const GIT_SAFE = [
   '-c',

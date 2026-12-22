@@ -94,6 +94,8 @@ export type Setup = {
   afterFlaky?: Flaky[]
   commitsFlaky?: Flaky[]
   outcome?: PanelRun
+  /** The head a follow-up that read less than the whole pull request was measured from. */
+  earlierHead?: string
   /** The text the panel's reviewer read, when it differs from what the publish step reads. */
   panelText?: { body: string; commitMessages: string[] }
   /** The title the queued job carries, which is the title the panel read. */
@@ -316,6 +318,7 @@ export function build(over: Setup = {}) {
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),
+    ...(over.earlierHead === undefined ? {} : { earlierHead: over.earlierHead }),
     ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
     dry: over.dry ?? false,
     publish: over.publish ?? 'draft',

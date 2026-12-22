@@ -195,6 +195,27 @@ describe('publish: what each decision does', () => {
     )
   })
 
+  it('says in a draft, after the footer lines, what a follow-up read, and nothing for a full review', async () => {
+    const since = 'ab12cd34'.repeat(5)
+    const delta = build({ reduced: { scope: 'delta', since } })
+    await publish(delta.input)
+    assert.ok(
+      (delta.rec.creates[0] as CreatePendingReview).body.includes(
+        'This follow-up read only the files changed since ab12cd3, plus the files its earlier findings are about.',
+      ),
+    )
+    const same = build({ reduced: { scope: 'unchanged', since } })
+    await publish(same.input)
+    assert.ok(
+      (same.rec.creates[0] as CreatePendingReview).body.includes(
+        "The pull request's changes are the same as at ab12cd3, so this follow-up carries that review's findings.",
+      ),
+    )
+    const full = build()
+    await publish(full.input)
+    assert.ok(!(full.rec.creates[0] as CreatePendingReview).body.includes('this follow-up'))
+  })
+
   it('ends the body with the footer lines and then exactly one marker as the last line', async () => {
     const { input, rec } = build()
     await publish(input)

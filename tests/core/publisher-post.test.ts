@@ -129,6 +129,50 @@ const findings = () => ({
   nits: [clean(finding('n', { severity: 'nit', line: 20 }))],
 })
 
+describe('the footer line that says what a follow-up read', () => {
+  const EARLIER = 'ab12cd34'.repeat(5)
+  const DELTA =
+    'This follow-up read only the files changed since ab12cd3, plus the files its earlier findings are about.'
+  const SAME =
+    "The pull request's changes are the same as at ab12cd3, so this follow-up carries that review's findings."
+  const posted = async (over: Partial<CommentInput>) => {
+    const { input, w } = comment(over)
+    await publish(input)
+    return bodyOf(w.commented()[0])
+  }
+
+  it('says a delta read only the changed files, after the footer lines, in a posted Comment', async () => {
+    const body = await posted({ reduced: { scope: 'delta', since: EARLIER } })
+    assert.ok(body.includes(`Reviewed from the diff only: none.\n${DELTA}\n`), body)
+    assert.ok(!body.includes(SAME))
+  })
+
+  it('says an unchanged pull request carries the earlier review’s findings', async () => {
+    const body = await posted({ reduced: { scope: 'unchanged', since: EARLIER } })
+    assert.ok(body.includes(SAME), body)
+    assert.ok(!body.includes('This follow-up read only'))
+  })
+
+  it('says nothing for a review of the whole pull request', async () => {
+    const body = await posted({})
+    assert.ok(!body.includes('This follow-up'))
+    assert.ok(!body.includes('are the same as at'))
+  })
+
+  it('refuses a scope the publisher does not know, or an earlier head that is not an id', async () => {
+    for (const reduced of [
+      { scope: 'other', since: EARLIER },
+      { scope: 'delta', since: 'main' },
+      { scope: 'delta', since: EARLIER.toUpperCase() },
+    ]) {
+      const { input, w } = comment({ reduced } as unknown as Partial<CommentInput>)
+      const outcome = await publish(input)
+      assert.equal(outcome.kind, 'bad_input')
+      assert.deepEqual(w.commented(), [])
+    }
+  })
+})
+
 describe('the body and footer of a posted review', () => {
   it('golden: findings, a question and a nit, the state, the footer that says it was posted; refuted findings are left out', async () => {
     const { input, w } = comment({

@@ -1032,7 +1032,8 @@ async function runPasses(
             repoMemory: memoryText,
           })
         : lens === 'intent'
-          ? intentPrompt({ ...finderText, notes: noteFacts, repoMemory: memoryText })
+          ? // The description covers the whole pull request, so this lens reads all of it even in a delta.
+            intentPrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
           : lens === 'security'
             ? securityPrompt({ ...lensInput, paths: lensPaths, notes: noteFacts })
             : scrutinyPrompt(lensInput, lensRisk, noteFacts)

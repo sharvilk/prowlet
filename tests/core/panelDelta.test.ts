@@ -119,6 +119,7 @@ function rig(replies: string[]) {
   return { deps, prompts, left: () => queue.length }
 }
 
+const INTENT_OPENING = 'You are checking one pull request for intent'
 const options = { ...DEFAULT_PANEL_OPTIONS, trace: false, lensesDisagree: 'hold' as const }
 const none = built('{"findings":[]}', ['src/b.ts'])
 
@@ -143,13 +144,28 @@ describe('runPanel: a follow-up that reads only what changed', () => {
     const result = await runPanel(deps, delta(['src/b.ts']), options)
     assert.ok(result.ok)
     assert.equal(prompts.length, 3)
-    for (const prompt of prompts) {
+    const others = prompts.filter((prompt) => !prompt.includes(INTENT_OPENING))
+    assert.equal(others.length, 2)
+    for (const prompt of others) {
       assert.ok(prompt.includes(SINCE_LAST_NOTE))
       assert.ok(prompt.includes('[\n  "src/b.ts"\n]'))
       assert.ok(prompt.includes('diff --git a/src/b.ts'))
       assert.ok(!prompt.includes('diff --git a/src/a.ts'))
       assert.ok(!prompt.includes('diff --git a/package.json'))
     }
+  })
+
+  it('shows the intent lens the whole pull request, since the description covers all of it', async () => {
+    const { deps, prompts } = rig([none, none, none])
+    const result = await runPanel(deps, delta(['src/b.ts']), options)
+    assert.ok(result.ok)
+    const intent = prompts.filter((prompt) => prompt.includes(INTENT_OPENING))
+    assert.equal(intent.length, 1)
+    for (const path of FILES) {
+      assert.ok(intent[0]?.includes(`diff --git a/${path}`))
+      assert.ok(intent[0]?.includes(`"${path}"`))
+    }
+    assert.ok(!intent[0]?.includes(SINCE_LAST_NOTE))
   })
 
   it('marks the result delta, keeps the whole pull request in the coverage, and is never a PASS the policy may approve', async () => {

@@ -357,7 +357,7 @@ naming its key, never a silent default):
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `max_reviews_per_day` | reviews started per local day; `0` is no cap, and there is no upper bound | no cap |
+| `max_reviews_per_day` | reviews started per local day; `0` is no cap, and there is no upper bound. It counts jobs, so a follow-up that reads only what changed and is then followed by a full review in the same job counts once | no cap |
 | `quiet_hours` | `"22:00-07:00"` in the owner's time, may cross midnight; `""` or `off` is none | none |
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
@@ -6466,24 +6466,44 @@ and an approval never rests on it.
         │
         │ reviewRunner.ts: holdEarlier (A and its base in the clone, fetched once by id when absent),
         │                  git diff <A's base>...A   and   git diff <B's base>...B     (the same size limits as any diff)
-        │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out
+        │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out (a file with no hunk,
+        │                  a binary, keeps its new blob id and mode, so a swapped binary is a change)
         ▼
    same base AND every patch the same AND no file left the pull request ──► UNCHANGED
         │        no pass runs; the earlier findings are carried (the panel's early-stop path);
         │        result marked `unchanged`; history line says no review was run
    else ─► DELTA = files whose patch differs (or are new) + the files F1..Fn are about, that git lists now
-        │        the finders (trace, correctness, intent, security, scrutiny) are shown, and told to open, only these
+        │        the finders (trace, correctness, security, scrutiny) are shown, and told to open, only these
         │        files and their diff, with a line saying this is a follow-up; the scrutiny lens runs only for a risky
         │        file inside the delta; no top-up and no reading pass (they only matter to an approval);
+        │        the intent lens is the exception: the description covers the whole pull request, so it is shown the
+        │        whole diff and every changed file, and no follow-up line;
         │        the follow-up check of F1..Fn, the cross-examination, the verifier and the tie-break are unchanged and
         │        still see the whole pull request; coverage and the gate still count every changed file
         │        result marked `delta`
    no file to read, or the delta is every changed file, or any step above failed ─► a full review
         ▼
- the result's gate:  REVISE or STOP ─► kept; posted as a Comment (a private draft where the repository does not post)
-                     PASS (nothing holds) ─► discarded, and the head gets a FULL review in the same job; only that
-                                           one may approve. What both reviews cost is added up (cost, passes, usage).
+ the result:  REVISE ─► kept; posted as a Comment (a private draft where the repository does not post)
+              PASS (nothing holds), STOP, or a failed pass (a timeout, an answer that cannot be read)
+                    ─► discarded, and the head gets a FULL review in the same job; only that one may approve.
+                       What both reviews cost is added up (cost, passes, usage), a failed first review's included.
+              the owner's stop, a tripwire (a pass that opened a path outside its checkout) or a limit that pauses
+              the service (usage limit, throttle, admin pause) ─► no full review; the job ends as it would anyway
 ```
+
+A Comment from a reduced review says what was read, in one footer line (and the same line in the private draft):
+`This follow-up read only the files changed since <sha7>, plus the files its earlier findings are about.` for a delta, or
+`The pull request's changes are the same as at <sha7>, so this follow-up carries that review's findings.` when nothing
+changed. `<sha7>` is the first seven characters of the earlier reviewed head. A full review has no such line, including
+the full review that follows a reduced one that held nothing. The scope comes from the result (`scope`) and the earlier
+head from the job's `since`; the publish step hands both to the publisher.
+
+`unchanged` is deliberately conservative: it also needs the base branch's tip to be the same as at the earlier review. On a
+busy base branch the tip moves between most pushes, so "unchanged" mostly fires for an empty or reworded push, and any
+other push is a delta of the changed files and the files the earlier findings are about.
+
+`max_reviews_per_day` counts per job (a review the store records for the day), so a delta followed by a full review in
+the same job counts once, though it spends two reviews' worth of passes.
 
 Patches are compared, never commit ranges. A merge of the base or a rebase moves commits and blob ids but leaves the pull
 request's own patch of a file as it was, so that file is not read again. A moved base with the same patches is not
@@ -6505,6 +6525,9 @@ finished review adds `read only the files changed since the last review and the 
 | the earlier diff is over `max_diff_chars` or the scan's size, or git fails | full review | nothing different |
 | the delta is every changed file, or nothing is left to read | full review | nothing different |
 | the delta (or unchanged) result holds nothing (PASS) | a full review follows in the same job | one history line for the review; its cost covers both |
+| the delta fails (a finder timeout, an answer that cannot be read) or stops (for example a finder tried a tool it may not use) | a full review follows in the same job | the same; the failed review's cost is added to the full review's |
+| the delta fails because of a tripwire, a usage limit, a throttle or an admin pause | no full review; the job fails or waits as any review does | the usual failure or waiting line |
+| a binary file was swapped and nothing else changed | not `unchanged`: the binary is in the delta | a Comment with the footer line for a delta |
 | the full review that follows fails | the job fails like any review does, and its spent cost includes the first review's | the usual failure line |
 | a stop request during any step | the job goes back in the queue, no attempt counted | as for any stop |
 | the review was a delta | it never approves | a Comment, or a private draft |
@@ -6674,7 +6697,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
-| `sinceLast.ts` | `sinceFrom` (what a follow-up may reuse: the last reviewed head, its base and its findings' files, or nothing), `patchesByPath`, `decideSince` (unchanged, delta or full from the two diffs), `joinReviews` (a full review after a delta that held nothing, with both costs added up) and `scopeSentence` (the history line); see "Reading only what changed" |
+| `sinceLast.ts` | `sinceFrom` (what a follow-up may reuse: the last reviewed head, its base and its findings' files, or nothing), `patchesByPath`, `decideSince` (unchanged, delta or full from the two diffs), `needsFullReview` (whether a reduced review is followed by a full one), `joinReviews` (a full review after a reduced one, with both costs added up) and `scopeSentence` (the history line); see "Reading only what changed" |
+| `hex40.ts` | `HEX40`: the one pattern for a full 40-digit commit id, shared by `sinceLast.ts`, `publisher.ts` and the ports |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |

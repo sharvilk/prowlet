@@ -59,7 +59,16 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
     answer = JSON.stringify({ verdicts: shown('Findings').map((f) => ({ id: f.id, verdict: 'confirmed', rests_on: 'code', reason: 'looked' })) })
     read('other.txt', 0)
   } else {
+    // A finder that is told to read only what changed misbehaves as the test asks; a full review never does.
+    const trouble = input.includes('only the files that changed since the last review') && fs.existsSync(${JSON.stringify(record + '.trouble')})
+      ? fs.readFileSync(${JSON.stringify(record + '.trouble')}, 'utf8').trim() : ''
+    if (trouble === 'hang') { setTimeout(() => process.exit(1), 20000); return }
     paths.forEach(read)
+    if (trouble === 'bad') answer = 'this is not json'
+    if (trouble === 'forbidden') {
+      lines.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'ls' } }] } })
+      lines.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b1', is_error: true, content: 'refused' }] } })
+    }
     const path = fs.existsSync(${JSON.stringify(record + '.finding')}) && input.startsWith('You are reviewing one pull request for correctness')
       ? fs.readFileSync(${JSON.stringify(record + '.finding')}, 'utf8').trim() : ''
     if (path !== '') answer = JSON.stringify({ findings: [{ id: 'f1', severity: 'major', category: 'correctness', path, title: 'A new problem', body: 'It breaks.' }] })
@@ -89,7 +98,7 @@ async function world(name: string) {
   await git(origin, 'init', '--quiet', '--initial-branch=main')
   await git(origin, 'config', 'user.email', 'a@example.com')
   await git(origin, 'config', 'user.name', 'a')
-  const put = async (files: Record<string, string>) => {
+  const put = async (files: Record<string, string | Buffer>) => {
     for (const [file, text] of Object.entries(files)) await writeFile(join(origin, file), text)
     await git(origin, 'add', '-A')
   }
@@ -100,7 +109,7 @@ async function world(name: string) {
   await put({ 'app.txt': 'one\nA\n', 'other.txt': 'x\nA\n', 'third.txt': 'y\nA\n' })
   await git(origin, 'commit', '--quiet', '-m', 'change')
   const headA = await git(origin, 'rev-parse', 'HEAD')
-  const push = async (files: Record<string, string> | null): Promise<string> => {
+  const push = async (files: Record<string, string | Buffer> | null): Promise<string> => {
     await git(origin, 'checkout', '--quiet', 'pr')
     if (files === null) await git(origin, 'commit', '--quiet', '--allow-empty', '-m', 'empty')
     else {
@@ -158,7 +167,8 @@ async function world(name: string) {
       .filter((line) => line !== '')
       .map((line) => JSON.parse(line) as string)
   const flag = (path: string) => writeFile(`${record}.finding`, path)
-  return { origin, base, headA, push, runner, job, prompts, flag, root }
+  const trouble = (kind: 'bad' | 'forbidden' | 'hang') => writeFile(`${record}.trouble`, kind)
+  return { origin, base, headA, push, runner, job, prompts, flag, trouble, root }
 }
 
 const earlier: EarlierFinding = {
@@ -202,10 +212,12 @@ describe('the review runner in "reuse" mode', () => {
     const finders = finderPrompts(await w.prompts())
     assert.equal(finders.length, 3, 'correctness, intent and security')
     for (const prompt of finders) {
-      assert.ok(prompt.includes('only the files that changed since the last review'))
       assert.ok(prompt.includes('diff --git a/app.txt'))
       assert.ok(prompt.includes('diff --git a/other.txt'))
-      assert.ok(!prompt.includes('diff --git a/third.txt'))
+      // the intent lens reads the whole pull request, since the description covers all of it
+      const intent = prompt.includes('You are checking one pull request for intent')
+      assert.equal(prompt.includes('only the files that changed since the last review'), !intent)
+      assert.equal(prompt.includes('diff --git a/third.txt'), intent)
     }
     assert.equal(
       result.panel.coverage.required.length,
@@ -293,6 +305,69 @@ describe('the review runner in "reuse" mode', () => {
     const result = await w.runner(w.job(headB), options({ earlier: [earlier], since: since(w) }))
     assert.ok(result.ok, JSON.stringify(result))
     assert.equal(result.panel.scope, undefined)
+  })
+
+  it('follows a delta that fails with a full review in the same job', async () => {
+    const w = await world('fails')
+    await w.trouble('bad')
+    const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })
+    const result = await w.runner(w.job(headB), options({ since: since(w) }))
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.scope, undefined)
+    assert.equal(result.panel.gate, 'PASS')
+    const finders = finderPrompts(await w.prompts())
+    assert.equal(finders.length, 4, 'the delta correctness pass that failed, then a full review')
+    assert.ok(finders[0]?.includes('only the files that changed'))
+    assert.ok(finders.slice(1).every((prompt) => !prompt.includes('only the files that changed')))
+    assert.ok(finders[1]?.includes('diff --git a/third.txt'))
+  })
+
+  it('follows a delta that stops with a full review in the same job', async () => {
+    const w = await world('stops')
+    await w.trouble('forbidden')
+    const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })
+    const result = await w.runner(w.job(headB), options({ since: since(w) }))
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.scope, undefined)
+    assert.equal(result.panel.gate, 'PASS')
+    const finders = finderPrompts(await w.prompts())
+    assert.ok(finders[0]?.includes('only the files that changed'))
+    assert.ok(finders.some((prompt) => prompt.includes('diff --git a/third.txt')))
+    assert.ok(finders.at(-1)?.includes('diff --git a/third.txt'))
+  })
+
+  it('does not follow a delta the owner stopped with a full review', async () => {
+    const w = await world('stopped')
+    await w.trouble('hang')
+    const headB = await w.push({ 'app.txt': 'one\nA\nB\n' })
+    const controller = new AbortController()
+    const running = w.runner(w.job(headB), options({ since: since(w) }), controller.signal)
+    for (let waited = 0; (await w.prompts()).length === 0 && waited < 100; waited += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.equal((await w.prompts()).length, 1, 'the delta pass is running')
+    controller.abort()
+    const result = await running
+    assert.ok(!result.ok)
+    assert.equal(result.failure.kind, 'aborted')
+    assert.equal((await w.prompts()).length, 1, 'no full review was started')
+  })
+
+  it('counts a binary file that was swapped by a push as a change, and reads it', async () => {
+    const w = await world('binary')
+    const first = await w.push({ 'img.bin': Buffer.from([0, 1, 2, 3, 0, 9]) })
+    const headB = await w.push({ 'img.bin': Buffer.from([0, 1, 2, 3, 0, 7, 7]) })
+    await w.flag('other.txt')
+    const result = await w.runner(
+      w.job(headB),
+      options({ earlier: [earlier], since: { ...since(w), headSha: first } }),
+    )
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.scope, 'delta', 'a push that only swaps a binary is not "unchanged"')
+    const finders = finderPrompts(await w.prompts())
+    assert.ok(finders.length >= 1)
+    assert.ok(finders[0]?.includes('diff --git a/img.bin'))
+    assert.ok(!finders[0]?.includes('diff --git a/third.txt'))
   })
 
   it('without `since` (mode "full") reads the whole pull request and is told nothing of a follow-up', async () => {

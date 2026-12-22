@@ -38,6 +38,7 @@ import { fingerprintOf } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
 import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
+import { HEX40 } from './hex40.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
@@ -219,6 +220,19 @@ export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
   open: since.open.length + since.moreOpen,
 })
 
+/** What a follow-up read when it read less than the whole pull request, and the earlier head it was measured from. */
+export type ReducedRead = { scope: 'delta' | 'unchanged'; since: string }
+
+const REDUCED_SCOPES: readonly string[] = ['delta', 'unchanged']
+
+/** The footer line that tells a reader what a follow-up read. */
+export function reducedReadLine(reduced: ReducedRead): string {
+  const earlier = reduced.since.slice(0, 7)
+  return reduced.scope === 'delta'
+    ? `This follow-up read only the files changed since ${earlier}, plus the files its earlier findings are about.`
+    : `The pull request's changes are the same as at ${earlier}, so this follow-up carries that review's findings.`
+}
+
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
@@ -256,6 +270,8 @@ type Shared = {
   hidden?: HiddenInCode
   /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
   redacted?: boolean
+  /** Set when the review read less than the whole pull request: the footer says what was read, against which earlier head. */
+  reduced?: ReducedRead
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
@@ -856,7 +872,18 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
     footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
     `Lenses that ran: ${lenses}.`,
     `Reviewed from the diff only: ${files}.`,
+    ...(input.reduced === undefined ? [] : [reducedReadLine(input.reduced)]),
   ]
+}
+
+/** The scope facts tested the same way: undefined when absent, null when malformed. */
+function readReduced(value: unknown): ReducedRead | undefined | null {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const { scope, since } = value
+  if (typeof scope !== 'string' || !REDUCED_SCOPES.includes(scope)) return null
+  if (typeof since !== 'string' || !HEX40.test(since)) return null
+  return { scope: scope as ReducedRead['scope'], since }
 }
 
 const TITLES_ONLY_NOTICE = (n: number): string =>
@@ -1479,6 +1506,7 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams,
       stateNotes,
       since,
+      reduced,
       team,
       beforeSubmit,
       lookUpPosted,
@@ -1586,6 +1614,8 @@ function readInput(given: PublishInput): ReadInput | null {
     const notes = readNotes(stateNotes)
     const sinceIn = readSince(since)
     if (sinceIn === null) return null
+    const reducedIn = readReduced(reduced)
+    if (reducedIn === null) return null
     if (
       lenses === null ||
       skipped === null ||
@@ -1665,6 +1695,7 @@ function readInput(given: PublishInput): ReadInput | null {
       hidden: hiddenIn,
       stateNotes: notes,
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
+      ...(reducedIn === undefined ? {} : { reduced: reducedIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,
       viewerLogin,
