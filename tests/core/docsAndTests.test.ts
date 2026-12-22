@@ -153,6 +153,12 @@ describe('isDocOrTestFile: the exact rules', () => {
       'memory-bank/projectbrief.md',
       'Memory-Bank/activeContext.md',
       'packages/x/memory-bank/progress.md',
+      '.cline/rules/style.md',
+      'cline_docs/projectbrief.md',
+      'packages/x/Cline_Docs/progress.md',
+      '.agents/skills/x/SKILL.md',
+      'packages/x/.agents/skills/y/notes.md',
+      '.aider.model.settings.yml',
     ]) {
       assert.ok(!isDocOrTestFile(file(path)), path)
     }
@@ -160,6 +166,8 @@ describe('isDocOrTestFile: the exact rules', () => {
       'docs/memory-bank-guide.md',
       'docs/conventions-guide.md',
       'docs/my-memory-bank/x.md',
+      'docs/cline_docs-guide.md',
+      'docs/my-cline_docs/x.md',
     ]) {
       assert.ok(isDocOrTestFile(file(path)), path)
     }

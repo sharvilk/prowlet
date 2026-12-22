@@ -135,6 +135,7 @@ const INSTRUCTION_FILES = new Set([
   'crush.md',
   'conventions.md',
   '.aider.conf.yml',
+  '.aider.model.settings.yml',
   '.cursorrules',
   '.windsurfrules',
   '.clinerules',
@@ -385,8 +386,9 @@ function* matchingKinds(
   }
   if (
     INSTRUCTION_FILES.has(name) ||
-    /(^|\/)\.(claude|cursor|clinerules|windsurf|gemini)(\/|$)/.test(p) ||
-    /(^|\/)memory-bank\//.test(p) ||
+    /(^|\/)\.(claude|cursor|clinerules|cline|windsurf|gemini)(\/|$)/.test(p) ||
+    /(^|\/)\.agents\/skills\//.test(p) ||
+    /(^|\/)(memory-bank|cline_docs)\//.test(p) ||
     /^\.github\/(instructions|prompts|agents|chatmodes)\//.test(p) ||
     p === '.vscode/mcp.json' ||
     p === '.github/copilot-instructions.md'

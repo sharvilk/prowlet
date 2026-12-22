@@ -2231,6 +2231,48 @@ describe('agent-config and install-time files, and the other additions', () => {
     }
   })
 
+  it('.cline/, .agents/skills/, cline_docs/ and .aider.model.settings.yml are instructions at any depth and case', () => {
+    for (const p of [
+      '.cline/rules/style.md',
+      '.cline/hooks/PreToolUse',
+      '.cline/skills/x/SKILL.md',
+      'packages/x/.cline/rules/a.md',
+      '.CLINE/Rules/a.md',
+      '.clinerules/rules.md',
+      '.agents/skills/x/SKILL.md',
+      'packages/x/.agents/skills/y/notes.md',
+      '.AGENTS/Skills/x.md',
+      'cline_docs/projectbrief.md',
+      'packages/x/cline_docs/progress.md',
+      'Cline_Docs/a.md',
+      '.aider.model.settings.yml',
+      'packages/x/.aider.model.settings.yml',
+      '.AIDER.model.settings.YML',
+      '.cline\\rules\\a.md',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      assert.deepEqual(kindsOfPath(p), ['review-instructions'], p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
+    }
+    for (const p of [
+      'docs/cline_docs-guide.md',
+      'docs/my-cline_docs/x.md',
+      'src/cline_docs.ts',
+      'src/.agents-old/x',
+      'src/.agents-old/skills/x.md',
+      'docs/agents/skills/x.md',
+      'docs/.agents.md',
+      'src/.cline-old/x.md',
+      'src/.clinerules-old/x.md',
+      'docs/cline/rules/a.md',
+      'aider.model.settings.yml',
+      'docs/.aider.model.settings.yml.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
   it('memory-bank files held in application code, in a rename on either side, and with backslashes', () => {
     assert.equal(kind('src/memory-bank/x.ts'), 'review-instructions')
     const into = sensitiveKind(file('memory-bank/x.md', { oldPath: 'docs/x.md' }))

@@ -61,7 +61,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   documentation files never counts them as plain documentation. The names match in any letter case, and a
   `memory-bank/` folder inside application code is held too, which errs toward your own approval. A change to
   `.aider.conf.yml` is held as well: it is the file that makes Aider load `CONVENTIONS.md`, and it can run commands.
-  Other names, such as `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
+  So are `.aider.model.settings.yml` (its `extra_params` go into the model call), anything under `.cline/` (Cline's
+  rules, skills and hooks, which run commands), anything under `.agents/skills/` (skills Cline reads) and anything
+  under `cline_docs/` (the folder the first Cline memory-bank instructions used). Other names, such as
+  `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
 
 ## [0.1.0-beta.15] - 2026-12-21
 
