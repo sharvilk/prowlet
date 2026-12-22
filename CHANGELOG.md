@@ -17,7 +17,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
   (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
   `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
-  `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
+  The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
+  reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
 
 ### Added
 

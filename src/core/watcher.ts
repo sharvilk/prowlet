@@ -623,8 +623,11 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
   }
   for (let tried = 0; tried < sweep; tried++) {
     const now = deps.clock.now()
-    // a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
-    const job = deps.store.claimNext(now, firstReviewWaits(deps.store, deps.config, now).ids)
+    // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
+    const job = deps.store.claimNext(
+      now,
+      dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids,
+    )
     if (job === undefined) return undefined
     const ready = await prepareClaimed(deps, job, dry, login)
     if (ready !== null) return ready

@@ -322,7 +322,15 @@ export function reviewNow(
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
   }
-  const queued = claimOrder(jobs)
+  // jobs still waiting for their head to stand still come after the ready ones: they are not claimed in their turn
+  const ordered = claimOrder(jobs)
+  const queued =
+    wait === undefined
+      ? ordered
+      : [
+          ...ordered.filter((j) => !wait.until.has(j.id)),
+          ...ordered.filter((j) => wait.until.has(j.id)),
+        ]
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
   const readyAt = wait?.until.get(queued[at]?.id ?? -1)

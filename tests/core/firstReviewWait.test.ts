@@ -211,13 +211,14 @@ describe('the claim leaves a waiting first review in the queue', () => {
 })
 
 describe('the scheduler and status while a first review waits', () => {
-  const build = (clock: ReturnType<typeof fixedClock>, watch: WatchConfig = WATCH) =>
+  const build = (clock: ReturnType<typeof fixedClock>, watch: WatchConfig = WATCH, dry = false) =>
     createScheduling({
       clock,
       store,
       sessions: { detect: async () => 'closed' },
       config: { ...DEFAULT_SCHEDULE, timeZone: 'UTC' },
       watch,
+      dry,
       limits: NO_LIMITS,
       timeouts: DEFAULT_TIMEOUTS,
       retries: DEFAULT_RETRIES,
@@ -241,6 +242,13 @@ describe('the scheduler and status while a first review waits', () => {
     )
     clock.set(T0 + 5 * MIN)
     assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
+  })
+
+  it('a dry run never waits: the same queue is ready for it, and still waits live', async () => {
+    record(1, 'a1', T0)
+    const clock = fixedClock(T0 + MIN)
+    assert.deepEqual(await build(clock, WATCH, true).nextAction(), { action: 'run' })
+    assert.equal((await build(clock).nextAction()).action, 'wait')
   })
 
   it('runs a ready job even while another waits', async () => {
@@ -298,11 +306,25 @@ describe('where the wait shows', () => {
     const wait = { until: waits(now).until, now }
     assert.deepEqual(reviewNow(jobs, REPO, 1, null, wait), {
       state: 'queued',
-      place: 1,
+      place: 2,
       waitMinutes: 3,
     })
-    assert.deepEqual(reviewNow(jobs, REPO, 2, null, wait), { state: 'queued', place: 2 })
+    assert.deepEqual(reviewNow(jobs, REPO, 2, null, wait), { state: 'queued', place: 1 })
     assert.deepEqual(reviewNow(jobs, REPO, 1), { state: 'queued', place: 1 })
+  })
+
+  it('a waiting job takes its place after the ready ones', () => {
+    record(1, 'a1', T0)
+    record(2, 'b1', T0 + MIN, { rereview: true })
+    const jobs = store.listJobs(['queued'])
+    const now = T0 + 2 * MIN
+    const wait = { until: waits(now).until, now }
+    assert.deepEqual(reviewNow(jobs, REPO, 2, null, wait), { state: 'queued', place: 1 })
+    assert.deepEqual(reviewNow(jobs, REPO, 1, null, wait), {
+      state: 'queued',
+      place: 2,
+      waitMinutes: 3,
+    })
   })
 
   it('the pull request page says what is waited for and for how long', () => {

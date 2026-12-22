@@ -146,6 +146,8 @@ export function createScheduling(deps: {
   config: ScheduleConfig
   /** The watch settings: each repository's `first_review_wait_minutes`. */
   watch: WatchConfig
+  /** A dry run never waits for a head to stand still. */
+  dry?: boolean
   /** The owner's `[limits]`; the panel's options follow them. */
   limits: Limits
   /** How long each panel pass may run. */
@@ -196,7 +198,10 @@ export function createScheduling(deps: {
   const input = (interactive: InteractiveState) => {
     const now = clock.now()
     const jobs = store.listJobs(['queued', 'reviewing'])
-    const waits = firstReviewWaits(store, deps.watch, now)
+    const waits =
+      deps.dry === true
+        ? { until: new Map<number, number>(), ids: [], earliest: null }
+        : firstReviewWaits(store, deps.watch, now)
     return {
       now,
       config,

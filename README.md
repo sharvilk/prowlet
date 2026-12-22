@@ -471,7 +471,8 @@ gets posted.
 
 What waits and what does not. Only a first review you did not ask for waits. A review you ask for yourself
 (`prowlet review`, Review now or Review again in the window) starts at once, and a follow-up after a push keeps its own
-`quiet_minutes` (see below). The ceiling is a fixed 30 minutes from when PRowlet first saw the pull request, so a
+`quiet_minutes` (see below). The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
+reviewed at once. The ceiling is a fixed 30 minutes from when PRowlet first saw the pull request, so a
 pull request that is pushed to every few minutes still gets its review: it is not a setting, because a longer one only
 starves the pull request and `first_review_wait_minutes` cannot exceed it. The wait is decided from times stored in
 the state database each time the queue is looked at, so a restart neither resets it nor starts a review early, and

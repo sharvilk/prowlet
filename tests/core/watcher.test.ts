@@ -849,6 +849,14 @@ describe('handing a job to the engine', () => {
     assert.equal(job.number, 40)
   })
 
+  it('a dry claim does not wait for the head to stand still', async () => {
+    const e = env(config({ watch: { allow: 'all' } }))
+    await queueOne(e)
+    assert.equal(await claimReviewJob(e.deps), undefined)
+    const job = await claimReviewJob(e.deps, true)
+    assert.equal(job?.number, 40)
+  })
+
   it('hands a re-review the follow-up flag only when the review it follows was requested and took the owner off the list', async () => {
     const e = env()
     await queueOne(e)
