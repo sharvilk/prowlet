@@ -2276,31 +2276,35 @@ describe('prowlet run --once', () => {
       )
     })
 
-    it('goes on when GitHub does not answer the check before its deadline', async () => {
-      const h = harness()
-      enqueue(1)
-      let claimed = false
-      const answer = h.gh.get.bind(h.gh)
-      h.gh.get = (path, options) =>
-        claimed && path === '/repos/acme/api/pulls/1'
-          ? new Promise(() => undefined)
-          : answer(path, options)
-      h.setDeadlines({ sleep: () => Promise.resolve() })
-      let moved: string | null | undefined = 'unset' as unknown as undefined
-      h.setReviewer(async (_job, options) => {
-        claimed = true
-        moved = await options.headMoved?.()
-        claimed = false // only the check's read hangs; the publish step reads normally
-        return okResult(0)
-      })
-      const { code } = await h.run('run', '--once')
-      assert.equal(code, 0)
-      assert.equal(moved, null)
-      assert.deepEqual(
-        store.listJobs().map((j) => j.state),
-        ['done'],
-      )
-    })
+    it(
+      'goes on when GitHub does not answer the check before its deadline',
+      { timeout: 10_000 },
+      async () => {
+        const h = harness()
+        enqueue(1)
+        let claimed = false
+        const answer = h.gh.get.bind(h.gh)
+        h.gh.get = (path, options) =>
+          claimed && path === '/repos/acme/api/pulls/1'
+            ? new Promise(() => undefined)
+            : answer(path, options)
+        h.setDeadlines({ sleep: () => Promise.resolve() })
+        let moved: string | null | undefined = 'unset' as unknown as undefined
+        h.setReviewer(async (_job, options) => {
+          claimed = true
+          moved = await options.headMoved?.()
+          claimed = false // only the check's read hangs; the publish step reads normally
+          return okResult(0)
+        })
+        const { code } = await h.run('run', '--once')
+        assert.equal(code, 0)
+        assert.equal(moved, null)
+        assert.deepEqual(
+          store.listJobs().map((j) => j.state),
+          ['done'],
+        )
+      },
+    )
 
     it('asks only a review nobody asked for, and not a dry run', async () => {
       let given: unknown = 'unset'
