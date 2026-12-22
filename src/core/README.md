@@ -1339,7 +1339,7 @@ over the levels as they are now and without the findings a live dismissal covers
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
-                      intent    (the intent lens, or tagged as an unmet claim)     second
+                      intent    (the intent lens, or tagged as an unmet claim, at any severity)    second
                       other                                                         the rest
      │
      └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
@@ -1388,7 +1388,7 @@ above a nit are minors.
    category, lens, severity, fold        blockingMinors   minors that are neither security nor intent
                                          blockingMajors   majors and blockers that are neither
                                          blockingSecurity category security, or reported by the security lens
-                                         blockingIntent   from the intent lens or tagged `claim` by any pass, and not security
+                                         blockingIntent   from the intent lens, or tagged `claim` by any pass at major or blocker, and not security
                                          earlierFixed / earlierStill / earlierUnsure   how the earlier findings were settled
                                                            (a still one is in `blocking`, an unsure one in `questions`)
                                          questions, dropped, refutedTrace, lowered, unreadFiles ...
@@ -1411,8 +1411,8 @@ above a nit are minors.
 problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
 so folding never hides a security finding from the mode. A finding is a security finding when its category is
-`security` or the security lens reported it, an intent finding when its lens is `intent` or any pass tagged it `claim`
-(the change does not do, or only partly does, what the pull request says) and it is not a security finding; the verdict keeps the four
+`security` or the security lens reported it, an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
 parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
@@ -1440,7 +1440,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a lowered finding, `lowered_holds_approval = true` | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any security finding above a nit (a nit never holds an approval, in any mode) | Comment | Comment | Comment |
-| Any finding above a nit that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up) | Comment | Comment | Comment |
+| Any finding above a nit that the pull request does not do what it says (from the intent lens at any severity, or a major or blocker tagged `claim` by any other pass: the trace, a lens or the top-up; a tagged minor counts as one minor) | Comment | Comment | Comment |
 | An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not security, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (5 minors and questions in all at most) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
@@ -6531,7 +6531,7 @@ and so do not change, the posted review never shows a verdict, and the decision 
 (above) reads it, so a carried finding requests only if it was confirmed.
 
 A carried finding keeps its lens, category and unmet-claim tag, so it weighs as it did (a security or intent finding
-counts as one, `blockingIntent` for a claim). It has no line (its old line has moved) and is listed in the body, not
+counts as one, `blockingIntent` for a claim at major or blocker). It has no line (its old line has moved) and is listed in the body, not
 inline. One with the same fingerprint and the same body (whitespace aside) as a blocking finding of this review is
 folded into it: the entry keeps the higher severity and the heavier weight. A carried finding is never linked to a new one
 by the cross-examination, so a different body under the same title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared

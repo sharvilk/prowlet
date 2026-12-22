@@ -9,7 +9,7 @@
 // (`unverified`), one it was unsure of, one it refuted, and one whose verdict this version does not know do not.
 // An unknown severity or category does not either: a request is the one direction where a guess must fail closed.
 
-import { CATEGORIES, isIntentFinding, isSecurityFinding, SEVERITIES } from './findings.js'
+import { CATEGORIES, isIntentOrClaimFinding, isSecurityFinding, SEVERITIES } from './findings.js'
 
 /** The lowest severity of a kind that may ask for changes, or `never`. Nothing below major is allowed. */
 export type RequestLevel = 'major' | 'blocker' | 'never'
@@ -40,7 +40,7 @@ export type Candidate = {
 /** What a finding is about: a security finding first (the same test the approval modes use), then an intent finding, then the rest. */
 export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>): FindingKind {
   if (isSecurityFinding(finding.category, finding.lens)) return 'security'
-  return isIntentFinding(finding.lens, finding.claim) ? 'intent' : 'other'
+  return isIntentOrClaimFinding(finding.lens, finding.claim) ? 'intent' : 'other'
 }
 
 const rank = (severity: string): number =>

@@ -8,6 +8,7 @@ import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelRequest, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
 import { plainFile } from '../fakes.js'
@@ -665,5 +666,47 @@ describe('the read pass: when it must not run', () => {
       assert.equal(reading().length, 0)
       assert.equal(unread(panelOf(result)), 1)
     })
+  })
+})
+
+describe('a claim-tagged minor from the correctness lens', () => {
+  const claimMinor = JSON.stringify({
+    findings: [
+      {
+        id: 'f1',
+        severity: 'minor',
+        category: 'correctness',
+        path: 'src/a.ts',
+        line: 1,
+        title: 'small',
+        body: 'small',
+        claim: true,
+      },
+    ],
+  })
+  const rig: Rig = {
+    lens: LENS,
+    correctness: answer(reads('src/a.ts'), claimMinor),
+    reading: answer(reads('docs/guide.md'), 'done'),
+    cross: answer(
+      reads('src/a.ts'),
+      '{"assessments":[{"id":"F1","stance":"agree","severity":"minor","reason":""}]}',
+    ),
+    verify: answer(
+      reads('src/a.ts'),
+      '{"verdicts":[{"id":"F1","verdict":"confirmed","rests_on":"code","reason":"it is real"}]}',
+    ),
+  }
+
+  it('leaves the reading pass free to run under balanced, so the review can approve with comments', async () => {
+    const { reading, result } = await run(rig, [SRC, DOC], { approvalMode: 'balanced' })
+    const panel = panelOf(result)
+    assert.equal(reading().length, 1)
+    assert.equal(unread(panel), 0)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.blockingMinors, 1)
+    assert.equal(verdict.verdict.blockingIntent, 0)
+    assert.equal(approvesWithMinors(verdict.verdict, null), true)
   })
 })

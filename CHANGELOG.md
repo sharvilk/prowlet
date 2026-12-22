@@ -25,6 +25,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
   `approve_requires_full_read = false` makes it moot.
 
+### Changed
+
+- A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
+  when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
+  with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
+  listed as written. Everything from the intent check, and every
+  major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
+  files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+
 ## [0.1.0-beta.15] - 2026-12-21
 
 ### Added
