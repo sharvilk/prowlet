@@ -6363,6 +6363,7 @@ final coverage is worked out.
                                       ▼
    read_docs_and_tests = false, approvalPossible false (approvals off, `approve` not true, `publish` not "post",
    `approve_requires_full_read` false), a refused forbidden tool, the review's budget spent,
+   a lowered nit that stands after the owner's dismissals and notes (unless `lowered_holds_approval = false`),
    or a finding that stands which an approval could not carry: any finding under `strict`; under
    `balanced` and `lenient` a major, a blocker, a security finding or an intent finding ─ yes ─► skip
                                       │ no

@@ -654,6 +654,17 @@ describe('the read pass: when it must not run', () => {
       assert.equal(reading().length, 0)
     })
 
+    it('runs when the owner dismissed the lowered nit: it no longer holds, and a full read can approve', async () => {
+      const dismissed = new Map([
+        ['src/a.ts|correctness|small', { at: 1, severity: 'minor' as const, security: false }],
+      ])
+      const { reading, result } = await run(rig, [SRC, DOC], { dismissed })
+      const panel = panelOf(result)
+      assert.equal(panel.nits.filter((finding) => finding.lowered).length, 0)
+      assert.equal(reading().length, 1)
+      assert.equal(unread(panel), 0)
+    })
+
     it('runs when lowered_holds_approval is false, where the nit holds nothing', async () => {
       const { reading, result } = await run(rig, [SRC, DOC], { loweredHoldsApproval: false })
       assert.equal(reading().length, 1)

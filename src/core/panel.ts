@@ -1372,7 +1372,7 @@ async function runPasses(
     forbiddenRefused > 0 ||
     !budgetLeft ||
     (options.loweredHoldsApproval !== false &&
-      all.some((finding) => finding.lowered === true && !isAboveNit(finding.severity))) ||
+      byNotes.lists.nits.some((finding) => finding.lowered === true)) ||
     !findingsAllowApproval(blocking, options.approvalMode ?? 'balanced')
       ? null
       : readTargets(

@@ -48,7 +48,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - With `approval_mode = "strict"` the extra read-only pass that opens unread files is skipped when a lens reported a
   minor, because a minor lowered to a nit now holds the approval; in `balanced` and `lenient` it still runs, since a
   confirmed minor can be approved with comments. A repository that already set `lowered_holds_approval = true` with
-  `balanced` now runs that pass for a lens minor where beta.14 skipped it, a small cost increase. The reading pass for documentation and test files is not run for a review that holds a lowered
+  `balanced` now runs that pass for a lens minor where beta.15 skipped it, a small cost increase. The reading pass for documentation and test files is not run for a review that holds a lowered
   finding, since the approval is held whatever is read.
 - A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
   when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
