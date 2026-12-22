@@ -550,7 +550,7 @@ or review it yourself" in `prowlet status`, the window, the notice and the histo
 `review_budget_usd` raised or removed (the next `prowlet start` or `prowlet run` queues it again) or `prowlet review` tries again; a lowered budget does not. A pull request that gets
 new commits can be reviewed again, so a busy repository costs more. There is no spending cap by default. In
 `config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
-`max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.
+`max_reviews_per_day` caps the reviews in a day; it counts jobs, so a follow-up that reads only what changed and is then followed by a full review in the same job counts once. `prowlet pause` stops starting reviews at any time.
 
 ## Limits, timeouts and tries
 
