@@ -68,18 +68,18 @@ export class StateHomeError extends Error {
  * The state folder: `$PROWLET_HOME` when it is an absolute path, else `<home>/.prowlet`. An empty
  * value counts as unset; any other value that is not absolute throws `StateHomeError`, so a
  * relative setting never silently lands in the real folder. A relative home folder (a relative
- * `HOME`) is refused the same way when it is the one in use, so every path under the state folder,
- * the clones folder included, is absolute in a running service.
+ * `HOME`) is refused the same way, whatever `PROWLET_HOME` says, so every path under the state
+ * folder, the clones folder included, and every path taken from the home folder is absolute in a
+ * running service.
  */
 export function stateFolder(
   env: Readonly<Record<string, string | undefined>>,
   home: string,
 ): string {
+  // Refused whatever PROWLET_HOME says: the service file, the review child's HOME and gh's folder all come from it.
+  if (!isAbsolute(home)) throw new StateHomeError(HOME_FOLDER_REFUSAL)
   const override = env['PROWLET_HOME']
-  if (override === undefined || override === '') {
-    if (!isAbsolute(home)) throw new StateHomeError(HOME_FOLDER_REFUSAL)
-    return join(home, '.prowlet')
-  }
+  if (override === undefined || override === '') return join(home, '.prowlet')
   if (!override.startsWith('/')) throw new StateHomeError()
   return override
 }

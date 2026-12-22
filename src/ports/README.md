@@ -1528,9 +1528,11 @@ prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
 2
 ```
 
-The home folder gets the same check when the state folder hangs from it (no `PROWLET_HOME`, or an empty one): a relative home
-folder (`os.homedir()` returns a relative `HOME` unchecked) is refused with `prowlet: the home folder must be an absolute path; HOME is set to a relative one` and exit code 2, so
-the service never starts with a relative clones folder.
+The home folder gets the same check, whatever `PROWLET_HOME` says: a relative home folder (`os.homedir()` returns a
+relative `HOME` unchecked) is refused with `prowlet: the home folder must be an absolute path; HOME is set to a relative
+one` and exit code 2. Without `PROWLET_HOME` the state folder hangs from it; with one, the service file, the review
+process's `HOME` and `gh`'s working folder still come from it. So the service never starts with a relative clones
+folder or a relative home for those.
 
 ## profile.ts: the owner's notes folder
 

@@ -12,8 +12,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A relative `HOME` is refused the way a relative `PROWLET_HOME` is: one line on the error stream and exit code 2,
-  before anything starts, instead of PRowlet working in a folder that depends on where it was started.
+- A relative `HOME` is refused the way a relative `PROWLET_HOME` is, whether or not `PROWLET_HOME` is set: one line
+  on the error stream and exit code 2, before anything starts, instead of PRowlet working in a folder that depends on
+  where it was started.
 
 ### Added
 
