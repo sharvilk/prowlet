@@ -885,18 +885,23 @@ this a review whose head moved ran every pass and was thrown away at the publish
   body whose `head.sha` is not a 40-digit commit id counts as "not moved".
 - **The half-budget guard.** With `review_budget_usd` set, the review is past half when the dollars it has spent are at
   least half of the budget. With no budget, the guard uses the passes' weights from `budget.ts`: the weight of the passes
-  that ran against the weight of those that ran plus those still to come (`halfSpent`). At the boundary after the trace
-  that is 4 of about 14.5, so a review is stopped there; after the trace, the correctness lens and the intent lens it is
-  9 of about 14.5 and the review finishes. The guard is what keeps a pull request that is pushed to every few minutes from
+  that ran against the weight of those that ran plus those still to come (`halfSpent`; the passes still to come always
+  count the cross-examination and the verifier, and the tie-break while `lenses_disagree` is `tiebreak`). Worked for the
+  trace, the three always-on lenses, the cross-examination and the verifier, with `lenses_disagree = "hold"` (weights
+  4, 3, 2, 2, 1.5, 2: 14.5 in all): at the boundary after the trace that is 4 of 14.5, so a review is stopped there;
+  before the security lens, after the trace, the correctness lens and the intent lens, it is 9 of 14.5 and the review
+  finishes. With the tie-break on (weight 2) or the risk lens (weight 2) the total is larger and the guard stops a
+  review a little later. The guard is what keeps a pull request that is pushed to every few minutes from
   starving: a review that has done most of its work finishes and posts, and the publish step still refuses a moved head.
-- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` or
-  `asked`, carried to the claimed job as `ownerAsked`) and a dry run are never stopped by this rule; they run as before.
+- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag, which
+  the store sets whenever an ask is raised, carried to the claimed job as `ownerAsked`) and a dry run are never stopped by this rule; they run as before.
 - **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
   returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed and
   the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the passes that
   ran (outcome `stopped`), the job is retired `superseded` (not a failure, never counted by the circuit breaker, no attempt),
   the pull request is marked pending, and the run ends with exit 0 and the line
-  `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count is kept: the review used the seat.
+  `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a stopped review, unlike an abort, which gives it back:
+  the review used the owner's Claude seat, so it counts as a review started, and the new head's review counts again.
   `prowlet status`, `queue` and the window show it like any superseded review.
 - **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
   (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.

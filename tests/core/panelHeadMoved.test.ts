@@ -171,7 +171,8 @@ describe('a review stops between passes when its head moved', () => {
   })
 
   it('with no budget, stops while the passes that ran weigh under half and finishes after', async () => {
-    // trace 4, correctness 3, intent 2 have run before the security pass: 9 of 14.5 is over half
+    // passes: trace 4, correctness 3, intent 2, security 2, cross 1.5, verifier 2 (14.5; no tie-break, lenses_disagree
+    // is hold). Before correctness 4 of 14.5 have run; before security 9 of 14.5 have, which is over half.
     const head = asked((n) => (n === 3 ? NEW : null))
     const { result, passes } = await run(['src/a.ts'], { headMoved: head.headMoved, trace: true })
     assert.ok(result.ok)

@@ -862,7 +862,7 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     via: job.via,
     asked: job.asked,
     followUp: job.rereview && job.ownerRequested && job.requestSpent,
-    ownerAsked: job.asked > 0 || job.promoted,
+    ownerAsked: job.promoted,
     defaultBranch,
   }
 }

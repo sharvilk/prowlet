@@ -31,6 +31,18 @@ describe('headWatch', () => {
     assert.equal(await watchOf(gh)(), NEW)
   })
 
+  it('compares heads without regard to case', async () => {
+    const gh = new FakeGithub().on(`${PATH}$`, json(200, { head: { sha: OLD } }))
+    const upper = headWatch({
+      http: gh,
+      owner: 'acme',
+      name: 'api',
+      number: 7,
+      head: OLD.toUpperCase(),
+    })
+    assert.equal(await upper(), null)
+  })
+
   it('sends the ETag it was given and counts a 304 as not moved', async () => {
     const gh = new FakeGithub().on(`${PATH}$`, (_path, options) =>
       options.etag === 'W/"x"'
