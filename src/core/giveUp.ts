@@ -47,6 +47,9 @@ export type Retries = {
 
 const MINUTE = 60_000
 
+/** How long the small pass that reads documentation and test files may run; not a setting, and part of the review's own limit. */
+export const READ_PASS_TIMEOUT_MS = 2 * MINUTE
+
 /** The most minutes a timer can wait: Node's `setTimeout` takes at most 2,147,483,647 ms and fires after 1 ms above it. */
 export const MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / MINUTE)
 

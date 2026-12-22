@@ -15,7 +15,6 @@ import { finding } from '../findingFixtures.js'
 import { HEAD, outcomeOf } from '../publishStepRig.js'
 
 type Severity = 'minor' | 'major' | 'blocker'
-const SEVERITIES: readonly Severity[] = ['minor', 'major', 'blocker']
 
 const on = (f: Finding, lens: 'intent' | 'trace' | 'correctness' | 'security') => ({
   ...f,
@@ -124,14 +123,8 @@ describe('what the weight decides under each approval mode', () => {
 
 describe('the callers that keep the older meaning', () => {
   it('a request for changes still reads a claim-tagged minor as an intent finding', () => {
-    for (const severity of SEVERITIES) {
-      assert.equal(isIntentOrClaimFinding('trace', true), true)
-      assert.equal(
-        kindOf({ category: 'correctness', lens: 'trace', claim: true }),
-        'intent',
-        severity,
-      )
-    }
+    assert.equal(isIntentOrClaimFinding('trace', true), true)
+    assert.equal(kindOf({ category: 'correctness', lens: 'trace', claim: true }), 'intent')
     assert.equal(kindOf({ category: 'correctness', lens: 'trace', claim: false }), 'other')
     assert.equal(kindOf({ category: 'correctness', lens: 'intent', claim: false }), 'intent')
   })

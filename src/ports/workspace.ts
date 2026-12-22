@@ -398,6 +398,23 @@ export function nodeWorkspace(
       }
     },
 
+    async readText(root, path, maxBytes): Promise<string | null> {
+      try {
+        const full = inside(root, path)
+        if (!(await lstat(full)).isFile()) return null
+        const handle = await open(full, 'r')
+        try {
+          const buffer = Buffer.alloc(maxBytes + 1)
+          const { bytesRead } = await handle.read(buffer, 0, maxBytes + 1, 0)
+          return bytesRead > maxBytes ? null : buffer.subarray(0, bytesRead).toString('utf8')
+        } finally {
+          await handle.close()
+        }
+      } catch {
+        return null
+      }
+    },
+
     async apply(root, actions: readonly SanitizeAction[]) {
       for (const action of actions) {
         if (action.type === 'remove') {

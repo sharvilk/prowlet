@@ -140,14 +140,16 @@ function coverageOf(
   handedOver: boolean,
 ): KeptCoverage {
   const { coverage } = panel
+  const opened = new Set(panel.openedNotReviewed ?? [])
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
     ...answeredFixedOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
-    readInFull: paths(coverage.filesCovered),
-    diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),
+    readInFull: paths(coverage.filesCovered.filter((path) => !opened.has(path))),
+    diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
+    ...(opened.size === 0 ? {} : { openedOnly: paths([...opened]) }),
     deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
     binary: paths(coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path)),
     ...(Object.keys(panel.signals.redactionKinds).length === 0

@@ -80,6 +80,8 @@ export type PanelVerdict =
       since: Since | null
       /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
       notRead: string[]
+      /** Required files only the reading pass opened: the review worked from the diff alone for them, so the footer and the window say so. */
+      openedNotReviewed: string[]
       deleted: string[]
       binary: string[]
     }
@@ -339,6 +341,7 @@ export function panelVerdict(
     findings,
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
+    openedNotReviewed: unique(panel.openedNotReviewed ?? []),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
     ),

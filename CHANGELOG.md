@@ -10,12 +10,27 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
+  that was read from the diff only is an ordinary documentation file (Markdown, reStructuredText or AsciiDoc whose text
+  has no line starting with `import`, `export` or `<script`, or a readme or changelog text file) or an ordinary test file (a `_test.go`, a `test_*.py` or
+  `*_test.py`, or a `.test.` or `.spec.` JavaScript or TypeScript file, never under a folder such as `pages`, `app`,
+  `api`, `public` or `scripts`), and nothing else stands in the way (no sensitive file in the change, no finding that
+  your approval mode would refuse anyway, budget left), one small extra pass opens just those files, at most 8, before
+  the full-read guard decides. A file counts only when the reads prove it was read in full; otherwise the hold stays as
+  it was. It finds nothing and judges nothing, and the review's footer and the pull request's page still list those
+  files as "opened, not reviewed", because the review worked from their diff. It is one short extra pass, only where it
+  runs; `prowlet usage` counts it with the review's other passes, and the pull request's page lists it as "Reading"
+  with its cost. `read_docs_and_tests = false` in a repository's entry turns it off (the default is on), and
+  `approve_requires_full_read = false` makes it moot.
+
 ### Changed
 
 - A minor problem that a review notes about what the pull request says it does no longer stops an approval on its own
   when it came from a pass other than the intent check. It now counts as one minor, like any other minor, so a review
   with up to five of them can still approve with comments under `balanced` (and any number under `lenient`). It is still
-  listed and still says it is about the pull request's own description. Everything from the intent check, and every
+  listed as written. Everything from the intent check, and every
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
 

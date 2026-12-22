@@ -134,6 +134,7 @@ approval_mode = "balanced"           # "balanced" (default): a review whose only
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
+read_docs_and_tests = true           # true (default): when the full-read guard would hold an approval and every unread file is an ordinary documentation or test file, one small pass opens just those; false: off (allowed on owner/*)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 # A request for changes is made only where an exact entry says `request_changes = true` with `publish = "post"` (see
@@ -375,7 +376,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2).
+run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -1338,7 +1339,7 @@ over the levels as they are now and without the findings a live dismissal covers
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
-                      intent    (the intent lens; or tagged as an unmet claim at major or blocker)  second
+                      intent    (the intent lens, or tagged as an unmet claim, at any severity)    second
                       other                                                         the rest
      │
      └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
@@ -1411,7 +1412,7 @@ problem (in one file or several) are folded into one entry, so five findings of 
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
 so folding never hides a security finding from the mode. A finding is a security finding when its category is
 `security` or the security lens reported it, an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
-(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed and still saying it is about the pull request's text (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
 parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
@@ -1766,7 +1767,8 @@ pass from the `unread` flag stored on the hold row (written when the Comment was
 before every pull-request gate, so with the guard on a partly read review whose checks are pending is never held for
 later, and a hold made while the guard was off is not approved after the guard is turned back on. With the guard off, a
 review whose files were read from the diff only can be approved, including a changed link, submodule pointer, binary
-or case-twin path that no Read could open; that is the owner's choice per repository.
+or case-twin path that no Read could open; that is the owner's choice per repository. Before the guard decides, the read pass
+(see "The read pass") may open the unread files when each is an ordinary documentation or test file; whatever it did not read in full still holds.
 
 ```text
  order  gate                          reason (NotApprovedWhy)   the short Comment says (posted)                        a draft says (exact)
@@ -3528,6 +3530,7 @@ approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (d
 sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
+read_docs_and_tests = true     # false: no small pass opens unread documentation and test files before the full-read guard decides (default true)
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -6343,6 +6346,103 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
     `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
 - Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
 
+## The read pass (`docsAndTests.ts`, `panel.ts`)
+
+The top-up decides before the verifier, on a guess at what an approval could carry, and a model told to open a file
+sometimes does not. What is left after every pass is often a documentation file or a test file that nobody opened, and
+that alone holds an approval (`approve_requires_full_read`). The read pass is the last chance for exactly that case.
+It runs after the tie-break and the owner's dismissals and notes, when the findings that stand are known, and before the
+final coverage is worked out.
+
+```text
+ every pass done ─► coverage ─► required file unread? ─ no ─► final coverage
+                                      │ yes
+                                      ▼
+   read_docs_and_tests = false, approvalPossible false (approvals off, `approve` not true, `publish` not "post",
+   `approve_requires_full_read` false), a refused forbidden tool, the review's budget spent,
+   or a finding that stands which an approval could not carry: any finding under `strict`; under
+   `balanced` and `lenient` a major, a blocker, a security finding or an intent finding ─ yes ─► skip
+                                      │ no
+                                      ▼
+   readTargets(coverage, every changed file) ─ null ─► skip      (the guard holds as today)
+                                      │ the files to open
+                                      ▼
+                    ONE pass `reading` (fixed 2 minutes, its own process group)
+                    ┌─────────┴───────────────────────┐
+                 answered                    failed (time-out, unusable stream, cannot start)
+        its Reads join the coverage       charged, recorded as a pass, its Reads dropped:
+        (its answer is never read)        the files stay unread and the guard holds as before
+```
+
+`readTargets` (pure, `docsAndTests.ts`) answers with the files to open, or null, and is null when any one of these holds:
+
+- nothing is unread, or more than 8 files are (`READ_PASS_MAX_FILES`: a handful of documents, not a large change);
+- any changed file of the pull request is sensitive (`firstSensitiveKind`: an instruction file such as `AGENTS.md`,
+  `CLAUDE.md` or `REVIEW.md`, `CODEOWNERS`, a workflow, a manifest or lockfile, infrastructure, a migration, a secret,
+  an access policy, a file that runs code by itself), the unread ones or not: such a change is never approved, so the
+  pass would be paid for in vain; instruction files are also never present in the checkout the passes read;
+- any unread file is not an ordinary documentation or test file, or can never be read (a link, a submodule, a
+  non-regular file, a binary);
+- any unread file changes a line past line 2000 (`READ_PASS_MAX_LINE`, the lines one Read returns by default, so one
+  call with no window covers every changed line; the file itself may be longer, and only its changed lines have to lie
+  in that window).
+
+A file is an ordinary documentation or test file (`isDocOrTestFile`, plus the text check for a document) when all of
+these hold, on every side of a rename, by its path, its git modes and, for a document, its text:
+
+- it is a regular file, mode `100644`, on every side the diff shows (an unknown mode, an executable and a link are not),
+  with no backslash in its path (on POSIX that is part of a file name), and a rename keeps the file in its folder;
+- it is an ordinary file by `isOrdinaryFile` (a listed extension, no hidden folder, nothing that runs at build, test or
+  install time) and not sensitive;
+- it is documentation (`isDocumentPath`): an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of
+  the readme, changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case, with no path segment
+  `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and the panel reads its text
+  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 256 KiB, of a regular
+  file, no link followed) and `isPlainText` finds no line that, after an optional byte-order mark and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or starts with `<script` (a site
+  generator compiles such Markdown as code; That is all it checks: an MDX expression such as `{new Date().getFullYear()}`, a global component such as `<Tabs>` and a VitePress `{{ }}` are not caught); a file whose text is absent, too long or unreadable, or a workspace with no
+  `readText`, is not documentation;
+- or it is a test: Go `_test.go`; Python `test_*.py` or `*_test.py`; or `.test.` or `.spec.` before `js`, `jsx`, `mjs`,
+  `cjs`, `ts`, `tsx`, `mts` or `cts`. These are the languages where the name keeps a file out of the product; a
+  test-looking name in another language (`worker_test.ex`, `importer_test.rb`, `upload_test.php`, `Parser_test.swift`,
+  `Util_test.java`) is not a test, and a folder called `test` or `tests` proves nothing because a path is chosen by the
+  author. No path segment is `node_modules`, `vendor`, `pages`, `app`, `routes`, `scripts`, `bin`, `commands`,
+  `plugins`, `api`, `functions` or `public`, where frameworks load every file.
+
+This is a heuristic on purpose stricter than it needs to be. It is acceptable because every changed line of every file
+is in every lens's diff and the pass only stands in for the unchanged rest of an unread file. When in doubt a file is
+neither. MDX is not documentation (it runs code when built).
+
+What the pass cannot do:
+
+- The review does not claim to have reviewed what only the pass opened: `PanelResult.openedNotReviewed` holds those
+  paths, the gate counts them as read (`unreadFiles` comes from the full coverage), and the verdict's `openedNotReviewed`
+  reaches the footer's "Reviewed from the diff only" line as `path (opened, not reviewed)` through the publish input's
+  `openedOnly` (never through `notOpened`, which the last look reads as a hold). The kept review stores them in
+  `diffOnly` (not in `readInFull`) and in `openedOnly`, and the window's "Files read" list marks them "opened, not reviewed".
+- It adds no finding and changes no severity: its answer text is not parsed. It is not a lens (it never appears in the
+  lens records or the footer's list of lenses) and its Reads never reach the cross-examiner, the verifier or any gate but
+  the coverage. The safety scan, the security rules and every approval gate are untouched.
+- A file counts only through the coverage proof (`computeCoverage`): a successful Read that lies inside the checkout
+  and covers every changed hunk of the file, whatever the model says it read. A partial or refused Read, or one of a
+  file the pull request did not change, covers nothing new.
+- It never loosens the sanitizer: the prompt names only the listed paths and carries the usual untrusted-data framing,
+  and a call outside the sandbox's tools or a Read outside the checkout ends the review through the same tripwires as
+  any pass.
+
+Cost and limits: one extra short `claude -p` run where it runs (it Reads at most 8 small files and answers one
+word); `prowlet usage` counts it with the review's other passes and the pull request's page in the window lists it as
+"Reading" with its cost. It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
+(`reading`, with its usage, and the pass panel names it "Reading"), its budget is the pool left (`--max-budget-usd`
+with `reading` at weight 1 as the only pass ahead), and it is skipped when the review's budget is already spent. Its
+time limit is fixed (`READ_PASS_TIMEOUT_MS`, 2 minutes) and is part of `reviewLimitMs`, the longest a claimed review can
+honestly take. A failure that ends any pass (an abort, a usage limit, a throttle, an administrator's switch-off, a
+tool the sandbox does not allow, a read outside the checkout, a prompt too large) ends the review with the stage
+`reading`; any other failure costs only the coverage. The process runs in its own group and is ended on every path by
+the process port, like every pass.
+
+The panel's options for it are `readDocsAndTests` (the repository's `read_docs_and_tests`, default true; absent means on),
+`approvalMode` (only to avoid paying for a pass that could not help) and `readTimeoutMs`.
+
 ## The follow-up check (`earlierFindings.ts`, `panel.ts`)
 
 A finding the owner dismissed on the pull request is left out at the start: `splitDismissedEarlier` takes the earlier findings a live dismissal reaches out of the list (they are not asked about and not carried, and the review keeps them as set aside). `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
@@ -6491,7 +6591,8 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
@@ -6500,7 +6601,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
+| `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), reading (`readPrompt`, the paths only), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose; with `only`, just those paths are written and the sanitizer still runs on them), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

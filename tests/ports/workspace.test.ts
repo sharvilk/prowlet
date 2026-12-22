@@ -910,6 +910,26 @@ describe('workspace: treePaths', () => {
   })
 })
 
+describe('workspace: readText', () => {
+  const ws = nodeWorkspace(nodeProcesses, env, dir)
+
+  it('reads a regular file up to the limit and nothing else', async () => {
+    const root = join(dir, 'text')
+    await mkdir(join(root, 'folder'), { recursive: true })
+    await writeFile(join(root, 'a.md'), 'hello\n')
+    await writeFile(join(root, 'edge.md'), 'abcd')
+    await writeFile(join(root, 'long.md'), 'abcde')
+    await symlink('a.md', join(root, 'link.md'))
+    assert.equal(await ws.readText?.(root, 'a.md', 100), 'hello\n')
+    assert.equal(await ws.readText?.(root, 'edge.md', 4), 'abcd')
+    assert.equal(await ws.readText?.(root, 'long.md', 4), null)
+    assert.equal(await ws.readText?.(root, 'link.md', 100), null)
+    assert.equal(await ws.readText?.(root, 'folder', 100), null)
+    assert.equal(await ws.readText?.(root, 'missing.md', 100), null)
+    assert.equal(await ws.readText?.(root, '../outside.md', 100), null)
+  })
+})
+
 describe('workspace: fileFacts', () => {
   const ws = nodeWorkspace(nodeProcesses, env, dir)
   const none = { regular: false, executable: false, hasNul: false }

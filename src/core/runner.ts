@@ -68,6 +68,11 @@ export type WorkspacePort = {
    * (git's own test for binary). One `lstat` and one bounded read. Any other failure throws.
    */
   fileFacts(root: string, path: string): Promise<FileFacts>
+  /**
+   * The text of one regular file of the checkout, without following a link, or null when the path is not a regular
+   * file, is longer than `maxBytes` or cannot be read. Absent on a port that cannot read text: a caller treats that as null.
+   */
+  readText?(root: string, path: string, maxBytes: number): Promise<string | null>
   apply(root: string, actions: readonly SanitizeAction[]): Promise<void>
   /** Removes the folder `checkout` made, and only such a folder. */
   dispose(root: string): Promise<void>

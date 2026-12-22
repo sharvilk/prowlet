@@ -486,6 +486,10 @@ describe('a damaged clone folder inside another work tree', () => {
     await git(host, 'init', '--quiet', '--initial-branch=main')
     await git(host, 'config', 'user.email', 'a@example.com')
     await git(host, 'config', 'user.name', 'a')
+    // A commit lets git start its own maintenance in the background, which can repack and prune this repository while
+    // the loop below writes to it or the test lists its packs. PRowlet's tidy calls `gc --auto` itself, which this
+    // setting does not stop, so a tidy that reached this repository would still repack it.
+    await git(host, 'config', 'maintenance.auto', 'false')
     // More packs than the tidy's own threshold, so a tidy that reached this repository would repack it.
     for (let n = 0; n < 12; n++) {
       await writeFile(join(host, `file${n}.txt`), `${n}\n`)
@@ -539,10 +543,16 @@ describe('a clone folder that is a link', () => {
     await git(work, 'init', '--quiet', '--initial-branch=main')
     await git(work, 'config', 'user.email', 'a@example.com')
     await git(work, 'config', 'user.name', 'a')
+    await git(work, 'config', 'maintenance.auto', 'false')
     await git(root, 'init', '--quiet', '--bare', target)
     // The dangling commit below is made in the bare target, which needs its own identity where none is global (CI).
     await git(root, '--git-dir', target, 'config', 'user.email', 'a@example.com')
     await git(root, '--git-dir', target, 'config', 'user.name', 'a')
+    // A push lets the receiving side start its own maintenance in the background, which can rewrite the packs while
+    // the test lists them. Only the receiving side's automatic run is turned off: PRowlet's tidy calls `gc --auto`
+    // itself, which these settings do not stop, so a tidy through the link would still repack the twelve packs.
+    await git(root, '--git-dir', target, 'config', 'receive.autogc', 'false')
+    await git(root, '--git-dir', target, 'config', 'maintenance.auto', 'false')
     for (let n = 0; n < 12; n++) {
       await writeFile(join(work, `file${n}.txt`), `${n}\n`)
       await git(work, 'add', '.')
