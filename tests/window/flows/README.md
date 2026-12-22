@@ -98,7 +98,9 @@ failed one run in an unknown number and passed the next. Every new document ther
 changes to the `#notice` element under a token for that document; `waitNotice` in `run.ts` waits for a notice that
 matches and has changed since the last one it took. A new document (another token), or a first wait, takes any matching
 notice. A document where the counter script is not installed never satisfies the wait, so the wait times out instead
-of falling back to the text alone. The text and the counter are read in one evaluation. `tests/window/flowNotices.test.ts`
+of falling back to the text alone. The text and the counter are read in one evaluation. A notice change made by a step that does not
+use `waitNotice` (a direct `waitFor('…')`, a manual hide) still advances the counter, so a later `waitNotice` for the same phrase in
+the same document could take that step's lingering notice; no current sequence does this. `tests/window/flowNotices.test.ts`
 covers it without a browser.
 
 The owner's own Chrome, its profile and its copy are never read or touched; the run reads only the names in the copy

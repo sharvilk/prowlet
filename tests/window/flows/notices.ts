@@ -36,6 +36,29 @@ export const READ_NOTICE = `({
   seq: window.__notice === undefined ? null : window.__notice.seq,
 })`
 
+/** What a wait needs of a page: the two calls `Page` in `page.ts` has. */
+export type NoticePage = {
+  waitFor(expression: string, what: string): Promise<void>
+  eval<T = unknown>(expression: string): Promise<T>
+}
+
+/**
+ * Makes the wait a flow uses: it waits for a notice containing `part` that changed after the last one taken from
+ * the same page, then returns the notice's text and records what it took. Each page has its own record.
+ */
+export const noticeWaiter = <P extends NoticePage>(): ((
+  page: P,
+  part: string,
+) => Promise<string>) => {
+  const seenByPage = new WeakMap<P, NoticeSeen>()
+  return async (page, part) => {
+    await page.waitFor(freshNotice(part, seenByPage.get(page) ?? null), `the notice "${part}"`)
+    const { text, doc, seq } = await page.eval<NoticeRead>(READ_NOTICE)
+    if (doc !== null && seq !== null) seenByPage.set(page, { doc, seq })
+    return text
+  }
+}
+
 /**
  * The expression that is true once the notice is showing `part` and has changed since `seen` was read. A new document
  * (another token) has no earlier notice, so any matching one counts; with nothing seen yet, so does any. It is never

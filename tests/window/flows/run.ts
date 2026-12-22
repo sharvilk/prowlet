@@ -15,8 +15,7 @@ import { startChrome } from './chrome.js'
 import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
 import type { CopyFolder } from './leftovers.js'
 import type { Chrome } from './chrome.js'
-import { READ_NOTICE, freshNotice } from './notices.js'
-import type { NoticeRead, NoticeSeen } from './notices.js'
+import { noticeWaiter } from './notices.js'
 import { Page } from './page.js'
 import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
 import { startServer } from './server.js'
@@ -87,13 +86,7 @@ const confirmAndWait = async (page: Page): Promise<void> => {
 }
 // What each page has already taken from the notice, so the next wait is for a notice that changed after it, never the
 // one a step before left on the screen (see notices.ts).
-const noticesSeen = new WeakMap<Page, NoticeSeen>()
-const waitNotice = async (page: Page, part: string): Promise<string> => {
-  await page.waitFor(freshNotice(part, noticesSeen.get(page) ?? null), `the notice "${part}"`)
-  const { text, doc, seq } = await page.eval<NoticeRead>(READ_NOTICE)
-  if (doc !== null && seq !== null) noticesSeen.set(page, { doc, seq })
-  return text
-}
+const waitNotice = noticeWaiter<Page>()
 
 // ---------------------------------------------------------------------------------------------------------------------
 
