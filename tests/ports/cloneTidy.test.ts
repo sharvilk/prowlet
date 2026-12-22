@@ -355,9 +355,31 @@ describe('a prepare that does not succeed gives its use back', () => {
     await setup.release(earlier)
     await settled()
     // Both prepares fetch the head; the second fetch is the one that fails.
+    // The first fetch is held until the second prepare has started its own, so the commit is not yet in the clone
+    // when the second prepare looks for it: both prepares always fetch, and the second one always fails.
     let fetches = 0
-    const { processes, seen } = watched((args) => {
-      if (args.includes('fetch') && (fetches += 1) === 2) return 'fail'
+    let secondStarted: () => void = () => undefined
+    const secondFetching = new Promise<void>((resolve) => {
+      secondStarted = resolve
+    })
+    const { processes, seen } = watched(async (args) => {
+      if (!args.includes('fetch')) return undefined
+      if ((fetches += 1) === 2) {
+        secondStarted()
+        return 'fail'
+      }
+      let timer: NodeJS.Timeout | undefined
+      const giveUp = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('the second prepare never started its fetch')),
+          20_000,
+        )
+      })
+      try {
+        await Promise.race([secondFetching, giveUp])
+      } finally {
+        clearTimeout(timer)
+      }
       return undefined
     })
     const access = w.access({ processes })
