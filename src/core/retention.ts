@@ -4,6 +4,8 @@
 //   [rereview] keep_review_days ──resolveRereview──► { keepReviewDays, onNewCommits, quietMinutes }
 //              on_new_commits                         (true unless set: a push brings the pull request back)
 //              quiet_minutes                          (10 unless set: how long the new head must stay the head first)
+//              mode                                   ("full" unless set: a follow-up reads the whole pull request; "reuse" reads only
+//                                                     what changed since the last review while its findings still hold)
 //   now + keepReviewDays + pull_retention rows ──pullsPastRetention──► the pull requests whose records and turns go
 //
 // A pull request counts only once it is known to be closed (`closedAt` set). One that is still open, or whose state
@@ -20,21 +22,30 @@ export type RereviewSettings = {
   onNewCommits: boolean
   /** Whole minutes the new head must have been the pull request's head, as PRowlet saw it, before the follow-up is queued. */
   quietMinutes: number
+  /** What a follow-up review reads: `full` the whole pull request (every review today), `reuse` only what changed since the last review while its findings hold. */
+  mode: RereviewMode
 }
+
+/** `full` reads the whole pull request every time; `reuse` reads only what changed since the last reviewed head. */
+export const REREVIEW_MODES = ['full', 'reuse'] as const
+export type RereviewMode = (typeof REREVIEW_MODES)[number]
 
 export const DEFAULT_KEEP_REVIEW_DAYS = 7
 export const DEFAULT_ON_NEW_COMMITS = true
 export const DEFAULT_QUIET_MINUTES = 10
+export const DEFAULT_REREVIEW_MODE: RereviewMode = 'full'
 export const DEFAULT_REREVIEW: RereviewSettings = {
   keepReviewDays: DEFAULT_KEEP_REVIEW_DAYS,
   onNewCommits: DEFAULT_ON_NEW_COMMITS,
   quietMinutes: DEFAULT_QUIET_MINUTES,
+  mode: DEFAULT_REREVIEW_MODE,
 }
 
 export const REREVIEW_KEYS = {
   keepReviewDays: 'keep_review_days',
   onNewCommits: 'on_new_commits',
   quietMinutes: 'quiet_minutes',
+  mode: 'mode',
 } as const
 
 /** A day: the longest quiet period. */
@@ -88,7 +99,14 @@ export function resolveRereview(table: TomlTable | undefined, say: Say): Rerevie
     `must be a whole number of minutes from 0 to ${MAX_QUIET_MINUTES}`,
     say,
   )
-  return { keepReviewDays, onNewCommits, quietMinutes }
+  let mode = DEFAULT_REREVIEW_MODE
+  const chosen = table[REREVIEW_KEYS.mode]
+  if (chosen !== undefined) {
+    const known = REREVIEW_MODES.find((candidate) => candidate === chosen)
+    if (known !== undefined) mode = known
+    else say(`rereview.${REREVIEW_KEYS.mode}`, 'must be "full" or "reuse"')
+  }
+  return { keepReviewDays, onNewCommits, quietMinutes, mode }
 }
 
 /** The settings as `key = value` text for `status` and `doctor`; only the ones that are not the default. */
@@ -102,6 +120,9 @@ export function describeRereview(settings: RereviewSettings): string[] {
   }
   if (settings.quietMinutes !== DEFAULT_QUIET_MINUTES) {
     lines.push(`rereview.${REREVIEW_KEYS.quietMinutes} = ${settings.quietMinutes}`)
+  }
+  if (settings.mode !== DEFAULT_REREVIEW_MODE) {
+    lines.push(`rereview.${REREVIEW_KEYS.mode} = "${settings.mode}"`)
   }
   return lines
 }

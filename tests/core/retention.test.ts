@@ -85,7 +85,12 @@ describe('the [rereview] table', () => {
       { keep_review_days: 30, on_new_commits: false, quiet_minutes: 5000 },
       (key, problem) => said.push(`${key}: ${problem}`),
     )
-    assert.deepEqual(settings, { keepReviewDays: 30, onNewCommits: false, quietMinutes: 10 })
+    assert.deepEqual(settings, {
+      keepReviewDays: 30,
+      onNewCommits: false,
+      quietMinutes: 10,
+      mode: 'full',
+    })
     assert.deepEqual(said, [
       'rereview.quiet_minutes: must be a whole number of minutes from 0 to 1440',
     ])
@@ -97,8 +102,29 @@ describe('the [rereview] table', () => {
       { keep_review_days: 1.5, on_new_commits: false, quiet_minutes: 3 },
       (key) => said.push(key),
     )
-    assert.deepEqual(settings, { keepReviewDays: 7, onNewCommits: false, quietMinutes: 3 })
+    assert.deepEqual(settings, {
+      keepReviewDays: 7,
+      onNewCommits: false,
+      quietMinutes: 3,
+      mode: 'full',
+    })
     assert.deepEqual(said, ['rereview.keep_review_days'])
+  })
+
+  it('a bad mode is named once, keeps full, and leaves the others', () => {
+    const said: string[] = []
+    const settings = resolveRereview({ quiet_minutes: 3, mode: 'delta' }, (key, problem) =>
+      said.push(`${key}: ${problem}`),
+    )
+    assert.equal(settings.mode, 'full')
+    assert.equal(settings.quietMinutes, 3)
+    assert.deepEqual(said, ['rereview.mode: must be "full" or "reuse"'])
+  })
+
+  it('reads "reuse" and describes it only when it is not the default', () => {
+    const settings = resolveRereview({ mode: 'reuse' }, () => undefined)
+    assert.equal(settings.mode, 'reuse')
+    assert.deepEqual(describeRereview(settings), ['rereview.mode = "reuse"'])
   })
 })
 

@@ -721,7 +721,7 @@ describe('the tie-break settings', () => {
 
 describe('the [rereview] table', () => {
   it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
-    const defaults = { keepReviewDays: 7, onNewCommits: true, quietMinutes: 10 }
+    const defaults = { keepReviewDays: 7, onNewCommits: true, quietMinutes: 10, mode: 'full' }
     assert.deepEqual(load('').rereview, defaults)
     assert.deepEqual(load('[rereview]\n').rereview, defaults)
   })
@@ -742,7 +742,18 @@ describe('the [rereview] table', () => {
       keepReviewDays: 7,
       onNewCommits: true,
       quietMinutes: 30,
+      mode: 'full',
     })
+  })
+
+  it('reads mode as "full" or "reuse", full unless told otherwise, and refuses any other value', () => {
+    assert.equal(load('[rereview]\nmode = "reuse"\n').rereview.mode, 'reuse')
+    assert.equal(load('[rereview]\nmode = "full"\n').rereview.mode, 'full')
+    for (const bad of ['true', '"Reuse"', '"delta"', '1']) {
+      assert.deepEqual(problems(`[rereview]\nmode = ${bad}\n`), [
+        `line 2: 'rereview.mode': must be "full" or "reuse"`,
+      ])
+    }
   })
 
   it('refuses a quiet period that is not 0 to 1440 whole minutes, and an on_new_commits that is not true or false', () => {
