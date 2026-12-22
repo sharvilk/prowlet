@@ -11,6 +11,7 @@ import { GithubError } from '../../src/core/github-errors.js'
 import { APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
 import { CHECKS_HOLD_MAX_MS } from '../../src/core/approvalHolds.js'
 import type { ReviewVerdict } from '../../src/core/publication-types.js'
+import type { HeldMinors } from '../../src/core/watch-ports.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { createReserve } from '../../src/core/reserve.js'
@@ -171,7 +172,7 @@ function speak(
     /** A held Comment leaves the record of its review unless this is false. */
     record?: boolean
     /** The hold waits for running checks and approves with the comments its review listed. */
-    minors?: ReviewVerdict
+    minors?: HeldMinors
   } = {},
 ): number {
   const job: NewJob = {
@@ -2266,7 +2267,7 @@ describe('a hold that waits for running checks and approves with the comments th
   const minorsHold = (over: { verdict?: ReviewVerdict; at?: number; n?: number } = {}) =>
     speak(over.n ?? 2, 'posted', OLD, {
       hold: true,
-      minors: over.verdict ?? verdictOf(),
+      minors: { verdict: over.verdict ?? verdictOf(), keys: [] },
       ...(over.at === undefined ? {} : { at: over.at }),
     })
   const lines = (): string[] => store.listEvents(30).map((e) => e.detail)
@@ -2440,12 +2441,15 @@ describe('a hold that waits for running checks and approves with the comments th
         minorFinding('f2', 'The name hides what it holds'),
       ],
     })
-    const dismiss = (): void =>
+    /** The one finding the verdict counts. */
+    const COUNTED = 'src/a.ts|correctness|the name hides what it holds'
+    const counting = (verdict = verdictOf()): HeldMinors => ({ verdict, keys: [COUNTED] })
+    const dismiss = (key = KEY, title = 'The loop skips the last row'): void =>
       void store.dismissFinding({
         repo: REPO,
         number: 2,
-        fingerprint: KEY,
-        title: 'The loop skips the last row',
+        fingerprint: key,
+        title,
         reason: 'by design',
         severity: 'minor',
         security: false,
@@ -2453,7 +2457,7 @@ describe('a hold that waits for running checks and approves with the comments th
         now: T0 - 45_000,
       })
     const held = (verdict = verdictOf()) => {
-      const job = speak(2, 'posted', OLD, { hold: true, record: false, minors: verdict })
+      const job = speak(2, 'posted', OLD, { hold: true, record: false, minors: counting(verdict) })
       store.saveReviewRecord(recordFor(job))
       const r = rig()
       r.mutable.state = clearState(OLD)
@@ -2477,9 +2481,27 @@ describe('a hold that waits for running checks and approves with the comments th
       assert.ok(lines().some((d) => d.includes('no longer is dismissed')))
     })
 
+    it('swapping the dismissals ends the hold: the undone one stands although the count of minors is the same', async () => {
+      dismiss()
+      const r = held()
+      assert.equal(store.revokeDismissal(REPO, 2, KEY, T0 - 1000), true)
+      dismiss(COUNTED, 'The name hides what it holds')
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      nothingWritten(r)
+      assert.equal(open(), 0)
+    })
+
+    it('control: dismissing a counted minor alone still approves with the rest', async () => {
+      dismiss()
+      const r = held()
+      dismiss(COUNTED, 'The name hides what it holds')
+      assert.equal((await headMovePass(r.deps)).approved, 1)
+    })
+
     it('a finding a note set aside ends the hold when the note is gone, and when the repository holds an approval for it', async () => {
       const gone = rig()
-      const job = speak(2, 'posted', OLD, { hold: true, record: false, minors: verdictOf() })
+      const job = speak(2, 'posted', OLD, { hold: true, record: false, minors: counting() })
       store.saveReviewRecord(recordFor(job, 'm-3f9a1c20'))
       gone.mutable.state = clearState(OLD)
       gone.mutable.settings = { ...SETTINGS, noteAsideHoldsApproval: false }
@@ -2494,7 +2516,7 @@ describe('a hold that waits for running checks and approves with the comments th
       store.patchState({ login: OWNER })
       store.pinRepository(REPO, '5001', T0)
       const holds = rig()
-      const second = speak(2, 'posted', OLD, { hold: true, record: false, minors: verdictOf() })
+      const second = speak(2, 'posted', OLD, { hold: true, record: false, minors: counting() })
       store.saveReviewRecord(recordFor(second, 'm-3f9a1c20'))
       holds.mutable.state = clearState(OLD)
       holds.mutable.noteIds = new Set(['m-3f9a1c20'])

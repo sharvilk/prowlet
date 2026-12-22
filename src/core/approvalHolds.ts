@@ -739,27 +739,29 @@ export async function reDecideHold(
 /**
  * Why a hold that waits for running checks no longer approves with its comments, or null: the minors rule does not hold
  * on the review's verdict under the settings as they are now (or the verdict cannot be read, or is another commit's), or
- * a finding the owner had dismissed is no longer dismissed and now stands beside the minors the verdict counted.
+ * a finding stands now that the review did not count (one whose dismissal was undone, say), whatever else was dismissed
+ * since: the findings are compared by fingerprint, not by number.
  */
 function minorsAgain(
   env: HoldEnv,
   hold: StoredApprovalHold,
-  verdict: NonNullable<StoredApprovalHold['minors']>,
+  held: NonNullable<StoredApprovalHold['minors']>,
   record: StoredReviewRecord,
   settings: PostSettings,
 ): 'minors' | 'dismissal' | null {
-  if (verdict === 'unreadable' || verdict.reviewedHead !== hold.headSha) return 'minors'
+  if (held === 'unreadable' || held.verdict.reviewedHead !== hold.headSha) return 'minors'
+  const { verdict } = held
   const { approvalMode, loweredHoldsApproval, refutedHoldsApproval } = settings
   if (!approvesWithMinors(verdict, { approvalMode, loweredHoldsApproval, refutedHoldsApproval })) {
     return 'minors'
   }
-  const counted = verdict.blockingMinors + (verdict.questionMinors ?? 0)
+  const counted = new Set(held.keys)
   const standing = holdingFindingsOf(
     record,
     { refutedHoldsApproval, loweredHoldsApproval },
     env.store.listDismissals(hold.repo, hold.number),
   ).filter((finding) => finding.dismissed === null && finding.setAsideByNote === null)
-  return standing.length > counted ? 'dismissal' : null
+  return standing.some((finding) => !counted.has(finding.key)) ? 'dismissal' : null
 }
 
 /** An approval that may exist and was not found: the hold carries on as an unconfirmed approval, and the owner is told. */

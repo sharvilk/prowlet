@@ -202,17 +202,17 @@ describe('a hold that approves with comments keeps its verdict', () => {
     try {
       const first = await openWatchStore(path)
       const id = queue(first)
-      finish(first, id, T0, { ...held, heldMinors: verdict })
+      finish(first, id, T0, { ...held, heldMinors: { verdict, keys: ['k1'] } })
       first.close()
       const second = await openWatchStore(path)
       try {
         assert.deepEqual(
           second.listOpenApprovalHolds(REPO, NUMBER).map((h) => [h.jobId, h.kind, h.minors]),
-          [[id, 'held', verdict]],
+          [[id, 'held', { verdict, keys: ['k1'] }]],
         )
         assert.deepEqual(
           second.listApprovalHolds(null, T0).map((h) => h.minors),
-          [verdict],
+          [{ verdict, keys: ['k1'] }],
         )
       } finally {
         second.close()
@@ -225,7 +225,7 @@ describe('a hold that approves with comments keeps its verdict', () => {
   it('is none on a hold that waits for something else, and the new hold of a job replaces the old verdict', async () => {
     await withStore(async (store, path) => {
       const id = queue(store)
-      finish(store, id, T0 - 40_000, { ...held, heldMinors: verdict })
+      finish(store, id, T0 - 40_000, { ...held, heldMinors: { verdict, keys: ['k1'] } })
       store.settleApprovalHold(id, T0 - 30_000)
       await reviewAgain(path)
       finish(store, id, T0, held)
@@ -239,11 +239,18 @@ describe('a hold that approves with comments keeps its verdict', () => {
   it('reads text that is not a verdict as unreadable, which never approves', async () => {
     await withStore(async (store, path) => {
       const id = queue(store)
-      finish(store, id, T0, { ...held, heldMinors: verdict })
+      finish(store, id, T0, { ...held, heldMinors: { verdict, keys: ['k1'] } })
       const sqlite = await loadSqlite()
       const db = new sqlite.DatabaseSync(path)
       try {
-        for (const text of ['not json', '[]', '"text"']) {
+        for (const text of [
+          'not json',
+          '[]',
+          '"text"',
+          '{}',
+          '{"verdict":{},"keys":[1]}',
+          '{"verdict":[],"keys":[]}',
+        ]) {
           db.prepare('UPDATE approval_holds SET minors = ?').run(text)
           assert.deepEqual(
             store.listOpenApprovalHolds(REPO, NUMBER).map((h) => h.minors),
@@ -265,7 +272,7 @@ describe('a hold that approves with comments keeps its verdict', () => {
           finish(store, id, T0, {
             kind: 'posted',
             reviewId: 3001,
-            heldMinors: verdict,
+            heldMinors: { verdict, keys: [] },
           }),
         /only a held approval can keep a verdict/,
       )
@@ -273,7 +280,10 @@ describe('a hold that approves with comments keeps its verdict', () => {
         () =>
           finish(store, id, T0, {
             ...held,
-            heldMinors: { ...verdict, reasons: ['x'.repeat(HELD_MINORS_MAX_CHARS)] },
+            heldMinors: {
+              verdict: { ...verdict, reasons: ['x'.repeat(HELD_MINORS_MAX_CHARS)] },
+              keys: [],
+            },
           }),
         /too large/,
       )

@@ -121,7 +121,7 @@ export type NewOutcome = {
    * With `holdsApproval`: the review listed minors the mode would approve with comments, and only checks that were still
    * running held the approval back. The verdict is what the minors rule is decided on again when the checks finish.
    */
-  heldMinors?: ReviewVerdict
+  heldMinors?: HeldMinors
   /** A `needs_you` outcome whose approval may have been posted without being confirmed: the head-move pass reconciles it. */
   unconfirmedApproval?: true
 }
@@ -280,10 +280,17 @@ export type StoredApprovalHold = {
    * rule is decided on again, or `unreadable` when the stored text cannot be read (such a hold never approves). Null on
    * every other hold.
    */
-  minors: ReviewVerdict | 'unreadable' | null
+  minors: HeldMinors | 'unreadable' | null
   /** The review the job's outcome names: the Comment, or the private draft kept after an ambiguous approval. Never the approval itself. */
   reviewId: number | null
 }
+
+/**
+ * What a hold that waits for running checks keeps: the review's verdict, and the fingerprints of the findings the
+ * verdict counted as minors (every entry the review listed, the ones folded into them, and its minor questions). A
+ * finding that is not among the keys was not counted when the review decided, so if it stands later the hold ends.
+ */
+export type HeldMinors = { verdict: ReviewVerdict; keys: string[] }
 
 /** The most characters of a held verdict that are stored; a review with a longer one is not held. */
 export const HELD_MINORS_MAX_CHARS = 4_000

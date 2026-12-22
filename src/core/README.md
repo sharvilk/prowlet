@@ -1465,8 +1465,11 @@ the review goes out as the Comment that lists the findings.
 checks still running stopped (the gate is `state`, and the blocking state notes are exactly "the checks are still
 running": a conflict, a draft, a behind branch or an unreadable check beside them means no hold), leaves a hold of its
 own beside the Comment it posts. The publish step records it in `posted` (`minorsHeldByChecks`): the outcome is
-`holdsApproval` plus `heldMinors`, the review's verdict as JSON (at most `HELD_MINORS_MAX_CHARS`, kept in the
-`minors` column of `approval_holds`; a review with a larger verdict is not held). Nothing is held for a sensitive
+`holdsApproval` plus `heldMinors`: the review's verdict and the fingerprints of the findings it counted (the listed
+entries, the ones folded into them and its minor questions), as JSON in the `minors` column of `approval_holds`, at
+most `HELD_MINORS_MAX_CHARS` characters in all. A review whose verdict and keys do not fit is not held and stays the
+Comment it posted. A PASS whose only findings are minor questions is not held either: that decision carries no reason
+for the Comment, so nothing says checks were what stopped it. Nothing is held for a sensitive
 change, a review the owner asked for again, a major, a security or intent finding, a minor the mode would not approve,
 or another reviewer's standing request for changes. The owner's notification adds "and an approval with these comments
 waits for them to pass".
@@ -1477,8 +1480,8 @@ waits for them to pass".
         ▼ every due pass, as for any held approval (local gates first, then one read of the pull request)
  head moved / closed / merged / owner no longer asked ─► settled: "the held approval ended: ..."        (nothing written)
  the verdict no longer passes `approvesWithMinors` under the settings now (mode strict, a lowered nit that holds, ...),
-   is unreadable, names another commit, or a dismissal undone since leaves more standing minors than the verdict
-   counted                                              ─► settled                                      (nothing written)
+   is unreadable, names another commit, or any finding stands that the review did not count (compared by fingerprint, so
+   swapping one dismissal for another still ends it)                                              ─► settled                                      (nothing written)
  note set a finding aside and the note is gone / the repository holds an approval for it ─► settled as for any hold
  a gate fails (switch, pause, request standing, ...)   ─► waits; past `CHECKS_HOLD_MAX_MS` (6 hours) it is settled
  checks failing                                          ─► settled: "the checks failed ..."             (nothing written)

@@ -66,7 +66,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   A wait that is still going 6 hours after the review also ends, unless every gate lets the approval through. Nothing
   else loosens: a major, a security or intent finding, a conflict or a draft beside the running checks, another
   reviewer's request for changes and a change to sensitive files never wait this way. Of the maintainer's 42 recorded
-  reviews, 1 would have waited and would have been approved with its comments once its checks passed.
+  reviews, 1 would have waited and would have been approved with its comments once its checks passed. A review whose
+  only findings are minor questions is not held this way; it stays a Comment.
 
 ## [0.1.0-beta.15] - 2026-12-21
 

@@ -180,8 +180,13 @@ describe('an approval with comments', () => {
     assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 1 minor finding/)
     assert.equal(step.outcome?.kind, 'posted')
     assert.equal(step.outcome?.holdsApproval, true)
-    assert.equal(step.outcome?.heldMinors?.blockingMinors, 1)
-    assert.equal(step.outcome?.heldMinors?.reviewedHead, HEAD)
+    assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 1)
+    assert.deepEqual(
+      step.outcome?.heldMinors?.keys,
+      ['src/a.ts|correctness|still listed'],
+      'the fingerprints the record gives',
+    )
+    assert.equal(step.outcome?.heldMinors?.verdict.reviewedHead, HEAD)
   })
 
   it('leaves no hold when the last look finds another reviewer’s request for changes: the Comment that lists the minors stands', async () => {
@@ -211,7 +216,7 @@ describe('an approval with comments', () => {
       'Not approved because: the checks are still running, and an approval with these comments waits for them to pass.',
     )
     assert.equal(step.outcome?.holdsApproval, true)
-    assert.equal(step.outcome?.heldMinors?.blockingMinors, 2)
+    assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 2)
   })
 
   it('keeps the verdict of a lenient review with many minors, and holds nothing the mode would not approve', async () => {
@@ -224,7 +229,7 @@ describe('an approval with comments', () => {
     })
     const held = await lenient.step()
     assert.equal(held.outcome?.holdsApproval, true)
-    assert.equal(held.outcome?.heldMinors?.blockingMinors, 7)
+    assert.equal(held.outcome?.heldMinors?.verdict.blockingMinors, 7)
 
     for (const mode of ['balanced', 'strict'] as const) {
       const refused = build({

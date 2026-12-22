@@ -701,8 +701,14 @@ function minorsOf(text: unknown): StoredApprovalHold['minors'] {
   if (typeof text !== 'string') return null
   try {
     const parsed: unknown = JSON.parse(text)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as ReviewVerdict)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'unreadable'
+    const { verdict, keys } = parsed as Record<string, unknown>
+    return typeof verdict === 'object' &&
+      verdict !== null &&
+      !Array.isArray(verdict) &&
+      Array.isArray(keys) &&
+      keys.every((key) => typeof key === 'string')
+      ? { verdict: verdict as ReviewVerdict, keys: keys as string[] }
       : 'unreadable'
   } catch {
     return 'unreadable'

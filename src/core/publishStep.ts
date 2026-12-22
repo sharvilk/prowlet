@@ -117,6 +117,7 @@ import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
 import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
+import type { HeldMinors } from './watch-ports.js'
 import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
 import type {
@@ -842,7 +843,7 @@ function outcomeFor(
   flags: {
     holdsApproval?: true
     heldUnread?: true
-    heldMinors?: ReviewVerdict
+    heldMinors?: HeldMinors
     unconfirmedApproval?: true
   } = {},
 ): { outcome?: NewOutcome } {
@@ -1357,7 +1358,7 @@ function minorsHeldByChecks(
   p: Plan,
   notApprovedWhy: NotApprovedWhy | undefined,
   notApprovedText: string | undefined,
-): ReviewVerdict | null {
+): HeldMinors | null {
   const { decision } = p
   const listsMinors =
     decision.reason === 'approved_with_comments' ||
@@ -1365,7 +1366,16 @@ function minorsHeldByChecks(
   const why = notApprovedWhy ?? (decision.kind === 'comment' ? decision.notApproved : undefined)
   if (!listsMinors || why !== 'state' || notApprovedText !== CHECKS_RUNNING_CLAUSE) return null
   if (p.verdict === undefined) return null
-  return JSON.stringify(p.verdict).length > HELD_MINORS_MAX_CHARS ? null : p.verdict
+  // the findings the verdict counted, by the fingerprint the review record gives them
+  const listed = [
+    ...p.findings.blocking,
+    ...Object.values(p.findings.folded ?? {}).flat(),
+    ...p.findings.questions,
+  ]
+  const keys = [...new Set(listed.map((f) => fingerprintOf(f.path, f.category, f.title)))]
+  const held: HeldMinors = { verdict: p.verdict, keys }
+  // a review whose verdict and keys do not fit is not held: it stays the Comment it posted
+  return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
 }
 
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
