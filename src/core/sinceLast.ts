@@ -1,0 +1,100 @@
+// What a follow-up review reads when `[rereview] mode` is "reuse": only what changed since the last reviewed head.
+// Pure: the diffs are text handed in, and git is run elsewhere (ports/reviewRunner.ts).
+//
+//   earlier review (head A, base a)         this review (head B, base b)
+//   git diff a...A  ──┐                     git diff b...B  ──┐
+//                     ▼                                       ▼
+//              patchesByPath                            patchesByPath      one patch per file, `index` lines left out
+//                     └──────────────┬────────────────────────┘
+//                                    ▼  decideSince
+//      same base and every patch the same, no file gone ─► unchanged   (no pass runs; the earlier findings stand)
+//      else the files whose patch differs, plus the files the earlier findings are about
+//                                    ─► delta { files, diff }          (the lenses read only these)
+//      nothing to read, or every changed file ─► full                  (a delta that saves nothing is a full review)
+//
+// Patches are compared, never commit ranges: a merge of the base or a rebase moves commits and blob ids but leaves the
+// pull request's own patch of a file as it was, and that file is not read again. The `index` line names blobs, which
+// a moved base changes without the patch changing, so it is left out of the comparison.
+
+import { comparablePath, parseDiff } from './diffParse.js'
+
+/** The earlier reviewed head, as far as the delta needs it. */
+export type SinceLast = {
+  /** The head the last review read. */
+  headSha: string
+  /** The base commit that review diffed against. */
+  baseSha: string
+  /** The paths its findings are about, which are read again whatever changed. */
+  files: readonly string[]
+}
+
+/** One file's patch: its text as git wrote it, and the text compared (without the `index` line). */
+type Patch = { raw: string; compared: string }
+
+/** A diff cut into one patch per file, keyed by the file's path in its comparable form. */
+export function patchesByPath(diff: string): Map<string, Patch> {
+  const patches = new Map<string, Patch>()
+  const lines = diff.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  const sections: string[][] = []
+  for (const line of lines) {
+    // A hunk line always starts with a space, a plus, a minus or a backslash, so this only ever starts a file.
+    if (line.startsWith('diff --git ')) sections.push([line])
+    else sections[sections.length - 1]?.push(line)
+  }
+  sections.forEach((section, index) => {
+    const raw = section.join('\n')
+    const path = parseDiff(`${raw}\n`).files[0]?.path
+    // A section whose path cannot be read is never equal to anything, so it always counts as changed.
+    const key = path === undefined ? `\0unread:${index}` : comparablePath(path)
+    const header = section.findIndex((line) => line.startsWith('@@'))
+    const compared = section
+      .filter((line, at) => !(line.startsWith('index ') && (header === -1 || at < header)))
+      .join('\n')
+    const seen = patches.get(key)
+    patches.set(
+      key,
+      seen === undefined
+        ? { raw, compared }
+        : { raw: `${seen.raw}\n${raw}`, compared: `${seen.compared}\n${compared}` },
+    )
+  })
+  return patches
+}
+
+export type SinceDecision =
+  { kind: 'unchanged' } | { kind: 'delta'; files: string[]; diff: string } | { kind: 'full' }
+
+export type SinceInput = {
+  /** The pull request's diff at the earlier reviewed head, against its own base. */
+  before: string
+  /** The pull request's diff now. */
+  after: string
+  /** The base commit is the same as in the earlier review. */
+  sameBase: boolean
+  /** The paths the earlier findings are about. */
+  findingFiles: readonly string[]
+  /** The files git lists as changed now, in git's order. */
+  changedFiles: readonly string[]
+}
+
+/** What a follow-up review reads: nothing (the diff is the same), the files that changed, or the whole pull request. */
+export function decideSince(input: SinceInput): SinceDecision {
+  const before = patchesByPath(input.before)
+  const after = patchesByPath(input.after)
+  const gone = [...before.keys()].some((key) => !after.has(key))
+  const changed = new Set<string>()
+  for (const [key, patch] of after) {
+    if (before.get(key)?.compared !== patch.compared) changed.add(key)
+  }
+  if (input.sameBase && !gone && changed.size === 0) return { kind: 'unchanged' }
+
+  const wanted = new Set(changed)
+  for (const path of input.findingFiles) wanted.add(comparablePath(path))
+  const files = input.changedFiles.filter((path) => wanted.has(comparablePath(path)))
+  if (files.length === 0 || files.length >= input.changedFiles.length) return { kind: 'full' }
+  // A file git lists that the diff text does not show is not something a delta can vouch for.
+  if (files.some((path) => !after.has(comparablePath(path)))) return { kind: 'full' }
+  const diff = files.map((path) => after.get(comparablePath(path))?.raw ?? '').join('\n')
+  return { kind: 'delta', files, diff: `${diff}\n` }
+}
