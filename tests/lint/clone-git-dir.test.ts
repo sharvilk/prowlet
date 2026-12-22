@@ -1,13 +1,20 @@
 // Every git call on one of PRowlet's clones names the clone's git directory with `--git-dir`. `git -C <clone>` on a
-// damaged or missing clone folder lets git walk up the folders above it, find some other repository and run
-// there. This gate keeps the way in closed in the source: no `-C` anywhere in code, and git is started only in
+// clone folder that exists but is not a repository lets git walk up the folders above it, find some other
+// repository and run there. This gate keeps the way in closed in the source: no `-C` anywhere in code, and git is started only in
 // the two files that build its arguments with the clone named (a third one fails by being new). The calls
 // themselves are checked at run time in tests/ports/cloneGitDir.test.ts. It reads code, not comments, so a
 // sentence that explains why is fine; it sees names, not values, so a `-C` built from pieces is out of its scope.
 //
 // What it does not see, plainly:
 //   - A git start through a variable (`.run(GIT, ...)` or a path held in a variable) is not seen; only a literal
-//     'git' as the first argument of `spawn`, `execFile`, `execFileSync` or `run` is.
+//     'git' as the first argument of `spawn` (any `spawn...` name, so `spawnSync` too), `execFile`,
+//     `execFileSync` or `run` is. The whole comment-stripped file is tested at once, so a call that prettier
+//     wrapped (`run(` ending a line, `'git',` on the next) is seen.
+//   - `DASH_C` sees a `-C` that is a quoted string of its own, not one inside a shell string such as
+//     execSync(`git -C ${dir} status`), and a shell string that starts git (`exec('git status')`) is not seen
+//     as a start either.
+//   - `git(null, args, { cwd })` walking up is closed in `createRepoAccess`'s `git()` (it rejects a `cwd` on any
+//     command but clone, tested in tests/ports/cloneGitDir.test.ts), not in this gate.
 //   - Inside the two allowed files, a second start that bypasses `git()` is caught only when it has a literal
 //     `-C`; nothing here checks that `--git-dir` is present. The run-time recorder in tests/ports/cloneGitDir.test.ts
 //     covers the calls the tests make.
@@ -29,7 +36,7 @@ const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
 export const GIT_STARTERS = [join('ports', 'repoAccess.ts'), join('ports', 'workspace.ts')]
 
 const DASH_C = /(['"`])-C\1/
-const STARTS_GIT = /\b(?:spawn|execFile\w*|run)\(\s*(['"`])git\1/
+const STARTS_GIT = /\b(?:spawn\w*|execFile\w*|run)\(\s*(['"`])git\1/
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -46,7 +53,7 @@ export function strays(relativePath: string, source: string): string[] {
   const code = codeLines(source)
   const found: string[] = []
   if (code.some((line) => DASH_C.test(line))) found.push('-C')
-  if (code.some((line) => STARTS_GIT.test(line)) && !GIT_STARTERS.includes(relativePath)) {
+  if (STARTS_GIT.test(code.join('\n')) && !GIT_STARTERS.includes(relativePath)) {
     found.push('starts git')
   }
   return found
@@ -92,5 +99,21 @@ describe('git on a clone', () => {
     assert.deepEqual(strays('ports/x.ts', "// run('git', args) is not allowed here"), [])
     assert.deepEqual(strays('ports/x.ts', "await processes.spawn('gh', args)"), [])
     assert.deepEqual(strays('ports/x.ts', "await rerun('git', args)"), [])
+  })
+
+  it('sees a call prettier wrapped, and spawnSync', () => {
+    assert.deepEqual(
+      strays('ports/x.ts', "const ran = await deps.processes.run(\n  'git',\n  args,\n  {},\n)"),
+      ['starts git'],
+    )
+    assert.deepEqual(strays('ports/x.ts', "spawn(\n    'git',\n    args)"), ['starts git'])
+    assert.deepEqual(strays('ports/x.ts', "const r = spawnSync('git', args)"), ['starts git'])
+    assert.deepEqual(
+      strays(GIT_STARTERS[0] as string, "await deps.processes.run(\n  'git',\n  args)"),
+      [],
+    )
+    // A `run(` that ends a line with something other than git after it, and a comment between, are not it.
+    assert.deepEqual(strays('ports/x.ts', "await processes.run(\n  'gh',\n  ['git'],\n)"), [])
+    assert.deepEqual(strays('ports/x.ts', "run(\n  // 'git'\n  file,\n)"), [])
   })
 })

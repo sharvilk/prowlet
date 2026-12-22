@@ -98,8 +98,8 @@ const BASE: string[] = SAFE_CONFIG.flatMap((setting) => ['-c', setting])
 
 /**
  * Asks the source clone where its objects are; the answer is on standard output. The clone is named with
- * `--git-dir`, never `-C`: with `-C`, a damaged or missing clone folder makes git walk up the folders above it and
- * answer for whatever repository it finds there.
+ * `--git-dir`, never `-C`: with `-C`, a clone folder that exists but is not a repository makes git walk up the
+ * folders above it and answer for whatever repository it finds there.
  */
 export function objectsDirCommand(repoDir: string, env: Record<string, string>): GitCommand {
   return {

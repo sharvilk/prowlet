@@ -1190,13 +1190,15 @@ carries its own `release`, which `answerTurn` calls in a `finally` (and `buildAs
 
 **Every git call on a clone names the clone's git directory.** `git(dir, ...)` runs `git --git-dir <dir> <args>`, never
 `git -C <dir>`, and so do the checkout's first call (`workspace.ts`, which asks the clone where its objects are) and the tidy.
-The reason is what `-C` does when the clone is damaged or missing: git looks for a repository in that folder, and when it
+The reason is what `-C` does when the clone folder exists but is not a repository: git looks for a repository in that folder, and when it
 finds none it walks up the folders above and runs in the first repository it finds. A clone folder inside a home folder kept
 in git would then be fetched into, written to by `update-ref`, or read for a diff as if it were the clone. `--git-dir` takes the
-folder as the repository or fails (`not a git repository`), so every clone operation on a damaged or missing folder fails and
-nothing outside the clone is touched. The clone's path is always absolute (the state folder is `$PROWLET_HOME`, which must be
+folder as the repository or fails (`not a git repository`), so every clone operation on a folder that is not a repository fails (a missing folder fails the same way, with
+`cannot change to` under `-C` and `not a git repository` under `--git-dir`) and nothing outside the clone is touched. The clone's path is always absolute (the state folder is `$PROWLET_HOME`, which must be
 absolute, or the home folder's `.prowlet`), because git runs with the clone as its working folder and would read a relative
-`--git-dir` from inside it; `git(dir, ...)` throws when `dir` is not absolute. The only calls without it name their own target: `git clone --bare` (the new folder) and
+`--git-dir` from inside it; `createRepoAccess` throws at start for a clones folder that is not absolute, and `git(dir, ...)` rejects when `dir` is not
+absolute. `git(...)` also rejects a `cwd` option on any command but `clone`: with no git directory, a working folder inside some
+repository would make another command run there. The only calls without it name their own target: `git clone --bare` (the new folder) and
 `git init` (the checkout's private scratch repository). The checkout's other commands run in that scratch repository, which
 they name through `GIT_DIR` in their environment, with the clone attached as an alternate object store, so none of them
 searches upward either. Clones are bare, so a work tree is never needed on one; the only work tree is the checkout's own

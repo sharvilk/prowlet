@@ -60,8 +60,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Fixed
 
 - Every git command PRowlet runs on one of its clones now names the clone's git directory explicitly (`git --git-dir`)
-  instead of running `git -C <folder>`. Before, a damaged or missing clone folder that sat inside another git
-  repository (a home folder kept in git, for example) could make git walk up the folders, find that repository and
+  instead of running `git -C <folder>`. Before, a clone folder that exists but is not a repository, and sat inside
+  another git repository (a home folder kept in git, for example) could make git walk up the folders, find that repository and
   fetch into it, write references in it or read a diff from it. Now such a folder makes the command fail, and nothing
   outside the clone is touched. Clone handling works as it did for an intact clone.
 

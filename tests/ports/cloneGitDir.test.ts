@@ -55,7 +55,7 @@ export function subcommandOf(args: readonly string[]): string | undefined {
 /**
  * Why a call is not allowed, or null. A call names the git directory in its arguments or in `GIT_DIR`; the two
  * that name their own target (`clone` makes a folder, `init` makes one) need neither. `-C` is never allowed: it
- * makes git look in the folders above for a repository when the one named is damaged or missing.
+ * makes git look in the folders above for a repository when the one named exists but is not a repository.
  */
 export function problemWith(call: Call): string | null {
   if (call.args.includes('-C')) return 'uses -C'
@@ -172,6 +172,37 @@ describe('the clone path', () => {
       /must be absolute/,
     )
     assert.deepEqual(calls, [])
+  })
+
+  it('refuses a working folder on any command but clone, so a null directory cannot walk up', async () => {
+    const w = await world()
+    const { processes, calls } = recording()
+    const access = w.access(processes)
+    await assert.rejects(
+      access.git(null, ['rev-parse', '--is-bare-repository'], { cwd: dir }),
+      /only git clone/,
+    )
+    await assert.rejects(
+      access.git(join(dir, 'x.git'), ['rev-parse'], { cwd: dir }),
+      /only git clone/,
+    )
+    assert.deepEqual(calls, [])
+  })
+
+  it('refuses a clones folder that is not absolute when the access is made', async () => {
+    assert.throws(
+      () =>
+        createRepoAccess({
+          processes: nodeProcesses,
+          programs: { find: async () => '/opt/fake/gh' },
+          env: {},
+          clonesDir: 'clones',
+          maxClonesBytes: null,
+          timeouts: DEFAULT_TIMEOUTS,
+          account: () => null,
+        }),
+      /absolute/,
+    )
   })
 })
 

@@ -179,6 +179,8 @@ export type RepoAccess = RepoReader & {
 }
 
 export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
+  if (!isAbsolute(deps.clonesDir))
+    throw new Error(`the clones folder must be an absolute path: ${deps.clonesDir}`)
   const env = gitEnvFor(deps.env)
   const remote = deps.remote ?? 'origin'
   const remoteUrl =
@@ -191,14 +193,18 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   const cancelled = { ok: false as const, failure: { kind: 'aborted' as const } }
 
   /**
-   * `dir` is the clone's git directory, named with `--git-dir` and never `-C`: with `-C`, a damaged or missing
-   * clone folder makes git walk up the folders above it and run in whatever repository it finds there. Null is
-   * for a command that names its own target (clone).
+   * `dir` is the clone's git directory, named with `--git-dir` and never `-C`: with `-C`, a clone folder that
+   * exists but is not a repository makes git walk up the folders above it and run in whatever repository it
+   * finds there. Null is for a command that names its own target (clone), the only one that may give a `cwd`:
+   * with no git directory and a working folder inside some repository, any other command would run there. The
+   * returned promise rejects for a relative `dir` or a `cwd` on any other command.
    */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
     // git runs with the clone as its working folder, so a relative `--git-dir` would be read from inside it.
     if (dir !== null && !isAbsolute(dir))
       throw new Error(`the clone's git directory must be absolute: ${dir}`)
+    if (options.cwd !== undefined && args[0] !== 'clone')
+      throw new Error(`only git clone may be given a working folder, not git ${args[0] ?? ''}`)
     const where = dir === null ? [] : ['--git-dir', dir]
     try {
       const ran = await deps.processes.run(

@@ -39,7 +39,8 @@ export type WorkspacePort = {
   /**
    * A fresh folder under PRowlet's own temp root, holding the commit's files and no .git. `realRoot` is the
    * folder's real path when that differs from `root` (the temp folder is reached through a link): `claude`
-   * prints and checks paths by the real one, so the tripwire and the deny rules know both.
+   * prints and checks paths by the real one, so the tripwire and the deny rules know both. `repoDir` is the
+   * clone's git directory (for PRowlet's bare clones, the clone folder itself), named to git with `--git-dir`.
    */
   checkout(
     repoDir: string,
