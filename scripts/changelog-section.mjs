@@ -27,10 +27,11 @@ export const MAX_BODY_LIMIT = 125_000
 export const MAX_BODY = 120_000
 
 /**
- * The body of `## [<version>] ...` up to (not including) the next `## ` heading, trimmed. Throws, with the
- * reason, when the version has no section, the section is empty, or it is past the size cap.
+ * One version's section exactly as written: its `## ` heading line through the line before the next `## `
+ * heading, as an array of lines, or `null` when the version has no section. Shared by the release notes and the
+ * check that a released section never changes, so both cut a section the same way.
  */
-export function extractSection(markdown, version) {
+export function cutSection(markdown, version) {
   const v = String(version).replace(/^v/, '')
   const lines = markdown.split('\n')
   // `## [0.1.0] — 2026-12-05`, `## [0.1.0]` and `## 0.1.0` all match: the brackets are Keep a Changelog style
@@ -38,7 +39,7 @@ export function extractSection(markdown, version) {
   const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const heading = new RegExp(`^##\\s+\\[?${escaped}\\]?(\\s|$)`)
   const start = lines.findIndex((l) => heading.test(l))
-  if (start === -1) throw new Error(`no "## [${v}]" section in the changelog`)
+  if (start === -1) return null
 
   let end = lines.length
   for (let i = start + 1; i < lines.length; i++) {
@@ -47,11 +48,19 @@ export function extractSection(markdown, version) {
       break
     }
   }
+  return lines.slice(start, end)
+}
 
-  let body = lines
-    .slice(start + 1, end)
-    .join('\n')
-    .trim()
+/**
+ * The body of `## [<version>] ...` up to (not including) the next `## ` heading, trimmed. Throws, with the
+ * reason, when the version has no section, the section is empty, or it is past the size cap.
+ */
+export function extractSection(markdown, version) {
+  const v = String(version).replace(/^v/, '')
+  const section = cutSection(markdown, version)
+  if (section === null) throw new Error(`no "## [${v}]" section in the changelog`)
+
+  let body = section.slice(1).join('\n').trim()
 
   // Drop trailing HTML comments: editorial notes to whoever maintains the changelog, invisible when rendered,
   // which the last section would otherwise absorb into the Release. Peeled one at a time from the end.

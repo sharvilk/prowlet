@@ -71,6 +71,8 @@ because the tools would then judge something else. Never skip it with `--no-veri
   reference an issue without closing it.
 - Pull requests are squash-merged. Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) for a change a
   user would notice, in user terms.
+  Never edit a released version's section: CI fails a change that differs from that section at its tag (after a merge
+  of main, check that your entry still sits under `[Unreleased]`).
 - The title and description of a pull request are public and are scanned for private strings; keep both to the change.
 - Never put a secret, a token or personal data in a commit, an issue or a pull request.
 
