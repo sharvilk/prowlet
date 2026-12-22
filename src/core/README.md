@@ -3617,7 +3617,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever. Also the days after the close that a pull request's questions go
-# mode = "full"                # "full" reads the whole pull request in every follow-up; "reuse" reads only what changed since the last reviewed head while its findings hold (a Comment at most; see "Reading only what changed")
+# mode = "full"                # "full" reads the whole pull request in every follow-up; "reuse" reads only what changed since the last reviewed head while its findings hold (never an approval, and where the repository asks for changes it may request them as a full review would; see "Reading only what changed")
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
@@ -6466,10 +6466,10 @@ and an approval never rests on it.
         │
         │ reviewRunner.ts: holdEarlier (A and its base in the clone, fetched once by id when absent),
         │                  git diff <A's base>...A   and   git diff <B's base>...B     (the same size limits as any diff)
+        │                  (both diffs are made with `--full-index`, so every blob id is 40 characters long)
         │                  decideSince (sinceLast.ts): one patch per file, `index` lines left out (a file with no hunk,
         │                  a binary, keeps its new blob id and mode, so a swapped binary is a change; the two new ids are
-        │                  the same blob when the shorter is a prefix of the longer, since git abbreviates ids to
-        │                  different lengths, and two ids that merely share their first seven characters are not)
+        │                  the same blob only when they are equal)
         ▼
    same base AND every patch the same AND no file left the pull request ──► UNCHANGED
         │        no pass runs; the earlier findings are carried (the panel's early-stop path);
@@ -6485,7 +6485,8 @@ and an approval never rests on it.
         │        result marked `delta`
    no file to read, or the delta is every changed file, or any step above failed ─► a full review
         ▼
- the result:  REVISE ─► kept; posted as a Comment (a private draft where the repository does not post), an unchanged
+ the result:  REVISE ─► kept; posted as a Comment (a private draft where `publish` is draft; a request for changes where
+                       the repository asks for them and a confirmed finding reaches the level, as in a full review), an unchanged
                        one too (it ran no lens, which is no reason to hand it to the owner)
                        except a REVISE that approval would accept (approval on for the repository and `publish = "post"`,
                        the owner's switch on, and `approvesWithMinors` says yes under its approval mode): the head
@@ -6507,7 +6508,15 @@ The review runner asks the same `approvesWithMinors` the publish step uses (thro
 `command-turn.ts` from the repository's settings), so the two cannot drift. Where approval is off for the repository,
 or the mode is `strict`, a minors-only reduced REVISE stays a Comment and no full review is paid for. The switch in code
 is read only where an approval is decided, so the predicate does not read it: were it ever off, a full review would be
-wasted, never an approval. As defence in
+wasted, never an approval.
+
+The `wouldApprove` check asks only whether the repository's approval would accept these minors: the repository's `approve`
+and `publish = "post"`, the owner's switch, and the approval mode's limit. It does not look at sensitive files, labels,
+the full-read guard or checks. So a pull request that can never be approved, but keeps a minor finding, costs a delta
+plus a full review on each push. That is the safe direction: the cost of an extra review is chosen over an approval that
+rests on a partial read.
+
+As defence in
 depth the publish step never approves a result that carries a `scope`, whatever the gates say.
 
 A Comment from a reduced review says what was read, in one footer line (and the same line in the private draft):
@@ -6538,7 +6547,7 @@ a reduced review and then a full one adds `a reduced review ran first and a full
 passes count both`, so a doubled pass count has a reason.
 
 An unchanged review ran no lens, so every lens record says `ran: false`. The publication policy hands a review with no
-lens that ran to its owner (`no_lenses`), except an unchanged one whose gate is REVISE, which is posted as a Comment;
+lens that ran to its owner (`no_lenses`), except an unchanged one whose gate is REVISE, which is posted as a Comment (a private draft where `publish` is draft);
 the verdict the policy reads carries `scope` for that.
 
 **What the owner sees, and every way it can go wrong.**
@@ -6559,7 +6568,7 @@ the verdict the policy reads carries `scope` for that.
 | an unchanged review of a REVISE | no lens ran, and it is still posted | a Comment with the footer line for an unchanged review |
 | the full review that follows fails | the job fails like any review does, and its spent cost includes the first review's | the usual failure line |
 | a stop request during any step | the job goes back in the queue, no attempt counted | as for any stop |
-| the review was a delta | it never approves | a Comment, or a private draft |
+| the review was a delta | it never approves; where the repository asks for changes it may request them, as a full review would (an earlier confirmed finding carried to the new head would do the same in full mode) | a Comment, a request for changes, or a private draft |
 
 There is no new alert: a delta review is an ordinary review in `prowlet usage`, and the follow-up pass, the verifier and
 the gate are unchanged. The panel's own check (`inconsistencies`) names a PASS that read only part of the pull request;
@@ -6578,7 +6587,8 @@ A finding the owner dismissed on the pull request is left out at the start: `spl
 A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
 anything new. The check is part of the full review, never a replacement for it: by default every review reads the whole
 head, and an approval rests on a full review of the head under review (with `[rereview] mode = "reuse"` a follow-up may
-read only what changed, as a Comment at most; see "Reading only what changed"). The same check runs for a review at a new
+read only what changed; that review never approves, and it may request changes where the repository asks for them, as a
+full review would; see "Reading only what changed"). The same check runs for a review at a new
 head and for a review the owner asked for again at the same head.
 
 ```text

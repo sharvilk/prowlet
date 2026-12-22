@@ -2035,6 +2035,25 @@ describe('strict input types fail closed', () => {
     assert.equal(reasonOf(on({ ...base(), files: [] })), 'files_unknown')
     assert.equal(reasonOf(on(withVerdict({ lensesRan: [] }))), 'no_lenses')
   })
+
+  it('no lens ran: only an unchanged follow-up whose gate is REVISE is not handed to the owner', () => {
+    const noLens = (scope: 'unchanged' | 'delta' | undefined, gate: 'PASS' | 'STOP' | 'REVISE') =>
+      reasonOf(
+        on(
+          withVerdict({
+            lensesRan: [],
+            gate,
+            ...(scope === undefined ? {} : { scope }),
+            ...(gate === 'PASS' ? {} : { blocking: 1 }),
+          }),
+        ),
+      )
+    assert.equal(noLens('unchanged', 'PASS'), 'no_lenses')
+    assert.equal(noLens('unchanged', 'STOP'), 'no_lenses')
+    assert.notEqual(noLens('unchanged', 'REVISE'), 'no_lenses')
+    assert.equal(noLens('delta', 'REVISE'), 'no_lenses', 'a delta with no lens is not exempt')
+    assert.equal(noLens(undefined, 'REVISE'), 'no_lenses')
+  })
 })
 
 describe('the wider file list', () => {

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { FailureKind } from '../../src/core/engineTypes.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
+import type { PanelResult } from '../../src/core/panelResult.js'
 import {
   decideSince,
   joinReviews,
@@ -10,10 +11,18 @@ import {
   patchesByPath,
   scopeSentence,
   sinceFrom,
+  wouldApproveUnder,
 } from '../../src/core/sinceLast.js'
 import { NO_USAGE } from '../../src/core/usage.js'
 import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
+import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
+
+// Full-length blob ids, as `git diff --full-index` prints them.
+const OLD_A = '1'.repeat(40)
+const OLD_B = '9'.repeat(40)
+const NEW_A = 'abcdef0123456789abcdef0123456789abcdef01'
+const NEW_B = '3'.repeat(40)
 
 /** One file's patch as git writes it; `blob` is the new blob id, which a moved base changes. */
 function patch(path: string, line: string, blob = 'bbbbbbb'): string {
@@ -79,42 +88,39 @@ describe('patchesByPath', () => {
       ].join('\n')
 
     it('compares its new blob and mode, so a swapped file is a different patch', () => {
-      const one = patchesByPath(binary('index 1111111..2222222 100644')).get('img.png')
-      const two = patchesByPath(binary('index 1111111..3333333 100644')).get('img.png')
-      const mode = patchesByPath(binary('index 1111111..2222222 100755')).get('img.png')
+      const one = patchesByPath(binary(`index ${OLD_A}..${NEW_A} 100644`)).get('img.png')
+      const two = patchesByPath(binary(`index ${OLD_A}..${NEW_B} 100644`)).get('img.png')
+      const mode = patchesByPath(binary(`index ${OLD_A}..${NEW_A} 100755`)).get('img.png')
       assert.notDeepEqual(one?.blobs, two?.blobs)
       assert.notEqual(one?.compared, mode?.compared)
     })
 
-    it('does not compare the old blob, which a moved base changes, or how long git abbreviated the id', () => {
-      const one = patchesByPath(binary('index 1111111..2222222 100644')).get('img.png')
-      const moved = patchesByPath(binary('index 9999999..2222222 100644')).get('img.png')
-      const longer = patchesByPath(binary('index 1111111..222222233 100644')).get('img.png')
+    it('does not compare the old blob, which a moved base changes', () => {
+      const one = patchesByPath(binary(`index ${OLD_A}..${NEW_A} 100644`)).get('img.png')
+      const moved = patchesByPath(binary(`index ${OLD_B}..${NEW_A} 100644`)).get('img.png')
       assert.equal(one?.compared, moved?.compared)
-      assert.equal(one?.compared, longer?.compared)
     })
 
-    it('compares the new blob ids as prefixes of each other, not cut to seven characters', () => {
+    it('compares the full-length new blob ids for equality', () => {
       const run = (a: string, b: string) =>
         decideSince({
-          before: binary(`index 1111111..${a} 100644`),
-          after: binary(`index 1111111..${b} 100644`),
+          before: binary(`index ${OLD_A}..${a} 100644`),
+          after: binary(`index ${OLD_A}..${b} 100644`),
           sameBase: true,
           findingFiles: [],
           changedFiles: ['img.png'],
         }).kind
+      assert.equal(run(NEW_A, NEW_A), 'unchanged')
       assert.equal(
-        run('abcdef0', 'abcdef012'),
-        'unchanged',
-        'the same blob, abbreviated 7 and 9 long',
-      )
-      assert.equal(run('abcdef012', 'abcdef0'), 'unchanged')
-      assert.equal(
-        run('abcdef01', 'abcdef02'),
+        run(NEW_A, NEW_A.slice(0, 39) + '2'),
         'full',
-        'two blobs that share their first seven characters',
+        'two blobs that share their first 39 characters',
       )
-      assert.equal(run('abcdef0', 'abcdef1'), 'full')
+      assert.equal(
+        run(NEW_A, NEW_A.slice(0, 7)),
+        'full',
+        'a shorter id is a different id, not an abbreviation of the same blob',
+      )
     })
 
     it('makes decideSince list a pull request whose only change is the swapped binary', () => {
@@ -124,8 +130,8 @@ describe('patchesByPath', () => {
         findingFiles: [] as string[],
         changedFiles: ['a.ts', 'img.png', 'z.ts'],
       }
-      const before = text + patch('z.ts', '2') + binary('index 1111111..2222222 100644')
-      const after = text + patch('z.ts', '2') + binary('index 1111111..3333333 100644')
+      const before = text + patch('z.ts', '2') + binary(`index ${OLD_A}..${NEW_A} 100644`)
+      const after = text + patch('z.ts', '2') + binary(`index ${OLD_A}..${NEW_B} 100644`)
       const decided = decideSince({ ...input, before, after })
       assert.equal(decided.kind, 'delta')
       assert.deepEqual(decided.kind === 'delta' ? decided.files : [], ['img.png'])
@@ -441,5 +447,34 @@ describe('needsFullReview', () => {
     ] as const) {
       assert.equal(needsFullReview(failed(kind)), false, kind)
     }
+  })
+})
+
+describe('wouldApproveUnder', () => {
+  const outlook = {
+    approve: true,
+    publish: 'post' as const,
+    ownerSwitch: true,
+    foldDuplicates: false,
+    approvalMode: 'balanced' as const,
+    loweredHoldsApproval: true,
+    refutedHoldsApproval: 'lens' as const,
+  }
+  const minorsOnly = (): PanelResult => {
+    const run = panelReview({ kept: [finding('m1', { severity: 'minor' })] })
+    assert.ok(run.ok)
+    return run.panel
+  }
+
+  it('accepts a minors-only review when the repository posts, approves and the owner switch is on', () => {
+    assert.equal(wouldApproveUnder(outlook)(minorsOnly()), true)
+  })
+
+  it('says no when the owner switch is off', () => {
+    assert.equal(wouldApproveUnder({ ...outlook, ownerSwitch: false })(minorsOnly()), false)
+  })
+
+  it('says no when the repository drafts, not posts', () => {
+    assert.equal(wouldApproveUnder({ ...outlook, publish: 'draft' })(minorsOnly()), false)
   })
 })

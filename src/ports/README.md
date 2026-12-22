@@ -1245,7 +1245,7 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
                                            +refs/pull/<n>/head:refs/prowlet/hold/<id>-pull, look again
     ─► base commit in the clone?     no ─► git fetch ... origin <base sha>:refs/prowlet/hold/<id>-base, look again
     ... the panel, then (in a `finally`) release: delete those refs, give the use back, tidy the clone if it was the last
-    ─► git diff --no-ext-diff --no-textconv <base>...<head>      over `max_diff_chars` (when set) or over the 4,000,000
+    ─► git diff --full-index --no-ext-diff --no-textconv <base>...<head>      over `max_diff_chars` (when set) or over the 4,000,000
                                                                  characters the pre-trust scan reads ─► failure `too-big`, no retry,
                                                                  before any pass (a cut scan is a hit that can never be posted)
     ─► git diff --name-only -z <base>...<head>                   the changed files as git lists them (new path of a rename);

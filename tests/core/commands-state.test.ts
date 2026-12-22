@@ -2813,6 +2813,30 @@ describe('a follow-up review under [rereview] mode', () => {
     })
   }
 
+  it('hands a follow-up the approval check, which accepts a minors-only panel when approval is on', async () => {
+    const approving = {
+      kind: 'text' as const,
+      text: `${REUSE.text}[repos."acme/api"]\napprove = true\npublish = "post"\n`,
+    }
+    const minors = panelReview({ kept: [finding('m1', { severity: 'minor' })] })
+    assert.ok(minors.ok)
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const wouldApprove = (await optionsOf(approving)).wouldApprove
+    assert.ok(wouldApprove, 'command-turn passes wouldApprove with a reduced follow-up')
+    assert.equal(wouldApprove(minors.panel), true)
+  })
+
+  it('hands a follow-up an approval check that says no where the repository does not post', async () => {
+    const minors = panelReview({ kept: [finding('m1', { severity: 'minor' })] })
+    assert.ok(minors.ok)
+    enqueue(1)
+    store.saveReviewRecord(record())
+    const wouldApprove = (await optionsOf(REUSE)).wouldApprove
+    assert.ok(wouldApprove)
+    assert.equal(wouldApprove(minors.panel), false)
+  })
+
   it('posts an unchanged review as a Comment that names the earlier head', async () => {
     const posting = {
       kind: 'text' as const,

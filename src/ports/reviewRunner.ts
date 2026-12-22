@@ -451,10 +451,10 @@ export function gitReviewRunner(deps: {
             ? { delta: { files: since.files, diff: since.diff } }
             : null
       let result = await runPanel(panelDeps, { ...wholeRequest, ...(partial ?? {}) }, options)
-      // A review that read less than the whole pull request is a Comment at most: when nothing holds after it, when
+      // A review that read less than the whole pull request never approves: when nothing holds after it, when
       // approval would accept what it found, or when it failed in a way a full review may not share, the head gets a
-      // full review in the same job, and only that one may approve. A stop stands, and so do the owner's stop and the
-      // tripwires (see NO_SECOND_TRY).
+      // full review in the same job, and only that one may approve. No full review follows a STOP, the owner's stop
+      // or the tripwires (see NO_SECOND_TRY).
       if (
         partial !== null &&
         signal?.aborted !== true &&

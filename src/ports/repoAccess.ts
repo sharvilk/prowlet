@@ -613,7 +613,15 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     })
     const ran = await git(
       dir,
-      ['diff', '--no-color', '--no-ext-diff', '--no-textconv', `${base}...${head}`, '--'],
+      [
+        'diff',
+        '--full-index',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        `${base}...${head}`,
+        '--',
+      ],
       { ...(signal ? { signal } : {}), stdoutCap: diffBytes },
     )
     if (ran.aborted || signal?.aborted) return cancelled

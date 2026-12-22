@@ -38,25 +38,20 @@ export type SinceLast = {
   files: readonly string[]
 }
 
-/** An `index` line's new-side blob id (git may abbreviate it differently from one run to the next), and its mode if it has one. */
+/** An `index` line's new-side blob id (full length: both diffs are made with `--full-index`), and its mode if it has one. */
 const NEW_BLOB = /^index [0-9a-f,]+\.\.([0-9a-f]+)( \d+)?$/
 
 /**
  * One file's patch: its text as git wrote it, the text compared (without the `index` line, except a binary's mode),
- * and the new blob id of each section that has no hunk (a binary), compared as a prefix because git abbreviates ids
- * to different lengths.
+ * and the new blob id of each section that has no hunk (a binary), compared for equality (the ids are full length).
  */
 type Patch = { raw: string; compared: string; blobs: string[] }
-
-/** The same blob: the shorter id is a prefix of the longer; a section with no id is only the same as another with none. */
-const sameBlob = (a: string, b: string): boolean =>
-  a === '' || b === '' ? a === b : a.startsWith(b) || b.startsWith(a)
 
 const samePatch = (a: Patch | undefined, b: Patch): boolean =>
   a !== undefined &&
   a.compared === b.compared &&
   a.blobs.length === b.blobs.length &&
-  a.blobs.every((blob, at) => sameBlob(blob, b.blobs[at] ?? ''))
+  a.blobs.every((blob, at) => blob === b.blobs[at])
 
 /** A diff cut into one patch per file, keyed by the file's path in its comparable form. */
 export function patchesByPath(diff: string): Map<string, Patch> {
