@@ -2211,6 +2211,19 @@ describe('agent-config and install-time files, and the other additions', () => {
     }
   })
 
+  it('memory-bank files held in application code, in a rename on either side, and with backslashes', () => {
+    assert.equal(kind('src/memory-bank/x.ts'), 'review-instructions')
+    const into = sensitiveKind(file('memory-bank/x.md', { oldPath: 'docs/x.md' }))
+    assert.equal(into, 'review-instructions', 'a rename into memory-bank/')
+    const out = sensitiveKind(file('docs/x.md', { oldPath: 'memory-bank/x.md' }))
+    assert.equal(out, 'review-instructions', 'a rename out of memory-bank/')
+    const conv = sensitiveKind(file('docs/x.md', { oldPath: 'CONVENTIONS.md' }))
+    assert.equal(conv, 'review-instructions', 'a rename out of CONVENTIONS.md')
+    assert.equal(kind('memory-bank\\x.md'), 'review-instructions', 'a backslash path')
+    assert.equal(kind('packages\\x\\memory-bank\\y.md'), 'review-instructions')
+    assert.equal(kind('docs\\memory-bank-guide.md'), null)
+  })
+
   it('install-time config and manifests', () => {
     for (const p of [
       'bunfig.toml',
