@@ -75,8 +75,28 @@ export function isSecurityFinding(category: string, lens: string | undefined): b
   return category === 'security' || lens === 'security'
 }
 
-/** Whether a finding is an intent finding: the intent lens reported it, or it is tagged as an unmet claim of the pull request's text. */
-export function isIntentFinding(lens: string | undefined, claim: boolean | undefined): boolean {
+/**
+ * Whether a finding about the pull request's own text weighs as intent in an approval: the intent lens reported it at
+ * any severity, or it is tagged as an unmet claim of the text and is a major or a blocker. A claim-tagged minor from
+ * any other lens keeps the weight of its own severity.
+ */
+export function isIntentFinding(
+  lens: string | undefined,
+  claim: boolean | undefined,
+  severity: string,
+): boolean {
+  return lens === 'intent' || (claim === true && (severity === 'major' || severity === 'blocker'))
+}
+
+/**
+ * Whether a finding is about the pull request doing what it says at any severity: the intent lens reported it, or any
+ * pass tagged it as an unmet claim of the text. A request for changes by kind and a question that stops an approval use
+ * this meaning.
+ */
+export function isIntentOrClaimFinding(
+  lens: string | undefined,
+  claim: boolean | undefined,
+): boolean {
   return lens === 'intent' || claim === true
 }
 
