@@ -83,6 +83,11 @@ export type RepoSettings = {
    */
   topup: TopupMode
   /**
+   * Whether a review whose only unread files are ordinary documentation or test files may run one small pass that opens
+   * them before the full-read guard decides (default true). Moot while `approveRequiresFullRead` is false.
+   */
+  readDocsAndTests: boolean
+  /**
    * The repository may ask for changes on a pull request it finds a serious confirmed problem in. Off unless the
    * repository's own entry turns it on, and then only with `publish = "post"` in the same entry.
    */
@@ -130,6 +135,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   sensitiveFiles: 'post',
   unusualFiles: 'post',
   topup: 'for_approval',
+  readDocsAndTests: true,
   requestChanges: false,
   requestLevels: DEFAULT_REQUEST_LEVELS,
 }
@@ -172,6 +178,7 @@ const KNOWN = {
     'unusual_files',
     'publish',
     'topup',
+    'read_docs_and_tests',
     'request_changes',
     'request_changes_security',
     'request_changes_intent',
@@ -311,6 +318,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['approve_requires_full_read', 'approveRequiresFullRead'],
         ['lowered_holds_approval', 'loweredHoldsApproval'],
         ['note_aside_holds_approval', 'noteAsideHoldsApproval'],
+        ['read_docs_and_tests', 'readDocsAndTests'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]

@@ -68,6 +68,7 @@ describe('the allow-list', () => {
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
+      readDocsAndTests: true,
       requestChanges: false,
       requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })
@@ -85,6 +86,7 @@ describe('the allow-list', () => {
       sensitiveFiles: 'post',
       unusualFiles: 'post',
       topup: 'for_approval',
+      readDocsAndTests: true,
       requestChanges: false,
       requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })
@@ -270,6 +272,32 @@ describe('the allow-list', () => {
     assert.deepEqual([other.approveRequiresFullRead, other.topup], [true, 'for_approval'])
     assert.equal(DEFAULT_REPO_SETTINGS.approveRequiresFullRead, true)
     assert.equal(DEFAULT_REPO_SETTINGS.topup, 'for_approval')
+  })
+
+  it('reads read_docs_and_tests per repository, true by default, and allows both values on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { read_docs_and_tests: false },
+        'acme/web': { read_docs_and_tests: true },
+        'acme/*': { read_docs_and_tests: false },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.readDocsAndTests, false)
+    assert.equal(resolveRepo(config, 'acme/web').settings.readDocsAndTests, true)
+    assert.equal(resolveRepo(config, 'acme/other').settings.readDocsAndTests, false)
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.readDocsAndTests, true)
+    assert.equal(DEFAULT_REPO_SETTINGS.readDocsAndTests, true)
+    assert.equal(ok({ repos: { 'acme/*': { read_docs_and_tests: true } } }).allow, 'list')
+  })
+
+  it('rejects a read_docs_and_tests that is not true or false', () => {
+    for (const bad of ['yes', 'false', 1, 0, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { read_docs_and_tests: bad } } }),
+        /repos\.acme\/api\.read_docs_and_tests' must be true or false/,
+        String(bad),
+      )
+    }
   })
 
   it('reads lowered_holds_approval per repository, true by default, and refuses false on an owner wildcard', () => {

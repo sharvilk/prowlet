@@ -263,6 +263,17 @@ describe('the panel verdict', () => {
     assert.equal(step.notification?.kind, 'no_findings')
   })
 
+  it('names a file only the reading pass opened as opened, not reviewed, in the footer', async () => {
+    const { panel, diff } = outcomeOf({ kept: [blocker()], lenses: ['correctness', 'intent'] })
+    const t = build({ outcome: { panel: { ...panel, openedNotReviewed: ['src/b.ts'] }, diff } })
+    await t.step()
+    const body = t.w.created()[0]?.body ?? ''
+    assert.ok(
+      body.includes('Reviewed from the diff only: `src/b.ts` (opened, not reviewed).'),
+      body,
+    )
+  })
+
   it('sends a result it cannot trust to the owner with no draft', async () => {
     const { panel, diff } = outcomeOf({ kept: [blocker()] })
     const t = build({ outcome: { panel: { ...panel, gate: 'PASS', reasons: [] }, diff } })

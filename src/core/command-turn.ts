@@ -981,9 +981,10 @@ export async function claimAndReview(
       ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
+      readDocsAndTests: repoSettings.readDocsAndTests,
+      approvalMode: repoSettings.approvalMode,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-      approvalMode: repoSettings.approvalMode,
       approvalPossible:
         repoSettings.approve &&
         repoSettings.approveRequiresFullRead &&

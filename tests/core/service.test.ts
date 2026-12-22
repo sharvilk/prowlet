@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from '../../src/core/giveUp.js'
 import type { Timeouts } from '../../src/core/giveUp.js'
 import { checkoutLimitMs } from '../../src/core/runner.js'
 import {
@@ -1003,11 +1003,12 @@ describe('a long review is still life', () => {
         timeouts.topupMs +
         timeouts.crossMs +
         timeouts.verifyMs +
-        timeouts.tiebreakMs
+        timeouts.tiebreakMs +
+        READ_PASS_TIMEOUT_MS
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 175 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 177 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {

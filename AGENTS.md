@@ -124,8 +124,8 @@ Build by these:
   It needs the maintainer's private leak needles (`LEAK_SCAN_EXTRA` or a gitignored `.leak-needles`); without them it
   refuses, which is correct.
 
-Run the narrowest test first (`node --test` on one built file), then `pnpm check` once before you report done. Never
-skip the commit hook with `--no-verify`.
+Run the narrowest test first (`node scripts/run-tests.mjs` on one built file, so a leftover folder or process fails it),
+then `pnpm check` once before you report done. Never skip the commit hook with `--no-verify`.
 
 ## Branching and merge
 
