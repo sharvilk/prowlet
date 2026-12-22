@@ -63,11 +63,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   pull request still open and asking for you), PRowlet approves the same commit with a short approval that says the
   comments are in its earlier review. If the checks fail, the commit changes, the pull request closes or the mode no
   longer approves those minors, the wait ends and the Comment stands, with a history line, and nothing new is written.
-  A wait never outlasts 6 hours: a pass that first looks at it after 6 hours ends it without approving, even if every gate now holds. Nothing
-  else loosens: a major, a security or intent finding, a conflict or a draft beside the running checks, another
-  reviewer's request for changes and a change to sensitive files never wait this way. Of the maintainer's 42 recorded
-  reviews, 1 would have waited and would have been approved with its comments once its checks passed. A review whose
-  only findings are minor questions is not held this way; it stays a Comment.
+  A wait never outlasts 6 hours: a pass that first looks at it after 6 hours ends it without approving, even if every
+  gate now holds. Nothing else loosens: a major, a security or intent finding, a conflict or a draft beside the running
+  checks, another reviewer's request for changes and a change to sensitive files never wait this way. Of the
+  maintainer's 42 recorded reviews, 1 would have waited and would have been approved with its comments once its checks
+  passed. A review whose only findings are minor questions is not held this way; it stays a Comment.
 
 ## [0.1.0-beta.15] - 2026-12-21
 
