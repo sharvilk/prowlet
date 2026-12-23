@@ -107,6 +107,8 @@ const COUNT_TEXT_MAX = 99
 export const OPEN_LABEL = 'Open PRowlet'
 export const PAUSE_LABEL = 'Pause reviewing'
 export const RESUME_LABEL = 'Resume reviewing'
+/** Asks Claude now during a usage-limit wait; it runs the same command as resuming. */
+export const CHECK_NOW_LABEL = 'Check now'
 export const QUIT_LABEL = 'Quit (reviews keep running)'
 
 /** The needs-you reasons in the words of a menu row: the reason alone, with no "so it needs your own review". */
@@ -549,8 +551,17 @@ export function buildMenuModel(input: MenuInput): MenuModel {
       spoken: status,
       ...(windowEnabled ? { action: { type: 'open' } as const } : {}),
     },
-    { kind: 'separator' },
   ]
+  // A pause has its own row, and no check runs during one.
+  if (inbox.health.usageLimit !== null && inbox.health.paused === null) {
+    rows.push({
+      kind: 'item',
+      title: CHECK_NOW_LABEL,
+      spoken: CHECK_NOW_LABEL,
+      action: { type: 'resume' },
+    })
+  }
+  rows.push({ kind: 'separator' })
 
   if (total === 0) {
     rows.push({ kind: 'item', title: 'Nothing needs you', spoken: 'Nothing needs you' })

@@ -37,7 +37,14 @@
 import { askFailureSentence, ASK_FAILURE_REASONS } from './askFailures.js'
 import type { AskFailureReason } from './askFailures.js'
 import { withoutCarriageReturns } from './askAnswer.js'
-import { absoluteLocal, limitLiftsAt, noteRecord, noteSentence, readNotes } from './askNotes.js'
+import {
+  absoluteLocal,
+  limitLiftsAt,
+  limitWaited,
+  noteRecord,
+  noteSentence,
+  readNotes,
+} from './askNotes.js'
 import { cleanQuestion } from './askRun.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { ChatTurn, TurnStage, TurnState } from './chatTurns.js'
@@ -234,9 +241,11 @@ type Shown = { zone: string; now: number; askMs: number }
  */
 function failureSentence(turn: ChatTurn, shown: Shown): string {
   if (!isReason(turn.failure)) return 'PRowlet could not answer; ask again.'
-  const lifts = limitLiftsAt(readNotes(turn.notes))
+  const notes = readNotes(turn.notes)
+  const lifts = limitLiftsAt(notes)
   return askFailureSentence(turn.failure, {
     askMs: shown.askMs,
+    ...(limitWaited(notes) ? { waiting: true } : {}),
     ...(lifts === null ? {} : { resetAt: absoluteLocal(lifts, shown.now, shown.zone) }),
   })
 }

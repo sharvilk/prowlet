@@ -1,6 +1,8 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { runClearCheck } from '../../src/core/runner.js'
+import { ranWith } from '../fixtures/usageLimit.js'
 import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -6354,5 +6356,68 @@ describe('the chat worker inside prowlet start', () => {
       hand.lengths.includes(7 * MIN + ASK_DEADLINE_GRACE_MS),
       `the deadline armed when claude started uses 7 minutes: ${hand.lengths.filter((ms) => ms > ASK_POLL_MS).join(', ')}`,
     )
+  })
+})
+
+describe('a usage-limit wait through the service loop', () => {
+  const HOUR = 3_600_000
+  const line = (result: string, isError: boolean): string =>
+    `${JSON.stringify({ type: 'result', subtype: 'success', is_error: isError, result })}\n`
+
+  it('asks the stand-in claude while it waits, goes on when refused, and reviews once it answers', async () => {
+    const r = rig()
+    enqueue(1)
+    const printed = [
+      ranWith({
+        code: 1,
+        stdout: line("You've hit your weekly limit · resets Nov 28 at 11am", true),
+      }),
+      ranWith({ code: 0, stdout: line('ok', false) }),
+    ]
+    const asked: number[] = []
+    r.state.clearCheck = () =>
+      runClearCheck(
+        {
+          processes: {
+            run: () => {
+              asked.push(r.clock.now())
+              return Promise.resolve(printed.shift() as Ran)
+            },
+          },
+          env: { PATH: '/usr/bin', HOME: '/home/x' },
+          programs: { find: () => Promise.resolve('/usr/bin/claude') },
+        },
+        '/s',
+      )
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * HOUR,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+      },
+    })
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    r.state.onSleep = () => {
+      if (r.reviewed.length > 0 || r.clock.now() > T0 + HOUR) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(asked.length, 2)
+    assert.ok((asked[0] as number) - T0 >= 15 * MIN)
+    assert.ok((asked[1] as number) - (asked[0] as number) >= 15 * MIN)
+    assert.ok((asked[1] as number) - T0 < HOUR)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    const limitLines = store
+      .listEvents(100)
+      .filter((e) => e.kind === 'usage_limit')
+      .map((e) => e.detail)
+    assert.deepEqual(limitLines, [
+      'Claude answers again before the stated reset: reviews start again',
+    ])
   })
 })

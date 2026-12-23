@@ -15,8 +15,10 @@
 // a limit.
 //
 // When a pause ends, `scheduling.ts` runs one tiny check before the next review (see `afterCheckFailed`
-// for the retry schedule), and the pause's own counters (`relimits`, `cleared`, `failedChecks`) live in
-// the stored `UsagePause`.
+// for the retry schedule). While the pause is still in force it runs the same check every
+// `EARLY_CHECK_MS` (see `earlyCheckDue`), since the limit can lift early: the owner switches to another
+// account or buys more. The pause's counters and the time of its last early check live in the stored
+// `UsagePause`.
 
 import type { Rng } from './ports.js'
 import { isValidTimeZone, localParts, nextLocalTime, wallInstants } from './zonedTime.js'
@@ -32,6 +34,12 @@ export const BACKOFF_FIRST_MS = 15 * 60_000
 export const BACKOFF_MAX_MS = 3 * 3_600_000
 /** The waits before the first, second and third retry of a failed check; later retries keep the last. */
 export const CHECK_RETRY_MS: readonly number[] = [2 * 60_000, 4 * 60_000, 8 * 60_000]
+/** While a wait is in force, Claude is checked this long after the limit was seen or last checked. */
+export const EARLY_CHECK_MS = 15 * 60_000
+/** A check the owner asked for (`prowlet resume`) still waits this long after the one before it. */
+export const ASKED_CHECK_GAP_MS = 60_000
+/** What every sentence that says when a wait ends adds. */
+export const MAY_BE_SOONER = 'checked every 15 minutes, so it may be sooner'
 /** Consecutive hits older than this start the count again. */
 const HITS_FORGOTTEN_AFTER_MS = 24 * 3_600_000
 /** A stored pause is never obeyed for longer than this after the limit was seen: an edited database cannot pause for ever. */
@@ -81,6 +89,10 @@ export type UsagePause = {
   source: 'reset' | 'backoff'
   /** The message's reset wording, when it had one. */
   resetText: string | null
+  /** When the last early check started (ms); absent before the first. */
+  checkedAt?: number
+  /** The owner asked for a check that has not started yet. */
+  asked?: boolean
 }
 
 /** Wording about money or a spending allowance: waiting does not lift it. */
@@ -321,6 +333,28 @@ export function pauseAfterLimit(input: {
   }
 }
 
+/** Whether the pause still holds reviews, so that a check could end it early. */
+export function waitInForce(pause: UsagePause | null, now: number): pause is UsagePause {
+  return pause !== null && !pause.cleared && pause.until > now
+}
+
+/**
+ * Whether an early check is due. The last one is read from the stored pause, so a restart neither
+ * starts the 15 minutes again nor checks at once. A recorded time ahead of the clock (a clock set
+ * back, an edited database) is ignored, and the check that follows writes a good one. While the
+ * check at the end of a wait is being retried (`failedChecks`), that schedule is the only one, but
+ * the owner can still ask.
+ */
+export function earlyCheckDue(pause: UsagePause | null, now: number): boolean {
+  if (!waitInForce(pause, now)) return false
+  const past = (t: number | undefined): t is number => t !== undefined && t <= now
+  const checked = past(pause.checkedAt) ? pause.checkedAt : undefined
+  if (pause.asked === true) return checked === undefined || now - checked >= ASKED_CHECK_GAP_MS
+  if (pause.failedChecks > 0) return false
+  const last = checked ?? (past(pause.at) ? pause.at : undefined)
+  return last === undefined || now - last >= EARLY_CHECK_MS
+}
+
 /** What a failed check at the end of a wait does to the pause: let reviews start, or wait and check again. */
 export function afterCheckFailed(
   pause: UsagePause,
@@ -372,6 +406,9 @@ export function readUsagePause(
       cleared: stored.cleared ?? false,
       failedChecks: Math.max(0, Math.floor(stored.failedChecks ?? 0)),
       until: Math.min(stored.until, stored.at + MAX_PAUSE_MS, (now ?? Infinity) + MAX_PAUSE_MS),
+      // Never a reason to drop the pause: a value that does not read is as good as none.
+      ...(finite(v['checkedAt']) ? { checkedAt: v['checkedAt'] } : {}),
+      ...(v['asked'] === true ? { asked: true } : {}),
     },
     malformed: false,
   }

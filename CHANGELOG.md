@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- While PRowlet waits for the Claude usage limit, it now asks Claude every 15 minutes whether it answers again, and
+  reviews start as soon as it does, so switching to another Claude account no longer leaves it waiting for the old
+  reset. `prowlet resume`, or **Check now** in the menu bar, asks at once. `status`, `inbox`, the log and a refused
+  question say the wait may end sooner.
+
 ### Changed
 
 - Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`

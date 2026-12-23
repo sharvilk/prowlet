@@ -15,7 +15,8 @@ import { NO_LIMITS } from '../../src/core/limits.js'
 import type { Limits } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { Scheduling, SchedulingCondition, SessionDetector } from '../../src/core/scheduling.js'
-import { RESET_MARGIN_MIN_MS } from '../../src/core/usageLimit.js'
+import { RESET_MARGIN_MIN_MS, classifyUsageLimit } from '../../src/core/usageLimit.js'
+import type { UsagePause } from '../../src/core/usageLimit.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { LIMIT_RUNS, LIMIT_WITHOUT_TIME, SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
@@ -73,7 +74,14 @@ const enqueue = (number: number): void => {
 function setup(
   over: Partial<ScheduleConfig> = {},
   detected: () => ReturnType<SessionDetector['detect']> = async () => 'closed',
-  tune: { retries?: Retries; timeouts?: Timeouts; limits?: Limits } = {},
+  tune: {
+    retries?: Retries
+    timeouts?: Timeouts
+    limits?: Limits
+    stop?: AbortSignal
+    /** Runs while a check is in flight. */
+    onCheck?: () => void
+  } = {},
 ) {
   const conditions: SchedulingCondition[] = []
   const clock = fixedClock(NOON)
@@ -98,9 +106,11 @@ function setup(
     rng: { next: () => 0 },
     clearCheck: async () => {
       checks.calls++
+      tune.onCheck?.()
       return checks.script.shift() ?? { kind: 'answered' }
     },
     onCondition: (c) => conditions.push(c),
+    ...(tune.stop === undefined ? {} : { stop: tune.stop }),
   })
   return { clock, asked, scheduling, conditions, checks }
 }
@@ -255,7 +265,7 @@ describe('scheduling', () => {
 
 describe('a usage limit', () => {
   it('pauses the queue, puts the job back with no attempt and takes the review off the count', async () => {
-    const { scheduling, clock } = setup({ dailyCap: 5 })
+    const { scheduling, clock, checks } = setup({ dailyCap: 5 })
     enqueue(1)
     enqueue(2)
     const claimed = store.claimNext(NOON)
@@ -282,6 +292,7 @@ describe('a usage limit', () => {
     assert.equal(scheduling.activePause()?.until, until)
 
     // The whole queue waits, not just that job; at the reset the queue runs again.
+    checks.script = [{ kind: 'failed' }]
     clock.set(until - 1)
     assert.equal((await scheduling.nextAction()).action, 'wait')
     clock.set(until)
@@ -946,5 +957,209 @@ describe('the breaker gives one job back only a few times, and only when it cost
         ['queued', true],
       ],
     )
+  })
+})
+
+describe('a check while a usage-limit wait is still in force', () => {
+  const MIN = 60_000
+  const HOUR = 60 * MIN
+  const UNTIL = NOON + 71 * HOUR
+  const waiting = (over: Partial<UsagePause> = {}): void =>
+    store.patchState({
+      usageLimit: {
+        until: UNTIL,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: NOON,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+        ...over,
+      },
+    })
+  const hit = (text: string): ClearCheck => {
+    const found = classifyUsageLimit(text)
+    assert.ok(found)
+    return { kind: 'limited', hit: found }
+  }
+  const SAME = "You've hit your weekly limit · resets Nov 28 at 11am"
+  const OTHER = "You've hit your weekly limit · resets Nov 29 at 3am"
+  const NO_TIME = "You've hit your weekly limit"
+  const stored = (): UsagePause => store.getState().usageLimit as UsagePause
+
+  /** Turns the loop once a minute for `minutes`, and returns when each check ran. */
+  async function minutes(r: ReturnType<typeof setup>, count: number): Promise<number[]> {
+    const ran: number[] = []
+    for (let i = 0; i < count; i++) {
+      r.clock.set(r.clock.now() + MIN)
+      const before = r.checks.calls
+      await r.scheduling.nextAction()
+      if (r.checks.calls > before) ran.push(r.clock.now())
+    }
+    return ran
+  }
+
+  it('asks every 15 minutes across a 71-hour wait, and each limited answer counts towards nothing', async () => {
+    const r = setup({}, undefined, { retries: { ...DEFAULT_RETRIES, usageLimitRepeats: 1 } })
+    waiting()
+    r.checks.script = Array.from({ length: 400 }, () => hit(SAME))
+    const ran = await minutes(r, 71 * 60 - 1)
+    assert.equal(ran.length, 283)
+    assert.equal(ran[0], NOON + 15 * MIN)
+    assert.ok(ran.every((t, i) => i === 0 || t - (ran[i - 1] as number) === 15 * MIN))
+    assert.deepEqual([stored().until, stored().hits, stored().relimits], [UNTIL, 1, 0])
+    assert.equal(store.getState().paused, false)
+    assert.deepEqual(r.conditions, [])
+  })
+
+  it('ends the wait when Claude answers, with nothing queued too', async () => {
+    const r = setup()
+    waiting()
+    r.clock.set(NOON + 15 * MIN)
+    assert.deepEqual(await r.scheduling.nextAction(), { action: 'idle' })
+    assert.equal(r.checks.calls, 1)
+    assert.equal(stored().cleared, true)
+    assert.equal(r.scheduling.activePause(), null)
+    enqueue(1)
+    assert.deepEqual(await r.scheduling.nextAction(), { action: 'run' })
+    assert.equal(r.checks.calls, 1, 'no second check before the review')
+    assert.deepEqual(r.conditions, [{ kind: 'usage-limit-answered-early', stated: true }])
+  })
+
+  it('takes another stated reset, once, and keeps the counters', async () => {
+    const r = setup()
+    waiting({ hits: 3, relimits: 2 })
+    r.checks.script = [hit(OTHER), hit(OTHER)]
+    r.clock.set(NOON + 15 * MIN)
+    await r.scheduling.nextAction()
+    const until = at('2026-11-29T11:00:00Z') + RESET_MARGIN_MIN_MS
+    assert.deepEqual([stored().until, stored().hits, stored().relimits], [until, 3, 2])
+    assert.equal(stored().resetText, 'resets Nov 29 at 3:00am')
+    r.clock.set(NOON + 30 * MIN)
+    await r.scheduling.nextAction()
+    assert.equal(r.checks.calls, 2)
+    assert.deepEqual(r.conditions, [{ kind: 'usage-limit-reset-moved', until }])
+  })
+
+  it('keeps the wait when the limit names no time, or one that is not believed', async () => {
+    const r = setup()
+    waiting()
+    r.checks.script = [hit(NO_TIME), hit("You've hit your session limit · resets 11pm")]
+    await minutes(r, 30)
+    assert.equal(r.checks.calls, 2)
+    assert.deepEqual([stored().until, stored().resetText], [UNTIL, 'resets Nov 28 at 11:00am'])
+    assert.deepEqual(r.conditions, [])
+  })
+
+  it('changes nothing when the check fails, however often, and tries again 15 minutes later', async () => {
+    const r = setup()
+    waiting()
+    r.checks.script = Array.from({ length: 5 }, () => ({ kind: 'failed' }) as const)
+    const ran = await minutes(r, 75)
+    assert.equal(ran.length, 5)
+    assert.deepEqual([stored().until, stored().failedChecks, stored().cleared], [UNTIL, 0, false])
+    assert.deepEqual(r.conditions, [])
+  })
+
+  it('does not ask while the owner paused, in quiet hours, or while a review runs', async () => {
+    const r = setup()
+    waiting()
+    store.patchState({ paused: true, pausedAt: NOON })
+    await minutes(r, 40)
+    assert.equal(r.checks.calls, 0)
+    store.patchState({ paused: false, pausedAt: null })
+    const quiet = setup({ quietHours: { startMinute: 0, endMinute: 23 * 60 } })
+    quiet.clock.set(r.clock.now())
+    await quiet.scheduling.nextAction()
+    assert.equal(quiet.checks.calls, 0)
+    enqueue(1)
+    store.claimNext(NOON)
+    await r.scheduling.nextAction()
+    assert.equal(r.checks.calls, 0)
+  })
+
+  it('records nothing about Claude for a check a stop ended', async () => {
+    const stop = new AbortController()
+    const r = setup({}, undefined, {
+      stop: stop.signal,
+      onCheck: () => stop.abort(),
+    })
+    waiting()
+    r.clock.set(NOON + 15 * MIN)
+    await r.scheduling.nextAction()
+    assert.equal(r.checks.calls, 1)
+    assert.equal(stored().cleared, false)
+    assert.deepEqual(r.conditions, [])
+  })
+
+  it('a restart neither asks at once nor starts the 15 minutes again', async () => {
+    const first = setup()
+    waiting()
+    first.checks.script = [hit(SAME)]
+    first.clock.set(NOON + 15 * MIN)
+    await first.scheduling.nextAction()
+    for (const later of [16, 22, 29]) {
+      const again = setup()
+      again.clock.set(NOON + later * MIN)
+      await again.scheduling.nextAction()
+      assert.equal(again.checks.calls, 0, `${later} minutes`)
+    }
+    const due = setup()
+    due.clock.set(NOON + 30 * MIN)
+    await due.scheduling.nextAction()
+    assert.equal(due.checks.calls, 1)
+  })
+
+  it('stores the time before asking, so a service that dies in a check does not ask at every start', async () => {
+    let during: number | undefined
+    const r = setup({}, undefined, {
+      onCheck: () => {
+        during = stored().checkedAt
+      },
+    })
+    waiting()
+    r.clock.set(NOON + 15 * MIN)
+    await r.scheduling.nextAction()
+    assert.equal(during, NOON + 15 * MIN)
+  })
+
+  it('asks for a pause stored before there were early checks, and ignores a time ahead of the clock', async () => {
+    for (const over of [{}, { checkedAt: NOON + 40 * HOUR }, { at: NOON + 40 * HOUR }]) {
+      const r = setup()
+      waiting(over)
+      r.checks.script = [hit(SAME), hit(SAME)]
+      r.clock.set(NOON + 20 * MIN)
+      await r.scheduling.nextAction()
+      await r.scheduling.nextAction()
+      assert.equal(r.checks.calls, 1, JSON.stringify(over))
+    }
+  })
+
+  it('asks when the owner asked, at most once a minute', async () => {
+    const r = setup()
+    waiting()
+    r.checks.script = [hit(SAME), hit(SAME)]
+    const press = async (seconds: number): Promise<void> => {
+      r.clock.set(NOON + seconds * 1000)
+      store.patchState({ usageLimit: { ...stored(), asked: true } })
+      await r.scheduling.nextAction()
+    }
+    await press(1)
+    await press(2)
+    await press(30)
+    await press(60)
+    assert.equal(r.checks.calls, 1)
+    await press(61)
+    assert.equal(r.checks.calls, 2)
+    assert.equal(stored().asked, undefined)
+  })
+
+  it('leaves the retries of the check after a passed reset to their own schedule', async () => {
+    const r = setup()
+    waiting({ failedChecks: 1, until: NOON + 8 * HOUR })
+    await minutes(r, 60)
+    assert.equal(r.checks.calls, 0)
   })
 })

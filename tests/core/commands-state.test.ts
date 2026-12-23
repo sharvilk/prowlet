@@ -1466,6 +1466,64 @@ describe('prowlet review', () => {
 })
 
 describe('prowlet pause and resume', () => {
+  const wait = (over: Record<string, unknown> = {}): void =>
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * 3_600_000,
+        hits: 1,
+        relimits: 2,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - 20 * MIN,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11am',
+        ...over,
+      },
+    })
+  const THEN =
+    ' whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and checks every 15 minutes\n'
+
+  it('during a usage-limit wait, asks for a check now and says when it happens', async () => {
+    const h = harness()
+    wait()
+    const off = await h.run('resume')
+    assert.equal(off.out, `the service is not running; when it starts, Claude is asked${THEN}`)
+    assert.equal(store.getState().usageLimit?.asked, true)
+    assert.equal(store.getState().usageLimit?.relimits, 2, 'nothing was paused')
+    assert.deepEqual(store.listEvents(9), [])
+  })
+
+  it('with a service, says Claude is asked now, or within a minute of the last check', async () => {
+    const h = harness()
+    h.setLock({ held: true, pid: 77 })
+    wait()
+    assert.equal((await h.run('resume')).out, `Claude is asked now${THEN}`)
+    wait({ checkedAt: T0 - 1000 })
+    assert.equal((await h.run('resume')).out, `within a minute, Claude is asked${THEN}`)
+  })
+
+  it('ends a pause and asks for a check when both hold', async () => {
+    const h = harness()
+    h.setLock({ held: true, pid: 77 })
+    wait()
+    store.patchState({ paused: true, pausedAt: T0, pausedFor: 'usage-limit' })
+    assert.equal((await h.run('resume')).out, `resumed: Claude is asked now${THEN}`)
+    assert.equal(store.getState().paused, false)
+    assert.deepEqual(
+      [store.getState().usageLimit?.relimits, store.getState().usageLimit?.asked],
+      [0, true],
+    )
+  })
+
+  it('says not paused once the wait is over', async () => {
+    const h = harness()
+    for (const over of [{ cleared: true }, { until: T0 - 1 }]) {
+      wait(over)
+      assert.equal((await h.run('resume')).out, 'not paused\n')
+    }
+  })
+
   it('keeps the switch in the database and records both changes', async () => {
     const h = harness()
     assert.equal((await h.run('resume')).out, 'not paused\n')
@@ -2152,7 +2210,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 1)
     assert.match(
       out,
-      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15\n$/,
+      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15; checked every 15 minutes, so it may be sooner\n$/,
     )
     const back = store.listJobs()[0]
     assert.deepEqual([back?.state, back?.attempts], ['queued', 0])

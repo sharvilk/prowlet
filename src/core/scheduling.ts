@@ -1,6 +1,7 @@
 // The scheduler's working parts behind one small API, for the command that runs reviews:
 //
-//   nextAction() ──► run? ──► [a usage-limit wait just ended: one small check first] ──► claim a job
+//   nextAction() ─► [a usage-limit wait in force, 15 minutes since the last look: one small check]
+//                 ─► run? ──► [a usage-limit wait just ended: one small check first] ──► claim a job
 //                      │                                                                      │
 //                      └─ wait / idle                                        recordStart() ──► the panel (.., panelOptions())
 //                                                                                              │
@@ -37,12 +38,13 @@ import type { ReviewSettings } from './reviewSettings.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
 import { engineReason } from './history.js'
-import { decide, panelOptionsFor } from './scheduler.js'
+import { decide, inQuietHours, panelOptionsFor } from './scheduler.js'
 import type { NextAction, ScheduleConfig } from './scheduler.js'
 import type { Retries, Timeouts } from './giveUp.js'
 import type { NewNotification } from './notifications.js'
 import {
   afterCheckFailed,
+  earlyCheckDue,
   pauseAfterLimit,
   readThrottle,
   readUsagePause,
@@ -68,6 +70,13 @@ const SEAT_KINDS: ReadonlySet<string> = new Set([
   'bad-verdicts',
   'bad-cross',
 ])
+
+/** The pause with no check asked for: the one that is running is it. */
+function withoutAsk(pause: UsagePause): UsagePause {
+  const rest = { ...pause }
+  delete rest.asked
+  return rest
+}
 
 /** Looks for the owner's open Claude Code sessions. It never throws: a failure is `unknown`. */
 export type SessionDetector = {
@@ -95,6 +104,10 @@ export type SchedulingCondition =
   | { kind: 'admin-pause' }
   /** A rate-limit signal without a usage limit: the job went back and reviews are held until `until`. */
   | { kind: 'throttle'; streak: number; until: number }
+  /** An early check was answered: the wait is over. `stated` when the wait was for a reset Claude had stated. */
+  | { kind: 'usage-limit-answered-early'; stated: boolean }
+  /** An early check hit a limit with another reset than the stored one, and the wait took it. */
+  | { kind: 'usage-limit-reset-moved'; until: number }
   /** What the check at the end of a usage-limit wait found; `until` is the next try or the new pause's end. */
   | {
       kind: 'usage-limit-check'
@@ -233,17 +246,75 @@ export function createScheduling(deps: {
     })
   }
 
+  /** Runs the check; a failure to run it is a failed check. */
+  const ask = async (check: (signal?: AbortSignal) => Promise<ClearCheck>): Promise<ClearCheck> => {
+    try {
+      return await check(deps.stop)
+    } catch {
+      return { kind: 'failed' }
+    }
+  }
+
+  /**
+   * The check while a wait is still in force. Only an answer or another stated reset changes the
+   * pause: hitting the limit again here is not another limit in a row, so it counts towards nothing.
+   * The time is stored before the check starts, so a service that keeps dying does not check at every start.
+   */
+  const earlyCheck = async (): Promise<void> => {
+    const check = deps.clearCheck
+    if (check === undefined) return
+    const started = clock.now()
+    const pause = storedPause()
+    if (!earlyCheckDue(pause, started) || pause === null) return
+    if (store.getState().paused || store.listJobs(['reviewing']).length > 0) return
+    if (config.quietHours !== null && inQuietHours(started, config.quietHours, config.timeZone))
+      return
+    store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started } })
+    const result = await ask(check)
+    if (deps.stop?.aborted === true || result.kind === 'failed') return
+    // Read again: `resume` may have written while Claude was asked, and another limit is not this one.
+    const current = storedPause()
+    if (current === null || current.at !== pause.at || current.cleared) return
+    const now = clock.now()
+    if (result.kind === 'answered') {
+      store.patchState({
+        usageLimit: { ...withoutAsk(current), until: now, cleared: true, failedChecks: 0 },
+      })
+      deps.onCondition?.({
+        kind: 'usage-limit-answered-early',
+        stated: current.source === 'reset',
+      })
+      return
+    }
+    // Read as a first limit, with today's rules for a reset that is not believed.
+    const seen = pauseAfterLimit({
+      hit: result.hit,
+      now,
+      ownerTimeZone: config.timeZone,
+      previous: null,
+      rng,
+    })
+    if (seen.source !== 'reset' || seen.resetText === current.resetText) return
+    store.patchState({
+      usageLimit: {
+        ...current,
+        until: seen.until,
+        at: now,
+        scope: seen.scope,
+        source: seen.source,
+        resetText: seen.resetText,
+        failedChecks: 0,
+      },
+    })
+    deps.onCondition?.({ kind: 'usage-limit-reset-moved', until: seen.until })
+  }
+
   /** What the check at the end of a wait found, applied to the stored pause. */
   const settleCheck = async (
     pause: UsagePause,
     check: (signal?: AbortSignal) => Promise<ClearCheck>,
   ): Promise<void> => {
-    let result: ClearCheck
-    try {
-      result = await check(deps.stop)
-    } catch {
-      result = { kind: 'failed' }
-    }
+    const result = await ask(check)
     // A stop request ended the check: it says nothing about the seat, so nothing is recorded.
     if (deps.stop?.aborted === true) return
     const now = clock.now()
@@ -279,6 +350,7 @@ export function createScheduling(deps: {
 
   return {
     async nextAction() {
+      await earlyCheck()
       let interactive: InteractiveState = 'closed'
       let decision = decide(input(interactive))
       if (decision.action === 'run' && config.waitForInteractive) {

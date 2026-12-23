@@ -840,3 +840,20 @@ describe('a long owner or repository name', () => {
     }
   })
 })
+
+describe('the row that asks Claude during a usage-limit wait', () => {
+  const usageLimit = { until: '2026-12-09T20:00:00.000Z' }
+  const row = (health: Parameters<typeof inbox>[0]) =>
+    model(health).rows.find((r) => r.kind === 'item' && r.title === 'Check now')
+
+  it('runs resume, only while the wait holds and reviews are not paused', () => {
+    assert.deepEqual(row({ health: { usageLimit } }), {
+      kind: 'item',
+      title: 'Check now',
+      spoken: 'Check now',
+      action: { type: 'resume' },
+    })
+    assert.equal(row({}), undefined)
+    assert.equal(row({ health: { usageLimit, paused: { by: 'you', since: null } } }), undefined)
+  })
+})

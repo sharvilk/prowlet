@@ -729,7 +729,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
-| `prowlet resume` | start reviewing again |
+| `prowlet resume` | start reviewing again; while PRowlet waits for the Claude usage limit, ask Claude now (see [When the Claude usage limit is reached](#when-the-claude-usage-limit-is-reached)) |
 | `prowlet approvals off\|on\|status` | turn approving off or on at any time, or show where it stands (a repository approves only with `approve = true` and `publish = "post"`) |
 | `prowlet request-changes off\|on\|status` | turn new requests for changes off or on at any time, or show where it stands and which requests stand (a repository requests only with `request_changes = true` and `publish = "post"`); a request that already stands is not taken back by the switch |
 | `prowlet start --dry` | in a terminal: review and record, post nothing |
@@ -742,6 +742,21 @@ it as `owner/repo#N` or paste its link: `https://github.com/acme/api/pull/7`, wi
 link to an issue, not a pull request`, and an address on another host gets `PRowlet reviews pull requests on github.com
 only`; a bare number never names a pull request, because PRowlet works independently of any checkout (for `dismiss`, a bare number is the item id that `prowlet inbox` prints). `prowlet init --repos` takes
 repositories as `owner/repo`, `https://github.com/owner/repo`, `git@github.com:owner/repo.git` or `owner/*`.
+
+### When the Claude usage limit is reached
+
+A review that meets your Claude usage limit goes back in the queue, with no attempt counted, and PRowlet waits for the
+reset that Claude stated, or for a growing time when it stated none. The limit can end sooner: you switch to another
+Claude account, or your limit changes. So while it waits, PRowlet asks Claude for one word 15 minutes after the limit
+was seen, and every 15 minutes after that, whether or not a review is queued:
+
+- Claude answers: the wait is over, and reviews start by your usual rules. The history says so.
+- Still limited: PRowlet goes on waiting. When the message states another reset (another account has its own), the wait
+  takes that one. These checks never count towards PRowlet pausing itself.
+- Anything else (no network, for one): nothing changes, and it asks again 15 minutes later.
+
+`prowlet resume` asks at once (at most once a minute), and ends your pause too if you made one. In the menu bar it is
+**Check now**. No check runs while reviews are paused, in quiet hours or while a review runs.
 
 ## The inbox and its JSON
 
@@ -847,7 +862,7 @@ An item of `needsYou` or `recent`:
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
 | `breaker` | `{ until }` or null | reviews failed in a row; `until` is ISO 8601 text, or null while the next review is the test |
-| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text |
+| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks made every 15 minutes |
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |
@@ -1124,7 +1139,8 @@ On a terminal the command shows only the stage and the seconds while it waits, t
 not a terminal, and `--json`, show only the final result; `--json` prints the record of the question:
 `{ id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }` (ten fields), with `cost_usd` null (never 0) when no figure was
 reported, `failure` the reason code when the question failed and `notes` a list of the answer's notes (what was cut, left out or could not be checked) as `{ kind }` objects. Under an answer
-the command prints each note as a sentence, and a question that met Claude's usage limit says when it lifts, as a time on your clock. `prowlet ask acme/api#412 --history` lists this pull
+the command prints each note as a sentence, and a question that met Claude's usage limit says when it lifts, as a time on your clock. While PRowlet is
+waiting out a limit, a question is refused without starting anything, and the sentence names `prowlet resume`. `prowlet ask acme/api#412 --history` lists this pull
 request's questions and answers, oldest first. Ctrl-C cancels the question.
 
 Only the background service answers, so `prowlet start` or the service must be running and on this version (`prowlet restart`
@@ -1542,7 +1558,8 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   app like this one has not been verified yet, and neither has the "Allow in the Menu Bar" prompt macOS may show the
   first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
-  `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
+  `https://github.com/<owner>/<repo>/pull/<number>` is ever opened. While PRowlet waits for the Claude usage limit, a
+  **Check now** row under the status line runs `prowlet resume`.
 - **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
   the rest of the menu works. Quit ends only the owl until the next login.
 - **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl and still offers Quit. Run
