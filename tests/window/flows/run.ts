@@ -3092,12 +3092,11 @@ flow('window layout', async ({ page }, step) => {
     '#/memory',
     '#/settings',
   ]
+  // waits for the screen's own heading, not the one the screen before left, so a slow read is never measured early
   const show = async (to: string): Promise<void> => {
-    await go(
-      page,
-      to,
-      `location.hash === ${JSON.stringify(to)} && !!document.getElementById('title')`,
-    )
+    if ((await hash(page)) === to) return
+    await page.eval("document.getElementById('title')?.setAttribute('data-stale', '')")
+    await go(page, to, "!!document.querySelector('#title:not([data-stale])')")
   }
   for (const n of ['#/pull/acme/api/102', '#/pull/acme/api/104', LONG_PULL]) await show(n)
   for (const width of [420, 560, 700, 860, 1024, 1200, 1280, 1366, 1440, 1920]) {
@@ -3145,6 +3144,15 @@ flow('window layout', async ({ page }, step) => {
       ),
     )
   })
+  await step('on a narrow window the author of a Home row sits under its title', async () => {
+    await page.viewport(700, 800)
+    await show('#/')
+    const off = await page.eval<number>(
+      `(() => { const row = document.querySelector('#screen .grp-row'); return Math.round(row.children[2].getBoundingClientRect().left - row.children[1].getBoundingClientRect().left) })()`,
+    )
+    assert.equal(off, 0)
+    await page.viewport(420, 600)
+  })
   await step('the button opens the lists and focus goes in; Escape gives it back', async () => {
     await page.eval("document.getElementById('lists-toggle').focus()")
     await page.press('Enter')
@@ -3190,7 +3198,72 @@ flow('window layout', async ({ page }, step) => {
     assert.ok(seen.scrolled > 0, 'the lists do not scroll')
     assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
   })
+  await step(
+    'a stacked group row is the reference line, the title, the finding and the counts',
+    async () => {
+      await page.viewport(1280, 800)
+      await show('#/needs-you/blockers')
+      const lines = await page.eval<Record<string, number>>(`(() => {
+      const row = document.querySelector('#screen .lrow.grow-row')
+      const box = (s) => row.querySelector(s).getBoundingClientRect()
+      const mid = (s) => Math.round(box(s).top + box(s).height / 2)
+      return { ref: mid('.repo'), when: mid('.when'), menu: mid('summary'), title: mid('.ttl'), counts: mid('.sevs'), who: mid('.who'), height: Math.round(row.getBoundingClientRect().height) }
+    })()`)
+      const near = (a: number, b: number): boolean => Math.abs(a - b) <= 2
+      assert.ok(
+        near(lines['ref']!, lines['when']!) && near(lines['ref']!, lines['menu']!),
+        JSON.stringify(lines),
+      )
+      assert.ok(near(lines['counts']!, lines['who']!), JSON.stringify(lines))
+      assert.ok(
+        lines['title']! > lines['ref']! && lines['counts']! > lines['title']!,
+        JSON.stringify(lines),
+      )
+      assert.ok(lines['height']! <= 115, `a row is ${lines['height']} px high`)
+    },
+  )
+  await step('View all stays on the first line of the list tabs, five tabs or six', async () => {
+    for (const width of [1200, 1280, 1366, 1440, 1920]) {
+      await page.viewport(width, 800)
+      await show('#/')
+      for (const six of [false, true]) {
+        const seen = await page.eval<{ lines: number; off: number; right: number }>(`(() => {
+          const strip = document.querySelector('.list-tabs-in')
+          const own = strip.querySelector('[data-list="requested"]')
+          const counts = [...strip.querySelectorAll('.ltab-n')]
+          const before = counts.map((c) => c.textContent)
+          let added = null
+          if (${six} && !own) {
+            added = strip.lastElementChild.cloneNode(true)
+            added.querySelector('.ltab-name').textContent = 'Requested changes'
+            strip.append(added)
+          }
+          if (!${six} && own) own.style.display = 'none'
+          const tabs = [...strip.querySelectorAll('.ltab')].filter((t) => t.getClientRects().length > 0)
+          for (const t of tabs) t.querySelector('.ltab-n').textContent = '88'
+          const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top))
+          const link = document.querySelector('.view-all').getBoundingClientRect()
+          const first = tabs[0].getBoundingClientRect()
+          const panel = strip.parentElement.getBoundingClientRect()
+          const out = {
+            lines: new Set(tops).size,
+            off: link.top < first.bottom && link.bottom > first.top ? 0 : Math.round(link.top - first.top),
+            right: Math.round(panel.right - link.right),
+          }
+          added?.remove()
+          if (own) own.style.display = ''
+          counts.forEach((c, i) => (c.textContent = before[i]))
+          return out
+        })()`)
+        const at = `${width}, ${six ? 'six' : 'five'} tabs: ${JSON.stringify(seen)}`
+        assert.equal(seen.off, 0, at)
+        assert.ok(seen.right <= 17, at)
+        assert.ok(seen.lines <= (six && width < 1920 ? 2 : 1), at)
+      }
+    }
+  })
   await step('a severity heading has room above the line under it', async () => {
+    await show('#/pull/acme/api/101')
     const pad = await page.eval<{ top: string; bottom: string }>(
       `(() => { const s = getComputedStyle(document.querySelector('.sev-group > .group-head')); return { top: s.paddingTop, bottom: s.paddingBottom } })()`,
     )

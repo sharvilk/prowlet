@@ -1350,16 +1350,17 @@ main > .home {
 }
 .list-tabs {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--space-8) var(--space-16);
   padding: 0 var(--space-16);
   border-bottom: 1px solid var(--line);
 }
+/* The tabs wrap among themselves, so "View all" stays at the end of their first line. */
 .list-tabs-in {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 0 var(--space-18);
 }
 .ltab {
@@ -1388,6 +1389,7 @@ main > .home {
   font-variant-numeric: tabular-nums;
 }
 .view-all {
+  flex: none;
   font-size: 12px;
 }
 .groups,
@@ -1829,6 +1831,38 @@ main > .home {
 .home-grid > :first-child {
   container: home-list / inline-size;
 }
+/* A narrow list panel draws its tabs closer and says "All 14", so the link stays on their line; "View" is still read. */
+@media (min-width: 900px) {
+  @container home-list (max-width: 720px) {
+    .list-tabs {
+      gap: var(--space-8);
+      padding: 0 var(--space-12);
+    }
+    .list-tabs-in {
+      gap: 0 var(--space-8);
+    }
+    .ltab {
+      gap: var(--space-4);
+      font-size: 12.5px;
+    }
+    .view-all {
+      position: relative;
+    }
+    .view-all-view {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    .view-all-all {
+      display: inline-block;
+    }
+    .view-all-all::first-letter {
+      text-transform: uppercase;
+    }
+  }
+}
 @media (min-width: 900px) {
   @container home-list (max-width: 740px) {
     .grp-row {
@@ -1873,7 +1907,7 @@ main > .home {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
       'ref ttl when menu'
-      'who who who who';
+      '. who when menu';
     gap: var(--space-2) var(--space-12);
   }
   .grp-row > :nth-child(1) {
@@ -2268,25 +2302,6 @@ h1.lh {
     position: static;
   }
 }
-@media (max-width: 1199px) {
-  .lrow,
-  .lrow.grow-row,
-  .lrow.frow,
-  .lrow.frow.plain,
-  .lrow.frow.with-now,
-  .lrow.frow.plain.with-now {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2) var(--space-12);
-  }
-  .lrow > .when {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .lrow > :not(.repo):not(.when) {
-    grid-column: 1 / -1;
-  }
-}
-
 /* The owl's motion lives on named parts of the face: a blink now and then at idle (the open eyes), the pupils scanning
    while a review runs, a soft pulse of the dot when something needs you, nothing for a pause or a problem. Each
    animation is one rule, so a livelier owl is a change here and nowhere else. */
@@ -3488,12 +3503,6 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     40px auto;
   gap: var(--space-10);
 }
-@media (max-width: 1199px) {
-  .lrow.grow-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-}
-
 /* Just wide enough for columns, the repository gives room to the title. */
 @media (min-width: 1200px) and (max-width: 1365px) {
   .lists-screen {
@@ -3506,17 +3515,39 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
 .split > :first-child {
   container-type: inline-size;
 }
+/* A stacked row: the reference with the age and the menu at its end, then the title, then what was found, and the counts
+   with the author after them. */
 @container (max-width: 880px) {
   .split .lrow.grow-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2) var(--space-12);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-8);
+    padding: var(--space-6) var(--space-16);
   }
-  .split .lrow.grow-row > .when {
-    grid-column: 2;
-    grid-row: 1;
+  .split .lrow.grow-row > * {
+    order: 2;
+    flex: 1 0 100%;
+    min-width: 0;
   }
-  .split .lrow.grow-row > :not(.repo):not(.when) {
-    grid-column: 1 / -1;
+  .split .lrow.grow-row > .repo {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .split .lrow.grow-row > :is(.when, .row-menu) {
+    order: 1;
+    flex: none;
+  }
+  .split .lrow.grow-row > .sevs {
+    order: 3;
+    flex: 0 1 auto;
+  }
+  .split .lrow.grow-row > .who {
+    order: 3;
+    flex: 1 1 60px;
+  }
+  .split .lrow.grow-row > :empty {
+    display: none;
   }
 }
 
@@ -3572,16 +3603,45 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   overflow: hidden;
 }
 @media (max-width: 1199px) {
-  .lrow.brow {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .lrow:not(.grow-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-8);
+    padding: var(--space-6) var(--space-16);
   }
-  .lrow.brow > :not(.repo):not(.when):not(.row-menu) {
-    grid-column: 1;
+  .lrow:not(.grow-row) > *,
+  .lrow.frow .lmain > * {
+    order: 2;
+    flex: 1 0 100%;
+    min-width: 0;
   }
-  .lrow.brow > .row-menu {
-    grid-column: 2;
-    grid-row: 2 / span 3;
-    align-self: center;
+  .lrow:not(.grow-row) > .repo {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .lrow:not(.grow-row) > :is(.when, .row-menu) {
+    order: 1;
+    flex: none;
+  }
+  .lrow:not(.grow-row) > .who {
+    order: 3;
+    flex: 1 1 60px;
+  }
+  /* a finished row's counts share the last line with what happened since and the author */
+  .lrow.frow .lmain {
+    display: contents;
+  }
+  .lrow.frow .lmain > .cut:first-child {
+    order: 3;
+    flex: 0 1 auto;
+  }
+  .lrow.frow .lmain > :empty {
+    display: none;
+  }
+  .lrow.frow > .now {
+    order: 3;
+    flex: none;
   }
   .lrow.brow .bwhy .sr,
   .lrow.brow .who .sr,

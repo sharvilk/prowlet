@@ -84,8 +84,10 @@ another screen it is on that screen's heading. `setLists` and the listeners besi
 
 | Part | When | What happens |
 |---|---|---|
-| Home's Needs you rows | the list panel is 740 px or narrower (window 900 px or wider) | the author goes under the title, and the repository column is 150 px |
-| A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference and wait, then title, severities, author, menu |
+| Home's Needs you rows | the list panel is 740 px or narrower, or the window below 900 px | the author goes under the title (and the repository column is 150 px at 900 px and wider) |
+| A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference with the age and menu at its end, then title, first finding, then the counts with the author after them |
+| The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
+| Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
 | The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
 | The search button | Home, the open tab and "N more" do not fit the tab strip | only its shortcut shows |
 | The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
