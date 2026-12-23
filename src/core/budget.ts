@@ -60,3 +60,21 @@ export function passBudgetUsd(input: {
   const share = (left * PASS_WEIGHTS[first]) / weights
   return Math.max(MIN_PASS_BUDGET_USD, Math.round(share * 100) / 100)
 }
+
+/**
+ * Whether a review has spent half of its budget or more, which is when a moved head no longer stops it. With a budget
+ * it is the dollars spent against half the total; with none it is the weight of the passes that have run against the
+ * weight of all the passes that ran or can still run (`ahead` starts with the pass about to run).
+ */
+export function halfSpent(input: {
+  totalUsd: number | null
+  spentUsd: number
+  ran: readonly PassName[]
+  ahead: readonly PassName[]
+}): boolean {
+  if (input.totalUsd !== null) return input.spentUsd * 2 >= input.totalUsd
+  const weight = (passes: readonly PassName[]): number =>
+    passes.reduce((sum, pass) => sum + PASS_WEIGHTS[pass], 0)
+  const done = weight(input.ran)
+  return done * 2 >= done + weight(input.ahead)
+}

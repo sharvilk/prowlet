@@ -12,7 +12,14 @@ import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { TurnOutcome } from '../../src/core/chatTurns.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
-import type { AppPorts, ConfigFile, Ports, ProfilePort, StopSignal } from '../../src/core/ports.js'
+import type {
+  AppPorts,
+  ConfigFile,
+  Ports,
+  ProfilePort,
+  Sleeper,
+  StopSignal,
+} from '../../src/core/ports.js'
 import { notesStore } from '../../src/core/memoryStore.js'
 import { PROFILE, lcg, notesRig } from '../memoryRig.js'
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
@@ -68,6 +75,8 @@ type Harness = {
   setLock(lock: { held: false } | { held: true; pid: number }): void
   setSessions(state: InteractiveState): void
   setReviewer(runner: ReviewRunner): void
+  /** Replaces the clock for time limits (the default never elapses by itself). */
+  setDeadlines(deadlines: Sleeper): void
   setCloneBytes(bytes: number | Error): void
   failOpen(error: Error | null): void
   locks: { acquired: number; released: number }
@@ -128,6 +137,8 @@ function harness(
     cloneBytes: 0 as number | Error,
     reviewer: (() => Promise.reject(new Error('no review was expected'))) as ReviewRunner,
     openError: null as Error | null,
+    /** The clock for time limits: idle (never elapses by itself) unless a test hands it another. */
+    deadlines: idleDeadlines as Sleeper,
   }
   const writerDouble = fakeWriter()
   const reviewed: string[] = []
@@ -203,7 +214,7 @@ function harness(
     clock,
     sleeper: { sleep: () => Promise.resolve() },
     rng: scriptedRng(0.5),
-    deadlines: idleDeadlines,
+    deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
     screen: noScreen,
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
@@ -237,6 +248,7 @@ function harness(
     setLock: (lock) => void (state.lock = lock),
     setSessions: (s) => void (state.sessions = s),
     setReviewer: (r) => void (state.reviewer = r),
+    setDeadlines: (d) => void (state.deadlines = d),
     setCloneBytes: (b) => void (state.cloneBytes = b),
     failOpen: (error) => void (state.openError = error),
     locks: state,
@@ -504,6 +516,22 @@ describe('prowlet status', () => {
     const older = await h.run('status')
     assert.equal(older.code, 0)
     assert.doesNotMatch(older.out, /asked again/)
+  })
+
+  it('shows a first review that waits for its head to stand still, with the minutes left, in its own row and as the next step', async () => {
+    const h = harness()
+    enqueue(4, {}, { checkedAt: T0 - 2 * MIN })
+    const out = (await h.run('status')).out
+    assert.match(
+      out,
+      /\n {2}waiting {4,6}acme\/api#4 {2}waiting for the head to stand still \(3 min left\)\n/,
+    )
+    assert.match(
+      out,
+      /next {5,9}waiting until .*: waiting for the head to stand still \(3 min left\)\n/,
+    )
+    enqueue(5)
+    assert.doesNotMatch((await h.run('status')).out, /acme\/api#5 {2}waiting for/)
   })
 
   it('a review records the repository id it read, and status does not show it', async () => {
@@ -2161,6 +2189,165 @@ describe('prowlet run --once', () => {
     const back = store.listJobs()[0]
     assert.deepEqual([back?.state, back?.attempts], ['queued', 0])
     assert.equal(store.reviewsOn('2026-11-25'), 0)
+  })
+
+  describe('a review whose head moved while it ran', () => {
+    const NEW_HEAD = sha(0xc1)
+    const MOVED = 'the pull request moved on during the review'
+
+    /** The pull request's own answer: the claim sees the job's head, every later read sees the new one. */
+    function movesAfterClaim(h: Harness): void {
+      let reads = 0
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: reads++ === 0 ? sha(0xa1) : NEW_HEAD }), {
+          etag: 'W/"p"',
+        }),
+      )
+    }
+
+    /** What the panel does between two passes: asks, and ends the review when told the head moved. */
+    const stopsWhenMoved: ReviewRunner = async (_job, options) => {
+      const moved = await options.headMoved?.()
+      return moved === undefined || moved === null
+        ? okResult(0)
+        : ({
+            ...failResult('head-moved', MOVED),
+            passUsage: [{ pass: 'correctness', usage: NO_USAGE }],
+          } as PanelReviewResult)
+    }
+
+    it('ends the job as superseded with one history line, records its spend and queues the new head', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      const { code, out } = await h.run('run', '--once')
+      assert.equal(code, 0)
+      assert.match(
+        out,
+        new RegExp(`acme/api#1 .* stopped, the head moved to ${NEW_HEAD.slice(0, 7)}`),
+      )
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.headSha, j.state]),
+        [[sha(0xa1), 'superseded']],
+      )
+      assert.deepEqual(
+        store
+          .listEvents(30)
+          .filter((e) => e.detail.startsWith('stopped:'))
+          .map((e) => e.detail),
+        [`stopped: the head moved to ${NEW_HEAD.slice(0, 7)} during the review`],
+      )
+      assert.equal(store.listEvents(30).filter((e) => e.kind === 'review_usage').length, 1)
+      assert.deepEqual(
+        store.listUsage(null).map((u) => [u.pass, u.outcome]),
+        [['correctness', 'stopped']],
+      )
+      assert.equal(store.listRecent(10).length, 0, 'nothing is told to the owner')
+      // The next pass reads the pull request again and queues the new head, which a later claim reviews.
+      h.setReviewer(() => Promise.resolve(okResult(0)))
+      await h.run('run', '--once')
+      assert.ok(
+        store.listJobs().some((j) => j.headSha === NEW_HEAD),
+        'the new head has its own job',
+      )
+    })
+
+    it('does not stop a review whose ask was kept by a row saved again with no promotion', async () => {
+      const h = harness()
+      enqueue(1)
+      // asked again, dropped at the claim (the pull request became a draft), then the same head saved again
+      const first = store.claimNext(T0 + 1)!
+      store.finish(first.id, 'done', T0 + 2, 0, false)
+      store.requestReview('acme/api', 1, T0 + 3)
+      const again = store.claimNext(T0 + 4)!
+      store.retire(again.id, 'dropped', 'draft', T0 + 5)
+      store.saveCheck(check(1, { checkedAt: T0 + 6 }), job(1))
+      const queued = store.listJobs().find((j) => j.state === 'queued')
+      assert.deepEqual([queued?.asked, queued?.promoted], [1, false])
+      let given: unknown = 'unset'
+      h.setReviewer((_job, options) => {
+        given = options.headMoved
+        return Promise.resolve(okResult(0))
+      })
+      await h.run('run', '--once')
+      assert.equal(given, undefined)
+    })
+
+    it('exits as stopped when the owner stops the review as the answer arrives', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(async (_job, options) => {
+        const moved = await options.headMoved?.()
+        h.send('SIGINT')
+        return moved === undefined || moved === null ? okResult(0) : failResult('head-moved', MOVED)
+      })
+      const { code, out } = await h.run('run', '--once')
+      assert.equal(code, 130)
+      assert.match(out, /was stopped and is back in the queue\n$/)
+      assert.deepEqual(
+        store.listJobs().map((j) => j.state),
+        ['queued'],
+      )
+    })
+
+    it(
+      'goes on when GitHub does not answer the check before its deadline',
+      { timeout: 10_000 },
+      async () => {
+        const h = harness()
+        enqueue(1)
+        let claimed = false
+        const answer = h.gh.get.bind(h.gh)
+        h.gh.get = (path, options) =>
+          claimed && path === '/repos/acme/api/pulls/1'
+            ? new Promise(() => undefined)
+            : answer(path, options)
+        h.setDeadlines({ sleep: () => Promise.resolve() })
+        let moved: string | null | undefined = 'unset' as unknown as undefined
+        h.setReviewer(async (_job, options) => {
+          claimed = true
+          moved = await options.headMoved?.()
+          claimed = false // only the check's read hangs; the publish step reads normally
+          return okResult(0)
+        })
+        const { code } = await h.run('run', '--once')
+        assert.equal(code, 0)
+        assert.equal(moved, null)
+        assert.deepEqual(
+          store.listJobs().map((j) => j.state),
+          ['done'],
+        )
+      },
+    )
+
+    it('asks only a review nobody asked for, and not a dry run', async () => {
+      let given: unknown = 'unset'
+      const note: ReviewRunner = (_job, options) => {
+        given = options.headMoved
+        return Promise.resolve(okResult(0))
+      }
+
+      const plain = harness()
+      enqueue(1)
+      plain.setReviewer(note)
+      await plain.run('run', '--once')
+      assert.equal(typeof given, 'function')
+
+      given = 'unset'
+      store.requestReview('acme/api', 1, T0)
+      assert.equal(store.listJobs()[0]?.promoted, true)
+      plain.setReviewer(note)
+      await plain.run('run', '--once')
+      assert.equal(given, undefined, 'an owner-asked review is never stopped for a moved head')
+
+      given = 'unset'
+      enqueue(2)
+      plain.setReviewer(note)
+      await plain.run('run', '--once', '--dry')
+      assert.equal(given, undefined, 'a dry run is never stopped for a moved head')
+    })
   })
 
   for (const [signal, exit] of [

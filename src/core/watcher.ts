@@ -25,6 +25,7 @@ import {
   probeNotifications,
   searchReviewRequests,
 } from './github-api.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import { gate } from './gate.js'
 import { cleanText, splitRepoKey } from './github-parse.js'
 import { SERVER_CLAIM_REASON } from './history.js'
@@ -621,7 +622,12 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     throw new GithubError('account_mismatch', accountUncheckedSentence(deps.account))
   }
   for (let tried = 0; tried < sweep; tried++) {
-    const job = deps.store.claimNext(deps.clock.now())
+    const now = deps.clock.now()
+    // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
+    const job = deps.store.claimNext(
+      now,
+      dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids,
+    )
     if (job === undefined) return undefined
     const ready = await prepareClaimed(deps, job, dry, login)
     if (ready !== null) return ready
@@ -862,6 +868,8 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     via: job.via,
     asked: job.asked,
     followUp: job.rereview && job.ownerRequested && job.requestSpent,
+    // A saved-again row (a refusal lifted, a head that came back) keeps its ask count but may not be promoted.
+    ownerAsked: job.promoted || job.asked > 0,
     defaultBranch,
   }
 }

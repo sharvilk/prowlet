@@ -14,6 +14,7 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
+import { minutesLeft } from './firstReviewWait.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
@@ -274,7 +275,14 @@ export function readHealth(
  * reviewed. A pull request with neither has none (null).
  */
 export type ReviewNow =
-  { state: 'queued'; place: number; held?: 'paused' | 'usage_limit' } | { state: 'reviewing' }
+  | {
+      state: 'queued'
+      place: number
+      held?: 'paused' | 'usage_limit'
+      /** Whole minutes left before a first review whose head has not stood still yet may start; absent when it is not waiting. */
+      waitMinutes?: number
+    }
+  | { state: 'reviewing' }
 
 /** Why a queued review is not starting: reviews are paused, or the Claude usage limit has not reset; null when nothing holds them. */
 export function reviewHold(state: WatchState, now: number): 'paused' | 'usage_limit' | null {
@@ -308,16 +316,32 @@ export function reviewNow(
   repo: string,
   number: number,
   held: 'paused' | 'usage_limit' | null = null,
+  /** The queued first reviews still waiting for their head to stand still, with the time each may start, and the time now. */
+  wait?: { until: ReadonlyMap<number, number>; now: number },
 ): ReviewNow | null {
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
   }
-  const queued = claimOrder(jobs)
+  // jobs still waiting for their head to stand still come after the ready ones: they are not claimed in their turn
+  const ordered = claimOrder(jobs)
+  const queued =
+    wait === undefined
+      ? ordered
+      : [
+          ...ordered.filter((j) => !wait.until.has(j.id)),
+          ...ordered.filter((j) => wait.until.has(j.id)),
+        ]
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
-  return held === null
-    ? { state: 'queued', place: at + 1 }
-    : { state: 'queued', place: at + 1, held }
+  const readyAt = wait?.until.get(queued[at]?.id ?? -1)
+  return {
+    state: 'queued',
+    place: at + 1,
+    ...(held === null ? {} : { held }),
+    ...(readyAt === undefined || wait === undefined
+      ? {}
+      : { waitMinutes: minutesLeft(readyAt, wait.now) }),
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,6 +385,8 @@ export type InboxInput = {
   jobs: readonly QueuedJob[]
   state: WatchState
   now: number
+  /** The queued first reviews still waiting for their head to stand still, by job id, with the time each may start; absent when the caller has none. */
+  firstWaits?: ReadonlyMap<number, number>
   /** What Home reads beyond the lists; absent in a caller that has none (every figure then counts nothing). */
   home?: HomeSource
 }
@@ -432,6 +458,7 @@ export function itemOf(
   now: number,
   jobs: readonly QueuedJob[] = [],
   held: 'paused' | 'usage_limit' | null = null,
+  firstWaits?: ReadonlyMap<number, number>,
 ): InboxItem {
   const at = stamp(n)
   return {
@@ -446,7 +473,16 @@ export function itemOf(
     at,
     ageMs: Math.max(0, now - at),
     url: pullRequestLink(n.repo, n.number),
-    review: n.repo === null || n.number === null ? null : reviewNow(jobs, n.repo, n.number, held),
+    review:
+      n.repo === null || n.number === null
+        ? null
+        : reviewNow(
+            jobs,
+            n.repo,
+            n.number,
+            held,
+            firstWaits === undefined ? undefined : { until: firstWaits, now },
+          ),
   }
 }
 
@@ -523,10 +559,11 @@ function finishedOf(
   now: number,
   jobs: readonly QueuedJob[],
   hold: 'paused' | 'usage_limit' | null,
+  firstWaits?: ReadonlyMap<number, number>,
 ): FinishedLists {
   const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
     (source?.finished[kind] ?? []).slice(0, HOME_FINISHED_ROWS).map((n) => {
-      const item = itemOf(n, now, jobs, hold)
+      const item = itemOf(n, now, jobs, hold, firstWaits)
       return {
         id: item.id,
         kind: item.kind,
@@ -552,6 +589,7 @@ function finishedOf(
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
   const hold = reviewHold(state, now)
+  const firstWaits = input.firstWaits
   const waiting = input.waiting
     .slice(0, INBOX_CANDIDATE_LIMIT)
     .filter((n) => isWaiting(n, state))
@@ -563,7 +601,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
-  const needsYou = live.map((n) => itemOf(n, now, jobs, hold))
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
@@ -586,7 +624,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
-    finished: finishedOf(source, now, jobs, hold),
+    finished: finishedOf(source, now, jobs, hold, input.firstWaits),
     finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
       repo: cleanRepo(r.repo) ?? r.repo,
       n: r.n,
@@ -616,7 +654,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
     needsYou,
-    recent: recent.map((n) => itemOf(n, now, jobs, hold)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits)),
     health,
     home,
   }
@@ -653,6 +691,8 @@ export function readInbox(
   rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
   /** The repositories the settings name (`owner/name`), so the sidebar lists them even when they are quiet. */
   watched: readonly string[] = [],
+  /** The queued first reviews still waiting for their head to stand still (`firstReviewWaits`), by job id. */
+  firstWaits?: ReadonlyMap<number, number>,
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -666,6 +706,7 @@ export function readInbox(
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
       state,
       now,
+      ...(firstWaits === undefined ? {} : { firstWaits }),
       home: {
         zone,
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
@@ -809,6 +850,8 @@ export type PullInput = {
   events: readonly StoredEvent[]
   state: WatchState
   now: number
+  /** The queued first reviews still waiting for their head to stand still (`firstReviewWaits`), by job id, with the time each may start. */
+  firstWaits?: ReadonlyMap<number, number>
   /** The findings that hold its approval and the owner's dismissals, from the newest review record; null or absent when there is none. */
   findings?: FindingsView | null
 }
@@ -867,7 +910,13 @@ export function pullView(input: PullInput): PullView {
         : newestNotification !== undefined
           ? cleanText(newestNotification.title, LIMITS.prTitle)
           : null,
-    review: reviewNow(input.queue ?? input.jobs, repo, number, reviewHold(input.state, now)),
+    review: reviewNow(
+      input.queue ?? input.jobs,
+      repo,
+      number,
+      reviewHold(input.state, now),
+      input.firstWaits === undefined ? undefined : { until: input.firstWaits, now },
+    ),
     jobs: jobs.map((j) => ({
       id: j.id,
       state: j.state,

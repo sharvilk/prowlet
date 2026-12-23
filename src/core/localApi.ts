@@ -54,6 +54,7 @@
 
 import type { ProwletConfig } from './config.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
 import type { ApiNotes } from './memoryStore.js'
@@ -329,6 +330,7 @@ export type ApiStore = Pick<
   WatchStore,
   | 'getState'
   | 'listJobs'
+  | 'pullFirstSeenAt'
   | 'reviewsOn'
   | 'listUsage'
   | 'listJobUsage'
@@ -803,6 +805,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       config.schedule.dailyCap,
       undefined,
       watchedRepos(config),
+      firstReviewWaits(store, config.watch, now).until,
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -875,8 +878,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       sinceNow(row, store.pullSince(row.repo, row.number, row.jobId))
     const jobs = store.listJobs(['queued', 'reviewing'])
     const hold = reviewHold(store.getState(), now)
+    const firstWaits = firstReviewWaits(store, config.watch, now).until
     const reviewOf = (repo: string, number: number): ReviewNow | null =>
-      reviewNow(jobs, repo, number, hold)
+      reviewNow(jobs, repo, number, hold, { until: firstWaits, now })
     return json(
       finishedDocument(
         name,
@@ -1108,6 +1112,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       notifications: notifications.rows,
       jobs: jobs.slice(0, PULL_JOBS),
       queue: store.listJobs(['queued', 'reviewing']),
+      firstWaits: firstReviewWaits(store, config.watch, now).until,
       outcomes: store.listOutcomes(key, number),
       events: events.rows,
       state: store.getState(),
