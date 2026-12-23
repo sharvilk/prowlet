@@ -7196,7 +7196,9 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
         finished in time, status 0 ─► parse ─► icon, count, spoken name ─► store the model ─► announce if attention moved
         failed, or still running after 10 s (ended) ─► the fixed fallback model, the same way
  menu about to open ─► menuNeedsUpdate: empties the menu and fills it from the stored model (or the fallback)
- a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere); when it ends, ask again
+ a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere, error stream read)
+        ended with a non-zero code ─► `osascript` shows the line that starts "prowlet: " in an alert
+        ended, either way ─► ask again;  still running after 60 s (`CLICK_SECONDS`) ─► ended, no alert
 ```
 
 - *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
@@ -7204,9 +7206,18 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
   drops VoiceOver's place in an open menu.
 - *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
   loop (a nested handler gets its own copy of the variables). A `prowlet` command that has not finished in 10 seconds
-  (`COMMAND_SECONDS`) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
+  (`COMMAND_SECONDS`, for the poll) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
   next one. So a hung `prowlet` delays only the next refresh: it cannot freeze the menu or the interface, and the open
   menu keeps the last stored rows.
+- *A failed click.* The message is the first line of the error stream that starts "prowlet: ", with the folders taken
+  out of any path (the file's name stays) and cut to 240 characters. A failure without such a line (a crash) says "That
+  did not work. Run prowlet doctor in Terminal.", and a command that cannot be started says "PRowlet could not be
+  started. Run prowlet menubar install in Terminal." The alert is a separate `osascript` given the message as an
+  argument, never as script text, so the applet's timer and poll go on while it shows; a later failure is dropped while
+  one is up, and it gives up after 60 seconds. Quit ends whatever command or alert is still running.
+- *Updates.* The menu's words come from the installed `prowlet`, so an owl built by an earlier version shows them at
+  its next poll. The applet itself is rebuilt only by `prowlet menubar install` (or `prowlet init`); `service install`
+  and `restart` leave it, and `menubar status` and `doctor` report a source that differs.
 - *The pipe is drained.* The model's output is read to its end in the background while the command runs
   (`readToEndOfFileInBackgroundAndNotify`), so a large output cannot fill the pipe and block `prowlet`. The only bound is
   the 10 seconds above.

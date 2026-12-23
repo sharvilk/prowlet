@@ -73,7 +73,9 @@ prowlet --version
 Always name the `beta` tag when you install or update. To update, run the same install
 again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
 release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
-service that is not there yet). Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
+service that is not there yet). If you have the menu bar owl, run `prowlet menubar install` after an update too: the
+owl shows the new menu text by itself, but the app that draws it is rebuilt only by that command (or `prowlet init`);
+`prowlet menubar status` and `prowlet doctor` say when it is out of date. Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
 locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. On a Mac, a changed startup file is loaded only from a screen session (Terminal on the Mac itself): over SSH, from cron or under `sudo -u` the service is restarted as it is, the file is left alone, and one line says to run `prowlet restart` at the screen.
 
 When macOS stops the service (logout, a restart, `prowlet restart` or a reload by `prowlet service install`), launchd waits up to 180 seconds
@@ -1536,6 +1538,9 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
+- **A click that fails says so.** A small alert titled PRowlet shows the command's one-line reason (no folders of a path,
+  at most 240 characters), with OK; it closes itself after a minute. One shows at a time, and the menu keeps updating
+  while it does. A click's command is ended after 60 seconds, which is not reported as a failure.
 - **Your settings apply.** With `[window] enabled = false` the status line says the window is off (unless a review is
   running or the daily limit is reached) and no row opens it; the rest of the menu works. Quit ends only the owl until the next login.
 - **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl, names `prowlet doctor` and still offers Quit. Run
