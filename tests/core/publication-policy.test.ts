@@ -11,6 +11,7 @@ import {
   firstSensitiveKind,
   isHashesOnly,
   isOrdinaryFile,
+  kindsOfPath,
   sensitiveKind,
 } from '../../src/core/publication-files.js'
 import {
@@ -2179,6 +2180,112 @@ describe('agent-config and install-time files, and the other additions', () => {
     for (const p of ['docs/cursor.md', 'src/mcp.ts', 'src/cursor/x.ts', 'mcp.json', 'bunfig.ts']) {
       assert.equal(kind(p), null, p)
     }
+  })
+
+  it('Aider conventions and Cline memory-bank files are instructions, in any case and at any depth', () => {
+    for (const p of [
+      'CONVENTIONS.md',
+      'conventions.md',
+      'Conventions.MD',
+      'docs/CONVENTIONS.md',
+      'packages/x/CONVENTIONS.md',
+      '/./CONVENTIONS.md',
+      'CONVENTIONſ.md',
+      'memory-bank/projectbrief.md',
+      'Memory-Bank/activeContext.md',
+      'MEMORY-BANK/notes.txt',
+      'packages/x/memory-bank/deep/progress.md',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
+    }
+    for (const p of [
+      'docs/memory-bank-guide.md',
+      'CONVENTIONS.txt',
+      'docs/conventions-guide.md',
+      'src/memory-bank.ts',
+      'memory-bank.md',
+      'src/conventions.ts',
+      'docs/my-memory-bank/x.md',
+      'docs/aider.conf.yml.md',
+      'aider.conf.yml',
+      'docs/.aider.conf.yml.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
+  it('.aider.conf.yml is an instruction file at any depth and in any case, and no other kind claims it', () => {
+    for (const p of [
+      '.aider.conf.yml',
+      'packages/x/.aider.conf.yml',
+      '.AIDER.conf.YML',
+      '/./.aider.conf.yml',
+      'sub\\.aider.conf.yml',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      assert.deepEqual(kindsOfPath(p), ['review-instructions'], p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
+    }
+  })
+
+  it('.cline/, .agents/skills/, cline_docs/ and .aider.model.settings.yml are instructions at any depth and case', () => {
+    for (const p of [
+      '.cline/rules/style.md',
+      '.cline/hooks/PreToolUse',
+      '.cline/skills/x/SKILL.md',
+      'packages/x/.cline/rules/a.md',
+      '.CLINE/Rules/a.md',
+      '.clinerules/rules.md',
+      '.agents/skills/x/SKILL.md',
+      'packages/x/.agents/skills/y/notes.md',
+      '.AGENTS/Skills/x.md',
+      'cline_docs/projectbrief.md',
+      'packages/x/cline_docs/progress.md',
+      'Cline_Docs/a.md',
+      '.aider.model.settings.yml',
+      'packages/x/.aider.model.settings.yml',
+      '.AIDER.model.settings.YML',
+      '.cline\\rules\\a.md',
+    ]) {
+      assert.equal(kind(p), 'review-instructions', p)
+      assert.deepEqual(kindsOfPath(p), ['review-instructions'], p)
+      const d = onHold({ ...base(), files: [file(p)] })
+      assert.equal(reasonOf(d), 'sensitive_files', p)
+    }
+    for (const p of [
+      'docs/cline_docs-guide.md',
+      'docs/my-cline_docs/x.md',
+      'src/cline_docs.ts',
+      'src/.agents-old/x',
+      'src/.agents-old/skills/x.md',
+      'docs/agents/skills/x.md',
+      'docs/.agents.md',
+      '.agents/notes.md',
+      'src/.agents/config.json',
+      'src/.cline-old/x.md',
+      'src/.clinerules-old/x.md',
+      'docs/cline/rules/a.md',
+      'aider.model.settings.yml',
+      'docs/.aider.model.settings.yml.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
+  it('memory-bank files held in application code, in a rename on either side, and with backslashes', () => {
+    assert.equal(kind('src/memory-bank/x.ts'), 'review-instructions')
+    const into = sensitiveKind(file('memory-bank/x.md', { oldPath: 'docs/x.md' }))
+    assert.equal(into, 'review-instructions', 'a rename into memory-bank/')
+    const out = sensitiveKind(file('docs/x.md', { oldPath: 'memory-bank/x.md' }))
+    assert.equal(out, 'review-instructions', 'a rename out of memory-bank/')
+    const conv = sensitiveKind(file('docs/x.md', { oldPath: 'CONVENTIONS.md' }))
+    assert.equal(conv, 'review-instructions', 'a rename out of CONVENTIONS.md')
+    assert.equal(kind('memory-bank\\x.md'), 'review-instructions', 'a backslash path')
+    assert.equal(kind('packages\\x\\memory-bank\\y.md'), 'review-instructions')
+    assert.equal(kind('docs\\memory-bank-guide.md'), null)
   })
 
   it('install-time config and manifests', () => {

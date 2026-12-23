@@ -65,6 +65,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   listed as written. Everything from the intent check, and every
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+- `CONVENTIONS.md` (Aider's conventions file) and every file under a `memory-bank/` folder (Cline's memory bank) are
+  now treated like `AGENTS.md`: a change to one needs your own approval, and the extra pass that opens unread
+  documentation files never counts them as plain documentation. The names match in any letter case, and a
+  `memory-bank/` folder inside application code is held too, which errs toward your own approval. A change to
+  `.aider.conf.yml` is held as well: it is the file that makes Aider load `CONVENTIONS.md`, and it can run commands.
+  So are `.aider.model.settings.yml` (its `extra_params` go into the model call), anything under `.cline/` (Cline's
+  rules, skills and hooks, which run commands), anything under `.agents/skills/` (skills Cline reads) and anything
+  under `cline_docs/` (the folder the first Cline memory-bank instructions used). Other names, such as
+  `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
 - A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
   minutes from when PRowlet first saw the pull request. A push of a new head in that time starts the wait again (a head PRowlet already had, such as a force-push undone, does not wait a second time), so a burst of
   pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
