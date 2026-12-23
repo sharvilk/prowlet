@@ -5,13 +5,16 @@
 //        ▼  the follow-up pass (panel.ts) answers the most severe ones at the commit being reviewed: fixed (cited), still, unsure
 //   settleEarlier ──► entries (how each one stands) + the findings that stay open
 //        │
+//        ▼  joinLinkedEarlier: findings the record links as one problem become one entry, asked about once
+//        │
 //        ▼  carryEarlier: a finding that stays open joins this review's blocking findings, questions, holding refuted
 //           findings or lowered nits (as it held before), folded into a finding of this review that reports the same thing
 //
 // A finding is cleared only by a `fixed` answer that cites a path the pass opened, for a finding whose own file (or the
 // file it was renamed to) the pass opened, or whose file the diff shows deleted. Otherwise it is carried: a missing
 // answer, an answer with nothing cited, a finding the pass never mentioned or was never asked about, and a pass that
-// gives no usable answer all leave it open. A hard failure of the pass ends the review with no record, so the earlier
+// gives no usable answer all leave it open. A finding the pass says is one problem with a new finding is linked to
+// it (linkEarlier), so it counts once. A hard failure of the pass ends the review with no record, so the earlier
 // record stays the newest. Pure code: the pass itself is in panel.ts.
 
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
@@ -25,6 +28,8 @@ import {
   scrubText,
 } from './findings.js'
 import type { Category, Severity } from './findings.js'
+import { linkedSets } from './linkedSets.js'
+import type { SamePair } from './linkedSets.js'
 import type { FollowupAnswer } from './passOutput.js'
 import type {
   DismissedFinding,
@@ -34,6 +39,7 @@ import type {
   LensName,
   PanelFinding,
   RaisedDismissal,
+  FixedCounts,
 } from './panelResult.js'
 import { loweredNitsHold, refutedTraceHolds } from './publication-policy.js'
 import type { StoredReviewRecord } from './watch-ports.js'
@@ -68,7 +74,17 @@ export type EarlierFinding = {
   asideNote?: string
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
   storedIds?: readonly string[]
+  /**
+   * Set when the record links findings with different titles as one problem (`joinLinkedEarlier`): each of them as it
+   * stood, the first one first. The entry is asked about once, and each part is carried as its own finding, linked to
+   * the first, so the record keeps every title, file and fingerprint and the posted review folds them again.
+   */
+  parts?: readonly EarlierFinding[]
 }
+
+/** The findings an entry stands for: its parts, or itself. */
+export const partsOf = (earlier: EarlierFinding): readonly EarlierFinding[] =>
+  earlier.parts ?? [earlier]
 
 /** The lenses a stored finding can name. */
 const FINDING_LENSES = [
@@ -258,17 +274,118 @@ function kindOf(
   return holds ? 'refuted' : null
 }
 
+const lensOfSet = (
+  set: readonly { category: string; lens: LensName }[],
+  own: LensName,
+): LensName => {
+  if (set.some((one) => isSecurityFinding(one.category, one.lens))) return 'security'
+  return set.some((one) => one.lens === 'intent') ? 'intent' : own
+}
+
+/** Where a kind is shown, best first: the order the fold keeps one member of a set by. */
+const KIND_SECTION: Record<EarlierKind, number> = {
+  blocking: 0,
+  question: 1,
+  lowered: 2,
+  refuted: 3,
+}
+
+const bySeverityThenKind = (a: EarlierFinding, b: EarlierFinding): number =>
+  SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+  KIND_RANK[b.kind] - KIND_RANK[a.kind]
+
+/** One entry for the findings of one problem: the highest severity, the firmest kind, the heaviest lens, the claim tag. */
+function oneProblem(entries: readonly EarlierFinding[]): EarlierFinding {
+  const [first, ...rest] = [...entries].sort(
+    (a, b) => KIND_SECTION[a.kind] - KIND_SECTION[b.kind] || bySeverityThenKind(a, b),
+  ) as [EarlierFinding, ...EarlierFinding[]]
+  if (rest.length === 0) return first
+  const parts = [first, ...rest]
+  const firmest = [...parts].sort((a, b) => KIND_RANK[b.kind] - KIND_RANK[a.kind])[0]
+  return {
+    ...first,
+    severity: [...parts].sort(bySeverityThenKind)[0]?.severity ?? first.severity,
+    kind: firmest?.kind ?? first.kind,
+    lens: lensOfSet(parts, first.lens),
+    claim: parts.some((part) => part.claim),
+    verified: parts.every((part) => part.verified),
+    storedIds: parts.flatMap((part) => part.storedIds ?? []),
+    parts,
+  }
+}
+
+/**
+ * Joins the earlier findings the record links as one problem, whatever their titles, by the rules posting folds by
+ * (see linkedSets.ts). A chain may run through a finding that is not listed here (a plain nit, a dismissed one). Call
+ * it after the owner's dismissals and notes are taken out, so a problem is set aside only finding by finding: what is
+ * left of it still holds.
+ */
+export function joinLinkedEarlier(
+  earlier: readonly EarlierFinding[],
+  record: Pick<StoredReviewRecord, 'findings'> | null,
+): EarlierFinding[] {
+  const stored = (record?.findings ?? []).map((kept) => {
+    const severity = SEVERITIES.find((candidate) => candidate === kept.severity) ?? HEAVIEST
+    const section = kept.kept ? (isAboveNit(severity) ? 0 : 2) : kept.verdict === 'unsure' ? 1 : 3
+    return {
+      finding: { id: kept.id, severity, anchor: 'general' as const, line: null },
+      section,
+    }
+  })
+  const pairs: SamePair[] = (record?.findings ?? []).flatMap((kept) =>
+    kept.sameAs === undefined ? [] : [[kept.id, kept.sameAs] as const],
+  )
+  const parent = earlier.map((_, index) => index)
+  const root = (index: number): number => {
+    let at = index
+    while (parent[at] !== at) at = parent[at] as number
+    return at
+  }
+  for (const set of linkedSets(stored, pairs)) {
+    const ids = new Set(set.map((member) => member.finding.id))
+    const holding = earlier.flatMap((entry, index) =>
+      (entry.storedIds ?? []).some((id) => ids.has(id)) ? [index] : [],
+    )
+    for (const index of holding) parent[root(index)] = root(holding[0] as number)
+  }
+  const groups = new Map<number, EarlierFinding[]>()
+  earlier.forEach((entry, index) => {
+    groups.set(root(index), [...(groups.get(root(index)) ?? []), entry])
+  })
+  const joined = [...groups.values()].map(oneProblem).sort(bySeverityThenKind)
+  // The other parts of a joined entry are numbered after the entries: each is a finding of its own when carried.
+  let next = joined.length
+  return joined.map((entry, index) => {
+    const id = `E${index + 1}`
+    if (entry.parts === undefined) return { ...entry, id }
+    const parts = entry.parts.map((part, at) => ({ ...part, id: at === 0 ? id : `E${++next}` }))
+    return { ...entry, id, parts }
+  })
+}
+
+/** The most other findings of one problem the follow-up pass is shown beside the first. */
+const MAX_PARTS_SHOWN = 10
+
 /** What the follow-up pass is shown of each earlier finding. */
 export const forFollowup = (
   earlier: readonly EarlierFinding[],
-): Pick<EarlierFinding, 'id' | 'severity' | 'category' | 'path' | 'title' | 'body'>[] =>
-  earlier.map(({ id, severity, category, path, title, body }) => ({
+): (Pick<EarlierFinding, 'id' | 'severity' | 'category' | 'path' | 'title' | 'body'> & {
+  also?: Pick<EarlierFinding, 'path' | 'title' | 'body'>[]
+})[] =>
+  earlier.map(({ id, severity, category, path, title, body, parts }) => ({
     id,
     severity,
     category,
     path,
     title,
     body,
+    ...(parts === undefined
+      ? {}
+      : {
+          also: parts
+            .slice(1, 1 + MAX_PARTS_SHOWN)
+            .map((part) => ({ path: part.path, title: part.title, body: part.body })),
+        }),
   }))
 
 /** The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. */
@@ -334,6 +451,8 @@ export type Settled = {
   entries: EarlierEntry[]
   /** The findings that are still there, as findings of this review: they join its blocking findings, questions, refuted findings or nits as they held before. */
   open: PanelFinding[]
+  /** The open findings the follow-up pass called one problem with a finding of this review (`from` in `open`, `to` among the new ones); see `linkEarlier`. */
+  links: { from: string; to: string }[]
 }
 
 /**
@@ -346,26 +465,80 @@ export function settleEarlier(input: {
   answers: ReadonlyMap<string, FollowupAnswer> | null
   founded: (earlier: EarlierFinding, cited: string) => boolean
 }): Settled {
-  const settled: Settled = { entries: [], open: [] }
+  const settled: Settled = { entries: [], open: [], links: [] }
   for (const earlier of input.earlier) {
     const given = input.answers?.get(earlier.id)
     const cited = given === undefined ? '' : citedText(given.cited)
+    const parts = partsOf(earlier)
     let status: EarlierStatus = 'still'
-    if (given?.answer === 'fixed' && cited !== '' && input.founded(earlier, cited)) status = 'fixed'
+    // A problem found in several places is fixed only when the fix stands for every one of them.
+    if (
+      given?.answer === 'fixed' &&
+      cited !== '' &&
+      parts.every((part) => input.founded(part, cited))
+    )
+      status = 'fixed'
     else if (given?.answer === 'unsure' && earlier.kind === 'blocking') status = 'unsure'
     // An earlier question stays a question: the check never turns it into a blocking finding.
     if (status === 'still' && earlier.kind === 'question') status = 'unsure'
+    const alsoKeys = [...new Set(parts.map((part) => part.key))].filter(
+      (key) => key !== earlier.key,
+    )
     settled.entries.push({
       key: earlier.key,
+      ...(alsoKeys.length === 0 ? {} : { alsoKeys }),
       title: earlier.title,
       path: earlier.path,
       severity: earlier.severity,
       status,
       cited,
     })
-    if (status !== 'fixed') settled.open.push(carriedFinding(earlier, status === 'unsure'))
+    if (status === 'fixed') continue
+    for (const part of parts) {
+      const carried = carriedFinding(part, status === 'unsure')
+      if (earlier.parts !== undefined) {
+        // Whichever part the review keeps or the owner leaves, it weighs as the whole problem did.
+        carried.lens = lensOfSet(parts, carried.lens)
+        carried.source = { pass: 'reviewer', lens: carried.lens }
+        if (earlier.claim) carried.claim = true
+        if (part.id !== earlier.id) carried.sameAs = earlier.id
+      }
+      settled.open.push(carried)
+    }
+    // A question never joins a finding that stands, so only an answer of "still there" can link one.
+    if (status === 'still' && given?.sameAs !== undefined) {
+      settled.links.push({ from: earlier.id, to: given.sameAs })
+    }
   }
   return settled
+}
+
+/**
+ * Links each open earlier finding the follow-up pass matched to a new one, when that one still stands in `blocking`;
+ * the posted review then folds the two into one entry. The new finding takes on the severity, the security or intent
+ * weight and the claim tag of what folds into it, so folding never lowers what the approval sees. A link to a finding
+ * that does not stand (refuted, a question, a nit, set aside, never reported) does nothing.
+ */
+export function linkEarlier(lists: ReviewLists, links: Settled['links']): void {
+  const all = [...lists.blocking, ...lists.dropped, ...lists.nits]
+  for (const { from, to } of links) {
+    const target = lists.blocking.find((finding) => finding.id === to && to.startsWith('F'))
+    const source = all.find((finding) => finding.id === from)
+    if (target === undefined || source === undefined) continue
+    source.sameAs = target.id
+    const joined = [source, ...all.filter((finding) => finding.sameAs === source.id)]
+    for (const one of joined) {
+      // A refuted finding's severity is not one the posted entry takes on, here as when posting folds.
+      if (
+        one.verdict !== 'refuted' &&
+        SEVERITIES.indexOf(one.severity) > SEVERITIES.indexOf(target.severity)
+      ) {
+        target.severity = one.severity
+      }
+      if (one.claim === true) target.claim = true
+    }
+    target.lens = lensOfSet([target, ...joined], target.lens)
+  }
 }
 
 /** The earlier finding as a finding of this review: at its earlier severity, in the body's list, not inline (its line has moved). */
@@ -408,6 +581,43 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
 const fingerprintOfFinding = (finding: PanelFinding): string =>
   fingerprintOf(finding.path, finding.category, finding.title)
 
+/**
+ * Counts what became of the "fixed" answers, one per earlier finding. `first` and `final` are the answers of the first
+ * try and after the second; `accepted` says whether the final citation stands; `notOpened` whether a file the finding
+ * names was left unopened.
+ */
+export function countFixed(input: {
+  asked: readonly EarlierFinding[]
+  first: ReadonlyMap<string, FollowupAnswer>
+  final: ReadonlyMap<string, FollowupAnswer>
+  askedAgain: number
+  accepted: (earlier: EarlierFinding, cited: string) => boolean
+  notOpened: (earlier: EarlierFinding) => boolean
+}): FixedCounts {
+  const counts: FixedCounts = {
+    answeredFixed: 0,
+    accepted: 0,
+    noFileOpened: 0,
+    nothingCited: 0,
+    contradicted: 0,
+    askedAgain: input.askedAgain,
+  }
+  for (const earlier of input.asked) {
+    const first = input.first.get(earlier.id)
+    const final = input.final.get(earlier.id)
+    const contradicted = first?.contradicted === true || final?.contradicted === true
+    if (first?.answer !== 'fixed' && final?.answer !== 'fixed' && !contradicted) continue
+    counts.answeredFixed++
+    const cited = final === undefined ? '' : citedText(final.cited)
+    if (final?.answer === 'fixed' && cited !== '' && input.accepted(earlier, cited))
+      counts.accepted++
+    else if (contradicted) counts.contradicted++
+    else if (cited !== '' && input.notOpened(earlier)) counts.noFileOpened++
+    else counts.nothingCited++
+  }
+  return counts
+}
+
 export type ReviewLists = {
   blocking: PanelFinding[]
   dropped: PanelFinding[]
@@ -427,7 +637,11 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     dropped: [...lists.dropped],
     nits: [...lists.nits],
   }
+  // A finding folded into an identical new one here takes its parts' links with it.
+  const foldedInto = new Map<string, string>()
   for (const earlier of settled.open) {
+    const to = earlier.sameAs === undefined ? undefined : foldedInto.get(earlier.sameAs)
+    if (to !== undefined) earlier.sameAs = to
     const same = out.blocking.find(
       (finding) =>
         fingerprintOfFinding(finding) === fingerprintOfFinding(earlier) &&
@@ -443,11 +657,12 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
       into.push(earlier)
       continue
     }
+    foldedInto.set(earlier.id, same.id)
     if (SEVERITIES.indexOf(earlier.severity) > SEVERITIES.indexOf(same.severity)) {
       same.severity = earlier.severity
     }
     if (earlier.claim === true) same.claim = true
-    if (earlier.lens === 'security' || earlier.lens === 'intent') same.lens = earlier.lens
+    same.lens = lensOfSet([same, earlier], same.lens)
   }
   return out
 }

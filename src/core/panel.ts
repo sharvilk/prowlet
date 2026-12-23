@@ -47,6 +47,9 @@ import type { ParsedDiff } from './diffParse.js'
 import {
   askedOf,
   carryEarlier,
+  countFixed,
+  linkEarlier,
+  partsOf,
   fateOf,
   fixStands,
   forFollowup,
@@ -82,6 +85,7 @@ import type { FollowupAnswer } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
+  FixedCounts,
   DismissedFinding,
   Examiner,
   NoteAsideFinding,
@@ -353,6 +357,9 @@ function findingsAllowApproval(blocking: readonly PanelFinding[], mode: Approval
       !isIntentFinding(finding.lens, finding.claim, finding.severity),
   )
 }
+
+/** The most new findings the follow-up check is shown, most severe first. */
+const MAX_NEW_SHOWN = 50
 
 type Work = { finding: PanelFinding }
 
@@ -764,6 +771,8 @@ async function runPasses(
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
   let followupOpened: ReadonlySet<string> = new Set()
+  // The second try of the follow-up check answered these findings from its own Reads.
+  let openedByFinding: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
   const spellings = realRoot === undefined ? root : [root, realRoot]
 
@@ -928,6 +937,7 @@ async function runPasses(
     parse: (text: string) => Result<A>,
     model?: string | null,
     effort?: Effort,
+    noteUnfinished = true,
   ): Promise<
     | { stop: PanelReviewResult }
     | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
@@ -945,7 +955,7 @@ async function runPasses(
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
     }
-    lensRecords.push({ lens: name, ran: false, why: 'did not finish' })
+    if (noteUnfinished) lensRecords.push({ lens: name, ran: false, why: 'did not finish' })
     return null
   }
 
@@ -1129,43 +1139,132 @@ async function runPasses(
     }
   }
 
-  // The follow-up check: the most severe earlier findings of the pull request, answered at this commit. It runs after
-  // the lenses and before the cross-examination, so its answers are never shown to a lens and never steer the verifier.
-  // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
-  // stays open; so does every one beyond the cap, which is not asked about.
-  let answers: ReadonlyMap<string, FollowupAnswer> | null = null
-  if (asked.length > 0) {
-    const followup = await optionalPass(
-      'followup',
-      followupPrompt(authorText, forFollowup(asked)),
-      options.verifyTimeoutMs,
-      ['followup', 'cross', 'verifier', ...tb],
-      (text) =>
-        parseFollowup(
-          text,
-          asked.map((finding) => finding.id),
-        ),
-    )
-    if (followup !== null && 'stop' in followup) return followup.stop
-    if (followup !== null) {
-      signals = addSignals(signals, followup.answer.signals)
-      followupOpened = filesRead(followup.ran.value.toolCalls, spellings)
-      answers = followup.answer.byId
-      lensRecords.push({
-        lens: 'followup',
-        ran: true,
-        findings: asked.length,
-        costUsd: followup.ran.chargedUsd,
-        readCalls: readCount(followup.ran.value.toolCalls),
-      })
-    }
-  }
-
+  // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)
   work.forEach((item, index) => {
     item.finding.id = `F${index + 1}`
   })
   for (const item of work) settle(item)
+
+  // The follow-up check: the most severe earlier findings of the pull request, answered at this commit. It runs after
+  // the lenses and before the cross-examination, so its answers are never shown to a lens and never steer the verifier.
+  // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
+  // stays open; so does every one beyond the cap, which is not asked about.
+  let answers: ReadonlyMap<string, FollowupAnswer> | null = null
+  let checked: FixedCounts | undefined
+  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
+  const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
+    fixStands({
+      path: part.path,
+      cited,
+      opened,
+      fate: fateOf(diff, part.path),
+      deletedBefore: part.deletedBefore,
+    })
+  /** The files an earlier finding names that a `fixed` needs opened and were not: empty when nothing more would help. */
+  const unopened = (earlierOne: EarlierFinding): string[] => {
+    const paths: string[] = []
+    for (const part of partsOf(earlierOne)) {
+      const fate = fateOf(diff, part.path)
+      if (fate.kind === 'deleted' && !part.deletedBefore) continue
+      const own = fate.kind === 'renamed' ? fate.to : part.path
+      if (followupOpened.has(comparablePath(own))) continue
+      // A file the checkout does not hold cannot be opened, however often it is asked.
+      if (!regularFiles.has(comparablePath(own))) return []
+      paths.push(own)
+    }
+    return [...new Set(paths)]
+  }
+  if (asked.length > 0) {
+    const reported = work
+      .map((item) => item.finding)
+      .filter((finding) => isAboveNit(finding.severity))
+      .sort(
+        (a, b) =>
+          SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+          idNumber(a.id) - idNumber(b.id),
+      )
+      .slice(0, MAX_NEW_SHOWN)
+    const followUpPass = (subjects: readonly EarlierFinding[], mustOpen: readonly string[]) =>
+      optionalPass(
+        'followup',
+        followupPrompt(authorText, forFollowup(subjects), { found: reported, mustOpen }),
+        options.verifyTimeoutMs,
+        ['followup', 'cross', 'verifier', ...tb],
+        (text) =>
+          parseFollowup(
+            text,
+            subjects.map((finding) => finding.id),
+          ),
+        undefined,
+        undefined,
+        // A second try that does not finish is not the check failing: its first answers stand.
+        mustOpen.length === 0,
+      )
+    const followup = await followUpPass(asked, [])
+    if (followup !== null && 'stop' in followup) return followup.stop
+    if (followup !== null) {
+      signals = addSignals(signals, followup.answer.signals)
+      followupOpened = filesRead(followup.ran.value.toolCalls, spellings)
+      const first = followup.answer.byId
+      const byId = new Map(first)
+      answers = byId
+      const record = {
+        lens: 'followup' as const,
+        ran: true as const,
+        findings: asked.length,
+        costUsd: followup.ran.chargedUsd,
+        readCalls: readCount(followup.ran.value.toolCalls),
+      }
+      lensRecords.push(record)
+
+      // A `fixed` for a file that was not opened gets one more try, told which files to open.
+      const openedFor = new Map<string, ReadonlySet<string>>()
+      const again = asked.filter((one) => {
+        const given = first.get(one.id)
+        return given?.answer === 'fixed' && given.cited !== '' && unopened(one).length > 0
+      })
+      let retried = 0
+      if (
+        again.length > 0 &&
+        (options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd)
+      ) {
+        retried = again.length
+        const second = await followUpPass(again, [...new Set(again.flatMap(unopened))])
+        if (second !== null && 'stop' in second) return second.stop
+        if (second !== null) {
+          signals = addSignals(signals, second.answer.signals)
+          record.costUsd += second.ran.chargedUsd
+          record.readCalls += readCount(second.ran.value.toolCalls)
+          const opened = filesRead(second.ran.value.toolCalls, spellings)
+          for (const [id, answer] of second.answer.byId) {
+            byId.set(id, answer)
+            openedFor.set(id, opened)
+          }
+        }
+      }
+      checked = countFixed({
+        asked,
+        first,
+        final: byId,
+        askedAgain: retried,
+        accepted: (one, cited) =>
+          partsOf(one).every((part) =>
+            stands(part, cited, openedFor.get(one.id) ?? followupOpened),
+          ),
+        notOpened: (one) => {
+          const opened = openedFor.get(one.id) ?? followupOpened
+          return partsOf(one).some((part) => {
+            const fate = fateOf(diff, part.path)
+            if (fate.kind === 'deleted' && !part.deletedBefore) return false
+            return !opened.has(comparablePath(fate.kind === 'renamed' ? fate.to : part.path))
+          })
+        },
+      })
+      openedByFinding = openedFor
+    }
+  }
+
   const prompted = (): Finding[] => work.map((item) => item.finding)
 
   if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
@@ -1366,18 +1465,14 @@ async function runPasses(
       }
     }
   }
-  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
+  const openedOf = (part: EarlierFinding): ReadonlySet<string> => {
+    const entry = earlier.find((one) => partsOf(one).some((other) => other.id === part.id))
+    return openedByFinding.get(entry?.id ?? '') ?? followupOpened
+  }
   const settled = settleEarlier({
     earlier,
     answers,
-    founded: (finding, cited) =>
-      fixStands({
-        path: finding.path,
-        cited,
-        opened: followupOpened,
-        fate: fateOf(diff, finding.path),
-        deletedBefore: finding.deletedBefore,
-      }),
+    founded: (part, cited) => stands(part, cited, openedOf(part)),
   })
   const carried = carryEarlier(settled, {
     blocking,
@@ -1394,6 +1489,8 @@ async function runPasses(
       ? { lists: aside.lists, aside: [], refused: [], carried: [] }
       : noteStep(options.notes, aside.lists, all, groups, options, setAside)
   const noteAside = [...byNotes.aside, ...byNotes.carried]
+  // Last, so that a new finding takes an earlier one in only when it still stands.
+  linkEarlier(byNotes.lists, settled.links)
   blocking = byNotes.lists.blocking
   dropped = byNotes.lists.dropped
   // A group that held only because of a set-aside finding no longer holds.
@@ -1475,7 +1572,14 @@ async function runPasses(
       passes: passRecords.length,
       costUsd: spentUsd,
       signals,
-      ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
+      ...(settled.entries.length === 0
+        ? {}
+        : {
+            earlier: {
+              entries: settled.entries,
+              ...(checked === undefined ? {} : { checked }),
+            },
+          }),
       ...(setAside.length === 0 ? {} : { dismissed: setAside }),
       ...(aside.raised.length === 0 ? {} : { dismissedRaised: aside.raised }),
       ...(noteAside.length === 0 ? {} : { noteAside }),

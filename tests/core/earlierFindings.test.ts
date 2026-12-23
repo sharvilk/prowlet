@@ -13,6 +13,7 @@ import {
   fateOf,
   fingerprintOf,
   fixStands,
+  joinLinkedEarlier,
   restatusGroups,
   setAsideDismissed,
   settleEarlier,
@@ -20,8 +21,9 @@ import {
 } from '../../src/core/earlierFindings.js'
 import { DEFAULT_REQUEST_LEVELS, requests } from '../../src/core/changeRequest.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
-import { unfinishedNote } from '../../src/core/command-turn.js'
+import { followUpNote, unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { fixedKeysAfter } from '../../src/core/changeRequests.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
@@ -139,17 +141,20 @@ const request: PanelRequest = {
   changedFiles: ['src/a.ts', 'src/b.ts'],
 }
 
-type Answer = { id: string; answer: string; cited?: string }
+type Answer = { id: string; answer: string; cited?: string; same_as?: string }
 type FollowupReply =
+  | { timedOut: true }
   | { answers: Answer[]; reads?: ReadOf[] }
   | { raw: string; reads?: ReadOf[] }
-  | ((ids: string[]) => { answers: Answer[]; reads?: ReadOf[] })
+  | ((ids: string[], prompt: string) => FollowupReply)
 
 type Spec = {
   earlier: EarlierFinding[]
   followup: FollowupReply
   /** What the correctness lens finds anew. */
   found?: unknown[]
+  /** The verifier's word on a finding, by title; confirmed when it says nothing. */
+  verdicts?: Record<string, 'refuted' | 'unsure'>
   /** The paths the checkout holds; every changed file when left out. */
   files?: string[]
   /** Replaces parts of the pull request the panel reviews (the diff, the changed files, a cut-off diff). */
@@ -182,8 +187,9 @@ async function review(spec: Spec) {
       }
       if (prompt.startsWith(FOLLOWUP_START)) {
         passes.push('followup')
-        const given =
-          typeof spec.followup === 'function' ? spec.followup(idsIn(prompt)) : spec.followup
+        let given = spec.followup
+        while (typeof given === 'function') given = given(idsIn(prompt), prompt)
+        if ('timedOut' in given) return { ...ranOf(''), timedOut: true }
         const reads = given.reads ?? ['src/a.ts']
         return ranOf(
           built('raw' in given ? given.raw : JSON.stringify({ answers: given.answers }), reads),
@@ -203,7 +209,7 @@ async function review(spec: Spec) {
         passes.push('verifier')
         const verdicts = promptFindings(prompt).map((f) => ({
           id: f.id,
-          verdict: 'confirmed',
+          verdict: spec.verdicts?.[(f as { title?: string }).title ?? ''] ?? 'confirmed',
           rests_on: 'code',
           reason: 'the code is as described',
         }))
@@ -2749,5 +2755,341 @@ describe('a carried finding keeps the verdict it was given when it was written',
       }
     }
     assert.equal(seen, 2 * 4 * 5 * 4 * 3)
+  })
+})
+
+const LINKED_THREE = [
+  { id: 'F1', text: 'The count is off by one\nThe last page is dropped.' },
+  { id: 'F2', text: 'Final row never listed\nAn exact multiple loses its page.', sameAs: 'F1' },
+  {
+    id: 'F3',
+    text: 'Pager stops early\nThe loop ends one short.',
+    sameAs: 'F2',
+    severity: 'major',
+  },
+]
+
+const joinedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
+  const findings = records.map((over) => keptOf(over))
+  return joinLinkedEarlier(earlierFindingsOf({ findings }), { findings })
+}
+
+/** A new finding as a lens reports it. */
+let reportedCount = 0
+const reported = (title: string, over: Record<string, unknown> = {}): unknown => ({
+  id: `L${(reportedCount += 1)}`,
+  severity: 'minor',
+  category: 'correctness',
+  path: 'src/a.ts',
+  line: 11,
+  title,
+  body: `${title}: the code does the wrong thing.`,
+  ...over,
+})
+
+/** The id this review gave the new finding with a title, read from the follow-up prompt. */
+const newIdOf = (prompt: string, title: string): string => {
+  const shown = /This review's findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+  const list = JSON.parse(shown?.[2] ?? '[]') as { id: string; title: string }[]
+  const id = list.find((one) => one.title === title)?.id
+  assert.ok(id, `the prompt lists ${title}`)
+  return id
+}
+
+const stillSameAs =
+  (title: string): FollowupReply =>
+  (ids, prompt) => ({
+    answers: ids.map((id) => ({
+      id,
+      answer: 'still',
+      cited: 'src/a.ts:11 as before',
+      same_as: newIdOf(prompt, title),
+    })),
+  })
+
+const verdictOf = (panel: PanelResult) => {
+  const result = panelVerdict(panel)
+  assert.ok(result.ok)
+  if (!result.ok) throw new Error('unreachable')
+  return result
+}
+
+const keptRecordOf = (panel: PanelResult) =>
+  buildReviewRecord({
+    job: {
+      jobId: 1,
+      repo: { owner: 'acme', name: 'api' },
+      number: 7,
+      headSha: SHA,
+      baseSha: SHA,
+    } as ReviewJob,
+    panel,
+    passUsage: [],
+    step: {},
+    now: 1,
+  })
+
+describe('findings the record links are one earlier finding', () => {
+  it('joins three linked findings with different titles, at the highest severity', () => {
+    const list = joinedOf(...LINKED_THREE)
+    assert.equal(list.length, 1)
+    assert.equal(list[0]?.severity, 'major')
+    assert.deepEqual(
+      list[0]?.parts?.map((part) => part.id),
+      ['E1', 'E2', 'E3'],
+    )
+    assert.deepEqual([...(list[0]?.storedIds ?? [])].sort(), ['F1', 'F2', 'F3'])
+  })
+
+  it('keeps the unmet claim and the security weight of any part', () => {
+    const [one] = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', sameAs: 'F1', category: 'security', claim: true },
+    )
+    assert.equal(one?.lens, 'security')
+    assert.equal(one?.claim, true)
+  })
+
+  it('does not join two different bugs in one file with similar titles', () => {
+    const list = joinedOf(
+      { id: 'F1', text: 'The loop skips a row\nThe last page.' },
+      { id: 'F2', text: 'The loop skips a row twice\nThe first page.' },
+    )
+    assert.equal(list.length, 2)
+  })
+
+  it('never joins a question to a standing finding, nor lets a refuted one bridge two', () => {
+    const asked = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', sameAs: 'F1', kept: false, verdict: 'unsure' },
+    )
+    assert.equal(asked.length, 2)
+    const bridged = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.' },
+      { id: 'F3', text: 'Three\nC.', sameAs: 'F1', kept: false, verdict: 'refuted' },
+      { id: 'F4', text: 'Four\nD.', sameAs: 'F2', kept: false, verdict: 'refuted' },
+    )
+    assert.equal(bridged.filter((entry) => entry.kind === 'blocking').length, 2)
+  })
+
+  it('counts one "fixed" for the joined problem, and keeps every part while it is open', async () => {
+    const fixed = await review({
+      earlier: joinedOf(...LINKED_THREE),
+      followup: { answers: [FIXED('E1')] },
+    })
+    assert.deepEqual(
+      fixed.panel.earlier?.entries.map((entry) => entry.status),
+      ['fixed'],
+    )
+    assert.equal(fixed.panel.blocking.length, 0)
+    assert.equal(keptRecordOf(fixed.panel).coverage.answeredFixed?.length, 3)
+
+    const open = await review({
+      earlier: joinedOf(...LINKED_THREE),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+    })
+    assert.equal(open.panel.earlier?.entries.length, 1)
+    assert.equal(open.panel.blocking.length, 3)
+    assert.equal(verdictOf(open.panel).verdict.blocking, 1)
+    const record = keptRecordOf(open.panel)
+    const again = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(again.length, 1, 'the next review joins them again')
+    assert.equal(again[0]?.parts?.length, 3)
+  })
+
+  it('clears a problem in two files only when both were opened', async () => {
+    const earlier = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', file: 'src/b.ts', sameAs: 'F1' },
+    )
+    const followup = (reads: string[]): FollowupReply => ({ answers: [FIXED('E1')], reads })
+    const one = await review({ earlier, followup: followup(['src/a.ts']) })
+    assert.equal(one.panel.earlier?.entries[0]?.status, 'still')
+    const both = await review({ earlier, followup: followup(['src/a.ts', 'src/b.ts']) })
+    assert.equal(both.panel.earlier?.entries[0]?.status, 'fixed')
+  })
+})
+
+describe('a joined problem and what rests on single findings', () => {
+  it('stays joined for the findings left when one is dismissed, and needs every dismissal to be gone', () => {
+    const findings = LINKED_THREE.map((over) => keptOf(over))
+    const list = earlierFindingsOf({ findings })
+    const facts = { at: 1, severity: 'blocker' as const, security: false }
+    const without = (keys: string[]) => {
+      const split = splitDismissedEarlier(list, new Map(keys.map((key) => [key, facts])))
+      return joinLinkedEarlier(split.open, { findings })
+    }
+    const [, ...others] = list
+    assert.equal(without([list[0]?.key ?? ''])[0]?.parts?.length, 2)
+    assert.equal(others.length, 2)
+    assert.deepEqual(without(list.map((one) => one.key)), [])
+  })
+
+  it('lets a request for changes resting on any part be cleared by the one "fixed"', async () => {
+    const earlier = joinedOf(...LINKED_THREE)
+    const run = await review({ earlier, followup: { answers: [FIXED('E1')] } })
+    const keys = (earlier[0]?.parts ?? []).map((part) => part.key)
+    assert.deepEqual(fixedKeysAfter({ findingKeys: keys }, run.panel), keys)
+  })
+})
+
+describe('an earlier finding the follow-up check names as one with a new one', () => {
+  const OLD = { id: 'F1', text: 'Last page dropped\nThe loop ends one short.' }
+
+  it('is asked with the new findings, and counts once towards the five minors', async () => {
+    const found = ['Pager off by one', 'b', 'c', 'd', 'e'].map((title, n) =>
+      reported(title, { line: 11 + n }),
+    )
+    const apart = await review({
+      earlier: joinedOf(OLD),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      found,
+    })
+    assert.equal(verdictOf(apart.panel).verdict.blockingMinors, 6)
+    assert.equal(decisionOf(apart.panel).kind, 'comment')
+
+    const one = await review({
+      earlier: joinedOf(OLD),
+      followup: stillSameAs('Pager off by one'),
+      found,
+    })
+    assert.equal(verdictOf(one.panel).verdict.blockingMinors, 5)
+    assert.equal(decisionOf(one.panel).kind, 'approve')
+    for (const prompt of one.prompts.filter((p) => !p.startsWith(FOLLOWUP_START)))
+      assert.ok(!prompt.includes('Last page dropped'), 'no other pass sees an earlier finding')
+  })
+
+  it('keeps its own entry without same_as, even in the same file', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      found: [reported('Last page dropped twice')],
+    })
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 2)
+  })
+
+  it('still counts as security, and keeps its severity and claim, when it folds into a plain minor', async () => {
+    const run = await review({
+      earlier: joinedOf({ ...OLD, severity: 'major', category: 'security', claim: true }),
+      followup: stillSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    const { verdict } = verdictOf(run.panel)
+    assert.deepEqual(
+      [verdict.blocking, verdict.blockingMinors, verdict.blockingSecurity],
+      [1, 0, 1],
+    )
+    assert.ok(run.panel.blocking.every((one) => one.severity === 'major'))
+  })
+
+  it('keeps its own entry when the verifier refutes the new one', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: stillSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+      verdicts: { 'Pager off by one': 'refuted' },
+    })
+    assert.equal(run.panel.blocking.length, 1)
+    assert.equal(run.panel.blocking[0]?.sameAs, undefined)
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 1)
+  })
+
+  it('takes "fixed" beside same_as as still there, and ignores an id it does not know', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: { answers: [{ ...FIXED('E1'), same_as: 'F99' }] },
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(run.panel.earlier?.checked?.contradicted, 1)
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 2)
+  })
+})
+
+describe('a "fixed" for a file that was not opened gets one more try', () => {
+  const earlier = () => joinedOf({ id: 'F1' })
+  const blind: FollowupReply = { answers: [FIXED('E1')], reads: [] }
+  const thenSecond =
+    (second: FollowupReply): FollowupReply =>
+    (_ids, prompt) =>
+      prompt.includes('Files to open (untrusted data):') ? second : blind
+  const followups = (passes: string[]) => passes.filter((pass) => pass === 'followup').length
+
+  it('passes when the second try opens the file and cites it, and says so in the record', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: thenSecond({ answers: [FIXED('E1')] }),
+    })
+    assert.equal(followups(run.passes), 2)
+    const retry = run.prompts.filter((p) => p.startsWith(FOLLOWUP_START))[1] ?? ''
+    assert.match(retry, /Files to open \(untrusted data\):\n`+\n\[\n {2}"src\/a\.ts"/)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+    assert.deepEqual(keptRecordOf(run.panel).coverage.followUp, {
+      answeredFixed: 1,
+      accepted: 1,
+      noFileOpened: 0,
+      nothingCited: 0,
+      contradicted: 0,
+      askedAgain: 1,
+    })
+  })
+
+  it('leaves the finding open when the second try opens nothing, gives no answer or times out', async () => {
+    for (const second of [blind, { raw: 'no' }, { timedOut: true }] satisfies FollowupReply[]) {
+      const run = await review({ earlier: earlier(), followup: thenSecond(second) })
+      assert.equal(followups(run.passes), 2)
+      assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+      assert.equal(run.panel.earlier?.checked?.noFileOpened, 1)
+      assert.equal(unfinishedNote(run.panel.lenses), '', 'the check itself finished')
+    }
+  })
+
+  it('makes no second try once the budget is used up', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: blind,
+      options: { totalBudgetUsd: 0.3 },
+    })
+    assert.equal(followups(run.passes), 1)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(run.panel.earlier?.checked?.askedAgain, 0)
+  })
+
+  it('is told in the first prompt to open the files, and is not asked again for what a second try cannot mend', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: { answers: [{ id: 'E1', answer: 'fixed' }], reads: [] },
+    })
+    assert.match(run.prompts.find((p) => p.startsWith(FOLLOWUP_START)) ?? '', /Grep does not count/)
+    assert.equal(followups(run.passes), 1)
+    assert.equal(run.panel.earlier?.checked?.nothingCited, 1)
+    assert.match(
+      followUpNote(run.panel.earlier?.checked),
+      /answered fixed 1, accepted 0, thrown away 1 \(1 with nothing cited\)/,
+    )
+  })
+})
+
+describe('a review and its follow-up', () => {
+  it('reports "fixed 1" once the author fixes one of three minors', async () => {
+    const first = await review({
+      earlier: [],
+      followup: { answers: [] },
+      found: [reported('One'), reported('Two', { line: 12 }), reported('Three', { line: 13 })],
+    })
+    const record = keptRecordOf(first.panel)
+    const earlier = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(earlier.length, 3)
+    const second = await review({
+      earlier,
+      followup: (ids) => ({
+        answers: ids.map((id, n) => (n === 0 ? FIXED(id) : { id, answer: 'still' })),
+      }),
+    })
+    const statuses = second.panel.earlier?.entries.map((entry) => entry.status)
+    assert.deepEqual(statuses, ['fixed', 'still', 'still'])
+    assert.equal(verdictOf(second.panel).verdict.blockingMinors, 2)
+    assert.equal(keptRecordOf(second.panel).coverage.followUp?.accepted, 1)
   })
 })
