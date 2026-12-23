@@ -370,6 +370,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     }
   }
 
+  let glanced = false
   if (plan.skimmed.length > 0 && startPart(started === 0)) {
     const ran = await finder(
       'skimmed',
@@ -379,7 +380,9 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       { noTools: true },
     )
     if (typeof ran === 'object') return ran
+    glanced = ran
   }
+  if (plan.skimmed.length > 0 && !glanced) unfinished = true
 
   big.scope = null
   let acrossDone = false
@@ -421,17 +424,23 @@ const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ?
 /** What the review says about how it was read, and whether it may be approved. Counts only: no text of anyone's. */
 export function bigRead(done: BigDone, coverage: Coverage): BigRead {
   const { plan } = done
-  const full = plan.groups.reduce((n, group) => n + group.files.length, 0)
-  const lighter = plan.lighter.reduce((n, batch) => n + batch.length, 0)
+  // A file counts as read only when a pass opened it: one not reached, or worked from the diff alone, does not.
+  const missed = new Set(
+    [...done.notReached, ...coverage.required.filter((f) => !f.covered).map((f) => f.path)].map(
+      comparablePath,
+    ),
+  )
+  const read = (files: readonly BigFile[]): number =>
+    files.filter((f) => !missed.has(comparablePath(f.path))).length
+  const full = read(plan.groups.flatMap((group) => group.files))
+  const lighter = read(plan.lighter.flat())
   const skimmed = plan.skimmed.length
-  const unread = coverage.required.some((file) => !file.covered)
   const incomplete =
     done.unfinished ||
     !done.acrossDone ||
     !done.traced ||
-    done.notReached.length > 0 ||
-    unread ||
-    full + lighter === 0
+    missed.size > 0 ||
+    plan.groups.length + plan.lighter.length === 0
   const lines = [
     `A large pull request, reviewed in parts: ${many(full, 'file', 'files')} read in full in ${many(plan.groups.length, 'group', 'groups')}, ${many(lighter, 'test or document', 'tests and documents')} read lightly, and ${many(skimmed, 'file', 'files')} of recorded data, generated, vendored or lock files only skimmed.`,
     ...(done.unfinished || !done.acrossDone
