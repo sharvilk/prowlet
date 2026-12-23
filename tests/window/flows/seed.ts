@@ -249,6 +249,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
               groups: 2,
               notReached: ['src/export/totals.ts'],
               notReachedCount: 1,
+              inPart: ['src/export/rows.ts'],
+              inPartCount: 1,
               skimmed: ['tests/fixtures/orders.json'],
               skimmedCount: 1,
             },

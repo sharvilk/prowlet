@@ -498,12 +498,15 @@ function usagePanel(detail) {
 function filesPanel(detail) {
   const big = detail.big ?? null
   const total = detail.filesInFull.length + detail.filesDiffOnly.length
-  const leftOut = big === null ? 0 : big.notReachedCount + big.skimmedCount
+  const inPart = big?.inPart ?? []
+  const inPartCount = big?.inPartCount ?? 0
+  const leftOut = big === null ? 0 : big.notReachedCount + big.skimmedCount + inPartCount
   if (total + leftOut === 0) return null
   const out = (paths, what) =>
     paths.map((f) => h('li', {}, h('code', {}, f), h('span', { class: 'quiet' }, ` ${what}`)))
   const rows = [
     ...(big === null ? [] : out(big.notReached, 'not reached')),
+    ...out(inPart, 'read in part'),
     ...detail.filesInFull.map((f) => h('li', {}, h('code', {}, f))),
     ...detail.filesDiffOnly.map((f) =>
       h(
@@ -522,7 +525,9 @@ function filesPanel(detail) {
   const cut =
     detail.filesCut ||
     (big !== null &&
-      (big.notReachedCount > big.notReached.length || big.skimmedCount > big.skimmed.length))
+      (big.notReachedCount > big.notReached.length ||
+        inPartCount > inPart.length ||
+        big.skimmedCount > big.skimmed.length))
   return h(
     'details',
     { class: 'panel files-fold fold' },
@@ -536,7 +541,7 @@ function filesPanel(detail) {
         `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone${
           big === null
             ? ''
-            : `, ${big.notReachedCount} not reached, ${big.skimmedCount} only skimmed`
+            : `${inPartCount > 0 ? `, ${inPartCount} read in part` : ''}, ${big.notReachedCount} not reached, ${big.skimmedCount} only skimmed`
         }`,
       ),
     ),

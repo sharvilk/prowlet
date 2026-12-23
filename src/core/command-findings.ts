@@ -168,6 +168,7 @@ function bigLines(big: KeptBig | undefined): string[] {
   return [
     `a large pull request, reviewed in parts: ${big.groups} group${big.groups === 1 ? '' : 's'} of code ran`,
     ...list('not reached', big.notReached, big.notReachedCount),
+    ...list('read in part', big.inPart ?? [], big.inPartCount ?? 0),
     ...list('only skimmed', big.skimmed, big.skimmedCount),
   ]
 }

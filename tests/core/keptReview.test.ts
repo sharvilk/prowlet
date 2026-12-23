@@ -108,6 +108,35 @@ describe('the record of a finished review', () => {
     )
   })
 
+  it('lists a file of a big review once: not reached, read in part, or read', () => {
+    const { panel } = panelRun({ kept: [], read: ['src/a.ts', 'src/half.ts'] })
+    panel.coverage = {
+      ...panel.coverage,
+      filesCovered: ['src/a.ts', 'src/half.ts'],
+      filesPartial: [],
+      filesNotRead: ['src/far.ts', 'src/cut.ts'],
+    }
+    panel.big = {
+      lines: [],
+      hold: 'big_not_reached',
+      nothingLooked: false,
+      inPart: ['src/half.ts', 'src/cut.ts'],
+      partial: 1,
+      outOfMoney: true,
+      groups: 1,
+      notReached: ['src/far.ts'],
+      skimmed: [],
+    }
+    const { coverage } = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    assert.deepEqual(coverage.readInFull, ['src/a.ts'])
+    assert.deepEqual(coverage.diffOnly, [])
+    assert.deepEqual(coverage.big?.notReached, ['src/far.ts'])
+    assert.deepEqual(
+      [coverage.big.inPart, coverage.big.inPartCount],
+      [['src/half.ts', 'src/cut.ts'], 2],
+    )
+  })
+
   it('keeps a diagram apart, marks a dismissed finding, and keeps the fold setting it was written with', () => {
     const { panel } = panelRun({ kept: [finding('f1', { diagram: 'a \\/ b' })] })
     const first = panel.blocking[0]

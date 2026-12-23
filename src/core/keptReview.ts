@@ -141,10 +141,12 @@ function bigOf(panel: PanelResult): { big?: KeptBig } {
   if (panel.big === undefined) return {}
   const kept = (paths: readonly string[]): string[] =>
     paths.slice(0, BIG_PATHS_KEPT).map(cleanForRecord)
-  const { groups, notReached, skimmed } = panel.big
+  const { groups, notReached, skimmed, inPart } = panel.big
   return {
     big: {
       groups,
+      inPart: kept(inPart),
+      inPartCount: inPart.length,
       notReached: kept(notReached),
       notReachedCount: notReached.length,
       skimmed: kept(skimmed),
@@ -162,13 +164,17 @@ function coverageOf(
   const { coverage } = panel
   const opened = new Set(panel.openedNotReviewed ?? [])
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
+  // A file of a large review is in one list: not reached, read in part, or one of the two below.
+  const elsewhere = new Set([...(panel.big?.notReached ?? []), ...(panel.big?.inPart ?? [])])
+  const own = (list: readonly string[]): string[] =>
+    paths(list.filter((path) => !elsewhere.has(path)))
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
     ...answeredFixedOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
-    readInFull: paths(coverage.filesCovered.filter((path) => !opened.has(path))),
-    diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
+    readInFull: own(coverage.filesCovered.filter((path) => !opened.has(path))),
+    diffOnly: own([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
     ...(opened.size === 0 ? {} : { openedOnly: paths([...opened]) }),
     deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
     binary: paths(coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path)),

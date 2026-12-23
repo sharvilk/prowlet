@@ -306,6 +306,7 @@ const bigView = (big: KeptBig | undefined): KeptBig | null =>
     : {
         ...big,
         notReached: big.notReached.slice(0, DETAIL_FILES),
+        ...(big.inPart === undefined ? {} : { inPart: big.inPart.slice(0, DETAIL_FILES) }),
         skimmed: big.skimmed.slice(0, DETAIL_FILES),
       }
 

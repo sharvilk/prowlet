@@ -421,7 +421,8 @@ flow(
         'Tests and documents',
         'Skimmed files',
         'Across the groups',
-        '1 not reached, 1 only skimmed',
+        '1 read in part, 1 not reached, 1 only skimmed',
+        'src/export/rows.ts',
         'src/export/totals.ts',
         'reviewed in parts: 2 groups of code ran',
       ])

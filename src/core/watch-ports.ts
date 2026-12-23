@@ -199,6 +199,9 @@ export type KeptBig = {
   groups: number
   notReached: string[]
   notReachedCount: number
+  /** Files reached but not read in full. Absent on a record made before they were kept. */
+  inPart?: string[]
+  inPartCount?: number
   skimmed: string[]
   skimmedCount: number
 }
