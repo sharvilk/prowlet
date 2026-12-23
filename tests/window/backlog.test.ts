@@ -149,7 +149,7 @@ describe('the Backlog list', () => {
       children: lists.backlogView(doc([], { total: 0 }), NOW),
     })
     assert.match(empty, /already waiting for your review when PRowlet first started/)
-    assert.match(empty, /Nothing is in the backlog\. Nothing waits there/)
+    assert.match(empty, /Nothing is in the backlog\.$/m)
   })
 })
 

@@ -29,6 +29,7 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
+  cannotReadView,
   charCount,
   checkAnswers,
   closeTab,
@@ -39,16 +40,20 @@ import {
   fitTabs,
   frameErrorView,
   hashAction,
+  holdWords,
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
-  messageView,
   newActionGate,
   newNavigationFocus,
   newPoll,
   newRefreshState,
   newRequestCounter,
+  newScrollMemory,
   nextTab,
+  nothingShown,
+  OPEN_COMMAND,
+  signedOutView,
   openTab,
   owlState,
   owlWords,
@@ -125,7 +130,7 @@ const VIEWS = {
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
-  backlog: (doc, now) => backlogView(doc, now, listsUi),
+  backlog: (doc, now) => backlogView(doc, now, listsUi, lastInbox?.health ?? null),
 }
 const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog']
 
@@ -164,6 +169,10 @@ let last = null
 // cleared when the note is kept or the owner goes to another screen.
 let noteDraft = ''
 let state = newRefreshState()
+// Where each address was scrolled to, the address the screen on the page is for, and the scroll to restore at the first draw of the next one.
+const scrolls = newScrollMemory()
+let drawnHash = null
+let restore = null
 // What the cheap poll and the full reads have told the page: the store's change mark, when each last worked, and the health block the status bar shows.
 let poll = newPoll()
 let health = null
@@ -171,7 +180,7 @@ let statusShown = null
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
+  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
@@ -422,15 +431,49 @@ function showBanner() {
   banner.textContent = text ?? ''
 }
 
+/** Closes the confirmation and the palette: neither belongs to a screen that is gone. Nothing is done or focused. */
+function closeOverlays() {
+  if (dialog.open) {
+    asked = null
+    dialog.close()
+  }
+  if (palette.open) {
+    paletteRun = null
+    paletteFrom = null
+    palette.close()
+  }
+}
+
 /** Signed out: only the message stays; the navigation and Refresh have nothing to do any more. */
 function stop(message) {
   signedIn = false
   last = null
   clearTimeout(timer)
+  closeOverlays()
   document.body.dataset.signedOut = 'true'
   banner.hidden = true
-  show(messageView('Open PRowlet again', message), { moveFocus: true })
+  copyField.hidden = true
+  showNotice(null)
+  // the state of the service can no longer be read, so the top bar says nothing about it
+  drawOwl(null)
+  owlWord.textContent = ''
+  document.title = 'Open PRowlet again - PRowlet'
+  show(signedOutView(), { moveFocus: true })
   live.textContent = message
+}
+
+/** Puts the address's own screen up, saying it could not be read, when the page is still showing another address's. */
+function showCannotRead(route, hash, error, moveFocus) {
+  markNav(route.name)
+  document.title = `${route.title} - PRowlet`
+  const known = health
+  drawFrame(lastInbox, Date.now())
+  health = known ?? health
+  const signature = `cannot|${hash}|${answeredBadly(error)}`
+  if (!moveFocus && signature === shown) return
+  show(cannotReadView(route.title, answeredBadly(error)), { moveFocus })
+  shown = signature
+  drawnHash = null
 }
 
 /** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
@@ -471,6 +514,10 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     if (moveFocus || signature !== shown) {
       show(VIEWS[route.name](data, now, route), { moveFocus })
       shown = signature
+      drawnHash = hash
+      // after the focus, which would scroll the screen to its title
+      if (restore !== null) screen.scrollTop = restore
+      restore = null
     }
     last = loadedScreen(route, data, hash)
     const ref = tabRef(route)
@@ -492,6 +539,7 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     state = result.state
     say(result.say)
     showBanner()
+    if (nothingShown(last, hash)) showCannotRead(route, hash, error, moveFocus)
     // the owl says so too, and the frame is drawn again once a read works
     drawOwl(null, true)
     frameShown = null
@@ -541,6 +589,10 @@ function schedule() {
 }
 
 async function navigate() {
+  closeOverlays()
+  if (drawnHash !== null) scrolls.leave(drawnHash, screen.scrollTop)
+  drawnHash = null
+  restore = scrolls.back(location.hash)
   shown = null
   last = null
   noteDraft = ''
@@ -786,6 +838,18 @@ function changeActivity(change) {
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
+  if (button.dataset.copy === 'command') {
+    const clipboard = window.navigator.clipboard
+    const result = await copyLink(
+      OPEN_COMMAND,
+      clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
+    )
+    showNotice(
+      result.copied ? result.say : `Could not copy. Select ${OPEN_COMMAND} above and copy it.`,
+      result.copied ? COPIED_LIFETIME_MS : null,
+    )
+    return
+  }
   if (button.dataset.copy === 'findings') {
     const at = location.hash
     const clipboard = window.navigator.clipboard
@@ -1021,6 +1085,7 @@ screen.addEventListener('keydown', (event) => {
 })
 screen.addEventListener('click', (event) => {
   const target = event.target instanceof HTMLElement ? event.target : null
+  if (target?.closest('button[data-retry]')) return render({ moveFocus: true, manual: true })
   const tabButton = target?.closest('button[data-tab]')
   if (tabButton instanceof HTMLElement) return selectTab(parseTab(tabButton.dataset.tab))
   const listButton = target?.closest('button[data-list]')

@@ -10,6 +10,25 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The window shows every time of day in one form, the 12-hour one its lists use ("3:05 PM"), in the banner, the status
+  bar, Activity and Home's hourly chart too.
+- Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
+  error. The request is still refused.
+
+### Fixed
+
+- In the window, a screen that cannot be read now says so, with a Retry button, instead of leaving the screen before it
+  in place under the new address, or saying "Loading." for good.
+- With the service stopped, the window no longer says a review is running: Home says "Interrupted" and the status bar
+  "0 reviewing, 1 interrupted". "Next in line" and the Backlog name every reason no review is starting.
+- A confirmation or the command palette closes when you go to another screen or the session ends, so nothing is sent
+  from a screen you have left. The signed-out screen lets you copy `prowlet open`.
+- Going back from a pull request lands where you were in the list. "46 more in this group" on Home is a link to them.
+- The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
+  the safety scan). An empty Backlog no longer claims reviews that never happened.
+
 ## [0.1.0-beta.17] - 2026-12-22
 
 ### Changed

@@ -767,6 +767,34 @@ describe('the guards', () => {
     assert.equal((await r.handle(request({ host: `127.0.0.1:${PORT}` }))).status, 200)
   })
 
+  it('refuses a page asked for at localhost with words, and anything else there as before', async () => {
+    const r = rig()
+    const host = `localhost:${PORT}`
+    const page = (over: Partial<LocalApiRequest>) =>
+      r.handle(request({ target: '/', host, ...over }))
+    for (const over of [{ secFetchDest: 'document' }, { accept: 'text/html,*/*;q=0.8' }]) {
+      const answer = await page(over)
+      assert.equal(answer.status, 403)
+      assert.match(answer.body, /prowlet open/)
+      assert.doesNotMatch(answer.body, /<script|<a |http-equiv|127\.0\.0\.1/)
+      assert.equal(answer.setCookie, undefined)
+    }
+    const others: Partial<LocalApiRequest>[] = [
+      {},
+      { accept: '*/*' },
+      { secFetchDest: 'iframe', accept: 'text/html' },
+      { secFetchDest: 'empty' },
+      { method: 'POST', secFetchDest: 'document' },
+      { target: '/api/inbox', secFetchDest: 'document' },
+      { host: `evil.example:${PORT}`, secFetchDest: 'document' },
+    ]
+    for (const over of others) {
+      const answer = await page(over)
+      assert.equal(answer.status, 403)
+      assert.equal(answer.body, FORBIDDEN, JSON.stringify(over))
+    }
+  })
+
   it('checks the Host before the cookie and the token, so a rebinding page learns nothing', async () => {
     const r = rig()
     const answer = await r.handle(

@@ -5,6 +5,7 @@ import {
   mascot,
   absoluteTime,
   actionButton,
+  clockTime,
   againTag,
   compact,
   dollars,
@@ -13,6 +14,7 @@ import {
   GROUP_TITLES,
   HOME_GROUPS,
   HOME_LISTS,
+  holdWords,
   kindTag,
   LIST_HREF,
   marker,
@@ -325,6 +327,20 @@ function groupMeta(group, now, owner) {
   return repos === '' ? oldest : `${repos} · ${oldest}`
 }
 
+/** The rows Home leaves out of a group, as a link to the group's own page, which lists them. */
+function moreInGroup(group, name) {
+  return h(
+    'p',
+    { class: 'grp-more' },
+    h(
+      'a',
+      { href: `#/needs-you/${group.key}`, 'data-key': `more-${group.key}` },
+      `${group.more} more in this group`,
+      h('span', { class: 'sr' }, `, ${name}`),
+    ),
+  )
+}
+
 function groupBlock(group, now, isOpen, owner, menu) {
   const name = GROUP_WORDS[group.key]
   const first = group.rows[0]
@@ -372,7 +388,7 @@ function groupBlock(group, now, isOpen, owner, menu) {
             { class: 'grp-rows', 'aria-label': name },
             group.rows.map((r) => groupRow(r, now, menu)),
           ),
-          group.more > 0 ? h('p', { class: 'grp-more' }, `${group.more} more in this group`) : null,
+          group.more > 0 ? moreInGroup(group, name) : null,
         )
       : null,
   )
@@ -517,11 +533,13 @@ function elapsed(verb, iso, now) {
 function reviewingPanel(inbox, now) {
   const home = inbox.home
   const running = home.reviewing
-  const held = inbox.health.paused !== null ? 'Reviews are paused.' : null
+  const held = holdWords(inbox.health)
+  // a stopped service reviews nothing: the job it was on is cut off, so it is not timed and not called "now"
+  const cut = !inbox.health.service.running && running.length > 0
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'now-h' },
-    h('h2', { id: 'now-h', class: 'ph' }, 'Reviewing now'),
+    h('h2', { id: 'now-h', class: 'ph' }, cut ? 'Interrupted' : 'Reviewing now'),
     running.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
       : h(
@@ -532,7 +550,7 @@ function reviewingPanel(inbox, now) {
               'li',
               { class: 'now-row' },
               pullName(j.repo, j.number, `now-${i}`),
-              elapsed('started', j.at, now),
+              cut ? null : elapsed('started', j.at, now),
               h('span', { class: 'cut ttl', title: j.title }, j.title),
             ),
           ),
@@ -542,7 +560,9 @@ function reviewingPanel(inbox, now) {
       : h(
           'p',
           { class: 'panel-text quiet' },
-          'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
+          cut
+            ? 'PRowlet stopped during this review. Start it with prowlet start and the review runs again.'
+            : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
         ),
     home.next.length === 0
       ? null
@@ -570,9 +590,15 @@ function reviewingPanel(inbox, now) {
   )
 }
 
+/** A chart hour as the service labels it ("14:00", on the owner's clock) in the window's form of a time: "2:00 PM". */
+export function hourWords(label) {
+  const [hour, minute] = label.split(':').map(Number)
+  return clockTime(Date.UTC(2000, 0, 1, hour, minute), { zone: 'UTC' })
+}
+
 /** The words a screen reader gets for one hour of the chart. */
 export function chartWords(bucket) {
-  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${bucket.label}`
+  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${hourWords(bucket.label)}`
   return bucket.partial ? `${words}, hour still in progress` : words
 }
 
@@ -618,7 +644,7 @@ function chartPanel(inbox) {
                 h(
                   'span',
                   { class: 'hr', 'aria-hidden': 'true' },
-                  i % 2 === 0 ? b.label.replace(/:00$/, '') : '',
+                  i % 2 === 0 ? hourWords(b.label).replace(':00', '') : '',
                 ),
               ),
             ),

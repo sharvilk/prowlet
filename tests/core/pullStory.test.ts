@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { keyOfKept } from '../../src/core/earlierFindings.js'
+import { engineReason, failureSentence } from '../../src/core/history.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
@@ -1149,5 +1150,44 @@ describe('the card of a review that left the pull request to its owner', () => {
       assert.equal(cardOf(needsYou({ jobs: [job()] }), withScan)?.again, null)
       assert.equal(cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.fork, jobs: queued() }))?.again, null)
     })
+  })
+})
+
+describe('what a new review of the newest commit should expect', () => {
+  const words = (jobs: QueuedJob[], notifications: StoredNotification[] = []): string | null =>
+    pullStory(
+      pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications,
+        jobs,
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+        findings: null,
+      }),
+      null,
+    ).sameStop
+  const failed = (kind: Parameters<typeof engineReason>[0]): QueuedJob[] => [
+    job({ state: 'failed', failure: engineReason(kind) }),
+  ]
+
+  it('says the same stop after a failure no retry can change', () => {
+    for (const kind of ['too-big', 'prompt-too-large', 'unreadable-tree'] as const)
+      assert.match(words(failed(kind)) ?? '', /expect the same stop, unless PRowlet/, kind)
+    assert.match(words(failed('review-md-hit')) ?? '', /unless REVIEW\.md was fixed/)
+  })
+
+  it('says it for a commit left to the owner as too big', () => {
+    const why = NEEDS_YOU_SUMMARIES.too_big
+    assert.match(words([job()], [note({ summary: why })]) ?? '', /expect the same stop/)
+  })
+
+  it('says nothing for a failure that may pass, a review on its way, or a finished review', () => {
+    const limit = [job({ state: 'failed', failure: failureSentence(null) })]
+    assert.equal(words(limit), null)
+    assert.equal(words([job({ state: 'queued' })]), null)
+    assert.equal(words([job()]), null)
   })
 })

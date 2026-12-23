@@ -1084,14 +1084,14 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(render.bannerText(state), null)
     const failed = render.refreshFailed(state, T)
     state = failed.state
-    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM$/)
     const again = render.refreshFailed(state, T + 60_000)
     assert.equal(
       again.state.failedSince,
       T,
       'the time is when contact was lost, not the latest try',
     )
-    assert.equal(render.bannerText(again.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(again.state, 'UTC') ?? '', /since 3:05.PM$/)
     const back = render.refreshSucceeded(again.state, route, home(1), T + 120_000)
     assert.equal(render.bannerText(back.state), null)
   })
@@ -1116,7 +1116,7 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.ok(refused instanceof render.Unreachable && !(refused instanceof render.NeedsOpen))
     let state = render.newRefreshState()
     for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
-    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM$/)
     const back = render.refreshSucceeded(state, route, home(0), T + 30_000)
     assert.equal(render.bannerText(back.state), null)
     assert.deepEqual(back.say, ['PRowlet is reachable again.'])
@@ -1179,7 +1179,7 @@ describe('the refresh: the banner, what is announced, and the counter that drops
       manual: true,
       zone: 'UTC',
     }).say
-    assert.deepEqual(homeSay, ['2 pull requests need you. Updated at 15:05.'])
+    assert.match(homeSay.join('|'), /^2 pull requests need you\. Updated at 3:05.PM\.$/)
     const other = render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T, {
       manual: true,
     })
@@ -1236,9 +1236,9 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     )
   })
 
-  it('writes the time of day as 24-hour hours and minutes', () => {
-    assert.equal(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), '09:03')
-    assert.equal(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), '23:59')
+  it('writes the time of day as the lists do', () => {
+    assert.match(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), /^9:03.AM$/)
+    assert.match(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), /^11:59.PM$/)
   })
 })
 
@@ -2615,13 +2615,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         'sb-state problem',
       ])
       const limit = first({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limit[0], /^Usage limit until \d\d:\d\d [A-Z]/)
+      assert.match(limit[0], /^Usage limit until \d{1,2}:\d\d.[AP]M [A-Z]/)
       assert.equal(limit[1], 'sb-state problem')
     })
 
     it('shows the usage limit in the bar too, GitHub requests left only while the record holds them, and no cost when there is none', () => {
       const limited = words({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limited, /Usage limit: until \d\d:\d\d [A-Z]/)
+      assert.match(limited, /Usage limit: until \d{1,2}:\d\d.[AP]M [A-Z]/)
       assert.equal(words({}).includes('GitHub requests'), false)
       const held = words({
         reserve: {
@@ -3115,11 +3115,14 @@ describe('what each state says, in words (the case map in src/window/README.md)'
 
   it('words a reply with an error apart from a service that cannot be reached', () => {
     const lost = render.refreshFailed(render.newRefreshState(), T0)
-    assert.equal(render.bannerText(lost.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(
+      render.bannerText(lost.state, 'UTC') ?? '',
+      /^Could not reach PRowlet since 3:05.PM$/,
+    )
     const answered = render.refreshFailed(render.newRefreshState(), T0, { answered: true })
     assert.match(
       render.bannerText(answered.state, 'UTC') ?? '',
-      /^PRowlet answered with an error since 15:05\./,
+      /^PRowlet answered with an error since 3:05.PM\./,
     )
     assert.match(answered.say[0] ?? '', /answered with an error/)
     assert.doesNotMatch(answered.say[0] ?? '', /Could not reach/)

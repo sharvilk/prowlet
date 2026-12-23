@@ -28,6 +28,7 @@ import {
   SEVERITY_MARKER,
   severityParts,
   shownKind,
+  holdWords,
 } from './render.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
@@ -983,22 +984,25 @@ function backlogRow(row, now, ui) {
 }
 
 /** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
-export function backlogView(doc, now, ui = newListsUi(null)) {
+export function backlogView(doc, now, ui = newListsUi(null), health = null) {
+  const hold = health === null ? null : holdWords(health)
   return [
     heading('Backlog', number(doc.total), 'grey'),
     h(
       'div',
       { class: 'lists-screen' },
-      h('p', { class: 'lintro' }, BACKLOG_INTRO),
+      h(
+        'p',
+        { class: 'lintro' },
+        hold === null
+          ? BACKLOG_INTRO
+          : `${BACKLOG_INTRO} ${hold} Nothing starts until that changes.`,
+      ),
       h(
         'section',
         { class: 'panel lpanel', 'aria-label': 'Backlog' },
         doc.rows.length === 0
-          ? h(
-              'p',
-              { class: 'panel-text quiet' },
-              'Nothing is in the backlog. Nothing waits there: every pull request that was open at the first start has been reviewed, dealt with or is no longer open.',
-            )
+          ? h('p', { class: 'panel-text quiet' }, 'Nothing is in the backlog.')
           : h(
               'ul',
               { class: 'lrows' },

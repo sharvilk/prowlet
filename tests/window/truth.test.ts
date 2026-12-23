@@ -1,0 +1,200 @@
+// The window never says something untrue and never dead-ends: a screen that could not be read, a session that ended, a
+// service that stopped, the one form of a time, what a list does not show, and where a list was left.
+
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
+
+type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
+type Health = Record<string, unknown>
+type Render = {
+  holdWords(health: Health): string | null
+  clockTime(ms: number, options?: { zone?: string; withZoneName?: boolean }): string
+  absoluteTime(iso: string, options?: { zone?: string }): string
+  cannotReadView(title: string, answered: boolean): Node[]
+  signedOutView(): Node[]
+  toDom(doc: unknown, node: Node): unknown
+  nothingShown(last: { hash: string } | null, hash: string): boolean
+  newScrollMemory(): { leave(hash: string, top: number): void; back(hash: string): number }
+  statusBarView(health: Health): Node[]
+  confirmView(action: unknown, doc: unknown): { text: string }
+  bannerText(state: Record<string, unknown>, zone?: string): string | null
+  refreshFailed(
+    state: Record<string, unknown>,
+    now: number,
+    options: { manual: boolean; answered: boolean },
+  ): { state: Record<string, unknown> }
+  refreshSucceeded(
+    state: Record<string, unknown>,
+    route: unknown,
+    data: unknown,
+    now: number,
+    options: { manual: boolean },
+  ): { state: Record<string, unknown> }
+  newRefreshState(): Record<string, unknown>
+  hourWords(label: string): string
+  backlogView(doc: unknown, now: number, ui: undefined, health: Health | null): Node[]
+}
+let render: Render
+
+before(async () => {
+  const load = (name: string): Promise<object> =>
+    import(pathToFileURL(join(FOLDER, name)).href) as Promise<object>
+  render = {
+    ...(await load('render.js')),
+    ...(await load('home.js')),
+    ...(await load('lists.js')),
+  } as Render
+})
+
+const textOf = (node: Node | string): string =>
+  typeof node === 'string' ? node : node.children.map(textOf).join('')
+const words = (nodes: Node[]): string => nodes.map(textOf).join(' ')
+const find = (nodes: (Node | string)[], test: (n: Node) => boolean): Node[] =>
+  nodes.flatMap((n) =>
+    typeof n === 'string' ? [] : [...(test(n) ? [n] : []), ...find(n.children, test)],
+  )
+
+const health = (over: Health = {}): Health => ({
+  service: { running: true, pid: 4 },
+  paused: null,
+  adminSwitchedOff: false,
+  breaker: null,
+  usageLimit: null,
+  throttle: null,
+  reserve: null,
+  interrupted: false,
+  lastCheckAt: null,
+  queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 },
+  reviewingSince: '2026-12-07T12:00:00.000Z',
+  today: { costUsd: null, partial: false },
+  ...over,
+})
+const stopped = { service: { running: false }, interrupted: true }
+
+describe('a time of day', () => {
+  it('has one form, the one the dates in the lists have', () => {
+    const iso = '2026-12-07T15:05:00.000Z'
+    const time = render.clockTime(Date.parse(iso), { zone: 'UTC' })
+    assert.match(time, /^3:05.PM$/)
+    assert.ok(render.absoluteTime(iso, { zone: 'UTC' }).endsWith(time))
+    assert.match(render.hourWords('14:00'), /^2:00.PM$/)
+    assert.match(render.hourWords('00:00'), /^12:00.AM$/)
+  })
+})
+
+describe('why no review is starting', () => {
+  it('names the first hold that applies, and says nothing while reviews run', () => {
+    assert.equal(render.holdWords(health()), null)
+    const limit = { until: '2026-12-07T15:05:00.000Z' }
+    const paused = { by: 'you' }
+    assert.equal(
+      render.holdWords(health({ ...stopped, paused, usageLimit: limit })),
+      'PRowlet is not running.',
+    )
+    assert.match(
+      render.holdWords(health({ paused, usageLimit: limit })) ?? '',
+      /usage limit, until .*[AP]M/,
+    )
+    assert.equal(render.holdWords(health({ paused })), 'Reviews are paused.')
+    assert.match(render.holdWords(health({ breaker: { until: null } })) ?? '', /in a row/)
+    assert.match(render.holdWords(health({ adminSwitchedOff: true })) ?? '', /switched off/)
+    assert.match(render.holdWords(health({ throttle: limit })) ?? '', /rate limit/)
+  })
+
+  it('is said by the Backlog, which otherwise only says what Review now does', () => {
+    const doc = { total: 0, rows: [], truncated: false }
+    const held = words(render.backlogView(doc, 0, undefined, health({ paused: { by: 'you' } })))
+    assert.match(held, /Reviews are paused\. Nothing starts until that changes\./)
+    assert.doesNotMatch(words(render.backlogView(doc, 0, undefined, health())), /until that/)
+    assert.doesNotMatch(held, /has been reviewed/)
+  })
+})
+
+describe('a stopped service', () => {
+  it('reviews nothing: the status bar says what was cut off, with no running time', () => {
+    const bar = words(render.statusBarView(health(stopped)))
+    assert.match(bar, /0 reviewing, 1 interrupted/)
+    assert.doesNotMatch(bar, /since/)
+    assert.match(words(render.statusBarView(health())), /1 reviewing since/)
+  })
+})
+
+describe('a screen that could not be read', () => {
+  it('says what could not be read and why, with a way to try again', () => {
+    const lost = render.cannotReadView('Usage', false)
+    assert.match(words(lost), /Cannot read Usage.*could not be reached.*prowlet status/)
+    assert.equal(find(lost, (n) => n.attrs['data-retry'] !== undefined).length, 1)
+    assert.match(words(render.cannotReadView('Home', true)), /answered with an error/)
+  })
+
+  it('takes the place only of another address, never of this one', () => {
+    assert.equal(render.nothingShown(null, '#/'), true)
+    assert.equal(render.nothingShown({ hash: '#/' }, '#/usage'), true)
+    assert.equal(render.nothingShown({ hash: '#/usage' }, '#/usage'), false)
+  })
+
+  it('claims figures shown only when some were read', () => {
+    const at = Date.parse('2026-12-07T15:05:00.000Z')
+    const options = { manual: false, answered: true }
+    const first = render.refreshFailed(render.newRefreshState(), at, options).state
+    assert.doesNotMatch(render.bannerText(first, 'UTC') ?? '', /figures/)
+    const read = render.refreshSucceeded(first, { name: 'usage' }, {}, at, { manual: false }).state
+    const later = render.refreshFailed(read, at, options).state
+    assert.match(render.bannerText(later, 'UTC') ?? '', /The figures shown are the last it gave\./)
+  })
+})
+
+describe('the signed-out screen', () => {
+  it('keeps the marks its two buttons are found by when drawn into the page', () => {
+    const drawn: string[] = []
+    const element = () => ({
+      setAttribute: (name: string, value: string) => drawn.push(`${name}=${value}`),
+      appendChild: () => undefined,
+    })
+    const doc = { createElement: element, createTextNode: element }
+    for (const node of [...render.signedOutView(), ...render.cannotReadView('Home', false)])
+      render.toDom(doc, node)
+    assert.ok(drawn.includes('data-copy=command'))
+    assert.ok(drawn.includes('data-retry='))
+  })
+
+  it('gives the command to copy', () => {
+    const view = render.signedOutView()
+    assert.equal(textOf(find(view, (n) => n.tag === 'code')[0] as Node), 'prowlet open')
+    assert.equal(find(view, (n) => n.attrs['data-copy'] === 'command').length, 1)
+  })
+})
+
+describe('where a list was left', () => {
+  it('is kept by address, and is the top for one never left', () => {
+    const memory = render.newScrollMemory()
+    memory.leave('#/backlog', 1500)
+    assert.equal(memory.back('#/backlog'), 1500)
+    assert.equal(memory.back('#/usage'), 0)
+  })
+})
+
+describe('Review again after a stop with a fixed cause', () => {
+  const action = { kind: 'review-again', repo: 'acme/api', number: 7 }
+  const doc = (sameStop: string | null) => ({
+    repo: 'acme/api',
+    number: 7,
+    story: { sameStop },
+  })
+  it('says in the question what to expect, and still asks', () => {
+    const view = render.confirmView(action, doc('Expect the same stop, unless it changed.'))
+    assert.match(
+      view.text,
+      /^Review acme\/api#7 again\?.*Expect the same stop, unless it changed\.$/,
+    )
+    assert.doesNotMatch(render.confirmView(action, doc(null)).text, /same stop/)
+    assert.doesNotMatch(
+      render.confirmView({ ...action, number: 8 }, doc('Expect the same stop.')).text,
+      /same stop/,
+    )
+  })
+})
