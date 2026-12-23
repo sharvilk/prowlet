@@ -92,8 +92,8 @@ export function outsideMarkdown(
  * the repository only: no root, `..`, `.git`, scheme, drive or line suffix, nothing hidden or live. A changed file
  * written another way (an `a/` or `b/` prefix, another case) is a mistake about that file, not a finding about
  * another one, and so is a path with a folder in it that ends a changed path or ends with one (`api/src/a.ts` or
- * `src/a.ts` for each other), unless `inCommit`, the commit's own paths, has a file of that very name: `docs/README.md`
- * is not a slip for a changed `README.md` when both are there.
+ * `src/a.ts` for each other), unless `inCommit`, the commit's own paths, has a file of that very name: `lib/index.ts`
+ * is not a slip for a changed `index.ts` when both are there.
  */
 export function outsidePath(
   diff: ParsedDiff,
