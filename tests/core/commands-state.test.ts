@@ -408,7 +408,7 @@ describe('prowlet status', () => {
         '  today        0 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
-        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+        '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
@@ -744,7 +744,7 @@ describe('prowlet status', () => {
         '  today        3 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
-        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+        '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
         '  version      0 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)',
@@ -3334,7 +3334,7 @@ describe('chat questions in status and usage', () => {
     const plain = (await harness().run('status')).out
     assert.match(
       plain,
-      /\n {2}ask limits {3}none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml\n/,
+      /\n {2}ask limits {3}asks_per_day is 50 until you set it \(0 for no limit\); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml\n/,
     )
     const set = harness({
       kind: 'text',
@@ -3343,6 +3343,8 @@ describe('chat questions in status and usage', () => {
     const shown = (await set.run('status')).out
     assert.doesNotMatch(shown, /ask limits/)
     assert.match(shown, /\n {2}limits {7}ask_diff_chars = 90000\n/)
+    const daily = harness({ kind: 'text', text: `${WATCH_ALL}[limits]\nasks_per_day = 5\n` })
+    assert.doesNotMatch((await daily.run('status')).out, /ask limits/)
   })
 
   it('usage prints an asks line of its own, with the dollars and the unreported count, and never adds it into the attempts', async () => {

@@ -1510,6 +1510,35 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     }
   }
 
+  const insertTurn = (
+    turn: NewChatTurn,
+    day: { max: number; since: number } | null,
+  ): number | null | 'day_full' => {
+    checkNewTurn(turn)
+    try {
+      return transaction(() => {
+        if (day !== null) {
+          const asked = get('SELECT COUNT(*) AS n FROM chat_turns WHERE asked_at >= ?', day.since)
+          if (Number((asked as Row)['n']) >= day.max) return 'day_full'
+        }
+        run(
+          'INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)',
+          turn.repo,
+          turn.number,
+        )
+        db.prepare(
+          `INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
+             VALUES (?, ?, ?, 'asked', ?, ?, ?)`,
+        ).run(turn.repo, turn.number, turn.headSha, turn.question, turn.askedAt, turn.askedFrom)
+        return Number((get('SELECT last_insert_rowid() AS id') as Row)['id'])
+      })
+    } catch (error) {
+      // The unique index on pending turns is the busy check.
+      if ((error as { errcode?: unknown }).errcode === SQLITE_CONSTRAINT_UNIQUE) return null
+      throw error
+    }
+  }
+
   const writeState = (patch: Partial<WatchState>): void => {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue
@@ -2617,25 +2646,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     enqueueTurn(turn) {
-      checkNewTurn(turn)
-      try {
-        return transaction(() => {
-          run(
-            'INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)',
-            turn.repo,
-            turn.number,
-          )
-          db.prepare(
-            `INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
-             VALUES (?, ?, ?, 'asked', ?, ?, ?)`,
-          ).run(turn.repo, turn.number, turn.headSha, turn.question, turn.askedAt, turn.askedFrom)
-          return Number((get('SELECT last_insert_rowid() AS id') as Row)['id'])
-        })
-      } catch (error) {
-        // The unique index on pending turns is the busy check.
-        if ((error as { errcode?: unknown }).errcode === SQLITE_CONSTRAINT_UNIQUE) return null
-        throw error
+      return insertTurn(turn, null) as number | null
+    },
+
+    enqueueTurnWithin(turn, day) {
+      if (!Number.isSafeInteger(day.max) || day.max < 1) {
+        throw new StoreError('a daily limit must be a positive whole number')
       }
+      checkNow(day.since)
+      return insertTurn(turn, day)
     },
 
     claimNextTurn() {

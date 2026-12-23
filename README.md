@@ -611,8 +611,10 @@ in the repository's instruction files or `REVIEW.md`, or keep a [note](#notes-ab
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
-until you set it in `config.toml`, except `prompt_repo_memory_chars`, which is 24,000 until set. A limit is a whole number, with `0` or leaving it out meaning no limit; the one
-exception is `ask_scope`, which takes a word and means `"changed_files"` until set. `prowlet status` and
+until you set it in `config.toml`, except the size of the repository's instruction files in a prompt
+(`prompt_repo_memory_chars`, 24,000 until set), chat questions a day (`asks_per_day`, 50) and the rows PRowlet keeps in its
+own database (`history_rows_kept`, 20,000, and `notifications_kept`, 5,000). A limit is a whole number, and `0` is no limit;
+`ask_scope` takes a word and means `"changed_files"` until set. `prowlet status` and
 `prowlet doctor` list the ones that differ from these defaults. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
 items to a page, and the 250 commits GitHub lists for a pull request, whose messages PRowlet reads with `git log` when
 there are more), and so does the injection scan's protection, described under "What stays fixed" below. The give-up
@@ -631,7 +633,7 @@ refused.
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept` (20,000), `notifications_kept` (5,000) | rows of `prowlet log` and handled notifications kept; `0` keeps them all. A closed pull request's history rows also go 30 days after it closes |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
-| | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. `prowlet ask` uses the last three; `asks_per_day` is read and shown by `status` and nothing reads it yet |
+| | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. `asks_per_day` counts every question asked in a local day, from `prowlet ask` and the window alike, cancelled and failed ones too; past it a question is refused until the next day starts. It is 50 until you set it; `asks_per_day = 0` is no limit |
 | | `ask_scope` (`"changed_files"`) | the files a chat answer may read: `"changed_files"` or `"whole_tree"`. Nothing reads `"whole_tree"` yet |
 | `[schedule]` | `ask_stream` (true), `ask_model`, `ask_budget_usd` | for chat questions: whether an answer is written as it arrives, the model it runs on (the review model when unset), and what one answer may spend. `prowlet ask` uses `ask_model` and `ask_budget_usd` (no budget unless set); `ask_stream` changes nothing yet |
 | `[repos."owner/name"]` | `approve_requires_full_read` (`true`), `lowered_holds_approval` (`true`), `note_aside_holds_approval` (`true`), `refuted_holds_approval` (`"lens"`), `approval_mode` (`"balanced"`), `sensitive_files` (`"post"`), `unusual_files` (`"post"`), `topup` (`"for_approval"`), `read_docs_and_tests` (`true`) | the guard that an approval needs every required changed file read in full (`false` approves whatever was opened, including a changed link, submodule or binary no Read could open: those are posted now (the old hand-over backstop is gone under the default `unusual_files = "post"`; `unusual_files = "hold"` restores it); refused on `owner/*`), whether a finding that the verifier or the tie-break lowered to a nit holds an approval back (`true`, the default: it keeps the approval from being given and the review posts a Comment; `false`: it is listed as a nit and the review can approve; `false` is refused on `owner/*`, since `true` is the stricter value), whether a review in which one of your notes set a finding aside may approve (`true`: it never approves, and says so in a Comment or a notice; `false`: it may approve when every other gate passes, and the approval says a finding was set aside by your note; refused on `owner/*`, since `true` is the stricter value), which refuted findings hold an approval back (`"lens"`: only those a lens reported, so a trace candidate the verifier refuted is still listed as refuted in a draft but does not stop an approval; `"all"`: every refuted finding holds, the old rule; a finding the verifier was unsure of always holds; allowed on `owner/*`, since `"all"` is the stricter value), how much an approval may carry (`"strict"`: nothing above a nit; `"balanced"`: it also approves with comments when the only findings above a nit are up to 5 minors, counted after findings of one root cause are merged, with no major, no blocker, no security finding, no finding from the intent lens, no major or blocker that the pull request does not do what it says (a tagged minor from another pass counts as one minor), no open question and no dropped finding that holds; `"lenient"`: the same with any number of minors; every mode still needs every other gate; a value PRowlet does not know acts as `"strict"`; on an `owner/*` entry only `"strict"` is allowed, since a looser mode is a choice for one named repository, and an exact repository entry decides the mode for that repository: it does not inherit one from an `owner/*` entry; the approval lists the minors, see [What an approval needs](#what-an-approval-needs)), whether a pull request that changes sensitive files, or a file that is neither source nor docs, is posted (`"post"`; a sensitive one is never approved) or handed to you (`"hold"`; allowed on `owner/*`, since it is the stricter value), when the top-up pass runs (`"for_approval"`, `"always"`, `"never"`), and whether one small pass may open the documentation and test files that are the only thing keeping the full-read guard from letting an approval through (`true`; `false` turns it off; allowed on `owner/*` in both values) |
@@ -1138,9 +1140,10 @@ usage mistake (a bad reference, a missing question, a repository not on the allo
 the question keeps running, so see it later with `--history`); 130 cancelled with Ctrl-C.
 
 A question reads GitHub with at most 21 GET requests (the pull request, and up to five pages each of the check runs, the
-conversation comments, the line comments and the reviews). Nothing caps what a question may spend unless you set one:
-`ask_budget_usd` under `[schedule]`, and `ask_diff_chars`, `ask_conversation_entries` and `ask_comment_chars` under `[limits]`
-are optional and unset by default, and `ask_minutes` under `[timeouts]` is how long one answer may take (10). `prowlet status`
+conversation comments, the line comments and the reviews). A day takes 50 questions unless you set `asks_per_day` under
+`[limits]` in `config.toml` (0 for no limit; a change applies to the next question). Nothing caps what one question may
+spend unless you set it: `ask_budget_usd` under `[schedule]`, and `ask_diff_chars`, `ask_conversation_entries` and
+`ask_comment_chars` under `[limits]` are optional and unset by default, and `ask_minutes` under `[timeouts]` is how long one answer may take (10). `prowlet status`
 shows the questions asked today and `prowlet usage` the `asks: N, $X` line; a question that failed or timed out counts with the
 cost it reported, and one that reported none shows as "cost not reported", never as zero. Questions are kept apart from the
 review attempts' figures.
@@ -1448,7 +1451,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from ten actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from twelve actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -1470,7 +1473,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `home.outcomes24h`), their rows are bounded (300, 50 and 200; the backlog's 200 are the oldest first) and a cut is
   said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from ten actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from twelve actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
@@ -1485,7 +1488,11 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `POST /api/memory/remove` with exactly `{ "id": "m-3f9a1c20" }` runs `prowlet memory remove`; both answer the same way and take the same guards; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
-  The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
+  Two more writes, `POST /api/ask/<owner>/<repo>/<number>` with `{ "question": "..." }` and its `/cancel` with `{}`,
+  store a question for the service to answer, as `prowlet ask` does, and cancel it (`{ "turn": <id> }` cancels only that
+  question; past `asks_per_day` a new one is `429`); a `GET` on the first address lists
+  the questions and answers. The window has no screen for them yet.
+  The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); a question up to 16 KiB; every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
   and Approved gains `tiles`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no

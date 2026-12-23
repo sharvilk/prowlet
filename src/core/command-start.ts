@@ -296,14 +296,6 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
   say(`prowlet: watching${dry ? ` (${DRY_NOTE}; no notifications sent)` : ''}; Ctrl-C stops it`)
-  // The local API reads the same store and settings as the loop; a port it cannot take costs nothing else.
-  const window = await openWindow({
-    context,
-    read: () => ({ config: state.config, store }),
-    record: (windowStatus) => store.patchState({ windowStatus }),
-    say,
-  })
-
   // The chat worker has its own stop: the service's stop request, or the loop ending for any other reason.
   const askStop = new AbortController()
   const onStop = (): void => askStop.abort()
@@ -346,6 +338,15 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       )
     },
   })
+  // The local API reads the same store and settings as the loop; a port it cannot take costs nothing else.
+  const window = await openWindow({
+    context,
+    read: () => ({ config: state.config, store }),
+    record: (windowStatus) => store.patchState({ windowStatus }),
+    say,
+    wakeAsks: () => asks.kick(),
+  })
+
   const answering = asks.run()
 
   await runLoop({
