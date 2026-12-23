@@ -1160,21 +1160,27 @@ async function runPasses(
       opened,
       fate: fateOf(diff, part.path),
       deletedBefore: part.deletedBefore,
+      changed: [...request.changedFiles, ...diff.files.map((file) => file.path)],
     })
-  /** The files an earlier finding names that a `fixed` needs opened and were not: empty when nothing more would help. */
-  const unopened = (earlierOne: EarlierFinding): string[] => {
-    const paths: string[] = []
-    for (const part of partsOf(earlierOne)) {
+  /** The files an earlier finding names that a `fixed` needs opened: all but those the diff deletes. */
+  const ownFiles = (earlierOne: EarlierFinding): string[] =>
+    partsOf(earlierOne).flatMap((part) => {
       const fate = fateOf(diff, part.path)
-      if (fate.kind === 'deleted' && !part.deletedBefore) continue
-      const own = fate.kind === 'renamed' ? fate.to : part.path
-      if (followupOpened.has(comparablePath(own))) continue
-      // A file the checkout does not hold cannot be opened, however often it is asked.
-      if (!regularFiles.has(comparablePath(own))) return []
-      paths.push(own)
-    }
-    return [...new Set(paths)]
-  }
+      if (fate.kind === 'deleted' && !part.deletedBefore) return []
+      return [fate.kind === 'renamed' ? fate.to : part.path]
+    })
+  const notAllOpened = (earlierOne: EarlierFinding, opened: ReadonlySet<string>): boolean =>
+    ownFiles(earlierOne).some((own) => !opened.has(comparablePath(own)))
+  // A file the checkout does not hold cannot be opened, however often it is asked.
+  const canBeOpened = (earlierOne: EarlierFinding): boolean =>
+    ownFiles(earlierOne).every(
+      (own) => followupOpened.has(comparablePath(own)) || regularFiles.has(comparablePath(own)),
+    )
+  const fixAccepted = (
+    earlierOne: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): boolean => partsOf(earlierOne).every((part) => stands(part, cited, opened))
   if (asked.length > 0) {
     const reported = work
       .map((item) => item.finding)
@@ -1185,10 +1191,14 @@ async function runPasses(
           idNumber(a.id) - idNumber(b.id),
       )
       .slice(0, MAX_NEW_SHOWN)
-    const followUpPass = (subjects: readonly EarlierFinding[], mustOpen: readonly string[]) =>
+    // `mustOpen` is given on the second try only.
+    const followUpPass = (subjects: readonly EarlierFinding[], mustOpen?: readonly string[]) =>
       optionalPass(
         'followup',
-        followupPrompt(authorText, forFollowup(subjects), { found: reported, mustOpen }),
+        followupPrompt(authorText, forFollowup(subjects), {
+          found: reported,
+          ...(mustOpen === undefined ? {} : { mustOpen }),
+        }),
         options.verifyTimeoutMs,
         ['followup', 'cross', 'verifier', ...tb],
         (text) =>
@@ -1200,9 +1210,9 @@ async function runPasses(
         undefined,
         undefined,
         // A second try that does not finish is not the check failing: its first answers stand.
-        mustOpen.length === 0,
+        mustOpen === undefined,
       )
-    const followup = await followUpPass(asked, [])
+    const followup = await followUpPass(asked)
     if (followup !== null && 'stop' in followup) return followup.stop
     if (followup !== null) {
       signals = addSignals(signals, followup.answer.signals)
@@ -1219,11 +1229,15 @@ async function runPasses(
       }
       lensRecords.push(record)
 
-      // A `fixed` for a file that was not opened gets one more try, told which files to open.
+      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try.
       const openedFor = new Map<string, ReadonlySet<string>>()
       const again = asked.filter((one) => {
         const given = first.get(one.id)
-        return given?.answer === 'fixed' && given.cited !== '' && unopened(one).length > 0
+        if (given?.answer !== 'fixed' || !canBeOpened(one)) return false
+        return (
+          given.cited === '' ||
+          !fixAccepted(one, given.citedAsWritten ?? given.cited, followupOpened)
+        )
       })
       let retried = 0
       if (
@@ -1231,7 +1245,8 @@ async function runPasses(
         (options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd)
       ) {
         retried = again.length
-        const second = await followUpPass(again, [...new Set(again.flatMap(unopened))])
+        // A new pass has read nothing, so it is told every file, not only the ones missed.
+        const second = await followUpPass(again, [...new Set(again.flatMap(ownFiles))])
         if (second !== null && 'stop' in second) return second.stop
         if (second !== null) {
           signals = addSignals(signals, second.answer.signals)
@@ -1249,18 +1264,9 @@ async function runPasses(
         first,
         final: byId,
         askedAgain: retried,
-        accepted: (one, cited) =>
-          partsOf(one).every((part) =>
-            stands(part, cited, openedFor.get(one.id) ?? followupOpened),
-          ),
-        notOpened: (one) => {
-          const opened = openedFor.get(one.id) ?? followupOpened
-          return partsOf(one).some((part) => {
-            const fate = fateOf(diff, part.path)
-            if (fate.kind === 'deleted' && !part.deletedBefore) return false
-            return !opened.has(comparablePath(fate.kind === 'renamed' ? fate.to : part.path))
-          })
-        },
+        accepted: (one, cited) => fixAccepted(one, cited, openedFor.get(one.id) ?? followupOpened),
+        notOpened: (one) => notAllOpened(one, openedFor.get(one.id) ?? followupOpened),
+        notOpenedAtFirst: (one) => notAllOpened(one, followupOpened),
       })
       openedByFinding = openedFor
     }

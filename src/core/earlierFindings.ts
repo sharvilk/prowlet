@@ -410,22 +410,49 @@ export function fateOf(diff: ParsedDiff, path: string): PathFate {
 const LOCATION_SUFFIX = /:\d+(?:[-:]\d+)*$/
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/
 
-/** Whether a citation names a path the follow-up pass opened: a word of it, less a trailing line number, is one. */
-function namesOpened(cited: string, opened: ReadonlySet<string>): boolean {
-  for (const word of cited.split(/[\s"'`()[\]{},;]+/)) {
-    const path = word
-      .replace(TRAILING_PUNCTUATION, '')
-      .replace(LOCATION_SUFFIX, '')
-      .replace(/[.:]+$/, '')
-    if (path !== '' && opened.has(comparablePath(path))) return true
-  }
-  return false
+const OPENING_BRACKETS = /^[([{<]+/
+const CLOSING_MARKS = /[)\]}>.,;:!?]+$/
+
+const withoutLocation = (word: string): string =>
+  word
+    .replace(TRAILING_PUNCTUATION, '')
+    .replace(LOCATION_SUFFIX, '')
+    .replace(/[.:]+$/, '')
+
+/**
+ * The words of a citation that may be paths. It is split twice: at brackets too, and keeping the brackets inside a
+ * word, which some paths have (`app/[id]/page.tsx`).
+ */
+function pathWords(cited: string): string[] {
+  const plain = cited.split(/[\s"'`()[\]{},;]+/).map(withoutLocation)
+  const bracketed = cited
+    .split(/[\s"'`,;]+/)
+    .map((word) => withoutLocation(word.replace(OPENING_BRACKETS, '').replace(CLOSING_MARKS, '')))
+  return [...plain, ...bracketed].filter((word) => word !== '')
+}
+
+/**
+ * Whether a citation names a file the follow-up pass opened: by its full path, or by the end of its path or its name
+ * alone when that fits exactly one of the files the diff changes and the pass opened.
+ */
+function namesOpened(
+  cited: string,
+  opened: ReadonlySet<string>,
+  changed: readonly string[],
+): boolean {
+  const known = new Set([...opened, ...changed.map(comparablePath)])
+  return pathWords(cited).some((word) => {
+    const path = comparablePath(word)
+    if (opened.has(path)) return true
+    const fits = [...known].filter((file) => file === path || file.endsWith(`/${path}`))
+    return fits.length === 1 && opened.has(fits[0] as string)
+  })
 }
 
 /**
  * Whether a `fixed` answer with this citation may stand. `opened` holds the files (comparable paths) a Read of the
  * follow-up pass opened, whole or in part. A finding on a path the diff deletes may be cleared without opening it,
- * unless the earlier review already saw that path deleted; any other needs its own path (or the path it was renamed to) opened, and a citation that names a path the pass opened.
+ * unless the earlier review already saw that path deleted; any other needs its own path (or the path it was renamed to) opened, and a citation that names a file the pass opened (see `namesOpened`).
  */
 export function fixStands(input: {
   path: string
@@ -434,11 +461,16 @@ export function fixStands(input: {
   fate: PathFate
   /** The earlier review already listed the path as deleted. */
   deletedBefore?: boolean
+  /** The files the diff changes, which a shortened path must not be mistaken between. */
+  changed?: readonly string[]
 }): boolean {
   if (input.cited === '') return false
   if (input.fate.kind === 'deleted' && input.deletedBefore !== true) return true
   const own = input.fate.kind === 'renamed' ? input.fate.to : input.path
-  return input.opened.has(comparablePath(own)) && namesOpened(input.cited, input.opened)
+  return (
+    input.opened.has(comparablePath(own)) &&
+    namesOpened(input.cited, input.opened, input.changed ?? [])
+  )
 }
 
 export type Settled = {
@@ -460,8 +492,8 @@ export type EarlierLink = {
 
 /**
  * How each earlier finding stands. `answers` is null when the follow-up pass did not run or finished without a usable
- * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation may stand for the finding
- * (see `fixStands`).
+ * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation, as the pass wrote it,
+ * may stand for the finding (see `fixStands`).
  */
 export function settleEarlier(input: {
   earlier: readonly EarlierFinding[]
@@ -478,7 +510,7 @@ export function settleEarlier(input: {
     if (
       given?.answer === 'fixed' &&
       cited !== '' &&
-      parts.every((part) => input.founded(part, cited))
+      parts.every((part) => input.founded(part, given.citedAsWritten ?? cited))
     )
       status = 'fixed'
     else if (given?.answer === 'unsure' && earlier.kind === 'blocking') status = 'unsure'
@@ -600,6 +632,8 @@ export function countFixed(input: {
   askedAgain: number
   accepted: (earlier: EarlierFinding, cited: string) => boolean
   notOpened: (earlier: EarlierFinding) => boolean
+  /** The same for the first try's Reads alone. */
+  notOpenedAtFirst: (earlier: EarlierFinding) => boolean
 }): FixedCounts {
   const counts: FixedCounts = {
     answeredFixed: 0,
@@ -616,12 +650,18 @@ export function countFixed(input: {
     if (first?.answer !== 'fixed' && final?.answer !== 'fixed' && !contradicted) continue
     counts.answeredFixed++
     const cited = final === undefined ? '' : citedText(final.cited)
-    if (final?.answer === 'fixed' && cited !== '' && input.accepted(earlier, cited))
+    if (
+      final?.answer === 'fixed' &&
+      cited !== '' &&
+      input.accepted(earlier, final.citedAsWritten ?? cited)
+    )
       counts.accepted++
     else if (contradicted) counts.contradicted++
-    // Only a second try changes an answer, and only an unopened file earns one.
-    else if (first?.answer === 'fixed' && final?.answer !== 'fixed') counts.noFileOpened++
-    else if (cited !== '' && input.notOpened(earlier)) counts.noFileOpened++
+    // Only a second try changes an answer: the first one is counted for why it was asked again.
+    else if (first?.answer === 'fixed' && final?.answer !== 'fixed') {
+      if (input.notOpenedAtFirst(earlier)) counts.noFileOpened++
+      else counts.nothingCited++
+    } else if (cited !== '' && input.notOpened(earlier)) counts.noFileOpened++
     else counts.nothingCited++
   }
   return counts

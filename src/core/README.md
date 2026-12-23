@@ -5095,7 +5095,8 @@ review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
 in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
-word (compared without regard to case or spacing) out of its title, body, evidence, suggestion and diagram, replacing it
+word (compared without regard to case or spacing, as written and with the underscores and backticks escaped as cleaned text
+holds them) out of its title, body, evidence, suggestion and diagram, replacing it
 with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
 adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
 time are never in a prompt.
@@ -6839,8 +6840,9 @@ request for changes take the heaviest of the two as they do for any fold. The cr
 nothing of the earlier findings. The fold itself is the publisher's, so with `fold_duplicates = false` linked findings
 are listed and counted apart.
 
-**A second try.** A `fixed` with a citation, for a file the pass did not open (and could: the checkout holds it), runs
-the pass once more for those entries only, with the files to open named. It is skipped when the total budget is spent,
+**A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
+opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
+full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
 and it follows the rules of any optional pass: a hard failure ends the review; anything else leaves the first answers,
 so the finding stays open, and the lens record still says the check ran.
 
@@ -6865,8 +6867,12 @@ What counts as opened: a Read of the file that succeeded, whole or in part (an o
 the same spelling of the path (`comparablePath`: Unicode normal form C, no leading `./`; case is significant, so a
 Read of `SRC/A.ts` does not open `src/a.ts`).
 
-What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a path the pass
-opened (a word of it, less a trailing `:line`), and the finding's own file opened by the pass. A path the diff shows
+What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a file the pass
+opened, and the finding's own file opened by the pass. A word of the citation, less a trailing `:line`, names a file by
+its full path, or by the end of its path or its bare name when that fits exactly one file among those the diff changes
+and those the pass opened (`namesOpened`). The words are read from the citation as the pass wrote it
+(`citedAsWritten`), because cleaning escapes underscores and backticks; only the cleaned `cited` is kept, shown or
+logged. A path the diff shows
 deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
 the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
 have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
@@ -6930,8 +6936,9 @@ review, any other failure or an unusable answer is charged and recorded as `did 
 Failures. A hard failure of the follow-up pass ends the review with no record, so the earlier record stays the newest.
 The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
 finding open and the review goes on (the lens record says `followup`, `ran` false, `did not finish`). The hard failures
-end the review as for the others (`stage` is `followup`). An answer naming an id it was not given, a word other than
-fixed, still or unsure, or two answers for one finding is unusable.
+end the review as for the others (`stage` is `followup`). An answer with a word other than fixed, still or unsure is
+unusable. An answer for an id that was not asked is ignored, and a finding given two different answers is read as not
+answered.
 
 What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
 earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence

@@ -503,19 +503,43 @@ describe('parseFollowup', () => {
     assert.equal(parsed.value.byId.has('E3'), false)
   })
 
-  it('rejects an id it was not given, a word it does not know and two answers for one finding', () => {
+  it('rejects a word it does not know and an answer with no id', () => {
     for (const bad of [
-      { answers: [{ id: 'E9', answer: 'fixed', cited: 'x' }] },
       { answers: [{ id: 'E1', answer: 'refuted', cited: 'x' }] },
-      {
-        answers: [
-          { id: 'E1', answer: 'fixed', cited: 'x' },
-          { id: 'E1', answer: 'still', cited: 'x' },
-        ],
-      },
+      { answers: [{ answer: 'fixed', cited: 'x' }] },
     ]) {
       assert.equal(parseFollowup(JSON.stringify(bad), ['E1']).ok, false, JSON.stringify(bad))
     }
+  })
+
+  it('ignores an answer for an id it was not asked, whatever it says', () => {
+    const parsed = parseFollowup(
+      JSON.stringify({
+        answers: [
+          { id: 'E9', answer: 'fixed', cited: 'x' },
+          { id: 'E1', answer: 'fixed', cited: 'src/a.ts:1' },
+          { id: 'E8', answer: 'nonsense' },
+        ],
+      }),
+      ['E1'],
+    )
+    assert.ok(parsed.ok)
+    if (!parsed.ok) return
+    assert.deepEqual([...parsed.value.byId.keys()], ['E1'])
+  })
+
+  it('takes two different answers for one finding as none, and keeps the others', () => {
+    const still = { id: 'E1', answer: 'still', cited: 'x' }
+    const fixed = { id: 'E1', answer: 'fixed', cited: 'x' }
+    const parsed = parseFollowup(
+      JSON.stringify({
+        answers: [fixed, still, fixed, { ...fixed, id: 'E2' }, { ...fixed, id: 'E2' }],
+      }),
+      ['E1', 'E2'],
+    )
+    assert.ok(parsed.ok)
+    if (!parsed.ok) return
+    assert.deepEqual([...parsed.value.byId.keys()], ['E2'])
   })
 })
 
@@ -3074,13 +3098,16 @@ describe('a "fixed" for a file that was not opened gets one more try', () => {
     assert.equal(run.panel.earlier?.checked?.askedAgain, 0)
   })
 
-  it('is told in the first prompt to open the files, and is not asked again for what a second try cannot mend', async () => {
+  it('is told in the first prompt to open the files and how to cite, and an empty citation never clears', async () => {
     const run = await review({
       earlier: earlier(),
-      followup: { answers: [{ id: 'E1', answer: 'fixed' }], reads: [] },
+      followup: { answers: [{ id: 'E1', answer: 'fixed' }] },
     })
-    assert.match(run.prompts.find((p) => p.startsWith(FOLLOWUP_START)) ?? '', /Grep does not count/)
-    assert.equal(followups(run.passes), 1)
+    const prompt = run.prompts.find((p) => p.startsWith(FOLLOWUP_START)) ?? ''
+    assert.match(prompt, /Grep does not count/)
+    assert.match(prompt, /start "cited" with the full repository path and the line/)
+    assert.equal(followups(run.passes), 2)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
     assert.equal(run.panel.earlier?.checked?.nothingCited, 1)
     assert.match(
       followUpNote(run.panel.earlier?.checked),
@@ -3448,5 +3475,143 @@ describe('the second try', () => {
     )
     const run = await review({ earlier, followup: { answers: [FIXED('E1')], reads: [] } })
     assert.equal(retries(run.prompts).length, 0)
+  })
+})
+
+/** A diff that adds these files, three lines each. */
+const adding = (...paths: string[]) => ({
+  request: {
+    changedFiles: paths,
+    diff: paths.map((path) => FILE_DIFF_B.replaceAll('src/b.ts', path)).join(''),
+  },
+  files: paths,
+})
+
+/** One earlier finding on `file`, answered fixed with `cited` after Reads of `reads`. */
+const answered = async (file: string, cited: string, reads: string[], paths: string[] = [file]) => {
+  const run = await review({
+    ...adding(...paths),
+    earlier: joinedOf({ id: 'F1', file }),
+    followup: { answers: [{ id: 'E1', answer: 'fixed', cited }], reads },
+  })
+  return { run, status: run.panel.earlier?.entries[0]?.status }
+}
+
+describe('the citation is matched as it was written', () => {
+  it('recognises a file with an underscore in its name, and one in backticks or brackets', async () => {
+    for (const [file, cited] of [
+      ['docs/MY_FILE.md', 'docs/MY_FILE.md:4 now checks'],
+      ['src/a.ts', '`src/a.ts:4` now checks'],
+      ['src/my_dir/a_b.ts', 'fixed (src/my_dir/a_b.ts:4-9).'],
+      ['app/[id]/page.tsx', 'app/[id]/page.tsx:4 now checks'],
+      ['app/(site)/page.tsx', '(app/(site)/page.tsx:4) now checks'],
+    ] as const) {
+      assert.equal((await answered(file, cited, [file])).status, 'fixed', cited)
+    }
+  })
+
+  it('keeps and shows only the cleaned citation', async () => {
+    const secret = `ghp_${'a1B2'.repeat(9)}`
+    const cited = `docs/MY_FILE.md:4 has \`check_it\` and ${secret}`
+    const { run, status } = await answered('docs/MY_FILE.md', cited, ['docs/MY_FILE.md'])
+    assert.equal(status, 'fixed')
+    const kept = JSON.stringify([
+      run.panel,
+      keptRecordOf(run.panel),
+      verdictOf(run.panel).since,
+      run.prompts,
+    ])
+    assert.ok(run.panel.earlier?.entries[0]?.cited.includes('MY\\_FILE'))
+    for (const raw of ['docs/MY_FILE.md:4 has', '`check_it`', secret]) {
+      assert.ok(!kept.includes(raw), raw)
+    }
+  })
+})
+
+describe('a citation with a shortened path', () => {
+  it('counts when it fits one file of the diff or of the Reads', async () => {
+    for (const cited of ['a.ts:4 now checks', 'core/a.ts:4 now checks']) {
+      const { status } = await answered('src/core/a.ts', cited, ['src/core/a.ts'])
+      assert.equal(status, 'fixed', cited)
+    }
+    // The other file is one the pass opened and the diff does not change.
+    const { status } = await answered('src/a.ts', 'other.ts:4 calls it', [
+      'src/a.ts',
+      'lib/other.ts',
+    ])
+    assert.equal(status, 'fixed')
+  })
+
+  it('does not count when it fits two files, or the wrong one, or part of a name', async () => {
+    const two = ['src/a.ts', 'lib/a.ts']
+    assert.equal((await answered('src/a.ts', 'a.ts:4', ['src/a.ts'], two)).status, 'still')
+    assert.equal((await answered('src/a.ts', 'src/a.ts:4', ['src/a.ts'], two)).status, 'fixed')
+    const read = ['src/a.ts', 'test/a.ts']
+    assert.equal((await answered('src/a.ts', 'a.ts:4', read)).status, 'still')
+    const other = ['src/a.ts', 'src/b.ts']
+    assert.equal((await answered('src/a.ts', 'b.ts:4', ['src/a.ts'], other)).status, 'still')
+    assert.equal((await answered('src/aa.ts', 'a.ts:4', ['src/aa.ts'])).status, 'still')
+  })
+})
+
+describe('the second try, for a citation that names no opened file', () => {
+  const retries = (prompts: string[]) =>
+    prompts.filter((p) => p.startsWith(FOLLOWUP_START)).slice(1)
+  const thenSecond =
+    (second: string, reads: string[] = ['src/a.ts']): FollowupReply =>
+    (_ids, prompt) => ({
+      answers: [
+        {
+          id: 'E1',
+          answer: 'fixed',
+          cited: prompt.includes('Open each of these files') ? second : 'the check is there now',
+        },
+      ],
+      reads,
+    })
+
+  it('is made once, asks for the full path, and clears on a citation that names it', async () => {
+    const run = await review({
+      earlier: joinedOf({ id: 'F1' }),
+      followup: thenSecond('src/a.ts:4'),
+    })
+    const [second, third] = retries(run.prompts)
+    assert.equal(third, undefined)
+    assert.match(second ?? '', /start "cited" with the full repository path and the line/)
+    assert.match(second ?? '', /Files to open \(untrusted data\):\n`+\n\[\n {2}"src\/a\.ts"/)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+    assert.equal(run.panel.earlier?.checked?.askedAgain, 1)
+  })
+
+  it('counts the first answer as naming nothing when the second try says still', async () => {
+    const run = await review({
+      earlier: joinedOf({ id: 'F1' }),
+      followup: (_ids, prompt) => ({
+        answers: [
+          prompt.includes('Open each of these files')
+            ? { id: 'E1', answer: 'still' }
+            : { id: 'E1', answer: 'fixed', cited: 'no path here' },
+        ],
+      }),
+    })
+    const checked = run.panel.earlier?.checked
+    assert.deepEqual([checked?.nothingCited, checked?.noFileOpened], [1, 0])
+  })
+})
+
+describe('an answer for a finding that was not asked about', () => {
+  it('clears nothing, not even one past the cap', async () => {
+    const many = Array.from({ length: MAX_EARLIER_ASKED + 1 }, (_, n) => ({
+      id: `F${n + 1}`,
+      text: `Problem ${n + 1}\nWords ${n + 1}.`,
+    }))
+    const beyond = `E${MAX_EARLIER_ASKED + 1}`
+    const run = await review({
+      earlier: joinedOf(...many),
+      followup: { answers: [FIXED('E1'), FIXED(beyond), FIXED('E999')] },
+    })
+    const statuses = run.panel.earlier?.entries.map((entry) => entry.status) ?? []
+    assert.equal(statuses[0], 'fixed')
+    assert.equal(statuses.filter((status) => status === 'fixed').length, 1)
   })
 })
