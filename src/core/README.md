@@ -7146,9 +7146,10 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
   ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
   usage limit · resumes in 3 h", "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
-  retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "No
-  repositories set up" (`watch.allow` is `list` and no repository is named), "Daily limit reached (10 of 10)",
-  "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known), "Window is off · 7 of
+  retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
+  limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
+  known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository
+  is named), "Window is off · 7 of
   10 reviews today", "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of
   10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
   "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
@@ -7165,9 +7166,9 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   begins, so what is added after it does not matter (`SHORT_REASONS` for the policy's reasons; `knownReason` for all).
   `tests/core/menubar-reasons.test.ts` reads the sentences from the source and fails when one has no phrase. A sentence
   with none is shown whole if it is that short, else as "Needs your own review". A notice about PRowlet itself is its
-  phrase and the wait. A row with a private draft adds " · draft ready" (the three reasons that can carry a draft have
-  shorter words for it: "Sensitive files", "Partial review", "Serious concern"); with no reason it shows the finding
-  count ("1 finding · draft ready").
+  phrase and the wait. Only a `draft_ready` item adds " · draft ready", with its finding count as the reason ("1
+  finding · draft ready"). An item held for a reason is stored as needs-you, and the menu's data does not say whether it
+  left a private draft, so its row gives the reason alone.
 - *Length:* a row is at most 50 characters (`ROW_HARD_MAX`), and the reason, the `#<number>` and the wait are always
   whole. A long row gives up the repository's owner first, then the draft marker (" · draft", then nothing; the spoken
   text keeps "draft ready"), then the start of the repository's name (`fitPull`). Spoken text is never cut. Pull request
@@ -7209,12 +7210,13 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
   (`COMMAND_SECONDS`, for the poll) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
   next one. So a hung `prowlet` delays only the next refresh: it cannot freeze the menu or the interface, and the open
   menu keeps the last stored rows.
-- *A failed click.* The message is the first line of the error stream that starts "prowlet: ", with the folders taken
-  out of any path (the file's name stays) and cut to 240 characters. A failure without such a line (a crash) says "That
+- *A failed click.* The message is the first line of the error stream that starts "prowlet: ", with a home folder
+  written as `~` and cut to 240 characters. A command ended by a signal the applet did not send says the same as a
+  crash. A failure without such a line (a crash) says "That
   did not work. Run prowlet doctor in Terminal.", and a command that cannot be started says "PRowlet could not be
   started. Run prowlet menubar install in Terminal." The alert is a separate `osascript` given the message as an
   argument, never as script text, so the applet's timer and poll go on while it shows; a later failure is dropped while
-  one is up, and it gives up after 60 seconds. Quit ends whatever command or alert is still running.
+  one is up, and it gives up after 60 seconds (one still running 10 seconds later is ended at the next failure). Quit ends whatever command or alert is still running.
 - *Updates.* The menu's words come from the installed `prowlet`, so an owl built by an earlier version shows them at
   its next poll. The applet itself is rebuilt only by `prowlet menubar install` (or `prowlet init`); `service install`
   and `restart` leave it, and `menubar status` and `doctor` report a source that differs.
@@ -7293,7 +7295,7 @@ that file aside, not to run `install` (which would refuse it).
 | `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
 | The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
 | The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet", "Run prowlet doctor in Terminal" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
-| A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
+| A click's command fails (for example `prowlet open` while no service runs) | an alert with the command's sentence (see "A failed click" above) |
 | The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
 
 **Alerts:** none; the owl is not a service. A stale one shows in `prowlet doctor`.

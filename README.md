@@ -1496,7 +1496,7 @@ and quitting it never stops a review.
  │ Running · 7 of 10 reviews today                      │ ← click: opens the window
  │ Needs you (2)                                        │
  │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
- │  acme/web #58 · Sensitive files · draft ready · 2 h  │
+ │  acme/web #58 · 1 finding · draft ready · 20 min     │
  │ Recent                                               │
  │  Approved · acme/auth #31 · 12 min                   │
  │ Open PRowlet                                      ⌘O │ ← the window
@@ -1538,11 +1538,11 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
-- **A click that fails says so.** A small alert titled PRowlet shows the command's one-line reason (no folders of a path,
-  at most 240 characters), with OK; it closes itself after a minute. One shows at a time, and the menu keeps updating
+- **A click that fails says so.** A small alert titled PRowlet shows the command's one-line reason (your home folder written
+  as `~`, at most 240 characters), with OK; it closes itself after a minute. One shows at a time, and the menu keeps updating
   while it does. A click's command is ended after 60 seconds, which is not reported as a failure.
 - **Your settings apply.** With `[window] enabled = false` the status line says the window is off (unless a review is
-  running or the daily limit is reached) and no row opens it; the rest of the menu works. Quit ends only the owl until the next login.
+  running, the daily limit is reached or no repository is set up) and no row opens it; the rest of the menu works. Quit ends only the owl until the next login.
 - **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl, names `prowlet doctor` and still offers Quit. Run
   `prowlet doctor` (it reports the menu bar) or `prowlet menubar status`.
 - **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing

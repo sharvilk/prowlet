@@ -58,11 +58,10 @@ export const ALERT_UNKNOWN = 'That did not work. Run prowlet doctor in Terminal.
 /** Said when the command could not be started at all: Node or PRowlet has moved. */
 export const ALERT_NOT_STARTED =
   'PRowlet could not be started. Run prowlet menubar install in Terminal.'
-/**
- * The folders of an absolute path, to be taken out of a message so that only the file's name is left. A slash after a
- * word, a dot or a colon is part of a repository name or a web address and stays.
- */
-const PATH_FOLDERS = String.raw`(?<![\w.:/-])~?/(?:[^/:'"\x60,;()]+/)+`
+/** Another account's home folder, as far as the next slash: replaced with `~`, so no account name is shown. */
+const OTHER_HOME = String.raw`/(?:Users|home)/[^/\n]+(?=/)`
+/** An alert still running this long after it should have closed itself is ended. */
+export const ALERT_DEADLINE_SECONDS = ALERT_SECONDS + 10
 
 /** The alert, run by `osascript` with the message as its one argument, never as part of the script. */
 const ALERT_SCRIPT = [
@@ -71,6 +70,9 @@ const ALERT_SCRIPT = [
   `display alert "PRowlet" message (item 1 of argv) buttons {"OK"} default button 1 giving up after ${ALERT_SECONDS}`,
   'end run',
 ]
+
+/** The arguments before the message; after `--`, a message that starts with a dash is still only a message. */
+const ALERT_ARGUMENTS = [...ALERT_SCRIPT.flatMap((line) => ['-e', line]), '--']
 
 export const WRITTEN_BY_MENUBAR = 'Written by prowlet menubar install'
 export const AGENT_MARKER = `<!-- ${WRITTEN_BY_MENUBAR}; prowlet menubar remove deletes it. -->`
@@ -121,12 +123,13 @@ property pollSeconds : ${POLL_SECONDS}
 property commandSeconds : ${COMMAND_SECONDS}
 property clickSeconds : ${CLICK_SECONDS}
 property alertProgram : ${appleScriptString(ALERT_PROGRAM)}
-property alertArguments : {${ALERT_SCRIPT.map((line) => `"-e", ${appleScriptString(line)}`).join(', ')}}
+property alertArguments : {${ALERT_ARGUMENTS.map(appleScriptString).join(', ')}}
+property alertDeadlineSeconds : ${ALERT_DEADLINE_SECONDS}
 property announcePriority : ${ANNOUNCE_PRIORITY}
 
 global statusItem, theMenu, currentModel, lastAttention
 global pollTask, pollDone, pollData, pollDeadline, pollAgain, clickTasks, clickDeadlines, timerArmed
-global clickPipes, clickErrors, alertTask
+global clickPipes, clickErrors, alertTask, alertDeadline, pollHandle
 
 on run
 	set theApp to current application's NSApplication's sharedApplication()
@@ -199,6 +202,7 @@ on startPoll()
 	theTask's setStandardOutput:outPipe
 	set pollData to missing value
 	set pollDone to false
+	set pollHandle to outHandle
 	current application's NSNotificationCenter's defaultCenter()'s addObserver:me selector:"outputRead:" |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:outHandle
 	outHandle's readToEndOfFileInBackgroundAndNotify()
 	if ((theTask's launchAndReturnError:(missing value)) as boolean) then
@@ -206,10 +210,15 @@ on startPoll()
 		set pollDeadline to current application's NSDate's dateWithTimeIntervalSinceNow:commandSeconds
 		my armTimer()
 	else
-		current application's NSNotificationCenter's defaultCenter()'s removeObserver:me
+		my forgetPoll()
 		my showFallback()
 	end if
 end startPoll
+
+-- Only the poll's own observer: the clicks still running are watched by the same object.
+on forgetPoll()
+	current application's NSNotificationCenter's defaultCenter()'s removeObserver:me |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:pollHandle
+end forgetPoll
 
 on outputRead:aNote
 	set pollData to aNote's userInfo()'s objectForKey:(current application's NSFileHandleNotificationDataItem)
@@ -221,7 +230,7 @@ on checkPoll()
 	set expired to ((pollDeadline's timeIntervalSinceNow()) as real) is less than 0
 	if (not finished) and (not expired) then return
 	if not finished then pollTask's terminate()
-	current application's NSNotificationCenter's defaultCenter()'s removeObserver:me
+	my forgetPoll()
 	set theModel to missing value
 	if finished and pollData is not missing value then
 		if ((pollTask's terminationStatus()) as integer) is 0 then set theModel to my parseModel(pollData)
@@ -277,7 +286,10 @@ on reapClicks()
 		set deadline to clickDeadlines's objectAtIndex:i
 		set expired to ((deadline's timeIntervalSinceNow()) as real) is less than 0
 		if not ((theTask's isRunning()) as boolean) then
-			set failed to ((theTask's terminationReason()) as integer) is 1 and ((theTask's terminationStatus()) as integer) is not 0
+			set signalled to ((theTask's terminationReason()) as integer) is not 1
+			-- a signal after the deadline is the applet's own ending of a slow command
+			set crashed to signalled and not expired
+			set failed to (not signalled) and ((theTask's terminationStatus()) as integer) is not 0
 			set errorKey to (errorHandle's fileDescriptor()) as text
 			set errorData to clickErrors's objectForKey:errorKey
 			-- the error stream may be read a moment after the command ends
@@ -288,6 +300,7 @@ on reapClicks()
 				clickPipes's removeObjectAtIndex:i
 				clickDeadlines's removeObjectAtIndex:i
 				if failed then my showAlert(my failureMessage(errorData))
+				if crashed then my showAlert(${appleScriptString(ALERT_UNKNOWN)})
 				if pollTask is missing value then
 					my startPoll()
 				else
@@ -300,8 +313,8 @@ on reapClicks()
 	end repeat
 end reapClicks
 
--- The command's own sentence: the first line that starts "prowlet: ", without the folders of any path, and cut to
--- ${ALERT_MAX} characters. Anything else on the error stream, a stack trace included, is not shown.
+-- The command's own sentence: the first line that starts "prowlet: ", with the home folder written as ~ (so a command
+-- in it still works) and cut to ${ALERT_MAX} characters. Anything else on the error stream, a stack trace included, is not shown.
 on failureMessage(errorData)
 	set fallback to ${appleScriptString(ALERT_UNKNOWN)}
 	if errorData is missing value then return fallback
@@ -311,7 +324,10 @@ on failureMessage(errorData)
 		set aLine to aLine as text
 		if aLine starts with "prowlet: " and (length of aLine) is greater than 9 then
 			set theMessage to current application's NSString's stringWithString:(text 10 thru -1 of aLine)
-			set theMessage to theMessage's stringByReplacingOccurrencesOfString:${appleScriptString(PATH_FOLDERS)} withString:"" options:(current application's NSRegularExpressionSearch) range:{0, theMessage's |length|()}
+			repeat with homeFolder in {system attribute "HOME", (current application's NSHomeDirectory()) as text}
+				set theMessage to my withoutHome(theMessage, homeFolder as text)
+			end repeat
+			set theMessage to theMessage's stringByReplacingOccurrencesOfString:${appleScriptString(OTHER_HOME)} withString:"~" options:(current application's NSRegularExpressionSearch) range:{0, theMessage's |length|()}
 			set theMessage to theMessage as text
 			if (length of theMessage) is greater than ${ALERT_MAX} then set theMessage to (text 1 thru ${ALERT_MAX - 3} of theMessage) & "..."
 			return theMessage
@@ -320,11 +336,21 @@ on failureMessage(errorData)
 	return fallback
 end failureMessage
 
+on withoutHome(theMessage, homeFolder)
+	if (length of homeFolder) is less than 2 then return theMessage
+	set escaped to (current application's NSRegularExpression's escapedPatternForString:homeFolder) as text
+	set pattern to escaped & "(?![A-Za-z0-9._-])"
+	return theMessage's stringByReplacingOccurrencesOfString:pattern withString:"~" options:(current application's NSRegularExpressionSearch) range:{0, theMessage's |length|()}
+end withoutHome
+
 -- One alert at a time: while one is up, a later failure is dropped. It runs apart from the applet, so the menu and
 -- the poll go on, and it closes itself.
 on showAlert(theMessage)
 	if alertTask is not missing value then
-		if (alertTask's isRunning()) as boolean then return
+		if (alertTask's isRunning()) as boolean then
+			if ((alertDeadline's timeIntervalSinceNow()) as real) is greater than 0 then return
+			alertTask's terminate()
+		end if
 	end if
 	set theTask to current application's NSTask's alloc()'s init()
 	theTask's setLaunchPath:alertProgram
@@ -333,7 +359,10 @@ on showAlert(theMessage)
 	theTask's setStandardInput:nothing
 	theTask's setStandardOutput:nothing
 	theTask's setStandardError:nothing
-	if ((theTask's launchAndReturnError:(missing value)) as boolean) then set alertTask to theTask
+	if ((theTask's launchAndReturnError:(missing value)) as boolean) then
+		set alertTask to theTask
+		set alertDeadline to current application's NSDate's dateWithTimeIntervalSinceNow:alertDeadlineSeconds
+	end if
 end showAlert
 
 -- Before the applet ends: nothing it started is left running.

@@ -477,7 +477,10 @@ function pausedCondition(
   inbox: InboxDocument,
   paused: NonNullable<InboxDocument['health']['paused']>,
 ): Condition {
-  const ms = paused.since === null ? null : Date.parse(inbox.generatedAt) - Date.parse(paused.since)
+  const since =
+    paused.since === null ? null : Date.parse(inbox.generatedAt) - Date.parse(paused.since)
+  // a start in the future (the clock was set back) says nothing about how long ago
+  const ms = since === null || since < 0 ? null : since
   const ago =
     ms === null
       ? ''
@@ -591,7 +594,7 @@ export function countText(needs: number): string {
 /** The icon's name for a screen reader: the product first, then the most important fact, then the mode. */
 export function spokenName(condition: Condition | null, needs: number, reviewing: boolean): string {
   const needsWords = needs === 1 ? '1 pull request needs you' : `${needs} pull requests need you`
-  const short = `${needs} need you`
+  const short = `${needs} ${needs === 1 ? 'needs' : 'need'} you`
   if (condition !== null) {
     return `PRowlet, ${condition.spoken}${needs > 0 ? `, ${short}` : ''}`
   }
@@ -650,6 +653,15 @@ function statusText(facts: StatusFacts): string {
     : `Running · ${done} of ${dailyCap} reviews today`
 }
 
+/** The status line for speech: the pull request under review by its whole name. */
+function spokenStatus(status: string, reviewing: NonNullable<MenuInput['reviewing']>): string {
+  const [first] = reviewing
+  if (!status.startsWith('Reviewing ') || reviewing.length !== 1 || first === undefined) {
+    return status
+  }
+  return `Reviewing ${cleanLine(first.repo, 201)}, pull request ${first.number}`
+}
+
 /** What to type when no row of the menu can help. */
 function hintFor(
   condition: Condition | null,
@@ -705,7 +717,7 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     {
       kind: 'item',
       title: status,
-      spoken: condition?.said ?? status,
+      spoken: condition?.said ?? spokenStatus(status, input.reviewing ?? []),
       ...(canOpen ? { action: { type: 'open' } as const } : {}),
     },
   ]

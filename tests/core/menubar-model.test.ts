@@ -805,6 +805,10 @@ describe('a pause', () => {
     )
   })
 
+  it('says no age for a pause that starts in the future', () => {
+    assert.equal(titles(pausedModel('you', -3_600_000))[0], 'Paused · 26 waiting')
+  })
+
   it('puts Resume directly under that line, once', () => {
     for (const rest of [{}, { windowEnabled: false }]) {
       const m = pausedModel('you', 1000, 1, rest)
@@ -868,6 +872,23 @@ describe('a menu no row of which can help says what to run', () => {
     const m = model({ health: { throttle: { until: '2026-12-09T11:00:00.000Z' } } })
     assert.equal(titles(m)[0], 'Claude is rate-limiting · retrying')
     assert.equal(m.icon, 'idle')
+  })
+})
+
+describe('the words for speech', () => {
+  it('says one needs you, and names the repository under review whole', () => {
+    const paused = model({
+      needsYou: waiting(1),
+      health: { paused: { by: 'you', since: null } },
+    })
+    assert.equal(paused.spoken, 'PRowlet, paused by you, 1 needs you')
+    const repo = `acme/${'r'.repeat(90)}`
+    const m = model(
+      { health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } },
+      { reviewing: [{ repo, number: 4 }] },
+    )
+    const first = m.rows[0]
+    assert.equal(first?.kind === 'item' && first.spoken, `Reviewing ${repo}, pull request 4`)
   })
 })
 

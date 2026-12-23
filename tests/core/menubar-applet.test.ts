@@ -10,7 +10,9 @@ import { describe, it } from 'node:test'
 import {
   AGENT_LABEL,
   AGENT_MARKER,
+  ALERT_DEADLINE_SECONDS,
   ALERT_MAX,
+  ALERT_SECONDS,
   ALERT_NOT_STARTED,
   ALERT_UNKNOWN,
   BUNDLE_ID,
@@ -519,12 +521,27 @@ if (word === 'fail') {
 if (word === 'long') { process.stderr.write('prowlet: ' + 'x'.repeat(900) + '\\n'); process.exitCode = 1 }
 if (word === 'crash') throw new Error('boom')
 if (word === 'hang') setTimeout(() => {}, 60_000)
+if (word === 'killed') process.kill(process.pid, 'SIGKILL')
+if (word === 'paths') {
+  const home = process.env.HOME
+  process.stderr.write(
+    'prowlet: at:' + home + "/a (b), c's;d/x=/Users/o'neil (x)/y; run \\x60chmod 700 " + home + '/.prowlet\\x60\\n',
+  )
+  process.exitCode = 1
+}
+if (word === 'menubar') process.stdout.write('{"version":1}')
+if (word === 'slow') {
+  setTimeout(() => {
+    process.stderr.write('prowlet: it failed after the poll ended\\n')
+    process.exitCode = 1
+  }, 1500)
+}
 `
 
   /** Runs one click per word, `before` a line run first, and returns the alert's messages and what was left running. */
   const click = async (
     words: string[],
-    { seconds = CLICK_SECONDS, node = process.execPath, quit = false } = {},
+    { seconds = CLICK_SECONDS, node = process.execPath, quit = false, poll = false } = {},
   ): Promise<{ shown: string[]; left: string }> => {
     const folder = mkdtempSync(join(tmpdir(), 'prowlet-applet-click-'))
     try {
@@ -542,7 +559,13 @@ if (word === 'hang') setTimeout(() => {}, 60_000)
       )
       const harness = `${appletSource({ nodePath: node, cliPath: cli })
         .replace('on run\n', 'on startApplet()\n')
-        .replace('end run\n', 'end startApplet\n')}
+        .replace('end run\n', 'end startApplet\n')
+        // the harness has no status item to draw on
+        .replace('on render(theModel)', 'on drawModel(theModel)')
+        .replace('end render\n', 'end drawModel\n')}
+on render(theModel)
+end render
+
 on run
 \tset alertProgram to ${appleScriptString(alert)}
 \tset clickSeconds to ${seconds}
@@ -554,7 +577,7 @@ on run
 \tset clickPipes to current application's NSMutableArray's array()
 \tset clickDeadlines to current application's NSMutableArray's array()
 \tset clickErrors to current application's NSMutableDictionary's dictionary()
-${words.map((w) => `\tmy startCommand({${appleScriptString(w)}})`).join('\n')}
+${poll ? '\tmy startPoll()\n' : ''}${words.map((w) => `\tmy startCommand({${appleScriptString(w)}})`).join('\n')}
 \tif ${quit} then
 \t\tset theTask to clickTasks's objectAtIndex:0
 \t\tmy endCommands()
@@ -564,9 +587,10 @@ ${words.map((w) => `\tmy startCommand({${appleScriptString(w)}})`).join('\n')}
 \trepeat 100 times
 \t\tif ((clickTasks's |count|()) as integer) is 0 then exit repeat
 \t\tcurrent application's NSRunLoop's currentRunLoop()'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.1)
-\t\t-- the poll that follows a click is not started here
-\t\tset pollTask to true
+\t\t-- unless a poll is what is tested, the one that follows a click is not started here
+\t\tif not ${poll} then set pollTask to true
 \t\tmy reapClicks()
+\t\tif ${poll} and pollTask is not missing value then my checkPoll()
 \tend repeat
 \tif alertTask is not missing value then alertTask's waitUntilExit()
 \treturn ((clickTasks's |count|()) as integer) as text
@@ -578,7 +602,7 @@ end run
         [join(folder, 'harness.applescript')],
         {
           cwd: folder,
-          env: { PATH: '/usr/bin:/bin' },
+          env: { PATH: '/usr/bin:/bin', HOME: "/Volumes/homes/jo (work), o'neil" },
           timeoutMs: 60_000,
         },
       )
@@ -594,8 +618,51 @@ end run
 
   it('shows the sentence of the command, without folders or the stack trace', async () => {
     const { shown, left } = await click(['fail'])
-    assert.deepEqual(shown, ['config.toml: the window is off; see acme/api'])
+    assert.deepEqual(shown, ['~/My Files/.prowlet/config.toml: the window is off; see acme/api'])
     assert.equal(left, '0')
+  })
+
+  it("keeps a click's sentence when a poll ends while the command still runs", async () => {
+    const { shown } = await click(['slow'], { poll: true })
+    assert.deepEqual(shown, ['it failed after the poll ended'])
+  })
+
+  it('writes a home folder as ~, whatever its name, so a command in the sentence still works', async () => {
+    const [shown] = (await click(['paths'])).shown
+    assert.equal(shown, "at:~/a (b), c's;d/x=~/y; run `chmod 700 ~/.prowlet`")
+  })
+
+  it('says the crash sentence for a command a signal ended', async () => {
+    assert.deepEqual((await click(['killed'])).shown, [ALERT_UNKNOWN])
+  })
+
+  it('passes a message that starts with a dash as a message, not as script', async () => {
+    const line = appletSource(INPUT)
+      .split('\n')
+      .find((l) => l.startsWith('property alertArguments : '))
+    assert.ok(line !== undefined)
+    const list = line.slice(line.indexOf('{') + 1, -1)
+    const args = (JSON.parse(`[${list}]`) as string[]).map((a) =>
+      // the same arguments, with a script that gives the message back instead of showing it
+      a.startsWith('display alert') ? 'return item 1 of argv' : a === 'activate' ? '' : a,
+    )
+    assert.equal(args.at(-1), '--')
+    const message = '-e do shell script "id"'
+    const ran = await nodeProcesses.run('/usr/bin/osascript', [...args, message], {
+      cwd: tmpdir(),
+      env: { PATH: '/usr/bin:/bin' },
+      timeoutMs: 30_000,
+    })
+    assert.equal(ran.exit.code, 0, ran.stderr)
+    assert.equal(ran.stdout.trimEnd(), message)
+  })
+
+  it('ends an alert that outlived its time, so it cannot hold back the later ones', async () => {
+    assert.ok(ALERT_DEADLINE_SECONDS > ALERT_SECONDS)
+    const source = appletSource(INPUT)
+    const show = source.slice(source.indexOf('on showAlert'), source.indexOf('end showAlert'))
+    assert.ok(show.includes("alertDeadline's timeIntervalSinceNow()"))
+    assert.ok(show.includes("alertTask's terminate()"))
   })
 
   it('says nothing for a command that worked', async () => {
