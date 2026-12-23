@@ -5849,7 +5849,8 @@ request").
   and each value it is renewed to. Ended questions and expired cookies are removed at the next question or renewal from
   any window. While a question is held, a renewal gives the value made for that window under a minute ago, if there is
   one, so a question gains at most one cookie a minute however often an old cookie is sent again. A window with no
-  question has no entry and gets a new value at each renewal. The session's lifetime is the same either way.
+  question has no entry and gets a new value at each renewal. The rules that end a session are
+  unchanged; a value given again was issued under a minute earlier, so it expires that much sooner than a new one would.
 - **The daily limit.** With `[limits] asks_per_day` set, a question is refused (`429`) once that many were stored since
   the local day began, whatever became of them. Questions leave the database only with a pull request closed for
   `[rereview] keep_review_days` (at least a day) or with `prowlet reset`, which starts the count again.

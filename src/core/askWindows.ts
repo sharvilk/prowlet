@@ -7,8 +7,9 @@
 //   each ask and renewal ──► prune: ended questions and expired cookies go
 //
 // Only a window with a question has entries, and a question gains at most one cookie a minute, however often an old
-// cookie is sent again. A renewed value is used again for under a minute, never rounded, so no two windows are given
-// one value and a session lasts exactly as long as before.
+// cookie is sent again. A renewed value is used again, not rounded to the minute, which would give two windows renewed
+// in one minute the same value. The rules that end a session are unchanged; a reused value was issued under a minute
+// ago, so it expires that much sooner than a new one would.
 
 /** A renewed cookie is given again to the same question's window for this long. */
 export const RENEWAL_REUSE_MS = 60_000
