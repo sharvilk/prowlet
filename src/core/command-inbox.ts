@@ -44,6 +44,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       undefined,
       [],
       firstReviewWaits(store, config.watch, now).until,
+      config.schedule.quietHours,
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK

@@ -274,6 +274,8 @@ export type LocalApiRequest = {
   secFetchDest?: string | undefined
   /** The `Content-Type` header. */
   contentType?: string | undefined
+  /** The `Accept` header. */
+  accept?: string | undefined
   /** Whether the request carries any `Sec-Fetch-*` header. */
   fetchMetadata: boolean
   authorization: string | undefined
@@ -483,6 +485,20 @@ const SIGNED_OUT_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title><link rel="stylesheet" href="/window.css"></head>
 <body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Run "prowlet open" in a terminal to open it again.</p></main></body></html>
 `
+
+/** What a person who typed `localhost` reads: the refusal stands, with no stylesheet, script or link (all would be refused too). */
+const LOCALHOST_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title></head>
+<body><main><h1>Open PRowlet from the terminal</h1><p>This window does not answer at localhost. Run "prowlet open" in a terminal.</p></main></body></html>
+`
+
+/** A person's browser asking for a page at `localhost`, not a script and not one of the API's paths. */
+function isLocalhostPage(request: LocalApiRequest): boolean {
+  if (request.method !== 'GET' || request.host !== `localhost:${request.port}`) return false
+  if (pathOf(request.target).startsWith('/api/')) return false
+  if (request.secFetchDest !== undefined) return request.secFetchDest === 'document'
+  return (request.accept ?? '').toLowerCase().includes('text/html')
+}
 
 const answer = (status: number, body: string): LocalApiResponse => ({ status, body })
 const json = (value: unknown): LocalApiResponse => {
@@ -811,6 +827,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       undefined,
       watchedRepos(config),
       firstReviewWaits(store, config.watch, now).until,
+      config.schedule.quietHours,
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -821,7 +838,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
    * The window's cheap poll: the store's change mark and the health block. The window reads the heavy documents again
    * only when the mark differs from the one it last saw. Kept for `PULSE_CACHE_MS` while the mark is unchanged.
    */
-  const pulse = async (store: ApiStore, zone: string, now: number): Promise<LocalApiResponse> => {
+  const pulse = async (
+    store: ApiStore,
+    zone: string,
+    now: number,
+    schedule: ProwletConfig['schedule'],
+  ): Promise<LocalApiResponse> => {
     const mark = store.changeMark()
     const cached = pulseCache
     if (
@@ -834,7 +856,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     ) {
       return cached.body
     }
-    const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now))
+    const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, schedule))
     const body = json({ mark, generatedAt: new Date(now).toISOString(), health })
     pulseCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
     return body
@@ -946,9 +968,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       case '/api/inbox':
         return (await inbox(store, zone, now, config)).body
       case '/api/health':
-        return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
+        return json(
+          healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, config.schedule)),
+        )
       case '/api/pulse':
-        return pulse(store, zone, now)
+        return pulse(store, zone, now, config.schedule)
       case '/api/usage': {
         const since = usageChartStart(now, zone)
         const rows = attemptsStartingFrom(store.listUsage(since - DAY_MS), since)
@@ -1343,7 +1367,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   return async (request) => {
     try {
       const kind = guardRefusal(request)
-      if (kind !== null) return refuse(kind)
+      if (kind !== null) {
+        const refused = refuse(kind)
+        // still refused, with the same status: only what the person reads differs
+        return kind === 'host' && isLocalhostPage(request)
+          ? { ...refused, body: LOCALHOST_PAGE, contentType: HTML, headers: PAGE_HEADERS }
+          : refused
+      }
       const path = pathOf(request.target)
       if (path === OPEN_PATH || path === '/api/proof' || path === '/api/code') {
         if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
