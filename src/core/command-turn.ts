@@ -123,11 +123,22 @@ export const DRY_NOTE = 'dry run: nothing posted'
 /** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
 export function followUpNote(checked: FixedCounts | undefined): string {
   if (checked === undefined) return ''
-  const thrown = checked.noFileOpened + checked.nothingCited + checked.contradicted
+  const thrown =
+    checked.noFileOpened +
+    checked.nothingCited +
+    checked.contradicted +
+    checked.unchanged +
+    checked.headUnread
   const why = [
     ...(checked.noFileOpened > 0 ? [`${checked.noFileOpened} with no file opened`] : []),
     ...(checked.nothingCited > 0 ? [`${checked.nothingCited} with nothing cited`] : []),
     ...(checked.contradicted > 0 ? [`${checked.contradicted} also called still there`] : []),
+    ...(checked.unchanged > 0
+      ? [`${checked.unchanged} with nothing changed since it was raised`]
+      : []),
+    ...(checked.headUnread > 0
+      ? [`${checked.headUnread} whose raising commit could not be read`]
+      : []),
   ].join(', ')
   return (
     `; follow-up: answered fixed ${checked.answeredFixed}, accepted ${checked.accepted}, thrown away ${thrown}` +
@@ -991,10 +1002,14 @@ export async function claimAndReview(
   )
   const lastRecord = store.getLatestReviewRecord(target.repo, job.number)
   const split = splitDismissedEarlier(
-    earlierFindingsOf(lastRecord, {
-      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-    }),
+    earlierFindingsOf(
+      lastRecord,
+      {
+        refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+        loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+      },
+      store.listReviewRecords(target.repo, job.number),
+    ),
     dismissed,
   )
   // A finding an earlier review's note set aside stays set aside while that note is still given to reviews.

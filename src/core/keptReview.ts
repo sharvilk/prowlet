@@ -36,12 +36,17 @@ const sameAsOf = (finding: PanelFinding): string | null | undefined =>
   finding.sameAs ?? finding.examiner?.sameAs
 
 function keptFinding(
+  panel: PanelResult,
   finding: PanelFinding,
   kept: boolean,
   dismissed = false,
   noteAside?: string,
 ): KeptFinding {
   return {
+    raised: finding.raised ?? {
+      head: panel.head,
+      ...(panel.textHash === undefined ? {} : { text: panel.textHash }),
+    },
     id: cleanForRecord(finding.id),
     severity: finding.severity,
     category: finding.category,
@@ -74,15 +79,17 @@ function keptFinding(
 
 function findingsOf(panel: PanelResult): KeptFinding[] {
   return [
-    ...panel.blocking.map((f) => keptFinding(f, true)),
-    ...panel.nits.map((f) => keptFinding(f, true)),
-    ...panel.dropped.map((f) => keptFinding(f, false)),
+    ...panel.blocking.map((f) => keptFinding(panel, f, true)),
+    ...panel.nits.map((f) => keptFinding(panel, f, true)),
+    ...panel.dropped.map((f) => keptFinding(panel, f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
-    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
+    ...(panel.dismissed ?? []).map((d) =>
+      keptFinding(panel, d.finding, d.held !== 'dropped', true),
+    ),
     // A finding one of the owner's notes set aside is kept as it stood, marked with the note, so the next review keeps
     // it set aside while the note exists and holds it again once the note is gone.
     ...(panel.noteAside ?? []).map((d) =>
-      keptFinding(d.finding, d.held !== 'dropped', false, d.noteId),
+      keptFinding(panel, d.finding, d.held !== 'dropped', false, d.noteId),
     ),
   ]
 }
@@ -153,6 +160,7 @@ function coverageOf(
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
+    ...(panel.textHash === undefined ? {} : { textHash: panel.textHash }),
     ...answeredFixedOf(panel),
     ...followUpOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),

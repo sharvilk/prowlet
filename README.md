@@ -435,7 +435,11 @@ A file counts as opened only when the pass read it; finding text in it by search
 cite a file the pass opened: by its full path, or by the end of its path or its name alone when only one file among
 those the change touches and the pass opened fits. When either is missing, the pass is asked once more, for those
 findings alone, within the same budget. If that second try fails or falls short again, the finding stays. An answer for
-a finding that was not asked about is ignored, and a finding given two different answers stays. The review's record and its line in `prowlet log` say how
+a finding that was not asked about is ignored, and a finding given two different answers stays.
+
+A serious finding (major or blocker, about security, or about what the pull request says it does) is cleared only if
+something changed since it was first raised: a file it names, a file the "fixed" cites, or, for the last kind, the title
+or description. So asking again with nothing changed cannot clear one; dismiss it if it is wrong. The review's record and its line in `prowlet log` say how
 many "fixed" answers there were, how many stood, and why the others were thrown away (counts only).
 
 ```text
@@ -444,6 +448,7 @@ many "fixed" answers there were, how many stood, and why the others were thrown 
                         │   (one question for each problem, however many findings describe it)
                         ▼
    fixed, citing a file it opened, in a file it opened (or a deleted file) ─► cleared, listed as fixed
+   (a serious one only if something changed since it was raised)
    still · unsure · no answer · fixed with no citation ─► stays: still = a finding at its earlier severity,
                                                            unsure = an open question
                         ▼

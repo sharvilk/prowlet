@@ -11,7 +11,8 @@
 //           findings or lowered nits (as it held before), folded into a finding of this review that reports the same thing
 //
 // A finding is cleared only by a `fixed` answer that cites a path the pass opened, for a finding whose own file (or the
-// file it was renamed to) the pass opened, or whose file the diff shows deleted. Otherwise it is carried: a missing
+// file it was renamed to) the pass opened, or whose file the diff shows deleted. A serious one also needs something to
+// have changed since it was raised (`sinceRaised`). Otherwise it is carried: a missing
 // answer, an answer with nothing cited, a finding the pass never mentioned or was never asked about, and a pass that
 // gives no usable answer all leave it open. A finding the pass says is one problem with a new finding is linked to
 // it (linkEarlier), so it counts once; a new finding takes in one earlier finding at most. A hard failure of the pass ends the review with no record, so the earlier
@@ -38,6 +39,7 @@ import type {
   FindingGroup,
   LensName,
   PanelFinding,
+  Raised,
   RaisedDismissal,
   FixedCounts,
 } from './panelResult.js'
@@ -70,6 +72,10 @@ export type EarlierFinding = {
   kind: EarlierKind
   /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
   deletedBefore: boolean
+  /** An earlier review listed this path as changed and not deleted: gone from the diff and the checkout, it was deleted. */
+  changedBefore: boolean
+  /** Where it was first raised; absent when no record says, and then a serious finding is never cleared. */
+  raised?: Raised
   /** The id of the owner's note that set this finding aside in that review, when one did. */
   asideNote?: string
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
@@ -194,15 +200,57 @@ export function keyOfKept(kept: StoredReviewRecord['findings'][number]): string 
  * `lowered_holds_approval` says they hold (it does unless it is false). Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
  * are not applied here (see `splitDismissedEarlier`), so the findings view can still list a dismissed finding.
  */
+type EarlierRecord = Pick<StoredReviewRecord, 'findings'> &
+  Partial<Pick<StoredReviewRecord, 'coverage' | 'headSha'>>
+
+const COMMIT_ID = /^[0-9a-f]{40}$/
+
+/**
+ * Where a stored finding was first raised. A record made before this was kept does not say: then the oldest record of
+ * the pull request that has a finding with its fingerprint does, and failing that the record it was read from.
+ */
+function raisedOf(
+  kept: StoredReviewRecord['findings'][number],
+  record: EarlierRecord,
+  history: readonly EarlierRecord[],
+): Raised | undefined {
+  if (COMMIT_ID.test(kept.raised?.head ?? '')) return kept.raised
+  const key = keyOfKept(kept)
+  let from = record
+  let found = kept
+  // `history` is newest first.
+  for (const older of [...history].reverse()) {
+    const same = older.findings.find((candidate) => keyOfKept(candidate) === key)
+    if (same === undefined) continue
+    from = older
+    found = same
+    break
+  }
+  if (COMMIT_ID.test(found.raised?.head ?? '')) return found.raised
+  if (from.headSha === undefined) return undefined
+  const text = from.coverage?.textHash
+  return { head: from.headSha, ...(text === undefined ? {} : { text }) }
+}
+
 export function earlierFindingsOf(
-  record:
-    (Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>) | null,
+  record: EarlierRecord | null,
   settings: HoldSettings = {},
+  /** Every review record of the pull request, newest first. */
+  history: readonly EarlierRecord[] = [],
 ): EarlierFinding[] {
   if (record === null) return []
   const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
   // Only a record that says its verdicts are kept as they were can vouch for a stored `confirmed`.
   const verdictsKept = record.coverage?.verdictsKept === true
+  const changed = new Set(
+    [record, ...history]
+      .flatMap(({ coverage }) => [
+        ...(coverage?.readInFull ?? []),
+        ...(coverage?.diffOnly ?? []),
+        ...(coverage?.binary ?? []),
+      ])
+      .map(comparablePath),
+  )
   const candidates: Candidate[] = []
   for (const kept of record.findings) {
     // A severity or category this version does not know is kept at the heaviest weight, never dropped.
@@ -214,6 +262,7 @@ export function earlierFindingsOf(
     const [first = '', ...rest] = kept.text.split('\n')
     const title = line(first, FALLBACK_TITLE)
     const key = fingerprintOf(kept.file, category, title)
+    const raised = raisedOf(kept, record, history)
     const earlier: EarlierFinding = {
       id: '',
       key,
@@ -227,6 +276,8 @@ export function earlierFindingsOf(
       verified: verdictsKept && kept.verdict === 'confirmed',
       kind,
       deletedBefore: deleted.has(comparablePath(kept.file)),
+      changedBefore: changed.has(comparablePath(kept.file)),
+      ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
     }
     const seen = candidates.find(
@@ -432,27 +483,27 @@ function pathWords(cited: string): string[] {
 }
 
 /**
- * Whether a citation names a file the follow-up pass opened: by its full path, or by the end of its path or its name
- * alone when that fits exactly one of the files the diff changes and the pass opened.
+ * The files the follow-up pass opened that a citation names: by their full path, or by the end of their path or their
+ * name alone when that fits exactly one of the files the diff changes and the pass opened.
  */
-function namesOpened(
+function citedFiles(
   cited: string,
   opened: ReadonlySet<string>,
   changed: readonly string[],
-): boolean {
+): string[] {
   const known = new Set([...opened, ...changed.map(comparablePath)])
-  return pathWords(cited).some((word) => {
+  return pathWords(cited).flatMap((word) => {
     const path = comparablePath(word)
-    if (opened.has(path)) return true
+    if (opened.has(path)) return [path]
     const fits = [...known].filter((file) => file === path || file.endsWith(`/${path}`))
-    return fits.length === 1 && opened.has(fits[0] as string)
+    return fits.length === 1 && opened.has(fits[0] as string) ? [fits[0] as string] : []
   })
 }
 
 /**
  * Whether a `fixed` answer with this citation may stand. `opened` holds the files (comparable paths) a Read of the
  * follow-up pass opened, whole or in part. A finding on a path the diff deletes may be cleared without opening it,
- * unless the earlier review already saw that path deleted; any other needs its own path (or the path it was renamed to) opened, and a citation that names a file the pass opened (see `namesOpened`).
+ * unless the earlier review already saw that path deleted; any other needs its own path (or the path it was renamed to) opened, and a citation that names a file the pass opened (see `citedFiles`).
  */
 export function fixStands(input: {
   path: string
@@ -469,8 +520,53 @@ export function fixStands(input: {
   const own = input.fate.kind === 'renamed' ? input.fate.to : input.path
   return (
     input.opened.has(comparablePath(own)) &&
-    namesOpened(input.cited, input.opened, input.changed ?? [])
+    citedFiles(input.cited, input.opened, input.changed ?? []).length > 0
   )
+}
+
+/** A finding about what the pull request says it does. */
+const aboutText = (part: EarlierFinding): boolean => part.claim || part.lens === 'intent'
+
+/** A finding that a `fixed` clears only when something changed since it was raised. */
+export const isSerious = (part: EarlierFinding): boolean =>
+  part.severity === 'major' ||
+  part.severity === 'blocker' ||
+  isSecurityFinding(part.category, part.lens) ||
+  aboutText(part)
+
+export type SinceRaised = 'changed' | 'unchanged' | 'unread'
+
+/**
+ * Whether anything a `fixed` could rest on changed since a finding was raised: a file it names, a file the citation
+ * names, or, for a finding about what the pull request says, the title or description. Always `changed` for a finding
+ * that is not serious. A file another part of the same entry names is that part's reason, not this one's.
+ */
+export function sinceRaised(input: {
+  part: EarlierFinding
+  /** The other findings of the same entry. */
+  others: readonly EarlierFinding[]
+  cited: string
+  opened: ReadonlySet<string>
+  fate: PathFate
+  /** The files the diff changes, as in `fixStands`. */
+  diffPaths: readonly string[]
+  /** The hash of the title and description as they are now. */
+  textHash: string | undefined
+  /** The paths git lists as changed since the finding was raised (comparable); null when it could not say. */
+  changed: ReadonlySet<string> | null
+}): SinceRaised {
+  const { part, changed, textHash, fate } = input
+  if (!isSerious(part)) return 'changed'
+  if (changed === null) return 'unread'
+  const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
+  const theirs = new Set(input.others.map((other) => comparablePath(other.path)))
+  const named = citedFiles(input.cited, input.opened, input.diffPaths).filter(
+    (path) => !theirs.has(path),
+  )
+  if ([...own, ...named].some((path) => changed.has(path))) return 'changed'
+  const before = part.raised?.text
+  const edited = before !== undefined && textHash !== undefined && before !== textHash
+  return aboutText(part) && edited ? 'changed' : 'unchanged'
 }
 
 export type Settled = {
@@ -603,6 +699,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     suggestion: null,
     ...(earlier.claim ? { claim: true } : {}),
     anchor: 'general',
+    ...(earlier.raised === undefined ? {} : { raised: earlier.raised }),
     source: { pass: 'reviewer', lens: earlier.lens },
     signals: NO_SIGNALS,
     lens: earlier.lens,
@@ -634,6 +731,8 @@ export function countFixed(input: {
   notOpened: (earlier: EarlierFinding) => boolean
   /** The same for the first try's Reads alone. */
   notOpenedAtFirst: (earlier: EarlierFinding) => boolean
+  /** For a citation that stands: whether something changed since the finding was raised. */
+  since: (earlier: EarlierFinding, cited: string) => SinceRaised
 }): FixedCounts {
   const counts: FixedCounts = {
     answeredFixed: 0,
@@ -642,6 +741,8 @@ export function countFixed(input: {
     nothingCited: 0,
     contradicted: 0,
     askedAgain: input.askedAgain,
+    unchanged: 0,
+    headUnread: 0,
   }
   for (const earlier of input.asked) {
     const first = input.first.get(earlier.id)
@@ -654,9 +755,12 @@ export function countFixed(input: {
       final?.answer === 'fixed' &&
       cited !== '' &&
       input.accepted(earlier, final.citedAsWritten ?? cited)
-    )
-      counts.accepted++
-    else if (contradicted) counts.contradicted++
+    ) {
+      const since = input.since(earlier, final.citedAsWritten ?? cited)
+      if (since === 'changed') counts.accepted++
+      else if (since === 'unchanged') counts.unchanged++
+      else counts.headUnread++
+    } else if (contradicted) counts.contradicted++
     // Only a second try changes an answer: the first one is counted for why it was asked again.
     else if (first?.answer === 'fixed' && final?.answer !== 'fixed') {
       if (input.notOpenedAtFirst(earlier)) counts.noFileOpened++
@@ -712,6 +816,8 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
       same.severity = earlier.severity
     }
     if (earlier.claim === true) same.claim = true
+    // The same problem reported again was still first raised when the earlier one was.
+    if (earlier.raised !== undefined) same.raised = earlier.raised
     same.lens = lensOfSet([same, earlier], same.lens)
   }
   return out

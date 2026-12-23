@@ -56,9 +56,17 @@ import {
   restatusGroups,
   setAsideDismissed,
   settleEarlier,
+  isSerious,
+  sinceRaised,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
-import type { DismissedFacts, EarlierFinding, ReviewLists } from './earlierFindings.js'
+import type {
+  DismissedFacts,
+  EarlierFinding,
+  PathFate,
+  ReviewLists,
+  SinceRaised,
+} from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
@@ -273,6 +281,13 @@ export type PanelRequest = {
   diffTruncated?: boolean
   /** The paths git lists as changed (the new path of a rename). */
   changedFiles: readonly string[]
+  /** A SHA-256 of the title and description above, kept in the record to tell later whether they were edited. */
+  textHash?: string
+  /**
+   * The paths git lists as changed between an earlier commit and `commit`, both sides of a rename; null when it cannot
+   * say. Without it a serious earlier finding is never cleared.
+   */
+  changedSince?: (from: string) => Promise<readonly string[] | null>
   /** The repository's `REVIEW.md` at the pull request's base commit; only the correctness lens is shown it. */
   reviewMd?: ReviewMd | null
   /**
@@ -613,6 +628,7 @@ export async function runPanel(
       panel: makePanelResult({
         ...gateFacts,
         head: request.commit,
+        ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
         blocking: carried.blocking,
         nits: carried.nits,
         dropped: carried.dropped,
@@ -1152,20 +1168,75 @@ async function runPasses(
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
   let checked: FixedCounts | undefined
-  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
+  const treeFolds = new Set(treePaths.map(foldName))
+  const diffPaths = [...request.changedFiles, ...diff.files.map((file) => file.path)]
+  /** What became of an earlier finding's file. One the pull request added and then took out is in neither place. */
+  const fateNow = (part: EarlierFinding): PathFate => {
+    const fate = fateOf(diff, part.path)
+    const gone =
+      part.changedBefore &&
+      fate.kind === 'there' &&
+      findDiffFile(diff, part.path) === undefined &&
+      !treeFolds.has(foldName(part.path))
+    return gone ? { kind: 'deleted' } : fate
+  }
+  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or a deleted one.
   const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
     fixStands({
       path: part.path,
       cited,
       opened,
-      fate: fateOf(diff, part.path),
+      fate: fateNow(part),
       deletedBefore: part.deletedBefore,
-      changed: [...request.changedFiles, ...diff.files.map((file) => file.path)],
+      changed: diffPaths,
     })
+  /** What changed since each raising commit, read once each; null for one that could not be read. */
+  const changes = new Map<string, ReadonlySet<string> | null>()
+  async function readChanges(subjects: readonly EarlierFinding[]): Promise<void> {
+    for (const part of subjects.flatMap(partsOf)) {
+      const from = part.raised?.head
+      if (!isSerious(part) || from === undefined || changes.has(from)) continue
+      let paths: readonly string[] | null = []
+      if (from !== request.commit) {
+        try {
+          paths = (await request.changedSince?.(from)) ?? null
+        } catch {
+          paths = null
+        }
+      }
+      changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
+    }
+  }
+  const since = (
+    part: EarlierFinding,
+    entry: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): SinceRaised =>
+    sinceRaised({
+      part,
+      others: partsOf(entry).filter((other) => other.id !== part.id),
+      cited,
+      opened,
+      fate: fateNow(part),
+      diffPaths,
+      textHash: request.textHash,
+      changed: changes.get(part.raised?.head ?? '') ?? null,
+    })
+  /** The worst of an entry's parts: each needs its own reason. */
+  const entrySince = (
+    entry: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): SinceRaised => {
+    const found = partsOf(entry).map((part) => since(part, entry, cited, opened))
+    if (found.includes('unread')) return 'unread'
+    return found.includes('unchanged') ? 'unchanged' : 'changed'
+  }
   /** The files an earlier finding names that a `fixed` needs opened: all but those the diff deletes. */
   const ownFiles = (earlierOne: EarlierFinding): string[] =>
     partsOf(earlierOne).flatMap((part) => {
-      const fate = fateOf(diff, part.path)
+      const fate = fateNow(part)
       if (fate.kind === 'deleted' && !part.deletedBefore) return []
       return [fate.kind === 'renamed' ? fate.to : part.path]
     })
@@ -1259,6 +1330,7 @@ async function runPasses(
           }
         }
       }
+      await readChanges(asked.filter((one) => byId.get(one.id)?.answer === 'fixed'))
       checked = countFixed({
         asked,
         first,
@@ -1267,6 +1339,7 @@ async function runPasses(
         accepted: (one, cited) => fixAccepted(one, cited, openedFor.get(one.id) ?? followupOpened),
         notOpened: (one) => notAllOpened(one, openedFor.get(one.id) ?? followupOpened),
         notOpenedAtFirst: (one) => notAllOpened(one, followupOpened),
+        since: (one, cited) => entrySince(one, cited, openedFor.get(one.id) ?? followupOpened),
       })
       openedByFinding = openedFor
     }
@@ -1472,14 +1545,15 @@ async function runPasses(
       }
     }
   }
-  const openedOf = (part: EarlierFinding): ReadonlySet<string> => {
-    const entry = earlier.find((one) => partsOf(one).some((other) => other.id === part.id))
-    return openedByFinding.get(entry?.id ?? '') ?? followupOpened
-  }
   const settled = settleEarlier({
     earlier,
     answers,
-    founded: (part, cited) => stands(part, cited, openedOf(part)),
+    founded: (part, cited) => {
+      const entry =
+        earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
+      const opened = openedByFinding.get(entry.id) ?? followupOpened
+      return stands(part, cited, opened) && since(part, entry, cited, opened) === 'changed'
+    },
   })
   const carried = carryEarlier(settled, {
     blocking,
@@ -1561,6 +1635,7 @@ async function runPasses(
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
       ...gateFacts,
       head: request.commit,
+      ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
       blocking,
       nits: byNotes.lists.nits,
       dropped,

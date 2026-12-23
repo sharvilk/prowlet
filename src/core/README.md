@@ -6848,7 +6848,8 @@ so the finding stays open, and the lens record still says the check ran.
 
 **What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the
 `review done` history line: `answeredFixed`, `accepted`, `noFileOpened`, `nothingCited` (nothing cited, or no file it
-had opened), `contradicted` (also named a new finding in `same_as`) and `askedAgain`. Counts only. A record without the field reads as
+had opened), `contradicted` (also named a new finding in `same_as`), `askedAgain`, `unchanged` (serious, and nothing
+changed since it was raised) and `headUnread` (git could not say what changed, so it stays). Counts only. A record without the field reads as
 before.
 
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
@@ -6875,10 +6876,33 @@ and those the pass opened (`namesOpened`). The words are read from the citation 
 logged. A path the diff shows
 deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
 the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
-have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
+have to be opened like any other). A file the pull request added and later removed is in neither the diff nor the
+commit's tree: when an earlier record listed it as changed, it counts as deleted. A citation may end its location with punctuation (`src/a.ts:42.`). A
 renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
 directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
 stays open. Everything else leaves it open:
+
+**A serious finding also needs a change (`sinceRaised`).** Serious means major or blocker, a security finding, or one
+about what the pull request says it does (the intent lens, or the claim tag). Its `fixed` stands only when, since the
+commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
+for a finding about what the pull request says, the title or description was edited. Each part of a joined entry needs
+its own reason: a file only another part names does not count for it. Other findings are not checked this way.
+
+```text
+ record N:  findings[i].raised = { head, text }        coverage.textHash = SHA-256 of [title, description]
+     │        set by the review that first raised it, copied while the finding is carried
+     ▼
+ review N+1: git diff --name-only --no-renames <raised.head> <head>   once for each raising commit
+     │        (a commit the clone lacks is fetched by its id once)
+     ├─ a named or cited file listed, or (about the text) text hash differs ─► `fixed` may stand
+     ├─ neither ──────────────────────────────────────────────────────────► open, counted `unchanged`
+     └─ git cannot say ───────────────────────────────────────────────────► open, counted `headUnread`
+```
+
+A record made before `raised` was kept gets it from the oldest record of the pull request with a finding of the same
+fingerprint, else from the record being read. Such a record has no text hash, so an edit of the description cannot be
+told and only a changed file clears. Examples: a description finding answered fixed with only the code cited, at a
+commit that changed neither, stays; a minor in the same position is cleared.
 
 | The check | Earlier finding was | Status | Becomes in this review |
 | --- | --- | --- | --- |
@@ -6957,8 +6981,8 @@ for it and the approval hold stays off. That review runs the same follow-up chec
 may approve when its earlier findings are cleared by cited fixes. This is intended: a push brings the pull request back for a review that may approve.
 
 Known limits (code): a finding re-reported in new words is a second entry unless the follow-up pass says `same_as`; a
-part the owner dismissed comes back unlinked if the dismissal is undone; a finding on a file that a pull request
-added and a later commit removed again is not in the diff, so it cannot be cleared and stays open; a record written
+part the owner dismissed comes back unlinked if the dismissal is undone; a change anywhere in a named file counts,
+a merge of the base branch included; a serious finding whose fix is in a file the answer does not cite stays; a record written
 before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered unless `lowered_holds_approval` is false (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.
 
