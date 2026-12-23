@@ -1155,6 +1155,42 @@ stream shape, the per-pass 32 MiB output cap, the coverage rules and every failu
 
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
 
+## Big pull requests (`bigFacts.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigReview.ts`)
+
+`runPanel` asks `bigRunOf` once: a pull request at either bar of `[review]` (`big_min_lines`, `big_min_files`) gets the
+finders of `runBigFinders` in place of the trace, lenses, top-up and reading pass; everything after them (follow-up,
+cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same code. Under both bars nothing differs.
+
+```text
+ bigFacts ── kind and level of every file, by code (full | lighter | skimmed)
+    │
+ diagnosis (no tools) ──► planBig: every file in one place; a level only rises; folders when it fails; risk groups first
+    │
+    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), top-up; diff of the group + map
+    ├─ lighter batches: one pass each, top-up
+    ├─ skimmed: one pass with no tools, names, sizes, samples
+    └─ across: the judge model, the findings and the map
+    │
+ the shared tail: the passes that judge are given only the diff of the files their findings name
+```
+
+Coverage leaves the skimmed files out, so they are not "unread". Money: `totalBudgetUsd` becomes the whole review's
+`big.budgetUsd`, and each part gets a scope of at most the ordinary review budget; a quarter is kept back, and a part
+is not started when the rest is spent. The result carries `big = { lines, notReached, incomplete }`; `incomplete`
+(a part unread or unfinished, no trace, the pass across or a check failed, or nothing but skimmed files) keeps the
+pull request from approval (`partly_read`).
+
+| What goes wrong | What happens |
+| --- | --- |
+| The diagnosis fails or answers nonsense | grouped by folder |
+| A finder pass fails, times out, spends its money or answers badly | the review goes on; not approved; files no pass read are named |
+| Cross-examination or verifier fails | findings stay unverified; not approved |
+| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does |
+| Not one finder pass finished | a failed review, tried again as any other |
+
+The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
+one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours.
+
 ## The pre-trust scan (`pretrust.ts`)
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
@@ -1342,6 +1378,10 @@ over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one 
 paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
 `DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
+
+With `inSlices: true` (a big pull request, see `bigReview.ts`) the diff has no size: it is read in slices of
+`diffChars`, each file a unit, a file longer than a slice in parts that overlap by 4,000 characters so a phrase on the
+edge is still found, and `normalisedChars` applies to each slice.
 
 NFKC can expand a character many times (U+FDFA becomes 18), so text is normalised in chunks of 64 Ki characters
 against a budget of `normalisedChars` (10,000,000) for the whole scan;

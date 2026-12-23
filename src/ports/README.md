@@ -1181,11 +1181,15 @@ commits uses the same rules. The review runner is its first caller and behaves a
                           no ─► size check ─► git fetch <base sha>:refs/prowlet/hold/<id>-base            ─► still missing ─► refused
  release(pull)                             git update-ref -d on the refs this prepare made; cloneUse.leave(clone);
                                             the last use out starts the tidy (below), which release does not wait for
- diff(dir, base, head, maxDiffChars)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
+ diff(dir, base, head, max, signal, whole)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
                                        the scan reads ─► diff-past-limit (tells which of the two)
- changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
+ numstat(dir, base, head)              git diff --numstat -z: how large a diff is, read when a size stops it
+changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
  git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
 ```
+
+Past the big-review bar of `[review]` the runner reads again with `whole`: then only `max_diff_chars` and 256 MiB end
+the diff, and 64 MiB the list of names.
 
 `prepare` takes one use of the clone and a successful one must be paired with exactly one `release`, after the last read of the clone
 (the diff, the file list, the checkout, a question's whole answer), on every path: success, failure, abort. A `prepare` that does not

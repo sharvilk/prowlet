@@ -223,6 +223,39 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
 request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.
 
+### Big pull requests
+
+A pull request of 3,000 changed lines or more, or 100 changed files or more (`[review] big_min_lines` and
+`big_min_files`), is read in parts instead of all at once. Under both sizes nothing changes. Either set to 0 turns that
+size off, and both at 0 turn this off.
+
+```text
+ 1  by code: every file is read in full (source, configuration, anything on the risk list), lightly (tests,
+    documents) or skimmed (recorded data and snapshots, generated and vendored files, lockfiles)
+ 2  one short pass with no tools reads the list of files, the title and the description, and groups them
+ 3  each group: the trace and the lenses on its own part of the diff, with a list of the other parts
+ 4  tests and documents: one pass of their own.  Skimmed files: one look at names, sizes and a few samples
+ 5  one pass across the groups, then the usual cross-examination, verifier and tie-break, and one review
+```
+
+The grouping pass can ask for a file to be read more closely, never less. A file it forgets, or an answer that makes no
+sense, is grouped by folder. A data file is skimmed only inside a test, fixture or snapshot folder, or when its first
+lines say it is generated. Skimmed files are still read whole by the pre-trust scan.
+
+- **Money, not size.** `[review] big_review_budget_usd` (30; 0 for none) bounds the whole review, and `[schedule]
+  review_budget_usd` each group. A quarter is kept for the pass across and the checks. When the rest is spent no new
+  group starts, and the review is posted with the files it did not reach named.
+- **Approval.** Only when every full and lighter file was read, every group, the trace and the pass across finished,
+  and every ordinary approval rule holds. Otherwise it is a Comment that says why. With `trace = false` a big pull
+  request is never approved.
+- **The queue.** A big pull request is reviewed when no ordinary one is waiting, or after it has waited 6 hours.
+- **What stays.** `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message
+  sizes under [What stays fixed](#what-stays-fixed).
+
+The posted review says in two or three lines how it was read, for example: "A large pull request, reviewed in parts: 12
+files read in full in 2 groups, 52 tests and documents read lightly, and 917 files of recorded data, generated,
+vendored or lock files only skimmed."
+
 ### What gets posted
 
 ```text
@@ -623,7 +656,7 @@ refused.
 
 | Table | Key | What it does |
 | --- | --- | --- |
-| `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
+| `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you, a big pull request included |
 | | `max_verified_findings` | the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified |
 | | `max_commits` | a pull request with more commits is not reviewed |
 | | `prompt_repo_memory_chars` | the repository's own instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING`, `.github/CONTRIBUTING.md`, `README`) are cut to this many characters in all in the finders' prompts; 24,000 until you set it, 0 for no limit |
@@ -640,6 +673,8 @@ refused.
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
+| `[review]` | `big_min_lines` (3000), `big_min_files` (100) | from this many changed lines or files a pull request is reviewed in parts (see [Big pull requests](#big-pull-requests)); 0 turns that size off |
+| | `big_review_budget_usd` (30) | what one big pull request may spend in all; 0 for no limit |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
 | | `effort` (`"medium"`), `trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the trace and the tie-break, chat answers and the usage-limit check. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
@@ -660,7 +695,9 @@ A pull request is written by someone else and can be made as large as its author
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
 diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
-text counts as a hit, and a hit is never posted. So a pull request past the diff or commit sizes goes to you as
+text counts as a hit, and a hit is never posted. A [big pull request](#big-pull-requests) has no diff size: the scan
+reads it in slices of that size, and nothing is cut (at most 256 MiB of diff is read, a bound on memory, and 64 MiB of
+file names). Otherwise a pull request past the diff or commit sizes goes to you as
 needs-you ("too big for one review"; a private notice and no draft) **before any paid pass**, instead of spending your
 seat on a review that could never be posted. The output of every program PRowlet starts other than git's diff is cut at
 1 MiB, except the review passes' own output (32 MiB) and `git log`, which is allowed 4 bytes for each character of the scan's commit size plus 2 for each commit. The local `git diff` and `git log` keep a fixed 2-minute timeout that is not in `[timeouts]`. `config.toml` may be at most 256 KiB.
