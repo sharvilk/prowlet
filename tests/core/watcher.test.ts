@@ -889,6 +889,22 @@ describe('a large pull request in the queue', () => {
     )
   })
 
+  it('claims the large one that waits when the sweep limit ends just as the queue runs out', async () => {
+    const e = env(config({ watch: { allow: 'all' } }))
+    await watchOnce(e.deps)
+    e.gh.on('/repos/acme/api/pulls/40', () =>
+      json(200, { ...(pullJson({ number: 40 }) as object), ...large }),
+    )
+    e.notify.etag = 'W/"v40"'
+    e.notify.threads = [threadJson({ number: 40 })]
+    e.clock.set(T0 + MIN)
+    await watchOnce(e.deps)
+    e.clock.set(T0 + 20 * MIN)
+    // Two places: one finds the large one and puts it back, one finds nothing else.
+    e.deps.limits = { confirmationsPerPass: null, claimSweepJobs: 2 }
+    assert.equal((await claimReviewJob({ ...e.deps, big: BAR }))?.number, 40)
+  })
+
   it('keeps its order among large ones', async () => {
     const e = await two({ 40: large, 41: large })
     assert.equal(await claim(e), 40)

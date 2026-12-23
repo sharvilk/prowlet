@@ -657,8 +657,8 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     }
     return ready
   }
-  // The sweep limit was used up on large ones: the first is claimed rather than nothing.
-  if (later.length > 0 && !takeAny) {
+  // Nothing was claimed while large ones wait (the sweep limit ran out): the first is claimed rather than nothing.
+  if (later.length > 0) {
     const now = deps.clock.now()
     const job = deps.store.claimNext(
       now,
