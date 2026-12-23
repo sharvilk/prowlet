@@ -22,6 +22,8 @@ import type { Timeouts } from './giveUp.js'
 import type { Limits } from './limits.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
+import { minutesLeft } from './firstReviewWait.js'
+import { stillHeadWords } from './stateWords.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
@@ -257,6 +259,7 @@ export type WaitReason =
   | { reason: 'request-reserve' }
   | { reason: 'usage-limit'; scope: string; resetText: string | null }
   | { reason: 'circuit-breaker' }
+  | { reason: 'first-review-wait'; minutesLeft: number }
   | { reason: 'quiet-hours' }
   | { reason: 'daily-cap'; cap: number; done: number }
   | { reason: 'interactive-session'; detection: 'open' | 'unknown' }
@@ -270,8 +273,10 @@ export type NextAction =
 export type DecideInput = {
   now: number
   config: ScheduleConfig
-  /** Jobs waiting to be reviewed. */
+  /** Jobs waiting to be reviewed and ready to start (a first review still waiting for its head to stand still is not counted). */
   queued: number
+  /** The earliest time a queued first review that is still waiting for its head to stand still may start; absent or null when none waits. */
+  firstReviewReadyAt?: number | null
   /** A review is in progress. */
   running: boolean
   /** Reviews are paused: by the owner, or by PRowlet itself (see `pausedFor`). */
@@ -308,7 +313,9 @@ export function decide(input: DecideInput): NextAction {
       reason: input.pausedFor === 'usage-limit' ? 'paused-usage-limit' : 'paused',
     }
   }
-  if (input.queued === 0) return { action: 'idle' }
+  const ready = input.firstReviewReadyAt
+  const stillWaiting = ready !== undefined && ready !== null && ready > now
+  if (input.queued === 0 && !stillWaiting) return { action: 'idle' }
 
   const blocks: ({ until: number } & WaitReason)[] = []
   const pause = input.usagePause
@@ -346,6 +353,14 @@ export function decide(input: DecideInput): NextAction {
       reason: 'daily-cap',
       cap: config.dailyCap,
       done: input.reviewsToday,
+    })
+  }
+  // with nothing else ready, the wait for a head to stand still is one more hold, and the longest hold is the one named
+  if (input.queued === 0 && stillWaiting) {
+    blocks.push({
+      until: ready,
+      reason: 'first-review-wait',
+      minutesLeft: minutesLeft(ready, now),
     })
   }
   let latest: ({ until: number } & WaitReason) | undefined
@@ -394,6 +409,8 @@ export function describeNextAction(action: NextAction, timeZone: string): string
       return `waiting${until}: your \`reserve_requests\` setting keeps the GitHub requests that are left for your other tools`
     case 'circuit-breaker':
       return `paused${until}: reviews keep failing for the same kind of reason`
+    case 'first-review-wait':
+      return `waiting${until}: ${stillHeadWords(action.minutesLeft)}`
     case 'quiet-hours':
       return `waiting${until}: quiet hours`
     case 'daily-cap':

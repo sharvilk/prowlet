@@ -86,6 +86,7 @@ const SYNOPSIS = 'start [--dry]'
  */
 const schedulingInputs = (c: ProwletConfig) => ({
   schedule: c.schedule,
+  watch: c.watch,
   limits: c.limits,
   timeouts: c.timeouts,
   review: c.review,
@@ -146,6 +147,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       store,
       sessions: app.sessions(),
       config: inputs.schedule,
+      watch: inputs.watch,
+      dry,
       limits: inputs.limits,
       timeouts: inputs.timeouts,
       review: inputs.review,

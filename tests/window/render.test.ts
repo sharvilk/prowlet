@@ -1898,6 +1898,17 @@ describe('a review that is queued or running', () => {
     }
   })
 
+  it('adds the minutes left while a first review waits for its head to stand still', () => {
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: 1, waitMinutes: 3 }),
+      'Queued for review · place 1 · waiting for the head to stand still (3 min left)',
+    )
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: 1, waitMinutes: 0 }),
+      'Queued for review · place 1',
+    )
+  })
+
   it('says Reviewing now while it is being reviewed, and nothing when there is no review', () => {
     assert.equal(render.reviewWords({ state: 'reviewing' }), 'Reviewing now')
     assert.equal(render.reviewWords(null), null)

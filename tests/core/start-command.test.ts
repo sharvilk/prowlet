@@ -797,6 +797,49 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.match(rows[0]?.detail ?? '', /config\.toml no longer reads/)
   })
 
+  it('a first-review wait raised mid-run holds the next job without a false "no review" line', async () => {
+    const r = rig()
+    r.state.config = `${LISTED('acme/api')}first_review_wait_minutes = 0\n`
+    enqueue(1)
+    enqueue(2)
+    r.state.reviewer = () => {
+      r.state.config = `${LISTED('acme/api')}first_review_wait_minutes = 30\n`
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 1)
+    const { out } = await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.doesNotMatch(out, /no review/)
+    assert.equal(store.listJobs(['queued']).length, 1, 'the second job waits in the queue')
+  })
+
+  it('an entry added mid-run for a repository applies its wait to the scheduler and the claim alike', async () => {
+    const r = rig()
+    r.state.config = CONFIG
+    enqueue(1)
+    enqueue(2)
+    r.state.reviewer = () => {
+      r.state.config = `${CONFIG}[repos."acme/api"]\nfirst_review_wait_minutes = 30\n`
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 1)
+    const { out } = await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.doesNotMatch(out, /no review/)
+  })
+
+  it('a wait lowered mid-run applies at once instead of keeping the old wait', async () => {
+    const r = rig()
+    r.state.config = `${LISTED('acme/api')}first_review_wait_minutes = 30\n`
+    enqueue(1)
+    r.state.onSleep = (n) => {
+      if (n === 1) r.state.config = `${LISTED('acme/api')}first_review_wait_minutes = 0\n`
+      if (n === 3) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+  })
+
   it('a changed schedule applies on the next turn', async () => {
     const r = rig()
     r.state.config = LISTED('acme/api')

@@ -69,6 +69,7 @@ describe('the allow-list', () => {
       unusualFiles: 'post',
       topup: 'for_approval',
       readDocsAndTests: true,
+      firstReviewWaitMinutes: 5,
       requestChanges: false,
       requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })
@@ -87,6 +88,7 @@ describe('the allow-list', () => {
       unusualFiles: 'post',
       topup: 'for_approval',
       readDocsAndTests: true,
+      firstReviewWaitMinutes: 5,
       requestChanges: false,
       requestLevels: { security: 'major', intent: 'blocker', other: 'blocker' },
     })

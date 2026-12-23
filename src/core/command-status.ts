@@ -42,7 +42,9 @@ import { asksIn, describeAsks } from './askUsage.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
+import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
 import { describeNextAction } from './scheduler.js'
+import { stillHeadWords } from './stateWords.js'
 import { resolveRepo, watchesNothing } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
@@ -272,11 +274,24 @@ async function report({ config, store, context }: State): Promise<number> {
     lines.push(row('asked again', `${r.repo}#${r.number}  ${r.count}`))
   }
 
+  const stillWaiting = firstReviewWaits(store, config.watch, now).until
+  for (const waiting of stillWaiting.size === 0 ? [] : store.listJobs(['queued'])) {
+    const readyAt = stillWaiting.get(waiting.id)
+    if (readyAt === undefined) continue
+    lines.push(
+      row(
+        'waiting',
+        `${waiting.repo}#${waiting.number}  ${stillHeadWords(minutesLeft(readyAt, now))}`,
+      ),
+    )
+  }
+
   const scheduling = createScheduling({
     clock,
     store,
     sessions: app.sessions(),
     config: config.schedule,
+    watch: config.watch,
     limits: config.limits,
     timeouts: config.timeouts,
     review: config.review,

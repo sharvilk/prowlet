@@ -15,6 +15,7 @@ import { startChrome } from './chrome.js'
 import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
 import type { CopyFolder } from './leftovers.js'
 import type { Chrome } from './chrome.js'
+import { noticeWaiter } from './notices.js'
 import { Page } from './page.js'
 import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
 import { startServer } from './server.js'
@@ -83,17 +84,9 @@ const confirmAndWait = async (page: Page): Promise<void> => {
   await page.click('#confirm-yes')
   await page.waitFor("!document.getElementById('confirm').open", 'the confirmation to close')
 }
-const noticeText = (page: Page): Promise<string> =>
-  page.eval<string>(
-    "document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText",
-  )
-const waitNotice = async (page: Page, part: string): Promise<string> => {
-  await page.waitFor(
-    `!document.getElementById('notice').hidden && document.getElementById('notice').innerText.includes(${JSON.stringify(part)})`,
-    `the notice "${part}"`,
-  )
-  return noticeText(page)
-}
+// What each page has already taken from the notice, so the next wait is for a notice that changed after it, never the
+// one a step before left on the screen (see notices.ts).
+const waitNotice = noticeWaiter<Page>()
 
 // ---------------------------------------------------------------------------------------------------------------------
 
