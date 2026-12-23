@@ -48,6 +48,9 @@ import type {
   Viewer,
   WatchFailure,
 } from './watch-types.js'
+import { pastBar } from './bigFacts.js'
+import type { BigBar } from './bigFacts.js'
+import { isRecord, wholeNumber } from './jsonShape.js'
 
 export type WatchDeps = {
   http: GithubHttp
@@ -58,6 +61,8 @@ export type WatchDeps = {
   retries: Pick<Retries, 'claimAttempts' | 'readAttempts'>
   /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
+  /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
+  big?: BigBar
   /** The login PRowlet is pinned to; `/user` must answer as it. */
   account: string
   /** Drops the cached token; called when `/user` answered as another account, so the next pass asks `gh` again. */
@@ -621,18 +626,52 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
   if (login === null || !sameLogin(login, deps.account)) {
     throw new GithubError('account_mismatch', accountUncheckedSentence(deps.account))
   }
+  // Large pull requests passed over because another review was waiting, so one never holds the rest up.
+  const later: number[] = []
+  // Once nothing else is left to claim, the first of them is taken after all.
+  let takeAny = false
   for (let tried = 0; tried < sweep; tried++) {
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
+    const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
     const job = deps.store.claimNext(
       now,
-      dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids,
+      takeAny || later.length === 0 ? waits : [...waits, ...later],
     )
-    if (job === undefined) return undefined
-    const ready = await prepareClaimed(deps, job, dry, login)
-    if (ready !== null) return ready
+    if (job === undefined) {
+      if (takeAny || later.length === 0) return undefined
+      takeAny = true
+      continue
+    }
+    let large = false
+    const ready = await prepareClaimed(deps, job, dry, login, (body) => {
+      large = deps.big !== undefined && isLarge(body, deps.big)
+    })
+    if (ready === null) continue
+    // One that has waited long enough takes its turn like any other.
+    if (large && !dry && !takeAny && now - job.createdAt < BIG_WAIT_MOST_MS) {
+      deps.store.unclaim(job.id, now)
+      later.push(job.id)
+      continue
+    }
+    return ready
+  }
+  // The sweep limit was used up on large ones: the first is claimed rather than nothing.
+  if (later.length > 0 && !takeAny) {
+    const job = deps.store.claimNext(deps.clock.now())
+    if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
   }
   return undefined
+}
+
+/** How long a large pull request waits for ordinary ones before it takes its turn. */
+export const BIG_WAIT_MOST_MS = 6 * 60 * 60_000
+
+/** Whether GitHub's own counts of a pull request put it past the big-review bar. */
+function isLarge(body: unknown, bar: BigBar): boolean {
+  if (!isRecord(body)) return false
+  const lines = (wholeNumber(body['additions']) ?? 0) + (wholeNumber(body['deletions']) ?? 0)
+  return pastBar(lines, wholeNumber(body['changed_files']) ?? 0, bar)
 }
 
 const claimsThatFailedAJob = new WeakSet<object>()
@@ -700,6 +739,7 @@ async function prepareClaimed(
   job: QueuedJob,
   dry: boolean,
   login: string,
+  onBody?: (body: unknown) => void,
 ): Promise<ReviewJob | null> {
   const { http, store, config, clock } = deps
   if (!resolveRepo(config, job.repo).allowed) {
@@ -712,7 +752,7 @@ async function prepareClaimed(
       login,
       teamIds: state.teamIds,
     }
-    const pull = await getPull(http, job.repo, job.number)
+    const pull = await getPull(http, job.repo, job.number, onBody)
     if (pull !== null) pinSeen(deps, pull)
     const answered = (): void => {
       if (state.lastServerAttempt !== null && !state.lastServerAttempt.answered)

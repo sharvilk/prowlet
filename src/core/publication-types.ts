@@ -7,6 +7,8 @@ import type { RedactionKinds } from './redact.js'
 import type { ApprovalMode, PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
+  /** A big pull request of which a part was not reviewed as it should be: it is never approved. */
+  bigIncomplete?: boolean
   /** Compared exactly; anything but PASS, REVISE or STOP is treated as unknown. */
   gate: string
   /**

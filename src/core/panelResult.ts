@@ -193,6 +193,15 @@ export type NoteRefusalReason =
 /** A citation of a note that was refused; the finding it was on holds. */
 export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
 
+export type BigRead = {
+  /** The plain lines the posted review says about how it was read. */
+  lines: string[]
+  /** The paths of files no finder was given. */
+  notReached: string[]
+  /** A file was not read as its level says, or a group, the trace or the pass across the groups did not finish. */
+  incomplete: boolean
+}
+
 export type PanelResult = {
   /**
    * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
@@ -252,6 +261,8 @@ export type PanelResult = {
   noteAside?: NoteAsideFinding[]
   /** The citations of a note that were refused, so the finding holds. Absent when there were none. */
   noteRefused?: NoteRefusal[]
+  /** How a big pull request was read; absent for an ordinary one. */
+  big?: BigRead
   /** What happened to each of the repository's own instruction files this review read: status and rule codes, never text. Absent when the review read none. */
   repoMemory?: RepoMemoryRecord
 }
@@ -312,6 +323,7 @@ export function makePanelResult(parts: PanelParts): PanelResult {
     fileListMismatch,
     changedFiles,
     nothingToRead:
+      rest.big === undefined &&
       rest.coverage.required.length === 0 &&
       !rest.coverage.notOpened.some((file) => file.reason === 'deleted'),
     forbiddenRefused: rest.forbiddenRefused,

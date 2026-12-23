@@ -70,6 +70,7 @@ export const NOT_APPROVED_WHY = [
   'label',
   'lens',
   'unread',
+  'partly_read',
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
@@ -104,6 +105,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
+  partly_read: 'part of this large pull request was not reviewed',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   deletions_unsearched: 'no check searched for remaining uses of the deleted files',
@@ -169,6 +171,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   label: 'author',
   lens: 'left_to_reviewer',
   unread: 'author',
+  partly_read: 'left_to_reviewer',
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
@@ -208,6 +211,8 @@ export type ApprovalGateFacts = {
   deletionsUnsearched: boolean
   /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
   hiddenInCode: boolean
+  /** A big pull request of which a part was not reviewed; absent means no. */
+  partlyRead?: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -253,10 +258,12 @@ export function changeApprovalBlock(
     | 'sensitiveKind'
     | 'deletionsUnsearched'
     | 'hiddenInCode'
+    | 'partlyRead'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
   if (!f.intentRan) return 'lens'
+  if (f.partlyRead === true) return 'partly_read'
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
@@ -337,6 +344,8 @@ export type ApprovalFactsInput = {
   sensitiveKind?: SensitiveKind | null
   /** Absent means false: only the decision knows, and the later looks follow a decision that already held this gate. */
   deletionsUnsearched?: boolean
+  /** A part of a big pull request was not reviewed. Absent means false: only the decision knows. */
+  partlyRead?: boolean
   /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
   hiddenInCode?: boolean
   state: PrState | null
@@ -358,6 +367,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     sensitiveKind: i.sensitiveKind ?? null,
     deletionsUnsearched: i.deletionsUnsearched === true,
     hiddenInCode: i.hiddenInCode === true,
+    partlyRead: i.partlyRead === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

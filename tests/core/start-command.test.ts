@@ -3888,6 +3888,7 @@ describe('the review panel in the run loop', () => {
       traceEffort: 'xhigh',
       tiebreakEffort: 'xhigh',
       lensesDisagree: 'tiebreak',
+      big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
       tiebreakTimeoutMs: 10 * MIN,
     } as const
     assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })

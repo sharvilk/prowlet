@@ -93,6 +93,12 @@ const schedulingInputs = (c: ProwletConfig) => ({
   retries: c.retries,
 })
 
+/** The size from which a pull request waits behind ordinary ones: the big-review bar of `[review]`. */
+const barOf = (c: ProwletConfig): NonNullable<WatchDeps['big']> => ({
+  minLines: c.review.bigMinLines,
+  minFiles: c.review.bigMinFiles,
+})
+
 /** How often the loop looks at the size of the service log. */
 const LOG_BOUND_EVERY_MS = 24 * 60 * 60 * 1000
 
@@ -137,6 +143,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     config: state.config.watch,
     retries: state.config.retries,
     limits: state.config.limits,
+    big: barOf(state.config),
     account: state.config.github.account,
     forgetToken: () => app.forgetToken(),
   }
@@ -198,6 +205,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       config: config.watch,
       retries: config.retries,
       limits: config.limits,
+      big: barOf(config),
       account: config.github.account,
     }
     app.pinAccount(config.github.account)

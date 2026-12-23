@@ -32,6 +32,7 @@
 // the job goes back with no attempt counted.
 
 import { fail } from '../core/engineTypes.js'
+import { numstatTotals, pastBar } from '../core/bigFacts.js'
 import { runPanel } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
@@ -252,13 +253,32 @@ export function gitReviewRunner(deps: {
 
     // The clone is in use until the panel is done with its checkout; its refs and use are given back on every path.
     try {
-      const diff = await access.diff(
-        dir,
-        job.baseSha,
-        job.headSha,
-        deps.limits.maxDiffChars,
-        signal,
-      )
+      // A pull request past the big-review bar is reviewed in parts and scanned in slices, so the sizes that stop
+      // an ordinary review do not stop it. The bar is looked at only when one of those sizes was met.
+      const bar = options.big
+      const pastTheBar = async (): Promise<boolean> => {
+        if (bar === undefined) return false
+        const counted = await access.numstat(dir, job.baseSha, job.headSha, signal)
+        if (!counted.ok) return false
+        const { lines, files } = numstatTotals(counted.value)
+        return pastBar(lines, files, bar)
+      }
+      let diff = await access.diff(dir, job.baseSha, job.headSha, deps.limits.maxDiffChars, signal)
+      if (
+        !diff.ok &&
+        diff.failure.kind === 'diff-past-limit' &&
+        !diff.failure.ownerLimit &&
+        (await pastTheBar())
+      ) {
+        diff = await access.diff(
+          dir,
+          job.baseSha,
+          job.headSha,
+          deps.limits.maxDiffChars,
+          signal,
+          true,
+        )
+      }
       if (!diff.ok) {
         const { failure } = diff
         if (failure.kind === 'aborted') return cancelled()
@@ -268,7 +288,10 @@ export function gitReviewRunner(deps: {
         return refuse(failure.kind === 'refused' ? failure.detail : 'git could not make the diff')
       }
 
-      const names = await access.changedFiles(dir, job.baseSha, job.headSha, signal)
+      let names = await access.changedFiles(dir, job.baseSha, job.headSha, signal)
+      if (!names.ok && names.failure.kind === 'too-many-files' && (await pastTheBar())) {
+        names = await access.changedFiles(dir, job.baseSha, job.headSha, signal, true)
+      }
       if (!names.ok) {
         const { failure } = names
         if (failure.kind === 'aborted') return cancelled()

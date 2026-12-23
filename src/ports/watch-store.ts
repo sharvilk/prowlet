@@ -1970,6 +1970,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    unclaim(id, now) {
+      run(
+        `UPDATE jobs SET state = 'queued', updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+        now,
+        id,
+      )
+    },
+
     sendBack(id, now) {
       run(`UPDATE jobs SET last_failed_at = ? WHERE id = ? AND state = 'queued'`, now, id)
     },

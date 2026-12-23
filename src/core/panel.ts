@@ -37,6 +37,8 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
+import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
+import type { BigDone, BigOptions } from './bigReview.js'
 import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -82,6 +84,7 @@ import type { FollowupAnswer } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
+  BigRead,
   DismissedFinding,
   Examiner,
   NoteAsideFinding,
@@ -130,6 +133,11 @@ const COMMIT = /^[0-9a-f]{40}$/
 export type PanelOptions = {
   /** Run the trace pass first. Absent means yes. */
   trace?: boolean
+  /**
+   * When a pull request is large enough to be reviewed in parts, and what the whole of one may spend (bigReview.ts);
+   * then `totalBudgetUsd` bounds each part. Absent means every review is the ordinary one.
+   */
+  big?: BigOptions
   /** The model the trace pass runs on; absent means the built-in `opus`, null means `model`. */
   traceModel?: string | null
   /** How long the trace pass may run; absent means the built-in time. */
@@ -638,6 +646,17 @@ export async function runPanel(
   return passUsage.length === 0 ? result : { ...result, passUsage }
 }
 
+function bigReadOf(done: BigDone, coverage: Coverage, unchecked: boolean): BigRead {
+  const read = bigRead(done, coverage)
+  return unchecked
+    ? {
+        ...read,
+        incomplete: true,
+        lines: [...read.lines, 'The checks of its findings did not finish.'],
+      }
+    : read
+}
+
 type GateFacts = {
   diffTruncated: boolean
   fileListMismatch: boolean
@@ -751,6 +770,14 @@ async function runPasses(
     if (facts.executable) executable.add(key)
   }
 
+  const big = bigRunOf(
+    options.big,
+    options.totalBudgetUsd,
+    request.diff,
+    request.changedFiles,
+    diff,
+  )
+  if (big !== null) options = { ...options, totalBudgetUsd: big.totalUsd }
   const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
   const earlier = options.earlier ?? []
   const asked = askedOf(earlier)
@@ -774,6 +801,7 @@ async function runPasses(
     ahead: PassName[],
     model: string | null = options.model ?? null,
     effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
+    noTools = false,
   ): Promise<
     | { ok: true; value: StreamRun; chargedUsd: number }
     | {
@@ -819,12 +847,23 @@ async function runPasses(
         }
       }
     }
-    const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
+    // A part of a big review shares out its own money, not the whole review's.
+    const scope = big?.scope ?? null
+    const budgetUsd =
+      scope !== null
+        ? passBudgetUsd({
+            totalUsd: scope.totalUsd,
+            spentUsd: spentUsd - scope.startSpent,
+            ahead,
+          })
+        : total === null
+          ? null
+          : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
     const ran = await runPass(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs, model, effort },
+      { prompt, budgetUsd, timeoutMs, model, effort, ...(noTools ? { noTools } : {}) },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -951,8 +990,8 @@ async function runPasses(
 
   const coverageOf = (toolCalls: readonly ToolCall[]): Coverage =>
     computeCoverage({
-      changedPaths: request.changedFiles,
-      diff,
+      changedPaths: big?.paths ?? request.changedFiles,
+      diff: big?.diff ?? diff,
       toolCalls,
       root: spellings,
       regularFiles: new Set(regularFiles.keys()),
@@ -964,7 +1003,9 @@ async function runPasses(
   const paths = coverageOf([])
     .required.filter((file) => file.unreadable === undefined)
     .map((file) => file.path)
-  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
+  // A big pull request has its own finders (bigReview.ts), so none of the three steps below runs for it.
+  const lensesToRun: LensName[] =
+    big !== null ? [] : risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
   const authorText = {
@@ -991,7 +1032,7 @@ async function runPasses(
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
   // an ordinary way the review goes on without it and the lens record says so.
-  if (options.trace !== false) {
+  if (options.trace !== false && big === null) {
     const ran = await run(
       'trace',
       tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
@@ -1066,6 +1107,71 @@ async function runPasses(
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
 
+  let bigDone: BigDone | null = null
+  if (big !== null) {
+    const done = await runBigFinders({
+      big,
+      run,
+      charge: (failed) => {
+        spentUsd += failed.chargedUsd
+        forbiddenRefused += failed.forbiddenRefused
+        passRecords.push(failed.record)
+      },
+      spentUsd: () => spentUsd,
+      hard: HARD_OPTIONAL_FAILURES,
+      author: authorText,
+      reviewMd: request.reviewMd ?? null,
+      notes: noteFacts,
+      memory: memoryText,
+      diff,
+      models: {
+        lens: options.model ?? null,
+        trace:
+          options.traceModel === undefined
+            ? DEFAULT_REVIEW_SETTINGS.traceModel
+            : (options.traceModel ?? options.model ?? null),
+      },
+      efforts: {
+        lens: options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
+        trace: options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort,
+      },
+      timeouts: {
+        traceMs: options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
+        lensMs: options.lensTimeoutMs,
+        topupMs: options.topupTimeoutMs,
+      },
+      trace: options.trace !== false,
+      topUp: options.topup !== 'never' && options.approvalPossible !== false,
+      keep: keepNotesPrivate,
+      addSignals: (added) => {
+        signals = addSignals(signals, added)
+      },
+      reads: (calls) => coverageCalls.push(...calls),
+      coverage: () => coverageOf(coverageCalls),
+      after: [...fu, 'cross', 'verifier', ...tb],
+      found,
+      records: lensRecords,
+    })
+    if ('stop' in done) return { ok: false, ...done.stop }
+    bigDone = done
+  }
+  /** The text a pass that judges is given: for a big review only the diff of the files it is asked about. */
+  const judging = (named: readonly string[]): typeof authorText =>
+    big === null ? authorText : { ...authorText, diff: judgeDiff(big, named) }
+  /** A big review is not thrown away for a check that failed: its findings stay as they are and it is not approved. */
+  let unchecked = false
+  const kept = (failed: Awaited<ReturnType<typeof run>>): boolean => {
+    if (big === null || (!failed.ok && HARD_OPTIONAL_FAILURES.has(failed.failure.kind)))
+      return false
+    if (!failed.ok) {
+      spentUsd += failed.chargedUsd
+      forbiddenRefused += failed.forbiddenRefused
+      passRecords.push(failed.record)
+    }
+    unchecked = true
+    return true
+  }
+
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
   // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
@@ -1102,7 +1208,7 @@ async function runPasses(
     !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =
     mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
-  if (targets.length > 0 && !cannotHelp) {
+  if (targets.length > 0 && !cannotHelp && big === null) {
     // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
     // the files stay reported as unread, and the lenses' findings stand.
     const topUp = await optionalPass(
@@ -1137,7 +1243,7 @@ async function runPasses(
   if (asked.length > 0) {
     const followup = await optionalPass(
       'followup',
-      followupPrompt(authorText, forFollowup(asked)),
+      followupPrompt(judging(asked.map((finding) => finding.path)), forFollowup(asked)),
       options.verifyTimeoutMs,
       ['followup', 'cross', 'verifier', ...tb],
       (text) =>
@@ -1169,26 +1275,36 @@ async function runPasses(
   const prompted = (): Finding[] => work.map((item) => item.finding)
 
   if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
-    const ran = await run('cross', crossPrompt(authorText, prompted()), options.crossTimeoutMs, [
+    const about = judging(work.map((item) => item.finding.path))
+    const ran = await run('cross', crossPrompt(about, prompted()), options.crossTimeoutMs, [
       'cross',
       'verifier',
       ...tb,
     ])
-    if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
-    const answer = parseCrossExam(
-      ran.value.text,
-      work.map((item) => item.finding.id),
-    )
-    if (!answer.ok) {
-      return { ok: false, stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
-    }
-    signals = addSignals(signals, answer.value.signals)
-    for (const item of work) {
-      const assessment = answer.value.byId.get(item.finding.id)
-      if (assessment === undefined) continue
-      const examiner: Examiner = { ...assessment }
-      item.finding.examiner = examiner
-      settle(item)
+    const answer = ran.ok
+      ? parseCrossExam(
+          ran.value.text,
+          work.map((item) => item.finding.id),
+        )
+      : null
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      for (const item of work) {
+        const assessment = answer.value.byId.get(item.finding.id)
+        if (assessment === undefined) continue
+        const examiner: Examiner = { ...assessment }
+        item.finding.examiner = examiner
+        settle(item)
+      }
+    } else if (!kept(ran)) {
+      if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
+      if (answer !== null && !answer.ok) {
+        return {
+          ok: false,
+          stage: 'cross',
+          failure: withAnswerTail(answer.failure, ran.value.text),
+        }
+      }
     }
   }
 
@@ -1208,77 +1324,82 @@ async function runPasses(
     const findings = toVerify.map((item) => item.finding)
     // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-    const ran = await run('verifier', disprovePrompt(authorText, shown), options.verifyTimeoutMs, [
+    const about = judging(findings.map((finding) => finding.path))
+    const ran = await run('verifier', disprovePrompt(about, shown), options.verifyTimeoutMs, [
       'verifier',
       ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
     ])
-    if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
-    const answer = parseVerdicts(ran.value.text, findings)
-    if (!answer.ok) {
-      return {
-        ok: false,
-        stage: 'verifier',
-        failure: withAnswerTail(answer.failure, ran.value.text),
-      }
-    }
-    signals = addSignals(signals, answer.value.signals)
-    const opened = filesRead(ran.value.toolCalls, spellings)
-    for (const [index, item] of toVerify.entries()) {
-      const verdict = answer.value.verdicts[index]
-      if (verdict === undefined)
+    const answer = ran.ok ? parseVerdicts(ran.value.text, findings) : null
+    if (!(ran.ok && answer?.ok) && !kept(ran)) {
+      if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
+      if (answer !== null && !answer.ok) {
         return {
           ok: false,
           stage: 'verifier',
-          failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
+          failure: withAnswerTail(answer.failure, ran.value.text),
         }
-      // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
-      // only applies, when the verifier read the file it names and said why. Without both it stays blocking
-      // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
-      // refute everything or to lower everything. Every finding names a
-      // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
-      // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
-      const finding = item.finding
-      if (verdict.outside === true) {
-        // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
-        finding.verdict = 'unsure'
-        finding.verifierReason = verdict.reason
-        // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
-        if (
-          verdict.severity !== undefined &&
-          opened.has(comparablePath(finding.path)) &&
-          SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
-        ) {
-          finding.severity = verdict.severity
-        }
-        continue
       }
-      const unfounded =
-        verdict.verdict === 'confirmed' && verdict.severity === undefined
-          ? null
-          : !opened.has(comparablePath(finding.path))
-            ? 'not read by the verifier'
-            : verdict.reason.trim() === ''
-              ? 'no reason given'
-              : null
-      if (unfounded === null) {
-        finding.verdict = verdict.verdict
-        finding.verifierReason = verdict.reason
-        // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-        // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
-        // refutation (true is the default).
-        if (verdict.severity !== undefined) {
-          if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
-          finding.severity = verdict.severity
+    }
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      const opened = filesRead(ran.value.toolCalls, spellings)
+      for (const [index, item] of toVerify.entries()) {
+        const verdict = answer.value.verdicts[index]
+        if (verdict === undefined)
+          return {
+            ok: false,
+            stage: 'verifier',
+            failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
+          }
+        // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
+        // only applies, when the verifier read the file it names and said why. Without both it stays blocking
+        // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
+        // refute everything or to lower everything. Every finding names a
+        // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
+        // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
+        const finding = item.finding
+        if (verdict.outside === true) {
+          // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
+          finding.verdict = 'unsure'
+          finding.verifierReason = verdict.reason
+          // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
+          if (
+            verdict.severity !== undefined &&
+            opened.has(comparablePath(finding.path)) &&
+            SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
+          ) {
+            finding.severity = verdict.severity
+          }
+          continue
         }
-      } else if (verdict.verdict === 'confirmed') {
-        // A confirmation stands whatever it read; only its correction is left out.
-        finding.verdict = 'confirmed'
-        finding.verifierReason = verdict.reason
-      } else {
-        finding.verdict = 'unverified'
-        finding.verifierReason = unfounded
-        verifierUnread++
+        const unfounded =
+          verdict.verdict === 'confirmed' && verdict.severity === undefined
+            ? null
+            : !opened.has(comparablePath(finding.path))
+              ? 'not read by the verifier'
+              : verdict.reason.trim() === ''
+                ? 'no reason given'
+                : null
+        if (unfounded === null) {
+          finding.verdict = verdict.verdict
+          finding.verifierReason = verdict.reason
+          // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
+          // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
+          // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
+          // refutation (true is the default).
+          if (verdict.severity !== undefined) {
+            if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
+            finding.severity = verdict.severity
+          }
+        } else if (verdict.verdict === 'confirmed') {
+          // A confirmation stands whatever it read; only its correction is left out.
+          finding.verdict = 'confirmed'
+          finding.verifierReason = verdict.reason
+        } else {
+          finding.verdict = 'unverified'
+          finding.verifierReason = unfounded
+          verifierUnread++
+        }
       }
     }
   }
@@ -1322,7 +1443,7 @@ async function runPasses(
     // `lenses_disagree = "hold"`.
     const tie = await optionalPass(
       'tiebreak',
-      tiebreakPrompt(authorText, shown),
+      tiebreakPrompt(judging(units.map((unit) => unit.path)), shown),
       options.tiebreakTimeoutMs ?? DEFAULT_TIMEOUTS.tiebreakMs,
       ['tiebreak'],
       (text) =>
@@ -1418,6 +1539,7 @@ async function runPasses(
   // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
   const budgetLeft = options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd
   const reading =
+    big !== null ||
     options.readDocsAndTests === false ||
     options.approvalPossible === false ||
     forbiddenRefused > 0 ||
@@ -1455,6 +1577,7 @@ async function runPasses(
     diff: request.diff,
     panel: makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
+      ...(bigDone === null ? {} : { big: bigReadOf(bigDone, coverage, unchecked) }),
       ...gateFacts,
       head: request.commit,
       blocking,

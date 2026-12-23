@@ -239,6 +239,8 @@ type Shared = {
   openedOnly?: readonly string[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
+  /** For a big pull request, how it was read: PRowlet's own lines, and the files no finder was given. */
+  howRead?: { lines: readonly string[]; notReached: readonly string[] }
   /**
    * `[publishing] fold_nits`: a posted review lists every nit as one line in a closed section at the end of the body and
    * posts none inline (true, the default); false posts them as inline comments and a list in the open body. A draft never
@@ -865,6 +867,20 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
 
+/** The most files a big review's "not reached" line names. */
+const MAX_NOT_REACHED_NAMED = 20
+
+/** How a big pull request was read; the paths are the author's, so each is shown as any other. */
+function howReadLines(read: NonNullable<Shared['howRead']>): string[] {
+  const named = read.notReached.slice(0, MAX_NOT_REACHED_NAMED).map((path) => shown(path))
+  const more = read.notReached.length - named.length
+  if (named.length === 0) return [...read.lines]
+  return [
+    ...read.lines,
+    `Not reached (${read.notReached.length}): ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+  ]
+}
+
 /** The one line that says why a review was made for a request that came through a team. */
 function teamLine(team: { slug: string | null }): string {
   const named = team.slug === null ? 'a team the reviewer is on' : `the ${shown(team.slug)} team`
@@ -1102,6 +1118,7 @@ function render(
   }
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
+  if (input.howRead !== undefined) lines.push('', ...howReadLines(input.howRead))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
   const notes = posted
     ? publicStateLines(
@@ -1581,6 +1598,15 @@ function readInput(given: PublishInput): ReadInput | null {
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
     const hiddenIn = hidden === undefined ? null : readHidden(hidden)
     if (hidden !== undefined && hiddenIn === null) return null
+    const { howRead } = given as unknown as Record<string, unknown>
+    let read: { lines: string[]; notReached: string[] } | undefined
+    if (howRead !== undefined) {
+      if (!isRecord(howRead)) return null
+      const lines = stringList(howRead.lines)
+      const notReached = stringList(howRead.notReached)
+      if (lines === null || notReached === null) return null
+      read = { lines, notReached }
+    }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -1661,6 +1687,7 @@ function readInput(given: PublishInput): ReadInput | null {
       binary: media,
       openedOnly: opened,
       footerFiles: footerFiles ?? null,
+      ...(read === undefined ? {} : { howRead: read }),
       foldNits: foldNits ?? true,
       nitDetail: nitDetail ?? 'title',
       diagrams: diagrams ?? true,

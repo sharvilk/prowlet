@@ -415,6 +415,7 @@ function gatesOf(
     sensitiveKind: firstSensitiveKind(input.files),
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
+    partlyRead: verdict.bigIncomplete === true,
   })
 }
 

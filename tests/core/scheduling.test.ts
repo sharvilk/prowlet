@@ -266,6 +266,7 @@ describe('scheduling', () => {
       traceEffort: 'xhigh',
       tiebreakEffort: 'xhigh',
       lensesDisagree: 'tiebreak',
+      big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
       tiebreakTimeoutMs: DEFAULT_TIMEOUTS.tiebreakMs,
       lensTimeoutMs: DEFAULT_TIMEOUTS.lensMs,
       topupTimeoutMs: DEFAULT_TIMEOUTS.topupMs,

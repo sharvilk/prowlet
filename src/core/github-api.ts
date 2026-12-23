@@ -292,8 +292,10 @@ export async function getPull(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
+  /** Told the answer as GitHub sent it, for a caller that needs a figure `PullFacts` does not carry. */
+  onBody?: (body: unknown) => void,
 ): Promise<PullFacts | null> {
-  return (await getPullWithText(http, repo, number))?.pull ?? null
+  return (await getPullWithText(http, repo, number, onBody))?.pull ?? null
 }
 
 /** A pull request with its title and description exactly as GitHub gave them, for the pre-trust scan (the parsed title is cleaned). */
@@ -310,11 +312,13 @@ export async function getPullWithText(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
+  onBody?: (body: unknown) => void,
 ): Promise<PullWithText | null> {
   const { owner, name } = splitRepoKey(repo)
   try {
     const res = await readGithub(http, `/repos/${owner}/${name}/pulls/${number}`)
     const pull = parsePull(res.body)
+    onBody?.(res.body)
     const root = res.body as { title?: unknown; body?: unknown }
     if (typeof root.title !== 'string' || (root.body !== null && typeof root.body !== 'string')) {
       throw new GithubError('bad_response', 'GitHub sent a pull request with no readable text')

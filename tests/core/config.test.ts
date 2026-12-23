@@ -629,6 +629,9 @@ const DEFAULT_REVIEW = {
   traceEffort: 'xhigh',
   tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
+  bigMinLines: 3000,
+  bigMinFiles: 100,
+  bigReviewBudgetUsd: 30,
 }
 
 describe('the [review] table', () => {

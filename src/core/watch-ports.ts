@@ -846,6 +846,8 @@ export type WatchStore = NotificationStore & {
       notification?: NewNotification
     },
   ): 'requeued' | 'failed'
+  /** A claim taken back before anything started: queued again where it stood, with nothing counted. */
+  unclaim(id: number, now: number): void
   /** Turns a backlog entry into a queued job (the owner asked for it). Returns false when there is none. */
   promoteBacklog(repo: string, number: number, now: number): boolean
   /**

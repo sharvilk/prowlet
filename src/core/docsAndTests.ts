@@ -102,7 +102,8 @@ export function isDocumentPath(path: string): boolean {
 export const isPlainText = (text: string | null): boolean =>
   text !== null && !CODE_LINE.test(text.replace(/^\uFEFF/, ''))
 
-function isTestPath(path: string): boolean {
+/** Whether a path's name says it is a test, in a language where that keeps it out of the product. */
+export function isTestPath(path: string): boolean {
   if (folderNames(path).some((folder) => NOT_TEST_FOLDERS.has(folder))) return false
   const name = baseOf(path)
   return JS_TEST.test(name) || GO_TEST.test(name) || PYTHON_TEST.test(name)

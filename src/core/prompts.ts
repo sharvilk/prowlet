@@ -257,7 +257,7 @@ export function reviewerPrompt(input: ReviewerInput): string {
   ].join('\n\n')
 }
 
-const ANSWER_SHAPE =
+export const ANSWER_SHAPE =
   'Answer with one JSON object and nothing else, in this shape: {"findings":[{"id":"f1","severity":"major","category":"correctness","path":"src/a.ts","line":12,"endLine":14,"title":"one line","body":"what is wrong, and why it matters","evidence":"the quoted code","suggestion":"replacement code"}]}. Use the id "f1", "f2" and so on. If you find nothing, answer {"findings":[]}.'
 
 // No sizes here: the owner sets them, and the cut text itself says how many characters it left out.
