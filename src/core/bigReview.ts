@@ -578,7 +578,11 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     [nothingClose, 'big_data_only'],
   ]
   const readCount = counts.full + counts.lighter + counts.deleted
-  const partial = done.notReached.length > 0 || done.linesNotShown.length > 0 || counts.diffOnly > 0
+  const partial =
+    done.notReached.length > 0 ||
+    done.linesNotShown.length > 0 ||
+    counts.diffOnly > 0 ||
+    (skimmed > 0 && !done.skimmedSeen)
   return {
     lines,
     hold: holds.find(([applies]) => applies)?.[1] ?? null,

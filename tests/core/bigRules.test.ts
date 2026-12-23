@@ -139,6 +139,7 @@ describe('the reason a big pull request is not approved', () => {
       big.lines[0]!,
       /1 file of recorded data, lock files or installed packages not looked at/,
     )
+    assert.equal(big.partial, 2)
   })
 })
 
@@ -200,6 +201,18 @@ describe('the money of a big pull request', () => {
     )
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, 'engine-error')
+  })
+})
+
+describe('a pass of a group that timed out and reported no cost', () => {
+  it('is charged its own share of the group, never more', async () => {
+    const { result } = await review(TWO, BIG_OPTIONS, (pass, prompt) =>
+      pass === 'trace' && isWeb(prompt) ? { over: { timedOut: true, stdout: '' } } : {},
+    )
+    const traces = panelOf(result).passRecords.filter((r) => r.pass === 'trace')
+    assert.equal(traces.length, 2)
+    // The web group is capped at $5 and the trace's weight in it is 4 of 11.
+    assert.equal(traces[1]!.costUsd, 1.82)
   })
 })
 
