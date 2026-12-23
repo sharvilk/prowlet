@@ -47,6 +47,7 @@ import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
 import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
+import type { FolderCount } from './panelResult.js'
 import type { StateNote } from './prState.js'
 import type {
   ApprovalWriter,
@@ -231,6 +232,10 @@ export type HowRead = {
   partial: number | null
   /** Nothing at all was looked at. */
   nothingLooked: boolean
+  /** What was not reached, what each part was shown, and what a second review added, all by folder. */
+  unread: readonly FolderCount[]
+  parts: readonly (readonly FolderCount[])[]
+  again: readonly FolderCount[]
 }
 
 /** The passes of a large review, in words: the footer names them apart from the lenses. */
@@ -877,12 +882,14 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
       ? 'none'
       : input.lensesRan.map((lens) => shown(LENS_LABELS[lens] ?? lens)).join(', ')
   const all = footerFiles(input)
-  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, fit))
+  // A large review says by folder what it read; its footer names only a few files.
+  const most = input.howRead === undefined ? all.length : MAX_FOLDER_LINES
+  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, most, fit))
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-  // "none" would be untrue of a review that did not reach some files at all.
-  const untrue = all.length === 0 && (input.howRead?.notReached.length ?? 0) > 0
+  // A large review never says "none": it has said by folder what was read and what was not.
+  const untrue = all.length === 0 && input.howRead !== undefined
   return [
     footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
     `Lenses that ran: ${lenses}.`,
@@ -893,23 +900,55 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
 
-/** The most files a big review's "not reached" line names. */
-const MAX_NOT_REACHED_NAMED = 20
+/** The most lines of folders, lines of parts, and folders on one part's line of a large review. */
+const MAX_FOLDER_LINES = 12
+const MAX_PART_LINES = 12
+const MAX_LINE_FOLDERS = 6
 
-/** How a big pull request was read; the paths are the author's, so each is shown as any other. */
+const moreFolders = (n: number): string => `and ${plural(n, 'more folder', 'more folders')}`
+
+/** Folders with their counts in one line; a folder's name is the author's, so it is shown as any other. */
+function folderList(folders: readonly FolderCount[]): string {
+  const named = folders
+    .slice(0, MAX_LINE_FOLDERS)
+    .map((one) => `${shown(one.folder)} ${one.count} of ${one.of}`)
+  const more = folders.length - named.length
+  return `${named.join(', ')}${more > 0 ? `, ${moreFolders(more)}` : ''}`
+}
+
+/** How a big pull request was read, by folder: a list of hundreds of paths tells nobody anything. */
 function howReadLines(read: NonNullable<Shared['howRead']>): string[] {
-  const named = read.notReached.slice(0, MAX_NOT_REACHED_NAMED).map((path) => shown(path))
-  const more = read.notReached.length - named.length
-  if (named.length === 0) {
+  const lines = [...read.lines]
+  if (read.again.length > 0) {
+    lines.push(
+      `A second review of this commit: it read what the last one did not reach: ${folderList(read.again)}.`,
+    )
+  }
+  lines.push(
+    ...read.parts
+      .slice(0, MAX_PART_LINES)
+      .map((part, at) => `Read, part ${at + 1}: ${folderList(part)}.`),
+  )
+  if (read.parts.length > MAX_PART_LINES) {
+    lines.push(`and ${read.parts.length - MAX_PART_LINES} more parts`)
+  }
+  if (read.unread.length === 0) {
     return read.outOfMoney
-      ? [...read.lines, 'The money set by `big_review_budget_usd` ran out before all of it ran.']
-      : [...read.lines]
+      ? [...lines, 'The money set by `big_review_budget_usd` ran out before all of it ran.']
+      : lines
   }
   const why = read.outOfMoney ? ', because the money set by `big_review_budget_usd` ran out' : ''
-  return [
-    ...read.lines,
-    `Not reached${why} (${read.notReached.length}): ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
-  ]
+  lines.push(
+    '',
+    `Not read${why}:`,
+    '',
+    ...read.unread
+      .slice(0, MAX_FOLDER_LINES)
+      .map((one) => `- ${shown(one.folder)}: ${one.count} of ${one.of} files not read`),
+  )
+  const more = read.unread.length - MAX_FOLDER_LINES
+  if (more > 0) lines.push('', moreFolders(more))
+  return lines
 }
 
 /** The one line that says why a review was made for a request that came through a team. */
@@ -1481,6 +1520,19 @@ function stringList(value: unknown): string[] | null {
   return copy.every((entry) => typeof entry === 'string') ? (copy as string[]) : null
 }
 
+/** A copy of a list of folder counts, or null. */
+function folderCounts(value: unknown): FolderCount[] | null {
+  if (!Array.isArray(value)) return null
+  const out: FolderCount[] = []
+  for (const one of [...value] as unknown[]) {
+    if (!isRecord(one)) return null
+    const { folder, count, of } = one
+    if (typeof folder !== 'string' || !isCount(count) || !isCount(of)) return null
+    out.push({ folder, count: count as number, of: of as number })
+  }
+  return out
+}
+
 /** A copy of a list of findings the cleaning guard made, or null. */
 function cleanedList(value: unknown): CleanedFinding[] | null {
   if (!Array.isArray(value)) return null
@@ -1656,7 +1708,20 @@ function readInput(given: PublishInput): ReadInput | null {
       if (lines === null || notReached === null || typeof outOfMoney !== 'boolean') return null
       if (typeof nothingLooked !== 'boolean') return null
       if (partial !== null && partial !== 0 && !isCount(partial)) return null
-      read = { lines, notReached, outOfMoney, partial: partial as number | null, nothingLooked }
+      const unread = folderCounts(howRead.unread)
+      const again = folderCounts(howRead.again)
+      const parts = Array.isArray(howRead.parts) ? howRead.parts.map(folderCounts) : [null]
+      if (unread === null || again === null || parts.some((part) => part === null)) return null
+      read = {
+        lines,
+        notReached,
+        outOfMoney,
+        partial: partial as number | null,
+        nothingLooked,
+        unread,
+        again,
+        parts: parts as FolderCount[][],
+      }
     }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)

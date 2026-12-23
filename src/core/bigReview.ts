@@ -40,7 +40,7 @@ import type { BigBudget, EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import type { Finding, TextSignals } from './findings.js'
 import type { BigHold } from './approvalGates.js'
-import type { BigRead, LensName, LensRecord, PassRecord } from './panelResult.js'
+import type { BigRead, FolderCount, LensName, LensRecord, PassRecord } from './panelResult.js'
 import { parseFindings } from './passOutput.js'
 import {
   intentPrompt,
@@ -199,6 +199,8 @@ export type BigDone = {
   skimmedSeen: boolean
   /** Paths in a part whose correctness (or lighter) pass did not finish. */
   inPart: string[]
+  /** The paths of each part a pass finished for, in the order the parts ran. */
+  parts: string[][]
   acrossDone: boolean
   traceOff: boolean
 }
@@ -451,6 +453,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** The most one part could spend, for the message when none finished a pass within it. */
   let partCap = 0
   const inPart = new Set<string>()
+  const ranParts: string[][] = []
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -528,6 +531,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     else if (read === 0) hide()
     else {
       partsRan++
+      ranParts.push([...new Set(part.files.map((f) => f.path))])
       if (part.kind === 'group') groupsRan++
       for (const file of part.files) shown.add(file.path)
       const stop = await topUp(part.files, diff)
@@ -602,9 +606,22 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     stopped,
     skimmedSeen,
     inPart: [...inPart],
+    parts: ranParts,
     acrossDone,
     traceOff: !ctx.trace,
   }
+}
+
+const folderOfFile = (path: string): string => `${path.slice(0, path.lastIndexOf('/') + 1) || './'}`
+
+/** `paths` counted by folder against all the files of that folder in `all`, in the order the folders first appear. */
+function byFolderOf(paths: readonly string[], all: ReadonlyMap<string, number>): FolderCount[] {
+  const counts = new Map<string, number>()
+  for (const path of paths) {
+    const folder = folderOfFile(path)
+    counts.set(folder, (counts.get(folder) ?? 0) + 1)
+  }
+  return [...counts].map(([folder, count]) => ({ folder, count, of: all.get(folder) ?? count }))
 }
 
 const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`
@@ -613,7 +630,12 @@ const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ?
  * What the review says about how it was read, and why it may not be approved. Counted from what was opened;
  * counts and fixed words only, no text of anyone's.
  */
-export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): BigRead {
+export function bigRead(
+  done: BigDone,
+  coverage: Coverage,
+  unchecked: boolean,
+  first: ReadonlySet<string> = new Set(),
+): BigRead {
   const { plan } = done
   const notReached = new Set(done.notReached.map(comparablePath))
   const opened = new Set(coverage.filesCovered.map(comparablePath))
@@ -697,7 +719,22 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     done.linesNotShown.length > 0 ||
     inPart.length > 0 ||
     (skimmed > 0 && !done.skimmedSeen)
+  const totals = new Map<string, number>()
+  for (const path of files.keys()) {
+    totals.set(folderOfFile(path), (totals.get(folderOfFile(path)) ?? 0) + 1)
+  }
+  const againRead = [...new Set(done.parts.flat())].filter(
+    (path) => first.has(comparablePath(path)) && !half.has(comparablePath(path)),
+  )
   return {
+    unread: byFolderOf(done.notReached, totals),
+    parts: done.parts.map((paths) =>
+      byFolderOf(
+        paths.filter((path) => !notReached.has(comparablePath(path))),
+        totals,
+      ),
+    ),
+    again: byFolderOf(againRead, totals),
     lines,
     hold: holds.find(([applies]) => applies)?.[1] ?? null,
     partial: partial ? readCount : null,

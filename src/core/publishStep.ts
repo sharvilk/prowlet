@@ -755,6 +755,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
             outOfMoney: input.panel.big.outOfMoney,
             partial: input.panel.big.partial,
             nothingLooked: input.panel.big.nothingLooked,
+            unread: input.panel.big.unread,
+            parts: input.panel.big.parts,
+            again: input.panel.big.again,
           },
         }),
     team:

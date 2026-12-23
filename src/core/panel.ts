@@ -1565,7 +1565,7 @@ async function runPasses(
     diff: request.diff,
     panel: makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
-      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked) }),
+      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked, big?.first) }),
       ...gateFacts,
       head: request.commit,
       blocking,

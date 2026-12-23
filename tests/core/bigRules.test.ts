@@ -190,7 +190,8 @@ describe('the money of a big pull request', () => {
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /money set by `big_review_budget_usd` ran out \(26\): .* and 6 more\./)
+    assert.match(body, /money set by `big_review_budget_usd` ran out:/)
+    assert.match(body, /^and 14 more folders$/m)
   })
 
   it('gives the glance $0.30 from what is set aside when the parts used up theirs', async () => {
@@ -293,7 +294,7 @@ describe('when Claude stops answering part way through', () => {
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.match(body, /Claude stopped answering part way/)
-    assert.match(body, /Not reached \(2\): `web\/b\.ts`, `zed\/c\.ts`\./)
+    assert.match(body, /^- `web\/`: 1 of 1 files not read\n- `zed\/`: 1 of 1 files not read$/m)
   })
 
   it('still ends the review for a usage limit', async () => {

@@ -205,6 +205,9 @@ export type NoteRefusalReason =
 /** A citation of a note that was refused; the finding it was on holds. */
 export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
 
+/** `count` of the `of` files a large pull request changes in one folder. */
+export type FolderCount = { folder: string; count: number; of: number }
+
 export type BigRead = {
   /** The plain lines the posted review says about how it was read. */
   lines: string[]
@@ -216,6 +219,12 @@ export type BigRead = {
   nothingLooked: boolean
   /** Files that were reached but not read in full: not opened, or the part's main pass did not finish. */
   inPart: string[]
+  /** What was not reached, by folder, the riskiest first. */
+  unread: FolderCount[]
+  /** What each part that ran was shown, by folder. */
+  parts: FolderCount[][]
+  /** On a second review of a commit: what it read that the last one did not reach. */
+  again: FolderCount[]
   /** A part never started because the money for the whole ran out. */
   outOfMoney: boolean
   /** The groups of code in which a pass finished. */

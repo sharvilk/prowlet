@@ -40,7 +40,7 @@ export async function posted(
     outcome: { panel: { ...panel, head: HEAD }, diff: run.result.diff },
   })
   const step = await t.step()
-  return { ...run, t, step, panel, body: t.w.commented()[0]?.body ?? '' }
+  return { ...run, t, step, panel, body: (t.w.commented()[0] ?? t.w.approved()[0])?.body ?? '' }
 }
 
 describe('only what ran is named', () => {
@@ -109,5 +109,56 @@ describe('the reason the owner is given', () => {
     assert.equal(await holdOf([]), 'big_unopened')
     assert.equal(await holdOf(['api/a.ts']), 'big_opened_part')
     assert.notEqual(NOT_APPROVED_SENTENCES.big_unopened, NOT_APPROVED_SENTENCES.big_opened_part)
+  })
+})
+
+const many = (n: number, folder = (i: number) => `area${i}`): Sized[] =>
+  Array.from({ length: n }, (_, i): Sized => [`${folder(i)}/f${i}.ts`, 1600, WIDE])
+
+describe('what an author is told of a large pull request', () => {
+  const ROOMY: PanelOptions = { ...BIG_OPTIONS, totalBudgetUsd: null }
+  const costly = (pass: string): Answer => (pass === 'trace' ? { cost: 6 } : {})
+
+  it('gives what was not reached by folder, at most 12 lines, and each part read in one line', async () => {
+    const { body } = await posted(many(20), costly, ROOMY)
+    assert.match(body, /Not read, because the money set by `big_review_budget_usd` ran out:/)
+    assert.equal(body.match(/^- `area\d+\/`: 1 of 1 files not read$/gm)?.length, 12)
+    assert.match(body, /^and 5 more folders$/m)
+    assert.match(body, /^Read, part 1: `area0\/` 1 of 1\.$/m)
+    assert.match(body, /^Read, part 3: /m)
+    assert.doesNotMatch(body, /area0\/f0\.ts|Reviewed from the diff only: none|\b0 files/)
+    assert.match(
+      body,
+      /Not approved because: this pull request is too large to read whole within the reviewer's limits\./,
+    )
+  })
+
+  it('counts a folder’s files that were not read beside all of its files', async () => {
+    const files = many(6, (i) => (i < 4 ? 'src/api' : 'src/web'))
+    const { body } = await posted(files, costly, ROOMY)
+    assert.match(body, /^- `src\/web\/`: 2 of 2 files not read$/m)
+    assert.match(body, /^- `src\/api\/`: 1 of 4 files not read$/m)
+  })
+
+  it('says a part could not be read when that is why', async () => {
+    const { body } = await posted(TWO, (pass, prompt) =>
+      pass === 'correctness' && isWeb(prompt) ? late : {},
+    )
+    assert.match(
+      body,
+      /Not approved because: a part of this large pull request could not be read\./,
+    )
+  })
+
+  it('says on a second review of the commit what it read that the first did not', async () => {
+    const first = ['web/b.ts']
+    const { body } = await posted(TWO, undefined, {
+      ...BIG_OPTIONS,
+      big: { ...BIG_OPTIONS.big!, first },
+    })
+    assert.match(
+      body,
+      /^A second review of this commit: it read what the last one did not reach: `web\/` 1 of 1\.$/m,
+    )
   })
 })
