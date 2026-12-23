@@ -903,7 +903,7 @@ name (a union of the two tables), so the window's Memory list can offer a first 
 
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from ten actions (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from twelve actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 

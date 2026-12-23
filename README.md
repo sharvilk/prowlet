@@ -1427,7 +1427,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from ten actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from twelve actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -1449,7 +1449,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `home.outcomes24h`), their rows are bounded (300, 50 and 200; the backlog's 200 are the oldest first) and a cut is
   said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from ten actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from twelve actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
@@ -1464,7 +1464,10 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   `POST /api/memory/remove` with exactly `{ "id": "m-3f9a1c20" }` runs `prowlet memory remove`; both answer the same way and take the same guards; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
-  The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); every
+  Two more writes, `POST /api/ask/<owner>/<repo>/<number>` with `{ "question": "..." }` and its `/cancel` with `{}`,
+  store a question for the service to answer, as `prowlet ask` does, and cancel it; a `GET` on the first address lists
+  the questions and answers. The window has no screen for them yet.
+  The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); a question up to 16 KiB; every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
   and Approved gains `tiles`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no

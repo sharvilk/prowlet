@@ -73,7 +73,7 @@ export type AskWorkerDeps = {
 export type AskWorker = {
   /** Runs until the stop request, then returns; a question being answered is ended first. */
   run(): Promise<void>
-  /** Ends the wait at once so a new question is claimed without the two seconds. Nothing calls it yet: the window's ask action will. */
+  /** Ends the wait at once so a new question is claimed without the two seconds: the window's ask action calls it. */
   kick(): void
 }
 

@@ -34,15 +34,14 @@
 // list (`sources_dropped` with `count`, `no_source`, `answer_cut`, `left_out`, `limit_lifts` with `lifts_at`), and
 // `answer` is plain text: show it as text, never as Markdown or HTML.
 
-import { askFailureSentence, ASK_FAILURE_REASONS } from './askFailures.js'
-import type { AskFailureReason } from './askFailures.js'
 import { withoutCarriageReturns } from './askAnswer.js'
-import { absoluteLocal, limitLiftsAt, noteRecord, noteSentence, readNotes } from './askNotes.js'
-import { cleanQuestion } from './askRun.js'
+import { enqueueAsk, NOT_REVIEWED } from './askEnqueue.js'
+import { noteSentence, readNotes } from './askNotes.js'
+import { failureSentence, readSources, turnRecord } from './askView.js'
+import type { Shown, StoredSource } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { ChatTurn, TurnStage, TurnState } from './chatTurns.js'
 import type { CommandContext } from './commands.js'
-import { isRecord } from './jsonShape.js'
 import { lockHolderKind } from './service.js'
 import { formatUsd } from './usage.js'
 import { cleanText, plainTitle } from './views.js'
@@ -74,8 +73,7 @@ export const ASK_WAIT_EXTRA_MS = 60_000
 /** `--history` reads this many pages of `ASK_TURNS_SHOWN` questions, newest first, and says so when it stops there. */
 export const HISTORY_PAGES = 200
 
-export const NOT_REVIEWED =
-  'PRowlet has not reviewed this pull request yet, so there is nothing to answer from'
+export { NOT_REVIEWED }
 export const NOT_RUNNING = 'PRowlet is not running; start it with prowlet start'
 export const ONE_OFF_RUNNING =
   'PRowlet is running a one-off command, not the background service; try again when it finishes'
@@ -130,48 +128,6 @@ function parse(args: readonly string[]): Parsed | null {
   return rest.length === 0 ? null : { ref, question: rest.join(' '), history, json }
 }
 
-type StoredSource = Record<string, unknown> & { kind: string }
-
-/** The sources a finished question stored, as the service wrote them; anything that does not read is left out. */
-function readSources(text: string | null): StoredSource[] {
-  if (text === null) return []
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((s): s is StoredSource => isRecord(s) && typeof s['kind'] === 'string')
-  } catch {
-    return []
-  }
-}
-
-/**
- * A finding source says which numbering its id is in. One saved by this version names the finding (`title`, `file`)
- * and says whether `prowlet findings` numbered it (`numbered`). One saved before that carries only the review record's
- * own id, which is not the number `prowlet findings` shows; it is marked `numbering: "review_record"`.
- */
-function withNumbering(source: StoredSource): StoredSource {
-  return source.kind === 'finding' && typeof source['numbered'] !== 'boolean'
-    ? { ...source, numbering: 'review_record' }
-    : source
-}
-
-/** One question as `--json` prints it. */
-export function turnRecord(turn: ChatTurn): Record<string, unknown> {
-  const sources = readSources(turn.sources)
-  return {
-    id: turn.id,
-    state: turn.state,
-    answer: turn.answer,
-    sources: sources.length === 0 ? null : sources.map(withNumbering),
-    cost_usd: turn.costUsd,
-    model: turn.model,
-    seconds: turn.durationMs === null ? null : Number((turn.durationMs / 1000).toFixed(1)),
-    failure: turn.failure,
-    notes: readNotes(turn.notes).map(noteRecord),
-    asked_at: new Date(turn.askedAt).toISOString(),
-  }
-}
-
 /** Text from the row as a terminal may show it: a carriage return would let what follows it overwrite the line. */
 const plain = withoutCarriageReturns
 
@@ -220,25 +176,6 @@ function describeFigures(turn: ChatTurn): string {
   if (turn.model !== null) parts.push(plain(turn.model))
   if (turn.durationMs !== null) parts.push(`${Number((turn.durationMs / 1000).toFixed(1))} s`)
   return parts.join(' · ')
-}
-
-const isReason = (code: string | null): code is AskFailureReason =>
-  code !== null && (ASK_FAILURE_REASONS as readonly string[]).includes(code)
-
-/** Where the owner's settings and the clock stand when a row is shown: the zone, the time now, the longest an answer may take. */
-type Shown = { zone: string; now: number; askMs: number }
-
-/**
- * The sentence for a failed question; a code this version does not know gets a plain one. A usage limit says when it
- * lifts from what the row kept at the failure, never from the service's state as it is now.
- */
-function failureSentence(turn: ChatTurn, shown: Shown): string {
-  if (!isReason(turn.failure)) return 'PRowlet could not answer; ask again.'
-  const lifts = limitLiftsAt(readNotes(turn.notes))
-  return askFailureSentence(turn.failure, {
-    askMs: shown.askMs,
-    ...(lifts === null ? {} : { resetAt: absoluteLocal(lifts, shown.now, shown.zone) }),
-  })
 }
 
 const indent = (text: string, by: string): string[] =>
@@ -404,23 +341,20 @@ async function ask(
 
   if (parsed.history) return history(state, parsed, ref, shown())
 
-  const record = store.getLatestReviewRecord(ref.repo, ref.number)
-  if (record === null) return refuse(NOT_REVIEWED)
-  const refusal = await serviceRefusal(state)
-  if (refusal !== null) return refuse(refusal)
-  const question = cleanQuestion(parsed.question ?? '').trim()
-  if (question === '') return usage(context, SYNOPSIS)
-
-  const startedAt = clock.now()
-  const id = store.enqueueTurn({
-    repo: ref.repo,
-    number: ref.number,
-    headSha: record.headSha,
-    question,
-    askedFrom: 'command',
-    askedAt: startedAt,
-  })
-  if (id === null) return refuse(busySentence(label))
+  const made = await enqueueAsk(
+    { config, store, clock },
+    ref,
+    parsed.question ?? '',
+    'command',
+    () => serviceRefusal(state),
+  )
+  if (made.kind === 'not_reviewed') return refuse(NOT_REVIEWED)
+  if (made.kind === 'not_ready') return refuse(made.sentence)
+  if (made.kind === 'empty') return usage(context, SYNOPSIS)
+  if (made.kind === 'busy') return refuse(busySentence(label))
+  // `not_allowed` was refused above, before the history was looked at.
+  if (made.kind !== 'asked') return EXIT_USAGE
+  const { id, askedAt: startedAt } = made
 
   // Ctrl-C (and `kill`, and a closed terminal) cancels the question and ends the wait.
   const stop = new AbortController()

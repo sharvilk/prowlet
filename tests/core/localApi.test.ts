@@ -164,6 +164,9 @@ function rig(
     rememberNote: (repo: string, text: string) =>
       recorded.actions.rememberNote(repo, text).then(() => actionResult),
     removeNote: (id: string) => recorded.actions.removeNote(id).then(() => actionResult),
+    ask: (repo: string, number: number, question: string) =>
+      recorded.actions.ask(repo, number, question),
+    cancelAsk: (repo: string, number: number) => recorded.actions.cancelAsk(repo, number),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -890,7 +893,7 @@ describe('the guards', () => {
     }
   })
 
-  it('has no write but the ten actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
+  it('has no write but the twelve actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
@@ -2741,6 +2744,8 @@ describe('the actions', () => {
         postDraft: () => Promise.reject(new Error('no')),
         rememberNote: () => Promise.reject(new Error('no')),
         removeNote: () => Promise.reject(new Error('no')),
+        ask: () => Promise.reject(new Error('no')),
+        cancelAsk: () => Promise.reject(new Error('no')),
       },
       clock: fixedClock(T0),
       refused: () => undefined,

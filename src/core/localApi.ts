@@ -1,7 +1,7 @@
-// The local API, read-only apart from ten actions: what the PRowlet window and the menu-bar icon read from the
+// The local API, read-only apart from twelve actions: what the PRowlet window and the menu-bar icon read from the
 // running service, and the window's pause, resume, review-again, dismiss, dismiss-finding (which can also keep the
-// reason as a note), undismiss-finding, post-draft, add-a-note and remove-a-note. The
-// functions here are pure; the HTTP server that carries them is ports/window.ts.
+// reason as a note), undismiss-finding, post-draft, add-a-note, remove-a-note, ask-a-question and cancel-a-question.
+// The functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
 //        │ 1 peer is the loopback address                        else 403 (peer)
@@ -37,6 +37,13 @@
 //                      plain `owner/name` that the store knows or that already has notes (else 404), and the allow-list is
 //                      checked by the command (else 422). Runs `prowlet remember`.
 //   POST /api/memory/remove    { id }                 exactly this key, a note id `m-` and 8 hex digits. Runs `prowlet memory remove`.
+//   POST /api/ask/:o/:r/:n  { question }     the same guards, and only then a body of up to 16 KiB with exactly this key, a text
+//                                    of 1 to 4,000 characters; the pull request must be in the store (else 404). One
+//                                    question at a time for each pull request and each window (else 409). It stores the
+//                                    question and wakes the service's worker: `202 { turn }`, never the answer.
+//   POST /api/ask/:o/:r/:n/cancel    the same guards and a body of `{}`; cancels the pull request's pending question
+//                                    (404 when none is pending)
+//   GET  /api/ask/:o/:r/:n?before=<id>   the pull request's newest 12 questions, the newest last
 //   GET  /api/memory                 the repositories that have notes, and each one's count
 //   GET  /api/memory/:o/:r           that repository's notes with the figures `prowlet memory` prints, the entries set aside,
 //                                    and what the repository's own files gave the newest review (names and reasons only)
@@ -44,14 +51,20 @@
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes) and of the owner's notes (`ApiNotes`:
 // list and repos, nothing that adds or removes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve. The ten actions (pause, resume, review again,
-// dismiss, dismiss a finding, undo a dismissal, post the draft, keep a note, remove a note, and the finding dismissal
-// that also keeps its reason as a note) are the only writes a session can ask for (post-draft is
-// the only one that writes to GitHub: it submits PRowlet's own pending review as a Comment), and they are carried out by
-// `WindowActions`, which the shell builds from the terminal's own commands;
-// nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
-// body, and each kind is logged as one fixed line at most once a minute.
+// setting, the approvals switch or a repository's publish or approve. The twelve actions (pause, resume, review again,
+// dismiss, dismiss a finding, undo a dismissal, post the draft, keep a note, remove a note, the finding dismissal
+// that also keeps its reason as a note, ask a question and cancel a question) are the only writes a session can ask for
+// (post-draft is the only one that writes to GitHub: it submits PRowlet's own pending review as a Comment), and they are
+// carried out by `WindowActions`, which the shell builds from the terminal's own commands;
+// nothing from a body or a query is ever a command or a path. The finding and note actions name their repository in the
+// body, checked against the store. A question's text is data only: it is stored and put in the prompt, and never names a
+// repository, a number, a path or a setting. The one query read, `before`, is a turn id of digits, used only as a row
+// id. Every refusal by a guard is a fixed 403 body, each kind logged as one fixed line at most once a minute.
 
+import { NOT_REVIEWED } from './askEnqueue.js'
+import { apiTurn } from './askView.js'
+import { ASK_TURNS_SHOWN } from './chatTurns.js'
+import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
@@ -123,6 +136,10 @@ export const WINDOW_TOKEN_NAME = 'window-token'
 export const MAX_SESSION_BODY_BYTES = 1024
 /** The largest body of a finding dismissal or undo: room for ordinary text of `MAX_REASON_CHARS` characters in UTF-8 (up to 3 bytes each) and the other fields. Text full of control characters, which JSON writes as six bytes each, can exceed it and gets 413. */
 export const MAX_FINDING_BODY_BYTES = 8 * 1024
+/** The largest body of a question: 4,000 characters of UTF-8 are at most 16,000 bytes. Read by the ask route only, after its guards. */
+export const MAX_ASK_BODY_BYTES = 16 * 1024
+/** The longest question a request may carry, in characters (code points). */
+export const MAX_QUESTION_CHARS = 4_000
 /** How long a one-time code works after it is made. */
 export const CODE_TTL_MS = 60_000
 /** The most codes waiting at once; another request is refused until one is used or has expired. */
@@ -359,10 +376,20 @@ export type ApiStore = Pick<
   | 'getLatestRepoMemory'
   | 'knowsRepo'
   | 'listKnownRepos'
+  | 'listTurns'
+  | 'listPendingTurns'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
 export type ActionResult = { exit: number; message: string }
+
+/** What came of a question: the turn it was stored as, or why none was. */
+export type AskActionResult =
+  | { kind: 'asked'; turn: number }
+  | { kind: 'busy' | 'not_allowed' | 'not_reviewed' | 'empty' | 'failed' }
+
+/** What a cancel did; `failed` when the state database could not be used. */
+export type CancelAskResult = CancelResult | 'failed'
 
 /** The head of the review record and the finding's `ref` an action was chosen from. */
 export type FindingSeen = { head: string; ref: string }
@@ -370,7 +397,8 @@ export type FindingSeen = { head: string; ref: string }
 /**
  * The things a session may ask for: all but one are the very command the terminal runs (`prowlet pause`, `resume`,
  * `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember`, `memory remove`) with the same checks, and
- * post-draft is the window's own, with the checks in `postDraft.ts`. `repo` is the lower-case `owner/name` the path named.
+ * post-draft is the window's own, with the checks in `postDraft.ts`; `ask` and `cancelAsk` are the storing half of
+ * `prowlet ask` and its cancel. `repo` is the lower-case `owner/name` the path named.
  */
 export type WindowActions = {
   pause(): Promise<ActionResult>
@@ -401,6 +429,10 @@ export type WindowActions = {
   rememberNote(repo: string, text: string): Promise<ActionResult>
   /** `prowlet memory remove`: takes the note with this id out of its file. */
   removeNote(id: string): Promise<ActionResult>
+  /** Stores the question as `prowlet ask` does and wakes the service's worker; never waits for the answer. */
+  ask(repo: string, number: number, question: string): Promise<AskActionResult>
+  /** Cancels the pull request's waiting or running question, as Ctrl-C on `prowlet ask` cancels its own. */
+  cancelAsk(repo: string, number: number): Promise<CancelAskResult>
 }
 
 export type LocalApiDeps = {
@@ -447,6 +479,10 @@ const BAD_REQUEST = '{"error":"bad request"}'
 const TOO_MANY_CODES = '{"error":"too many codes waiting"}'
 const TOO_LARGE = '{"error":"request too large"}'
 const FAILED = '{"error":"the service could not answer"}'
+const ASK_BUSY = '{"error":"an ask is already running"}'
+const ASK_NOT_ALLOWED = '{"error":"this repository is not on the allow-list"}'
+const ASK_NOT_REVIEWED = JSON.stringify({ error: NOT_REVIEWED })
+const CANCELLED = '{"ok":true}'
 const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
 
 const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
@@ -463,6 +499,10 @@ const FINDING_PATHS: ReadonlySet<string> = new Set([
 const MEMORY_REMEMBER_PATH = '/api/memory/remember'
 const MEMORY_REMOVE_PATH = '/api/memory/remove'
 const MEMORY_WRITE_PATHS: ReadonlySet<string> = new Set([MEMORY_REMEMBER_PATH, MEMORY_REMOVE_PATH])
+const ASK_PATH = /^\/api\/ask\/([^/]+)\/([^/]+)\/([^/]+)$/
+const ASK_CANCEL_PATH = /^\/api\/ask\/([^/]+)\/([^/]+)\/([^/]+)\/cancel$/
+/** A turn id as `before` carries it. */
+const TURN_ID = /^[1-9][0-9]{0,15}$/
 const HEAD_TEXT = /^[0-9a-f]{40}$/
 const REF_TEXT = /^[0-9a-f]{8}$/
 /** The longest reason a request may carry; the command keeps far fewer characters of it. */
@@ -693,12 +733,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return expires > now
   }
 
+  const BODY_TOO_LARGE = answer(413, TOO_LARGE)
+  const BODY_NOT_AN_OBJECT = answer(400, BAD_REQUEST)
   const readJson = async (
     request: LocalApiRequest,
     limit: number = MAX_SESSION_BODY_BYTES,
   ): Promise<Record<string, unknown> | LocalApiResponse> => {
     const text = await request.body(limit)
-    if (text === null) return answer(413, TOO_LARGE)
+    if (text === null) return BODY_TOO_LARGE
     try {
       const value = JSON.parse(text) as unknown
       if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
@@ -707,10 +749,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     } catch {
       // falls through to the same answer as a body that is not an object
     }
-    return answer(400, BAD_REQUEST)
+    return BODY_NOT_AN_OBJECT
   }
   const isAnswer = (value: Record<string, unknown> | LocalApiResponse): value is LocalApiResponse =>
-    typeof value['status'] === 'number' && typeof value['body'] === 'string'
+    value === BODY_TOO_LARGE || value === BODY_NOT_AN_OBJECT
 
   /** The code from the form of a navigation, or null when the body is not a form holding exactly one `code`. */
   const formCode = async (request: LocalApiRequest): Promise<string | LocalApiResponse> => {
@@ -1182,12 +1224,148 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return turn
   }
 
-  /** An action: the guards the session check leaves, then the command. The body says nothing; the path says which. */
+  // The windows that hold a session, told apart by their cookie. A cookie is renewed while its window is in use, so a
+  // window is followed through every value it has held. Kept in memory: a restart forgets it, and the rule of one
+  // question for each pull request still holds.
+  const windows = new Map<string, { window: number; issuedAt: number }>()
+  let windowsSeen = 0
+  const windowOf = (cookie: string, issuedAt: number, now: number): number => {
+    const held = windows.get(cookie)
+    if (held !== undefined) return held.window
+    for (const [value, old] of windows) {
+      if (now - old.issuedAt >= SESSION_TTL_MS) windows.delete(value)
+    }
+    windowsSeen += 1
+    windows.set(cookie, { window: windowsSeen, issuedAt })
+    return windowsSeen
+  }
+  /** Each window's question that has not ended: its turn id, or `asking` while it is being stored. */
+  const pendingAsks = new Map<number, number | 'asking'>()
+
+  /** The pull request a path names, as the store keys it; null when the path is not a plain one. */
+  const pullOf = (match: RegExpExecArray): { repo: string; number: number } | null => {
+    const [, owner, name, digits] = match as unknown as [string, string, string, string]
+    const repo = `${owner}/${name}`
+    if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return null
+    return { repo: repo.toLowerCase(), number: Number(digits) }
+  }
+
+  /**
+   * Stores a question. The guards have passed before the body is read, at this route's own larger size. A window with a
+   * question pending is refused here; the store's unique index refuses a second one for a pull request. It does not wait
+   * in the actions' queue: storing a question is one row, and a long command must not hold it.
+   */
+  const askAction = async (
+    request: LocalApiRequest,
+    match: RegExpExecArray,
+  ): Promise<LocalApiResponse> => {
+    const pull = pullOf(match)
+    if (pull === null) return answer(404, NOT_FOUND)
+    const body = await readJson(request, MAX_ASK_BODY_BYTES)
+    if (isAnswer(body)) return body
+    const { question } = body
+    if (
+      Object.keys(body).length !== 1 ||
+      typeof question !== 'string' ||
+      question === '' ||
+      [...question].length > MAX_QUESTION_CHARS
+    ) {
+      return answer(400, BAD_REQUEST)
+    }
+    const { store } = deps.read()
+    if (!knownPull(store, pull.repo, pull.number)) return answer(404, NOT_FOUND)
+    const cookie = sessionCookie(request.cookie) as string
+    const now = deps.clock.now()
+    const window = windowOf(cookie, Number(SESSION_VALUE.exec(cookie)?.[1]), now)
+    const held = pendingAsks.get(window)
+    if (
+      held === 'asking' ||
+      (held !== undefined && store.listPendingTurns().some((turn) => turn.id === held))
+    ) {
+      return answer(409, ASK_BUSY)
+    }
+    // Marked before the first wait, so two requests of one window cannot both pass.
+    pendingAsks.set(window, 'asking')
+    let result: AskActionResult
+    try {
+      result = await deps.actions.ask(pull.repo, pull.number, question)
+    } catch (error) {
+      pendingAsks.delete(window)
+      throw error
+    }
+    if (result.kind === 'asked') {
+      pendingAsks.set(window, result.turn)
+      return answer(202, JSON.stringify({ turn: result.turn }))
+    }
+    pendingAsks.delete(window)
+    switch (result.kind) {
+      case 'busy':
+        return answer(409, ASK_BUSY)
+      case 'not_allowed':
+        return answer(422, ASK_NOT_ALLOWED)
+      case 'not_reviewed':
+        return answer(422, ASK_NOT_REVIEWED)
+      case 'empty':
+        return answer(400, BAD_REQUEST)
+      case 'failed':
+        return answer(500, FAILED)
+    }
+  }
+
+  /** Cancels the pull request's pending question; outside the actions' queue, like the question itself. */
+  const cancelAction = async (
+    request: LocalApiRequest,
+    match: RegExpExecArray,
+  ): Promise<LocalApiResponse> => {
+    const pull = pullOf(match)
+    if (pull === null) return answer(404, NOT_FOUND)
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    if (Object.keys(body).length > 0) return answer(400, BAD_REQUEST)
+    if (!knownPull(deps.read().store, pull.repo, pull.number)) return answer(404, NOT_FOUND)
+    const result = await deps.actions.cancelAsk(pull.repo, pull.number)
+    if (result === 'failed') return answer(500, FAILED)
+    return result === 'nothing_pending' ? answer(404, NOT_FOUND) : answer(200, CANCELLED)
+  }
+
+  /** A page of a pull request's questions, the newest last. The store keeps a page under the response cap. */
+  const askRead = (match: RegExpExecArray, target: string): LocalApiResponse => {
+    const pull = pullOf(match)
+    if (pull === null) return answer(404, NOT_FOUND)
+    const given = new URLSearchParams(target.slice(pathOf(target).length)).getAll('before')
+    const [text] = given
+    if (given.length > 1 || (text !== undefined && !TURN_ID.test(text))) {
+      return answer(400, BAD_REQUEST)
+    }
+    const before = text === undefined ? null : Number(text)
+    if (before !== null && !Number.isSafeInteger(before)) return answer(400, BAD_REQUEST)
+    const { config, store } = deps.read()
+    const shown = {
+      zone: config.schedule.timeZone,
+      now: deps.clock.now(),
+      askMs: config.timeouts.askMs,
+    }
+    const page = store.listTurns(pull.repo, pull.number, before, ASK_TURNS_SHOWN)
+    return json({
+      turns: [...page.turns].reverse().map((turn) => apiTurn(turn, shown)),
+      running: store
+        .listPendingTurns()
+        .some((turn) => turn.repo === pull.repo && turn.number === pull.number),
+      truncated: page.truncated,
+      before: page.before,
+    })
+  }
+
+  /** An action: the guards the session check leaves, then the command. The path says which; only a question, a finding and a note carry anything in the body. */
   const act = async (request: LocalApiRequest, path: string): Promise<LocalApiResponse> => {
     if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
     // A program sends no Sec-Fetch-Site; a page always does, and an action is only ever the page's own request.
     if (request.secFetchSite !== 'same-origin') return refuse('site')
     if (!JSON_TYPE.test(request.contentType ?? '')) return refuse('type')
+    const asking = ASK_PATH.exec(path)
+    if (asking !== null) return askAction(request, asking)
+    const cancelling = ASK_CANCEL_PATH.exec(path)
+    if (cancelling !== null) return cancelAction(request, cancelling)
     if (FINDING_PATHS.has(path)) return findingAction(request, path)
     if (MEMORY_WRITE_PATHS.has(path)) return memoryAction(request, path)
     let run: () => Promise<ActionResult>
@@ -1347,20 +1525,29 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       const now = deps.clock.now()
       const issuedAt = cookie === undefined ? null : sessionIssuedAt(cookie, key, now)
       if (issuedAt === null) return refuse('cookie')
+      const asked = request.method === 'GET' ? ASK_PATH.exec(path) : null
       const result =
-        path === PAUSE_PATH ||
-        path === RESUME_PATH ||
-        ACTION_PATH.test(path) ||
-        FINDING_PATHS.has(path) ||
-        MEMORY_WRITE_PATHS.has(path)
-          ? await act(request, path)
-          : request.method !== 'GET'
-            ? answer(405, NOT_ALLOWED)
-            : await read(path)
+        asked !== null
+          ? askRead(asked, request.target)
+          : path === PAUSE_PATH ||
+              path === RESUME_PATH ||
+              ACTION_PATH.test(path) ||
+              FINDING_PATHS.has(path) ||
+              MEMORY_WRITE_PATHS.has(path) ||
+              ASK_PATH.test(path) ||
+              ASK_CANCEL_PATH.test(path)
+            ? await act(request, path)
+            : request.method !== 'GET'
+              ? answer(405, NOT_ALLOWED)
+              : await read(path)
       // A window in use renews its cookie; the browser stores it without any script.
-      return now - issuedAt > SESSION_SLIDE_MS
-        ? { ...result, setCookie: sessionHeader(mintSession(key, now)) }
-        : result
+      if (now - issuedAt <= SESSION_SLIDE_MS) return result
+      const renewed = mintSession(key, now)
+      windows.set(renewed, {
+        window: windowOf(cookie as string, issuedAt, now),
+        issuedAt: now,
+      })
+      return { ...result, setCookie: sessionHeader(renewed) }
     } catch {
       return answer(500, FAILED)
     }
