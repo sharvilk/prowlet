@@ -28,6 +28,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
   and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
   when it does not.
+- In a window narrower than 900 px the side menu is one row (Home, Activity, Usage, Memory and Settings) with the rest
+  behind a "Lists" button that shows how many pull requests need you. It used to take almost half the screen.
+- In a narrow window the open pages have a row of their own, and the list of open tabs is no longer squeezed to a sliver.
 
 ### Fixed
 
@@ -37,6 +40,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   run; it also says so when no repository is set up or it cannot read PRowlet.
 - A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
   installed gets this with `prowlet menubar install`.
+- In the window, pull request titles no longer vanish from a group's list (Blockers and the others) beside the preview,
+  and are no longer cut short on Home, in the finished lists or in the command palette when there is room to show them.
+- The window's page no longer scrolls as a whole, which pushed the top bar off and left a blank band at the bottom. In
+  a short window Home to Settings stay in view and only the lists under them scroll.
+- The words beside the owl ("Usage limit until ...", "PRowlet cannot be reached") are shown whole, the "Open PRowlet
+  again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
+  headings on a pull request's page have room above the line under them.
+- In a narrow window Settings no longer scrolls sideways with its values cut off.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

@@ -702,6 +702,10 @@ describe('words, not glyphs', () => {
     assert.equal(render.findingWords({}), null)
     assert.equal(render.findingWords(null), null)
     assert.equal(render.findingWords({ question: 1 }), '1 finding (1 question)')
+    assert.equal(
+      render.findingWords({ blocker: 8, major: 1, minor: 2, nit: 3, question: 2 }),
+      '16 findings (8 blockers, 1 major, 2 minors, 3 nits, 2 questions)',
+    )
   })
 })
 
@@ -941,7 +945,7 @@ describe('the page file', () => {
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
-    assert.match(css, /\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
     assert.match(css, /@media \(max-width: 899px\)/)
@@ -2701,6 +2705,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
     assert.equal(mascot?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
+    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['class'], 'lh')
   })
 })
 
@@ -3401,9 +3406,17 @@ describe('the frame as built', () => {
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
 
-    it('stacks the sidebar above the content below 900 px, capped in height, and keeps the usage limit and the cost', () => {
-      assert.match(media, /\.shell \{\s*flex-direction: column;/)
-      assert.match(media, /\.side \{[^}]*max-height: 40vh;/)
+    it('puts the sidebar above the content as one row below 900 px, its lists behind a button, and keeps the usage limit and the cost', () => {
+      // one column, the side menu's row and then the content in the room left
+      assert.match(
+        media,
+        /\.shell \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);\s*grid-template-rows: auto minmax\(0, 1fr\);/,
+      )
+      assert.match(media, /\.side \{[^}]*flex-direction: row;/)
+      assert.match(media, /#side-lists \{\s*display: none;/)
+      assert.match(media, /\.side\.lists-open #side-lists \{[^}]*position: absolute;/)
+      // the frame stays the height of the window: the page itself never scrolls
+      assert.doesNotMatch(media, /height: auto;\s*min-height: 100vh;/)
       assert.match(media, /\.sb-seg\.q \{\s*display: none;/)
       assert.match(media, /\.statusbar \{\s*flex-wrap: wrap;/)
       assert.equal(/\.sb-cost|\.sb-usage/.test(media), false)

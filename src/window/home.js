@@ -495,7 +495,9 @@ function listsPanel(inbox, now, ui) {
       h(
         'a',
         { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
-        `View all ${listCount(inbox, list)}`,
+        h('span', { class: 'view-all-view' }, 'View '),
+        h('span', { class: 'view-all-all' }, 'all'),
+        ` ${listCount(inbox, list)}`,
         h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
       ),
     ),
