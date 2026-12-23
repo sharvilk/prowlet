@@ -1499,8 +1499,11 @@ function takeReply(key, reply) {
  * either, the question may have been taken; the next read that works settles it.
  */
 async function readUnanswered(key, repo, number) {
-  askLoads.next()
-  clearTimeout(askTimer)
+  // the reads of another pull request, opened meanwhile, go on
+  if (currentAskKey() === key) {
+    askLoads.next()
+    clearTimeout(askTimer)
+  }
   let reply = null
   try {
     reply = readAskReply(await api(askApiPath(repo, number)))
@@ -1553,7 +1556,7 @@ async function sendAsk() {
   // marked before the first wait, so two fast presses of Enter send once
   if (!canSend(state)) return
   const sent = state.draft
-  setAsk(key, (s) => ({ ...s, sending: true, refusal: null }))
+  setAsk(key, (s) => ({ ...s, sending: true, refusal: null, unsure: null }))
   paintAsk()
   const { repo, number } = last.route
   const request = askRequest(repo, number, sent)

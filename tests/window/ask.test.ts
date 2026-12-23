@@ -197,7 +197,10 @@ describe('a send that got no answer', () => {
   it('was not sent when only an older turn says the same: the text stays', () => {
     const settled = ask.settleSend(lost(), reply([turn(3, { question: 'Why?' })]))
     assert.match(settled.refusal ?? '', /was not sent.*still in the box/)
-    assert.deepEqual([settled.draft, settled.sending, settled.unsure], ['Why?\r\n', false, null])
+    assert.deepEqual([settled.draft, settled.sending], ['Why?\r\n', false])
+    // stored a moment later: the next read finds it, and the box is not sent a second time
+    const later = ask.settleSend(settled, reply([turn(3), turn(4, { question: 'Why?' })]))
+    assert.deepEqual([later.draft, later.refusal, later.unsure], ['', null, null])
     const typedPast = lost({ sending: false, refusal: null })
     assert.equal(ask.settleSend(typedPast, reply([turn(3)])).refusal, null)
   })
@@ -205,6 +208,16 @@ describe('a send that got no answer', () => {
   it('leaves a state with nothing to settle alone', () => {
     const state = loaded([turn(3)], { draft: 'next' })
     assert.equal(ask.settleSend(state, reply([turn(3)])), state)
+  })
+})
+
+describe('a question put in the box', () => {
+  it('is not added twice, one of several lines neither', () => {
+    const lines = 'First line\nsecond line'
+    assert.equal(ask.askAgainDraft(lines, lines), lines)
+    assert.equal(ask.askAgainDraft('typed', lines), `typed\n${lines}`)
+    assert.equal(ask.askAgainDraft(`typed\n${lines}`, lines), `typed\n${lines}`)
+    assert.equal(ask.askAgainDraft('What is it now?', 'What is it'), 'What is it now?\nWhat is it')
   })
 })
 
@@ -305,6 +318,14 @@ describe('reading the conversation', () => {
     assert.deepEqual(ask.announcements(state, running).say, [])
     state = ask.mergeTurns(state, reply(running, { running: true }))
     const done = [turn(1), turn(2)]
+    const limited = turn(2, {
+      state: 'failed',
+      failure: 'usage_limit',
+      failure_sentence: "Claude's usage limit is reached; try again after 2026-12-26 15:00.",
+      notes: [{ kind: 'limit_lifts', lifts_at: '2026-12-26T15:00:00.000Z' }],
+    })
+    const heard = ask.announcements(state, [turn(1), limited]).say[0] ?? ''
+    assert.match(heard, /try again after .*[AP]M/, 'the window\u2019s own form of the time')
     assert.deepEqual(ask.announcements(state, done).say, ['PRowlet answered: Answer 2.'])
     state = ask.mergeTurns(state, reply(done))
     assert.deepEqual(ask.announcements(state, done).say, [])

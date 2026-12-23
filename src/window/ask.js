@@ -106,7 +106,7 @@ const byId = (old, fresh) =>
   [...new Map([...old, ...fresh].map((t) => [t.id, t])).values()].sort((a, b) => a.id - b.id)
 
 /** What ended since the page last looked, in the words to announce, each once. */
-export function announcements(state, turns) {
+export function announcements(state, turns, now = Date.now()) {
   const watched = new Set([...state.awaiting, ...state.turns.filter(isPending).map((t) => t.id)])
   const say = []
   const awaiting = []
@@ -114,7 +114,7 @@ export function announcements(state, turns) {
     if (!watched.has(turn.id)) continue
     if (isPending(turn)) awaiting.push(turn.id)
     else if (turn.state === 'answered') say.push(`PRowlet answered: ${turn.answer ?? ''}`)
-    else if (turn.state === 'failed') say.push(turn.failure_sentence ?? 'The question failed.')
+    else if (turn.state === 'failed') say.push(failureWords(turn, now))
     else say.push('The question was cancelled.')
   }
   // a turn this page sent and has not read yet is still to be said
@@ -201,7 +201,8 @@ const stored = (text) => text.replace(/[\r\p{Cf}]/gu, '').trim()
 
 /**
  * Settles a send that got no answer, from a read made since: a turn newer than the ones shown then, carrying the
- * question, means it was taken.
+ * question, means it was taken. One read without it does not prove the opposite, since a slow service may store it a
+ * moment later: the send stays unsettled, and a later read, or the next send, settles it.
  */
 export function settleSend(state, reply) {
   if (state.unsure === null) return state
@@ -215,18 +216,18 @@ export function settleSend(state, reply) {
         (turn.asked_from === 'window' && turn.question.includes('REDACTED-'))),
   )
   if (taken !== undefined) return { ...askSent(state, question, taken.id), unsure: null }
-  // words the owner has typed past are not put back
-  const said = state.sending || state.refusal !== null
-  return { ...askRefused(state, said ? NOT_SENT : null), unsure: null }
+  // words the owner has typed past are not put back, and another refusal is not replaced
+  if (!state.sending && ![NOT_SENT, MAY_BE_TAKEN].includes(state.refusal)) return state
+  return askRefused(state, NOT_SENT)
 }
 
 /**
- * "Ask again" and a starter put a question in the box; text already typed is kept above it, and a question already on a
- * line of its own is not added twice.
+ * "Ask again" and a starter put a question in the box; text already typed is kept above it, and a question already
+ * there on lines of its own is not added twice.
  */
 export function askAgainDraft(draft, question) {
   if (draft.trim() === '') return question
-  return draft.split('\n').includes(question) ? draft : `${draft}\n${question}`
+  return `\n${draft}\n`.includes(`\n${question}\n`) ? draft : `${draft}\n${question}`
 }
 
 const PLAIN = 200
