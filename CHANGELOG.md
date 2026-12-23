@@ -92,6 +92,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   another git repository (a home folder kept in git, for example) could make git walk up the folders, find that repository and
   fetch into it, write references in it or read a diff from it. Now such a folder makes the command fail, and nothing
   outside the clone is touched. Clone handling works as it did for an intact clone.
+- Editing `[review]` (`trace`, `trace_model`, `tiebreak_model`) or `[needs_you] lenses_disagree` in `config.toml` while
+  the service runs now takes effect on the next review. Before, those edits waited for a restart, although the
+  schedule, limits, timeouts and retries already applied within a turn.
 
 ## [0.1.0-beta.15] - 2026-12-21
 
