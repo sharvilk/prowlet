@@ -501,6 +501,40 @@ const needsYou = (
   draftAllowed: false,
 })
 
+/** What the decision is made from: the publish step's input without what only writing needs. */
+export type DecisionInput = Pick<
+  PublishStepInput,
+  | 'job'
+  | 'panel'
+  | 'diff'
+  | 'pullText'
+  | 'foldDuplicates'
+  | 'publish'
+  | 'approval'
+  | 'state'
+  | 'http'
+  | 'sleep'
+  | 'readState'
+> & {
+  requests?: Pick<RequestStepInput, 'enabled' | 'levels' | 'ownerSwitch' | 'live' | 'ids'>
+}
+
+/**
+ * Whether this review would be approved, now or by the hold it would leave, asked of the very decision the step
+ * publishes by. The panel asks it before an approval is possible on a light reading of the trace, so that it reads
+ * again first; a state that could not be read counts as approvable, since the step reads it again.
+ */
+export async function wouldApprove(input: DecisionInput): Promise<boolean> {
+  const { approval, publish: mode } = input
+  // nothing is read for a review that no setting lets approve
+  if (mode !== 'post' || !approval.approve || !approval.ownerSwitch) return false
+  if (!codeSwitch(approval.switchOverride)) return false
+  const { decision } = await plan(input)
+  if (decision.kind === 'approve') return true
+  if (decision.kind !== 'comment' || decision.notApproved === undefined) return false
+  return liftsByItself(decision.notApproved) || decision.notApproved === 'unreadable'
+}
+
 type Plan = {
   decision: Decision
   findings: PublishFindings
@@ -566,7 +600,7 @@ function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
 
 const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [], nits: [] }
 
-async function plan(input: PublishStepInput): Promise<Plan> {
+async function plan(input: DecisionInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
   // A finding counts for a request only where the repository's own entry asks for them and posts (the policy reads both
@@ -762,7 +796,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
 }
 
 /** The pull request's state as the reader gives it, or null when it could not be read. */
-async function readStateOf(input: PublishStepInput, repo: string): Promise<PrState | null> {
+async function readStateOf(input: DecisionInput, repo: string): Promise<PrState | null> {
   try {
     return await input.readState(repo, input.job.number)
   } catch {
@@ -958,7 +992,7 @@ async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Pro
 
 /** What the ledger says of PRowlet's own requests on this pull request: whether one stands, and their review ids. Null when it cannot be read. */
 function ownRequestOf(
-  input: PublishStepInput,
+  input: DecisionInput,
 ): { stands: boolean; state: 'none' | 'writing' | 'standing'; ids: readonly number[] } | null {
   const { requests } = input
   if (requests === undefined) return { stands: false, state: 'none', ids: [] }
@@ -1055,6 +1089,8 @@ async function takeBackRequest(
 ): Promise<boolean> {
   const { requests, job } = input
   if (requests === undefined || input.dry) return false
+  // a second reading that did not finish is not grounds to take anything back
+  if (input.panel.deepTrace === 'failed') return false
   try {
     const row = requests.live()
     if (row === null || row.state !== 'standing' || input.pausedNow()) return false
@@ -1235,6 +1271,7 @@ export async function approvalLook(
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       sensitiveKind: p.sensitiveKind,
       hiddenInCode: p.hidden !== null,
+      lightRead: p.verdict?.lightRead === true,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,

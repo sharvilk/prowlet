@@ -19,11 +19,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
+  review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
+  takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
+  so and no approval is made. `trace_effort = "xhigh"` under `[review]` reads once, as before;
+  `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
 - Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
   files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
   a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
-  `prowlet remember`. Reviews now run at `medium` effort, and the trace and the tie-break at `xhigh`, whatever level you
-  use yourself. To choose others, set `effort`, `trace_effort` and `tiebreak_effort` under `[review]` in `config.toml`
+  `prowlet remember`. Reviews now run at `medium` effort and the tie-break at `xhigh`, whatever level you use yourself. To
+  choose others, set `effort`, `trace_effort`, `approval_trace_effort` and `tiebreak_effort` under `[review]` in `config.toml`
   (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. The rest
   of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
   and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so

@@ -169,7 +169,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  checkout of the head commit in a fresh, sanitized folder (never your own clone)
    │
    ▼
- the review panel: up to 10 `claude -p` passes, one after another, each read-only (Read, Grep, Glob)
+ the review panel: up to 10 `claude -p` passes (more when an approval is read twice), one after another, each read-only (Read, Grep, Glob)
    │
    ▼
  the gate (code): PASS · REVISE · STOP
@@ -205,12 +205,20 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  reading           only when the last thing between the review and an approval is documentation or test files
    │               nobody opened: one small pass opens just those; it finds nothing and judges nothing
    ▼
- the gate
+ the gate ── would not be approved ─────────────────────────► comment, draft or request for changes
+   │
+   │ would be approved, and the trace read below `approval_trace_effort`
+   ▼
+ second trace      the whole trace again at `xhigh`, not told what the first found; what it adds goes through the
+   │               cross-examination, the refuter and the tie-break like any other finding
+   ▼
+ the gate, again ── still approvable ─► approval          otherwise ─► comment or draft
 ```
 
 | Pass | Runs | Model | Settings |
 | --- | --- | --- | --- |
-| trace | every review | `opus` | `[review] trace`, `trace_model`; `[timeouts] trace_minutes` |
+| trace | every review | `opus` | `[review] trace`, `trace_model`, `trace_effort`; `[timeouts] trace_minutes` |
+| second trace | only a review that would be approved | `opus` | `[review] approval_trace_effort`, `trace_model`; `[timeouts] trace_minutes` |
 | correctness, intent, security | every review | your default, or `review_model` | `[schedule] review_model`; `[timeouts] lens_minutes` |
 | scrutiny | a changed file on the risk list | as the lenses | `[timeouts] lens_minutes` |
 | top-up | an approval could follow and files are unread | as the lenses | `topup` per repository; `[timeouts] topup_minutes` |
@@ -561,7 +569,7 @@ free.
 
 ## What it costs
 
-Each review runs up to 9 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
+Each review runs up to 9 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below): a trace pass first (on Opus by default; it follows
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
 tries to disprove each finding above a nit with code), and a tie-break pass only when the lenses rated a finding on both
@@ -599,6 +607,20 @@ new commits can be reviewed again, so a busy repository costs more. There is no 
 `config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
 `max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.
 
+**An approval is read twice.** The trace is the costliest pass, so every review reads it at `trace_effort`. A review
+that would then be approved (now, or later once running checks pass) is not approved on that reading: the whole trace
+runs again at `approval_trace_effort` first, on the same commit, and what it finds is checked and counted like any
+other finding. So an approval takes longer and costs more than a Comment, by about one more trace and the checks of
+what it finds. Both readings share the review's budget (`review_budget_usd`; the second gets what the first passes
+left) and count in its longest run. When the second reading fails, runs out of time or budget, or the pull request
+gets a new commit first, there is no approval: the review is posted as a Comment that says "Not approved because: the
+deeper second reading that every approval needs was not completed.", with everything already found, and the next review
+does the same check. Stopping PRowlet during it puts the whole review back in the queue, as at any other moment. No
+second trace runs where nothing could be approved (no `approve = true`, `publish` not `"post"`, `prowlet approvals
+off`), or where `trace_effort` is already at or above `approval_trace_effort`, so `trace_effort = "xhigh"` reads once,
+at `xhigh`. With `trace = false` there is no first trace, and a review that would be approved is still traced once.
+`prowlet usage` and the pull request's page list it as "deep-trace" and "Deep trace", with its cost.
+
 Most of a review's cost is putting its prompts in Claude's cache. PRowlet asks for the 5-minute cache, the cheaper of the
 two, because a pass reads its prompt again within seconds; on a subscription Claude Code would otherwise use the 1-hour
 one. The dollars `prowlet usage` shows are API prices, so they fall with this; your plan may count cached tokens against
@@ -606,8 +628,9 @@ its limits in its own way.
 
 How hard Claude works on a pass (its effort) is also part of the cost, and it is PRowlet's setting, not the one you use
 in your own sessions: PRowlet tells Claude Code the level as it starts each pass. Under `[review]`, `effort` (`"medium"`) covers the lenses,
-the other short passes, chat answers and the usage-limit check, `trace_effort` (`"xhigh"`) the trace and
-`tiebreak_effort` (`"xhigh"`) the tie-break; each takes `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. A higher
+the other short passes, chat answers and the usage-limit check, `trace_effort` (`"medium"`) the trace,
+`approval_trace_effort` (`"xhigh"`) the second trace before an approval and `tiebreak_effort` (`"xhigh"`) the
+tie-break; each takes `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. A higher
 level thinks longer and costs more. Claude Code ignores a level the model does not support. Two things in
 your Claude settings still win: `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block replaces these levels, and `maxEffortLevel`
 (yours or your organisation's) caps them.
@@ -647,7 +670,7 @@ refused.
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
-| | `effort` (`"medium"`), `trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the trace and the tie-break, chat answers and the usage-limit check. See [What it costs](#what-it-costs) |
+| | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
 | `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `ask_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |

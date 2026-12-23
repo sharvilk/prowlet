@@ -1053,12 +1053,16 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(standard.status, 'ok')
     assert.equal(
       standard.message,
-      "Reviews ask Claude for `medium` effort, the trace for `xhigh` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three, and a `maxEffortLevel` there, or in your organisation's settings, caps them.",
+      "Reviews ask Claude for `medium` effort, the trace for `medium` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). A review that would be approved reads the trace again at `xhigh` first (`approval_trace_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all of these, and a `maxEffortLevel` there, or in your organisation's settings, caps them.",
     )
     assert.match(
       (await check('[review]\neffort = "low"\ntrace_effort = "high"\ntiebreak_effort = "max"\n'))
         .message,
       /^Reviews ask Claude for `low` effort, the trace for `high` and the tie-break for `max` /,
+    )
+    assert.match(
+      (await check('[review]\ntrace_effort = "xhigh"\n')).message,
+      /No second trace runs before an approval: `trace_effort` is already at or above `approval_trace_effort` \(`xhigh`\)\./,
     )
   })
 
@@ -1900,16 +1904,16 @@ describe('doctor: the service agrees with the service commands', () => {
     const l = (await live.checks()).by('service.heartbeat')
     assert.equal(l.status, 'ok')
     assert.equal(l.message, 'The service is busy with a review.')
-    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 3 * 3_600_000 })
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 4 * 3_600_000 })
     const d = (await dead.checks()).by('service.heartbeat')
     assert.equal(d.status, 'fail')
   })
 
   it('a review that is old by the built-in timeouts is life when [timeouts] allow it that long', async () => {
     const raised = `${GOOD_CONFIG}\n[timeouts]\nlens_minutes = 60\n`
-    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 200 * 60_000, config: raised })
+    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 250 * 60_000, config: raised })
     assert.equal((await live.checks()).by('service.heartbeat').status, 'ok')
-    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 200 * 60_000 })
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 250 * 60_000 })
     assert.equal((await dead.checks()).by('service.heartbeat').status, 'fail')
   })
 

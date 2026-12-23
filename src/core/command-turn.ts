@@ -62,6 +62,7 @@ import {
   REQUEST_TOO_MANY_REVIEWS_SENTENCE,
   publishStep,
   stepEvents,
+  wouldApprove,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
@@ -100,7 +101,14 @@ export const STOPPED = -1
 /** How far back the check for an already-written history line looks. */
 const RECENT_EVENTS = 1000
 
-const FINDER_LENSES: readonly string[] = ['trace', 'correctness', 'intent', 'security', 'scrutiny']
+const FINDER_LENSES: readonly string[] = [
+  'trace',
+  'deep-trace',
+  'correctness',
+  'intent',
+  'security',
+  'scrutiny',
+]
 
 /** Whether at least one pass that is told the notes actually ran. */
 function ranFinders(lenses: readonly { lens: string; ran: boolean }[]): boolean {
@@ -123,6 +131,9 @@ export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]
   const failed = (name: string): boolean => lenses.some((lens) => lens.lens === name && !lens.ran)
   return (
     (failed('trace') ? '; the trace pass did not finish, so this review went on without it' : '') +
+    (failed('deep-trace')
+      ? '; the deeper second reading did not finish, so this review does not approve'
+      : '') +
     (failed('tiebreak')
       ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
       : '') +
@@ -951,6 +962,23 @@ export async function claimAndReview(
   })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
+  /** What the publish step decides from, read as they are when asked: before a second reading, and again at the end. */
+  const decisionFacts = () => ({
+    foldDuplicates: config.publishing.foldDuplicates,
+    publish: resolveRepo(deps.config, target.repo).settings.publish,
+    state: watcherState(store, deps.account),
+    http: publishHttp,
+    sleep: (ms: number) => context.ports.sleeper.sleep(ms, stop),
+    readState: (repo: string, number: number) =>
+      readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
+    requests: {
+      enabled: repoSettings.requestChanges,
+      levels: repoSettings.requestLevels,
+      ownerSwitch: requestChangesOnAtStart(store),
+      live: () => store.liveChangeRequest(target.repo, job.number),
+      ids: () => store.changeRequestIds(target.repo, job.number),
+    },
+  })
   const dismissed = new Map<string, DismissedFacts>(
     [...liveDismissals(store.listDismissals(target.repo, job.number))].map(([key, entry]) => [
       key,
@@ -1017,6 +1045,20 @@ export async function claimAndReview(
         repoSettings.approveRequiresFullRead &&
         repoSettings.publish === 'post' &&
         approvalsOnAtStart(store),
+      // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
+      wouldApprove: (look) =>
+        wouldApprove({
+          job,
+          ...look,
+          ...decisionFacts(),
+          approval: approvalStepInput(
+            store,
+            deps.config,
+            target,
+            () => clock.now(),
+            context.ports.approvalSwitchOverride,
+          ),
+        }),
     },
     stop,
   )
@@ -1087,19 +1129,18 @@ export async function claimAndReview(
       () => clock.now(),
       context.ports.approvalSwitchOverride,
     )
+    const facts = decisionFacts()
     const step = await publishStep({
       job,
       panel: record.panel,
       diff: record.diff,
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
+      ...facts,
       footerFiles: config.limits.footerFiles,
-      foldDuplicates: config.publishing.foldDuplicates,
       foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
       dry,
-      state: watcherState(store, deps.account),
-      publish: resolveRepo(deps.config, target.repo).settings.publish,
       approval: {
         ...approval,
         logApproval: () => {
@@ -1109,9 +1150,7 @@ export async function claimAndReview(
         },
       },
       requests: {
-        enabled: repoSettings.requestChanges,
-        levels: repoSettings.requestLevels,
-        ownerSwitch: requestChangesOnAtStart(store),
+        ...facts.requests,
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
         dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
@@ -1142,8 +1181,6 @@ export async function claimAndReview(
         record: (reviewId) => store.recordChangeRequest(job.jobId, reviewId, clock.now()),
         notMade: () => store.settleChangeRequest(job.jobId, 'not_found', clock.now()),
         tookBack: (detail) => log({ kind: 'review_done', ...target, detail }),
-        live: () => store.liveChangeRequest(target.repo, job.number),
-        ids: () => store.changeRequestIds(target.repo, job.number),
         noteFixed: (row, keys) => store.noteFixedRequestKeys(row.jobId, keys),
         clear: (row, why) => {
           const viewer = store.getState().login
@@ -1163,8 +1200,6 @@ export async function claimAndReview(
               )
         },
       },
-      readState: (repo, number) =>
-        readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       ...((record.panel.dismissed ?? []).length === 0
@@ -1183,10 +1218,8 @@ export async function claimAndReview(
       },
       notified,
       now: clock.now(),
-      http: publishHttp,
       writer: () => app.approvalWriter(gate),
       requestWriter: () => app.requestWriter(gate),
-      sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
     if (step.stopped === true) {
       // A stop that arrived during the publish step's reads, before its first write: nothing was sent, so the job is queued again.

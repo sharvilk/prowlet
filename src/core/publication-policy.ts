@@ -367,6 +367,8 @@ function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolea
       ...gatesOf(input, approvalInput, approvalEnabled),
       posting: true,
       paused: false,
+      // the question is what stands between the review and an approval once it is read in full
+      lightRead: false,
     }
     return input.publish === 'post'
       ? approvalBlock(facts) === null
@@ -415,6 +417,7 @@ function gatesOf(
     sensitiveKind: firstSensitiveKind(input.files),
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
+    lightRead: verdict.lightRead === true,
   })
 }
 
@@ -595,14 +598,11 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
   // A PASS with minor questions approves only when nothing else stops it; when a gate or a note does, it is posted
-  // exactly as a PASS with a question always was, with no reason added.
-  if (
-    posting &&
-    verdict.questions > 0 &&
-    approvesWithMinors(verdict, approval) &&
-    approvedWithMinors().kind === 'approve'
-  ) {
-    return { kind: 'approve', reason: 'approved_with_comments' }
+  // exactly as a PASS with a question always was, with no reason added. A light reading is the exception: it is said.
+  if (posting && verdict.questions > 0 && approvesWithMinors(verdict, approval)) {
+    const decided = approvedWithMinors()
+    if (decided.kind === 'approve') return decided
+    if (decided.kind === 'comment' && decided.notApproved === 'light_read') return decided
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).

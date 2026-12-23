@@ -18,6 +18,7 @@ import { menubarChecks } from './doctor-menubar.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
+import { isLighterEffort } from './usage.js'
 import type { CheckResult, Choice, StateView } from './doctor-types.js'
 import { formatSize } from './history.js'
 import { NODE_MINIMUM, nodeIsNewEnough } from './nodeVersion.js'
@@ -326,12 +327,15 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
                 : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
-        const { effort, traceEffort, tiebreakEffort } = resolved.config.review
+        const { effort, traceEffort, approvalTraceEffort, tiebreakEffort } = resolved.config.review
+        const secondReading = isLighterEffort(traceEffort, approvalTraceEffort)
+          ? `A review that would be approved reads the trace again at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).`
+          : `No second trace runs before an approval: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
         out.push(
           result(
             'review.effort',
             'ok',
-            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all three, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
+            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). ${secondReading} \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all of these, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
           ),
         )
         const link = describeLinks(resolved.config)

@@ -69,6 +69,7 @@ export const PASS_WORDS = {
   verifier: 'Verifier',
   tiebreak: 'Tie-break',
   reading: 'Reading',
+  'deep-trace': 'Deep trace',
 }
 const passWord = (name) => PASS_WORDS[name] ?? 'Another pass'
 

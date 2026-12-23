@@ -390,6 +390,7 @@ export function panelVerdict(
         panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
+      ...(panel.deepTrace === undefined || panel.deepTrace === 'done' ? {} : { lightRead: true }),
       redactions: secrets + homePaths,
       redactionKinds: panel.signals.redactionKinds,
       tooBig: false,

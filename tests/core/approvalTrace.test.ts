@@ -1,0 +1,405 @@
+// A review reads the trace lightly, and one that would be approved is read again before it is. The panel runs
+// with a scripted `claude`, and "would be approved" is asked of the publish step itself over a scripted GitHub,
+// so these tests go the whole way from the first trace to what is written on the pull request.
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
+import type {
+  PanelDeps,
+  PanelOptions,
+  PanelRequest,
+  PanelReviewResult,
+} from '../../src/core/panel.js'
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
+import { wouldApprove } from '../../src/core/publishStep.js'
+import type { WorkspacePort } from '../../src/core/runner.js'
+import type { PrState } from '../../src/core/prState.js'
+import { plainFile } from '../fakes.js'
+import { SMALL_DIFF } from '../findingFixtures.js'
+import { CLEAR_STATE, HEAD, build } from '../publishStepRig.js'
+import type { Setup } from '../publishStepRig.js'
+
+const ROOT = '/tmp/prowlet-ab12'
+const FILES = ['src/a.ts', 'src/b.ts']
+const WHY = 'the deeper second reading that every approval needs was not completed'
+
+const ranOf = (stdout: string, over: Partial<Ran> = {}): Ran => ({
+  exit: { code: 0, signal: null },
+  stdout,
+  stderr: '',
+  timedOut: false,
+  aborted: false,
+  killed: false,
+  truncated: false,
+  ...over,
+})
+
+function built(result: string, reads: readonly string[] = []): string {
+  const lines: unknown[] = [{ type: 'system', subtype: 'init' }]
+  reads.forEach((path, i) => {
+    const use = { type: 'tool_use', id: `t${i}`, name: 'Read', input: {} }
+    use.input = { file_path: `${ROOT}/${path}` }
+    lines.push({ type: 'assistant', message: { content: [use] } })
+    lines.push({
+      type: 'user',
+      message: {
+        content: [{ type: 'tool_result', tool_use_id: `t${i}`, is_error: false, content: 'x' }],
+      },
+    })
+  })
+  lines.push({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.1 })
+  return lines.map((line) => JSON.stringify(line)).join('\n')
+}
+
+const found = (severity: string, line = 12, title = `a ${severity} problem`) => ({
+  id: 'F1',
+  severity,
+  category: 'correctness',
+  path: 'src/a.ts',
+  line,
+  title,
+  body: `body of ${title}`,
+})
+
+const answer = (...findings: unknown[]): string => built(JSON.stringify({ findings }), FILES)
+
+/** What a trace run does: its stream, or a run with its own flags. */
+type Trace = string | Ran
+
+type Spec = {
+  /** What the first reading and the second reading answer. */
+  first?: Trace
+  second?: Trace
+  publish?: Setup
+  options?: Partial<PanelOptions>
+  /** The pull request's head is new once "would it be approved" has been asked. */
+  moves?: boolean
+  signal?: AbortController
+  /** The refuter's run fails. */
+  verifierFails?: boolean
+}
+
+type Run = { pass: string; effort: string; prompt: string }
+
+const passOf = (prompt: string): string => {
+  if (prompt.startsWith('You are the first pass of a review')) return 'trace'
+  if (prompt.startsWith('Below are numbered claims')) return 'verifier'
+  if (prompt.startsWith('Below are units of findings')) return 'tiebreak'
+  if (prompt.includes('"assessments"')) return 'cross'
+  return 'lens'
+}
+
+const shown = (prompt: string): { id: string; severity: string }[] => {
+  const match = /Findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+  return JSON.parse(match?.[2] ?? '[]') as { id: string; severity: string }[]
+}
+
+const APPROVING: Setup = { publish: 'post', approve: true }
+
+async function reviewed(spec: Spec = {}) {
+  const runs: Run[] = []
+  let asked = false
+  const traces = [spec.first ?? answer(), spec.second ?? answer()]
+  const processes: ProcessPort = {
+    async run(_file, args, options) {
+      const prompt = options.stdin ?? ''
+      const pass = passOf(prompt)
+      runs.push({ pass, effort: args[args.indexOf('--effort') + 1] ?? '', prompt })
+      if (pass === 'trace') {
+        const next = traces.shift()
+        if (next === undefined) throw new Error('a third trace')
+        if (typeof next !== 'string' && next.aborted) spec.signal?.abort()
+        return typeof next === 'string' ? ranOf(next) : next
+      }
+      if (pass === 'cross') {
+        const assessments = shown(prompt).map((f) => ({
+          id: f.id,
+          stance: 'agree',
+          severity: f.severity,
+          reason: '',
+        }))
+        return ranOf(built(JSON.stringify({ assessments })))
+      }
+      if (pass === 'verifier') {
+        if (spec.verifierFails === true) return ranOf('', { exit: { code: 1, signal: null } })
+        const verdicts = shown(prompt).map((f) => ({
+          id: f.id,
+          verdict: 'confirmed',
+          rests_on: 'code',
+          reason: 'looked',
+        }))
+        return ranOf(built(JSON.stringify({ verdicts }), ['src/a.ts']))
+      }
+      return ranOf(answer())
+    },
+  }
+  const list: WorkspacePort['list'] = async () =>
+    FILES.map((path) => ({ path, kind: 'file' as const }))
+  const workspace: WorkspacePort = {
+    checkout: async () => ({ ok: true, value: { root: ROOT } }),
+    list,
+    kernelHits: async () => [],
+    treePaths: async () => FILES,
+    fileFacts: plainFile,
+    apply: async () => {},
+    dispose: async () => {},
+  }
+  const deps: PanelDeps = {
+    processes,
+    workspace,
+    env: { HOME: '/h', PATH: '/p' },
+    programs: { find: async () => '/opt/bin/claude' },
+    claudeFile: '/opt/bin/claude',
+    rng: { next: () => 0 },
+  }
+  const request: PanelRequest = {
+    repoDir: '/repo',
+    commit: HEAD,
+    title: 'a title',
+    body: 'Adds a divider.',
+    commitMessages: ['a change'],
+    diff: SMALL_DIFF,
+    changedFiles: FILES,
+    ...(spec.signal === undefined ? {} : { signal: spec.signal.signal }),
+  }
+  const setup = spec.publish ?? APPROVING
+  const result: PanelReviewResult = await runPanel(deps, request, {
+    ...DEFAULT_PANEL_OPTIONS,
+    wouldApprove: async (look) => {
+      asked = true
+      return wouldApprove({ ...build(setup).input, panel: look.panel, diff: look.diff })
+    },
+    ...(spec.moves === true ? { headMoved: async () => (asked ? 'f'.repeat(40) : null) } : {}),
+    ...spec.options,
+  })
+  return { result, runs, traces: () => runs.filter((r) => r.pass === 'trace') }
+}
+
+/** The review as it is published, over the panel's own result. */
+async function published(spec: Spec = {}) {
+  const review = await reviewed(spec)
+  assert.ok(review.result.ok, JSON.stringify(review.result))
+  const { panel, diff } = review.result
+  const rig = build({ ...(spec.publish ?? APPROVING), outcome: { panel, diff } })
+  const step = await rig.step()
+  return { ...review, panel, rig, step }
+}
+
+type Published = Awaited<ReturnType<typeof published>>
+
+/** Not approved for want of the second reading: a Comment that says so, and no hold that could approve later. */
+function assertHeld(t: Published): void {
+  assert.equal(t.panel.deepTrace !== 'done', true)
+  assert.deepEqual(t.rig.w.approved(), [], 'no approval')
+  assert.equal(t.rig.w.commented().length, 1)
+  const body = t.rig.w.commented()[0]?.body ?? ''
+  assert.ok(body.includes(`Not approved because: ${WHY}.`), body)
+  assert.equal(t.step.notification?.summary, `Not approved because: ${WHY}.`)
+  assert.equal(t.step.outcome?.holdsApproval, undefined)
+}
+
+const deepRecord = (t: Published) => t.panel.lenses.find((l) => l.lens === 'deep-trace')
+
+describe('a light trace, and a deep one before an approval', () => {
+  it('reads once when the review would not be approved', async () => {
+    const t = await published({ first: answer(found('major')) })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['medium'],
+    )
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(deepRecord(t), undefined)
+  })
+
+  it('reads again at xhigh, told nothing of the first, when it would be approved, and then approves', async () => {
+    const t = await published({ first: answer(found('nit', 13, 'a first-reading nit')) })
+    const traces = t.traces()
+    assert.deepEqual(
+      traces.map((r) => r.effort),
+      ['medium', 'xhigh'],
+    )
+    assert.equal(traces[1]?.prompt, traces[0]?.prompt)
+    assert.equal(t.rig.w.approved().length, 1)
+    assert.equal(t.panel.deepTrace, 'done')
+    assert.equal(deepRecord(t)?.ran, true)
+    const deep = t.panel.passRecords.filter((p) => p.pass === 'deep-trace')
+    assert.equal(deep.length, 1)
+    assert.equal(deep[0]?.costUsd, 0.1)
+  })
+
+  for (const severity of ['major', 'blocker']) {
+    it(`does not approve when the second reading finds a ${severity}, which is checked like any other`, async () => {
+      const t = await published({ second: answer(found(severity)) })
+      assert.deepEqual(t.rig.w.approved(), [])
+      assert.equal(t.panel.gate, 'REVISE')
+      assert.deepEqual(
+        t.panel.blocking.map((f) => [f.severity, f.verdict]),
+        [[severity, 'confirmed']],
+      )
+      assert.ok(t.runs.some((r) => r.pass === 'cross'))
+      assert.ok(t.runs.some((r) => r.pass === 'verifier'))
+      assert.equal(t.rig.w.commented().length, 1)
+    })
+  }
+
+  it('a minor found by the second reading is listed with the approval under balanced', async () => {
+    const t = await published({ second: answer(found('minor')) })
+    assert.equal(t.rig.w.approved().length, 1)
+    assert.match(t.rig.w.approved()[0]?.body ?? '', /\b1 minor finding/)
+  })
+
+  it('a minor found by the second reading stops the approval under strict', async () => {
+    const t = await published({
+      second: answer(found('minor')),
+      publish: { ...APPROVING, approvalMode: 'strict' },
+    })
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(t.rig.w.commented().length, 1)
+  })
+
+  it('a review approvable with minors is read again too, and a finding both found is one finding', async () => {
+    const t = await published({
+      first: answer(found('minor')),
+      second: answer(found('minor')),
+    })
+    assert.equal(t.traces().length, 2)
+    assert.equal(t.panel.blocking.length, 1)
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  it('a finding the second reading rates higher than the first is checked on its own', async () => {
+    const t = await published({
+      first: answer(found('minor', 12, 'the same thing')),
+      second: answer(found('major', 12, 'the same thing')),
+    })
+    assert.deepEqual(t.panel.blocking.map((f) => f.severity).sort(), ['major', 'minor'])
+    assert.deepEqual(t.rig.w.approved(), [])
+  })
+
+  const failures: [string, Trace][] = [
+    ['fails', ranOf('', { exit: { code: 1, signal: null } })],
+    ['answers badly', built('not an answer')],
+    ['runs out of time', ranOf('', { timedOut: true, killed: true })],
+    [
+      'exceeds the budget',
+      JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', is_error: true }),
+    ],
+  ]
+  for (const [name, second] of failures) {
+    it(`does not approve when the second reading ${name}, and keeps the review and its findings`, async () => {
+      const t = await published({ first: answer(found('nit', 13, 'kept nit')), second })
+      assert.equal(t.panel.deepTrace, 'failed')
+      assert.deepEqual(
+        t.panel.nits.map((f) => f.title),
+        ['kept nit'],
+      )
+      assert.deepEqual(deepRecord(t), { lens: 'deep-trace', ran: false, why: 'did not finish' })
+      assertHeld(t)
+    })
+  }
+
+  it('keeps a finding of the second reading that could not be checked, and does not approve', async () => {
+    const t = await published({ second: answer(found('major')), verifierFails: true })
+    assert.equal(t.panel.deepTrace, 'failed')
+    assert.deepEqual(
+      t.panel.blocking.map((f) => [f.severity, f.verdict]),
+      [['major', 'unverified']],
+    )
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(t.rig.w.commented().length, 1)
+  })
+
+  it('does not fail the review when the second reading meets the usage limit', async () => {
+    const path = join(process.cwd(), 'tests/fixtures/stream/stream-usage-limit.ndjson')
+    const t = await published({ second: readFileSync(path, 'utf8') })
+    assert.equal(t.panel.deepTrace, 'failed')
+    assertHeld(t)
+  })
+
+  it('leaves no hold for running checks when the second reading failed', async () => {
+    const pending: PrState = { ...CLEAR_STATE, checks: 'pending' }
+    const t = await published({
+      second: built('not an answer'),
+      publish: { ...APPROVING, prState: pending },
+    })
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(t.step.outcome?.holdsApproval, undefined)
+  })
+
+  it('reads deeply a review that waits for running checks, and leaves its hold', async () => {
+    const pending: PrState = { ...CLEAR_STATE, checks: 'pending' }
+    const t = await published({ publish: { ...APPROVING, prState: pending } })
+    assert.equal(t.traces().length, 2)
+    assert.equal(t.panel.deepTrace, 'done')
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(t.step.outcome?.holdsApproval, true)
+  })
+
+  it('a stop during the second reading ends the review as any stop does', async () => {
+    const t = await reviewed({
+      second: ranOf('', { aborted: true }),
+      signal: new AbortController(),
+    })
+    assert.ok(!t.result.ok)
+    assert.equal(t.result.failure.kind, 'aborted')
+  })
+
+  it('does not pay for the second reading, or approve, when the head has moved', async () => {
+    const t = await published({ moves: true })
+    assert.equal(t.traces().length, 1)
+    assert.equal(t.panel.deepTrace, 'failed')
+    assertHeld(t)
+  })
+
+  const off: [string, Setup][] = [
+    ['the repository does not approve', { publish: 'post', approve: false }],
+    ['the repository leaves drafts', { publish: 'draft', approve: true }],
+    ['your approvals switch is off', { ...APPROVING, ownerSwitch: false }],
+  ]
+  for (const [name, publish] of off) {
+    it(`reads once when ${name}`, async () => {
+      const t = await reviewed({ publish })
+      assert.equal(t.traces().length, 1)
+    })
+  }
+
+  it('reads once, at xhigh, and approves as before when the first reading is already at xhigh', async () => {
+    const t = await published({ options: { traceEffort: 'xhigh' } })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['xhigh'],
+    )
+    assert.equal(t.panel.deepTrace, undefined)
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  it('reads deeply before an approval even with the first trace off', async () => {
+    const t = await published({ options: { trace: false } })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['xhigh'],
+    )
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  it('follows the same rule in a dry run', async () => {
+    const t = await published({ publish: { ...APPROVING, dry: true } })
+    assert.equal(t.traces().length, 2)
+    assert.match(t.step.note, /^would approve/)
+  })
+
+  it('never approves a review the second reading was not asked for, whatever changed since', async () => {
+    const review = await reviewed({ publish: { publish: 'post', approve: false } })
+    assert.ok(review.result.ok)
+    const { panel, diff } = review.result
+    assert.equal(panel.deepTrace, 'not_run')
+    const rig = build({ ...APPROVING, outcome: { panel, diff } })
+    await rig.step()
+    assert.deepEqual(rig.w.approved(), [])
+    assert.ok((rig.w.commented()[0]?.body ?? '').includes(WHY))
+  })
+})

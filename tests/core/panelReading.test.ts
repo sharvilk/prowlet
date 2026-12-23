@@ -262,7 +262,8 @@ describe('the read pass: when it runs and what it does', () => {
     const base = reviewLimitMs({ ...DEFAULT_TIMEOUTS })
     assert.equal(
       reviewLimitMs({ ...DEFAULT_TIMEOUTS, tiebreakMs: DEFAULT_TIMEOUTS.tiebreakMs + 1 }) - base,
-      1,
+      // once for the first reading, once for what a second reading before an approval finds
+      2,
     )
     assert.ok(base >= READ_PASS_TIMEOUT_MS)
   })

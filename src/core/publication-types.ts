@@ -81,6 +81,8 @@ export type ReviewVerdict = {
   deletionsUnsearched: boolean
   riskFiles: string[]
   lensesRan: string[]
+  /** The review was read lightly and the deeper reading an approval needs did not finish: it is never approved. */
+  lightRead?: boolean
   /**
    * Secrets or paths the redaction step replaced with markers in the review's own text. It never changes a decision: the
    * review goes on with its markers, and the owner is told.

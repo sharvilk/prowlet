@@ -230,6 +230,10 @@ export type Effort = (typeof EFFORT_LEVELS)[number]
 export const isEffort = (value: unknown): value is Effort =>
   (EFFORT_LEVELS as readonly unknown[]).includes(value)
 
+/** Whether `first` asks for less than `second`. */
+export const isLighterEffort = (first: Effort, second: Effort): boolean =>
+  EFFORT_LEVELS.indexOf(first) < EFFORT_LEVELS.indexOf(second)
+
 /**
  * A review model setting: an alias (`opus`, `opus[1m]`) or a full name, 1 to 100 characters of the same set a reported
  * model name may hold (letters, digits, `.`, `_`, `:`, `-`, `[`, `]`), not starting with `-` so it can never be read

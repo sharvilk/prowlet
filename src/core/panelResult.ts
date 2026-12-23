@@ -27,7 +27,15 @@ import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
 export type LensName =
-  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'followup' | 'tiebreak'
+  | 'trace'
+  | 'deep-trace'
+  | 'correctness'
+  | 'intent'
+  | 'security'
+  | 'scrutiny'
+  | 'top-up'
+  | 'followup'
+  | 'tiebreak'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -193,7 +201,15 @@ export type NoteRefusalReason =
 /** A citation of a note that was refused; the finding it was on holds. */
 export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
 
+/**
+ * The second, deeper reading an approval needs. `not_run`: the review would not have been approved when it was asked.
+ * `failed`: it was needed and did not finish, or the head moved first. Only `done` leaves the review approvable.
+ */
+export type DeepTrace = 'done' | 'not_run' | 'failed'
+
 export type PanelResult = {
+  /** Absent when the trace already read at the effort an approval needs, so there is no second reading. */
+  deepTrace?: DeepTrace
   /**
    * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
    * review worked from the diff alone for them, so the footer and the kept review list them as opened, not reviewed.

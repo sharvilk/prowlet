@@ -557,7 +557,7 @@ describe('prowlet start', () => {
     }
     await r.run('start')
     assert.deepEqual(efforts, [
-      ['medium', 'xhigh', 'xhigh'],
+      ['medium', 'medium', 'xhigh'],
       ['high', 'max', 'low'],
     ])
     assert.equal(r.checkEfforts.at(-1), 'high')
@@ -3801,8 +3801,9 @@ describe('the review panel in the run loop', () => {
       enqueue(1)
       r.state.reviewer = (_job, options) => {
         // the head check is the run loop's own, not a setting: it is handed over on every review nobody asked for
-        const { headMoved, ...settings } = options
+        const { headMoved, wouldApprove, ...settings } = options
         assert.equal(typeof headMoved, 'function')
+        assert.equal(typeof wouldApprove, 'function')
         seen.push(settings)
         return Promise.resolve(panelReview())
       }
@@ -3830,7 +3831,8 @@ describe('the review panel in the run loop', () => {
       traceTimeoutMs: 20 * MIN,
       tiebreakModel: 'opus',
       effort: 'medium',
-      traceEffort: 'xhigh',
+      traceEffort: 'medium',
+      approvalTraceEffort: 'xhigh',
       tiebreakEffort: 'xhigh',
       lensesDisagree: 'tiebreak',
       tiebreakTimeoutMs: 10 * MIN,
@@ -4584,6 +4586,34 @@ describe('approval through the real run loop', () => {
   ).join('')
   const lensesReadTwo = { diff: sevenFileDiff, read: SEVEN.slice(0, 2) }
   const bodyOfComment = (r: Rig): string => r.writerDouble.commented()[0]?.body ?? ''
+
+  const asked: [string, string, boolean][] = [
+    ['a repository that approves', APPROVE_CONFIG, true],
+    ['a repository that only posts', `${CONFIG}[repos."acme/api"]\npublish = "post"\n`, false],
+    ['a paused approval mode: drafts only', `${CONFIG}[repos."acme/api"]\napprove = true\n`, false],
+  ]
+  for (const [name, config, expected] of asked) {
+    for (const flags of [[], ['--dry']]) {
+      it(`answers the panel’s "would this be approved" for ${name} ${flags.join('')}`, async () => {
+        const { r } = setup()
+        r.state.config = config
+        const answers: boolean[] = []
+        r.state.reviewer = async (_job, options) => {
+          const result = panelReview({})
+          assert.ok(result.ok)
+          const panel = atHead(HEAD1, result)
+          assert.ok(panel.ok)
+          answers.push(
+            (await options.wouldApprove?.({ panel: panel.panel, diff: panel.diff })) === true,
+          )
+          return result
+        }
+        await r.run('run', '--once', ...flags)
+        assert.deepEqual(answers, [expected])
+        assert.equal(r.writerDouble.approved().length, expected && flags.length === 0 ? 1 : 0)
+      })
+    }
+  }
 
   it('a 7-file review where the lenses read 2 posts a Comment and says what was left to the diff, instead of going to the owner', async () => {
     const r = rig()
