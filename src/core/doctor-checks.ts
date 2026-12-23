@@ -326,6 +326,14 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
                 : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
+        const { effort, traceEffort, tiebreakEffort } = resolved.config.review
+        out.push(
+          result(
+            'review.effort',
+            'ok',
+            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all three, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
+          ),
+        )
         const link = describeLinks(resolved.config)
         if (link !== null) {
           out.push(
@@ -574,11 +582,18 @@ export async function versionChecks(
           `Claude Code ${version} is installed; claude's help could not be read.`,
           'Run `claude --help` yourself and check that it answers.',
         )
-      : result(
-          'claude.version',
-          'ok',
-          `Claude Code ${version} is installed; ${/(^|\s)--bare\b/.test(help.text) ? "it has the `--bare` switch (PRowlet's reviews do not use it)" : 'it has no `--bare` switch'}.`,
-        ),
+      : !/(^|\s)--effort\b/.test(help.text)
+        ? result(
+            'claude.version',
+            'fail',
+            `Claude Code ${version} is installed; it has no \`--effort\` option, which PRowlet passes to every review, so no review can run.`,
+            'Update Claude Code: `claude update`.',
+          )
+        : result(
+            'claude.version',
+            'ok',
+            `Claude Code ${version} is installed; ${/(^|\s)--bare\b/.test(help.text) ? "it has the `--bare` switch (PRowlet's reviews do not use it)" : 'it has no `--bare` switch'}.`,
+          ),
     autoloadCheck(),
   ]
   const path = `${app.paths.folder}/${SEEN_FILE}`

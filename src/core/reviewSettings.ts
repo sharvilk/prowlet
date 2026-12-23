@@ -5,6 +5,11 @@
 //                                               the model the trace pass runs on                  "opus"
 //              tiebreak_model  a model alias/name, or "review_model"
 //                                               the model the tie-break pass runs on              "opus"
+//              effort        "low" "medium" "high" "xhigh" "max"
+//                                               every pass but the two below, chat answers and
+//                                               the usage-limit check                             "medium"
+//              trace_effort  the same levels    the trace pass                                    "xhigh"
+//              tiebreak_effort  the same levels  the tie-break pass                               "xhigh"
 //   [needs_you] lenses_disagree  "tiebreak" or "hold"
 //                                               what happens to findings the lenses rated on both sides of the
 //                                               nit line: a tie-break pass settles them, or none runs and
@@ -15,12 +20,14 @@
 // same rules as `[schedule] review_model`. The reserved value "review_model" runs the trace on whatever the lenses
 // run on: `[schedule] review_model`, or Claude's default model when that is not set. `tiebreak_model` works the same
 // way for the tie-break pass. `lenses_disagree` lives in its own `[needs_you]` table, since it decides what comes to
-// the owner, and is carried here with the other settings of how a review decides.
+// the owner, and is carried here with the other settings of how a review decides. Every pass is started with one of the
+// three effort levels (`--effort`), so the level in the owner's own Claude settings does not change a review.
 
 import type { TomlTable } from './toml.js'
 import { rejectUnknownKeys } from './limits.js'
 import type { Say } from './limits.js'
-import { REVIEW_MODEL } from './usage.js'
+import { EFFORT_LEVELS, REVIEW_MODEL, isEffort } from './usage.js'
+import type { Effort } from './usage.js'
 
 export type ReviewSettings = {
   /** Run the trace pass first on every review. */
@@ -29,6 +36,12 @@ export type ReviewSettings = {
   traceModel: string | null
   /** The model the tie-break pass runs on (`--model`); null follows the lenses' model. */
   tiebreakModel: string | null
+  /** The effort (`--effort`) of every pass but the trace and the tie-break, of chat answers and of the usage-limit check. */
+  effort: Effort
+  /** The effort of the trace pass. */
+  traceEffort: Effort
+  /** The effort of the tie-break pass. */
+  tiebreakEffort: Effort
   /** What happens to findings the lenses rated on both sides of the nit line: a tie-break pass, or the review stops. */
   lensesDisagree: LensesDisagree
 }
@@ -39,13 +52,30 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   trace: true,
   traceModel: 'opus',
   tiebreakModel: 'opus',
+  effort: 'medium',
+  traceEffort: 'xhigh',
+  tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
 }
 
 /** The `trace_model` and `tiebreak_model` value that makes the pass run on the lenses' model. */
 const FOLLOW_REVIEW_MODEL = 'review_model'
 
-export const REVIEW_KEYS = ['trace', 'trace_model', 'tiebreak_model'] as const
+export const REVIEW_KEYS = [
+  'trace',
+  'trace_model',
+  'tiebreak_model',
+  'effort',
+  'trace_effort',
+  'tiebreak_effort',
+] as const
+
+/** Each effort key of `[review]` with the setting it fills. */
+const EFFORT_KEYS = [
+  ['effort', 'effort'],
+  ['trace_effort', 'traceEffort'],
+  ['tiebreak_effort', 'tiebreakEffort'],
+] as const
 export const NEEDS_YOU_KEYS = ['lenses_disagree'] as const
 
 /** The `[review]` table, each key checked; a wrong one is an issue and leaves the default. */
@@ -79,6 +109,12 @@ export function resolveReview(table: TomlTable | undefined, say: Say): ReviewSet
         'must be "review_model" (the lenses\' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"',
       )
   }
+  for (const [key, setting] of EFFORT_KEYS) {
+    const value = table[key]
+    if (value === undefined) continue
+    if (isEffort(value)) review[setting] = value
+    else say(`review.${key}`, `must be one of ${EFFORT_LEVELS.map((l) => `"${l}"`).join(', ')}`)
+  }
   return review
 }
 
@@ -105,6 +141,11 @@ export function describeReview(review: ReviewSettings): string[] {
   }
   if (review.tiebreakModel !== DEFAULT_REVIEW_SETTINGS.tiebreakModel) {
     set.push(`review.tiebreak_model = "${review.tiebreakModel ?? FOLLOW_REVIEW_MODEL}"`)
+  }
+  for (const [key, setting] of EFFORT_KEYS) {
+    if (review[setting] !== DEFAULT_REVIEW_SETTINGS[setting]) {
+      set.push(`review.${key} = "${review[setting]}"`)
+    }
   }
   if (review.lensesDisagree !== DEFAULT_REVIEW_SETTINGS.lensesDisagree) {
     set.push(`needs_you.lenses_disagree = "${review.lensesDisagree}"`)
