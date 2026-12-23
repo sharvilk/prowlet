@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- In the window, the message of one action no longer stays on the screen while the next action runs; it goes when the
+  next one starts. And when you go to another screen while an action runs, its answer says which pull request or
+  repository it is about ("acme/api#12: Could not do that: ..."), instead of reading as if it were about the screen you
+  are on, and the keyboard focus stays where you put it.
+
 ## [0.1.0-beta.16] - 2026-12-22
 
 ### Added

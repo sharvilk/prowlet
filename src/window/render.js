@@ -882,13 +882,13 @@ const ACTION_REFUSED = {
  * What the page says when an action's answer did not arrive: the request timed out (503) or the connection dropped.
  * The command may still have run, so this is neither a success nor a failure.
  */
-export const ACTION_PENDING = 'PRowlet may still be doing that; the screen will show it shortly.'
+export const ACTION_PENDING = 'PRowlet may still be doing that; the change shows once it is done.'
 const ANSWER_MAX = 400
 /** What a failed add of a note says for a 404: the repository, not a pull request, is what PRowlet does not know. */
 const NO_REPOSITORY = 'PRowlet has no record of this repository.'
 /** What a "Remember this" that may still be running says: the dismissal and the note are two steps, and only the first is shown on the page. */
 const REMEMBER_PENDING =
-  "PRowlet may still be doing that. The finding may be dismissed, which this page shows shortly; whether the note was kept shows on the repository's Memory page."
+  "PRowlet may still be doing that. The finding may be dismissed, which the pull request's page shows shortly; whether the note was kept shows on the repository's Memory page."
 /** The clause the command's answer carries, after its own sentence, when the dismissal could not queue a review. */
 const QUEUE_REFUSED = /; no review could be queued \((.*)\)$/
 
@@ -1039,6 +1039,23 @@ export function noticeLifetime(outcome) {
   return (outcome.ok && outcome.warning !== true) || outcome.pending === true
     ? NOTICE_FADE_MS
     : null
+}
+
+/** Whether a sentence already names this pull request or repository, and not a longer name that only starts with it. */
+const names = (say, about) =>
+  say
+    .split(about)
+    .slice(1)
+    .some((after) => !/^\.?[\w-]/.test(after))
+
+/**
+ * What an action's answer says when the owner went to another screen while it ran: the pull request or repository it is
+ * about comes first, so it is not read as being about the screen it shows on. Pause and Resume are about PRowlet itself.
+ */
+export function answerElsewhere(action, say) {
+  if (action.repo === undefined) return say
+  const about = action.number === undefined ? action.repo : `${action.repo}#${action.number}`
+  return names(say, about) ? say : `${about}: ${say}`
 }
 
 /** One action at a time: `start` says whether this one may begin; `release` frees the place. */

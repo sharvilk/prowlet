@@ -5834,7 +5834,7 @@ not plain, or a pull request the store does not know), `400 {"error":"bad reques
 open the state database or read the settings answers `422` with its own sentence (for example the config's error). The
 page shows a failed answer as "Could not do that: <sentence>", an answer it cannot read as "PRowlet could not do that: its
 answer could not be read.", a `503` (the 5-second answer limit, while the command may still run and keeps its place in the
-queue) or no answer at all (a dropped connection) as "PRowlet may still be doing that; the screen will show it shortly.",
+queue) or no answer at all (a dropped connection) as "PRowlet may still be doing that; the change shows once it is done.",
 and a refused session as the "Open PRowlet again" screen. The sentence of a success is the command's own, except that the
 page shows its own wording for the known results of pause and resume, whose terminal sentences name `prowlet resume`
 ("Paused. No review starts until you resume; requests are still found and queued.", "Already paused. Resume when you want
@@ -5927,7 +5927,7 @@ timer. Everything that can be decided without a page is a function in `render.js
 | `parseAction(data)` | the action a button stands for, from its `data-action`, `data-repo` and `data-number`; null when the kind is unknown or a pull request action's repository or number fails the same plain-name rule as a link, so an edited button asks for nothing |
 | `confirmView(action)` | the dialog's sentence and its confirm label for each action ("Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.") |
 | `actionRequest(action)` | the one path an action posts to, built from the checked parts, and the fixed body `{}` |
-| `actionOutcome(status, body, kind, reason)` | what an answer means: a refused session (403) signs out; a `503` or status 0 (no reply) is `pending`, "PRowlet may still be doing that; the screen will show it shortly."; otherwise the window's wording for a known pause or resume result, else the command's sentence without backticks, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
+| `actionOutcome(status, body, kind, reason)` | what an answer means: a refused session (403) signs out; a `503` or status 0 (no reply) is `pending`, "PRowlet may still be doing that; the change shows once it is done."; otherwise the window's wording for a known pause or resume result, else the command's sentence without backticks, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
 | `noticeLifetime(outcome)` | how long the notice stays: 15 seconds (`NOTICE_FADE_MS`) for a success or a pending answer, null for a failure or a warning (a dismissal that worked while its note was not kept: `ok` with `warning`, worded "The finding is dismissed. Its note was not kept: ..." with the owner's `reason`), which stays until the next action or screen |
 | `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
 
