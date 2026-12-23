@@ -79,6 +79,7 @@ export const NOT_APPROVED_WHY = [
   'unreadable',
   'stale_rule',
   'light_read',
+  'not_reread',
   'request_standing',
   'others_changes_requested',
   'state',
@@ -117,7 +118,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
-  light_read: 'the deeper second reading that every approval needs was not completed',
+  light_read: 'the final, more thorough check of this commit did not finish',
+  not_reread: 'this review did not run the final, more thorough check that an approval needs',
   request_standing: "PRowlet's own request for changes on this pull request still stands",
   others_changes_requested:
     "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
@@ -163,6 +165,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   not_requested: 'settings',
   stale_rule: 'settings',
   light_read: 'author',
+  not_reread: 'author',
   request_standing: 'author',
   others_changes_requested: 'left_to_reviewer',
   dropped: 'left_to_reviewer',
@@ -227,6 +230,7 @@ export type ApprovalGateFacts = {
   holdForOthers: boolean
   /** The review read the trace lightly and the deeper reading did not finish. */
   lightRead?: boolean
+  unfinishedRead?: boolean
   /** A request for changes of PRowlet's own stands on the pull request (the ledger has a live row for it). */
   ownRequestStands: boolean
   /**
@@ -284,7 +288,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (f.state.headSha !== f.reviewedHead) return 'head_moved'
   if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
   // ahead of the blocks that lift by themselves, so no hold is ever left that could approve a light reading
-  if (f.lightRead === true) return 'light_read'
+  if (f.lightRead === true) return f.unfinishedRead === true ? 'light_read' : 'not_reread'
   if (f.ownRequestStands) return 'request_standing'
   if (f.holdForOthers) {
     if (f.othersRequestChanges === null) return 'unreadable'
@@ -348,6 +352,7 @@ export type ApprovalFactsInput = {
   hiddenInCode?: boolean
   /** Absent means false: only a review's own decision knows, and no hold is left for one that was read lightly. */
   lightRead?: boolean
+  unfinishedRead?: boolean
   state: PrState | null
 }
 
@@ -368,6 +373,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     deletionsUnsearched: i.deletionsUnsearched === true,
     hiddenInCode: i.hiddenInCode === true,
     lightRead: i.lightRead === true,
+    unfinishedRead: i.unfinishedRead === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

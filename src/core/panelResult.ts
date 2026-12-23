@@ -211,6 +211,11 @@ export type PanelResult = {
   /** Absent when the trace already read at the effort an approval needs, so there is no second reading. */
   deepTrace?: DeepTrace
   /**
+   * Set when `deepTrace` is `failed` because of the review's budget: what was left of it for the second reading, and the
+   * whole of it. For the owner's eyes only; nothing posted names it.
+   */
+  deepTraceBudget?: { leftUsd: number; totalUsd: number }
+  /**
    * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
    * review worked from the diff alone for them, so the footer and the kept review list them as opened, not reviewed.
    * Absent when the pass did not run or covered nothing.

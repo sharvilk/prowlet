@@ -40,7 +40,7 @@ import { windowSentence } from './localApi.js'
 import { lockHolderKind, serviceFacts } from './service.js'
 import { compareVersions, isVersion } from './versionOrder.js'
 import { asksIn, describeAsks } from './askUsage.js'
-import { formatCount, formatUsd, isLighterEffort, orDash } from './usage.js'
+import { formatCount, formatUsd, isLighterEffort, orDash, secondTraceRoom } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
@@ -161,11 +161,14 @@ async function report({ config, store, context }: State): Promise<number> {
 
   const { trace, traceEffort, approvalTraceEffort } = config.review
   const firstTrace = trace ? `at ${traceEffort} effort` : 'off'
+  // With the first trace off, an approval still waits for one.
+  const beforeApproval = !trace || isLighterEffort(traceEffort, approvalTraceEffort)
+  const budget = config.schedule.reviewBudgetUsd
   lines.push(
     row(
       'trace',
-      isLighterEffort(traceEffort, approvalTraceEffort)
-        ? `${firstTrace}; at ${approvalTraceEffort} effort before an approval`
+      beforeApproval
+        ? `${firstTrace}; at ${approvalTraceEffort} effort before an approval${budget === null ? '' : `. ${secondTraceRoom(budget, store.listUsage(null))}`}`
         : `${firstTrace}; no second trace before an approval`,
     ),
   )

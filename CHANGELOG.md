@@ -22,7 +22,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
   review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
   takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
-  so and no approval is made. `trace_effort = "xhigh"` under `[review]` reads once, as before;
+  so and no approval is made; with `review_budget_usd` set, the second reading gets what the first passes left, and your
+  notice says when that was not enough. `trace_effort = "xhigh"` under `[review]` reads once, as before;
   `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
 - Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
   files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers

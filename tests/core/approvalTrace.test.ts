@@ -18,14 +18,35 @@ import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { wouldApprove } from '../../src/core/publishStep.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
 import type { PrState } from '../../src/core/prState.js'
+import { secondTraceRoom } from '../../src/core/usage.js'
+import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
 import { plainFile } from '../fakes.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
 import { CLEAR_STATE, HEAD, build } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const ROOT = '/tmp/prowlet-ab12'
+const STANDING: StoredChangeRequest = {
+  jobId: 9,
+  repo: 'acme/api',
+  number: 1,
+  headSha: 'c'.repeat(40),
+  repositoryId: '5001',
+  state: 'standing',
+  reviewId: 100,
+  loggedAt: 1,
+  standingAt: 1,
+  settledAt: null,
+  settledWhy: null,
+  refusedAt: null,
+  nextCheckAt: 1,
+  findingKeys: ['src/a.ts|correctness|the old problem'],
+  fixedKeys: [],
+}
 const FILES = ['src/a.ts', 'src/b.ts']
-const WHY = 'the deeper second reading that every approval needs was not completed'
+const WHY = 'the final, more thorough check of this commit did not finish'
+const SAID = `Not approved: ${WHY}. Ask for the review again to retry it.`
+const NOT_RUN = 'this review did not run the final, more thorough check that an approval needs'
 
 const ranOf = (stdout: string, over: Partial<Ran> = {}): Ran => ({
   exit: { code: 0, signal: null },
@@ -81,9 +102,14 @@ type Spec = {
   signal?: AbortController
   /** The refuter's run fails. */
   verifierFails?: boolean
+  /** A pass after the trace answers with something unusable. */
+  unusable?: 'cross' | 'verifier' | 'tiebreak'
+  /** What the examiner and the refuter say of every finding they are shown. */
+  examined?: string
+  verdict?: 'confirmed' | 'unsure'
 }
 
-type Run = { pass: string; effort: string; prompt: string }
+type Run = { pass: string; effort: string; prompt: string; budget: string | null }
 
 const passOf = (prompt: string): string => {
   if (prompt.startsWith('You are the first pass of a review')) return 'trace'
@@ -108,7 +134,10 @@ async function reviewed(spec: Spec = {}) {
     async run(_file, args, options) {
       const prompt = options.stdin ?? ''
       const pass = passOf(prompt)
-      runs.push({ pass, effort: args[args.indexOf('--effort') + 1] ?? '', prompt })
+      const capped = args.indexOf('--max-budget-usd')
+      const budget = capped === -1 ? null : (args[capped + 1] ?? '')
+      runs.push({ pass, effort: args[args.indexOf('--effort') + 1] ?? '', prompt, budget })
+      if (pass === spec.unusable) return ranOf(built('not an answer'))
       if (pass === 'trace') {
         const next = traces.shift()
         if (next === undefined) throw new Error('a third trace')
@@ -119,7 +148,7 @@ async function reviewed(spec: Spec = {}) {
         const assessments = shown(prompt).map((f) => ({
           id: f.id,
           stance: 'agree',
-          severity: f.severity,
+          severity: spec.examined ?? f.severity,
           reason: '',
         }))
         return ranOf(built(JSON.stringify({ assessments })))
@@ -128,7 +157,7 @@ async function reviewed(spec: Spec = {}) {
         if (spec.verifierFails === true) return ranOf('', { exit: { code: 1, signal: null } })
         const verdicts = shown(prompt).map((f) => ({
           id: f.id,
-          verdict: 'confirmed',
+          verdict: spec.verdict ?? 'confirmed',
           rests_on: 'code',
           reason: 'looked',
         }))
@@ -197,12 +226,31 @@ function assertHeld(t: Published): void {
   assert.deepEqual(t.rig.w.approved(), [], 'no approval')
   assert.equal(t.rig.w.commented().length, 1)
   const body = t.rig.w.commented()[0]?.body ?? ''
-  assert.ok(body.includes(`Not approved because: ${WHY}.`), body)
+  assert.ok(body.includes(SAID), body)
+  assert.doesNotMatch(body, /review_budget_usd/)
   assert.equal(t.step.notification?.summary, `Not approved because: ${WHY}.`)
   assert.equal(t.step.outcome?.holdsApproval, undefined)
 }
 
 const deepRecord = (t: Published) => t.panel.lenses.find((l) => l.lens === 'deep-trace')
+
+describe('the room a budget needs for a second trace', () => {
+  const row = (pass: string, costUsd: number | null) => ({ pass, costUsd })
+  const figures: [string, ReturnType<typeof row>[], RegExp][] = [
+    ['none on record', [row('trace', 9), row('deep-trace', null)], /other passes\.$/],
+    ['one', [row('deep-trace', 1.5)], /the one second trace on record cost \$1\.50\.$/],
+    [
+      'several',
+      [row('deep-trace', 2), row('trace', 9), row('deep-trace', 1)],
+      /the dearest of the 2 second traces on record cost \$2\.00\.$/,
+    ],
+  ]
+  for (const [name, recorded, expected] of figures) {
+    it(`gives the figure from the record: ${name}`, () => {
+      assert.match(secondTraceRoom(10, recorded), expected)
+    })
+  }
+})
 
 describe('a light trace, and a deep one before an approval', () => {
   it('reads once when the review would not be approved', async () => {
@@ -313,11 +361,12 @@ describe('a light trace, and a deep one before an approval', () => {
     assert.equal(t.rig.w.commented().length, 1)
   })
 
-  it('does not fail the review when the second reading meets the usage limit', async () => {
+  it('puts the review back, as any pass does, when the second reading meets the usage limit', async () => {
     const path = join(process.cwd(), 'tests/fixtures/stream/stream-usage-limit.ndjson')
-    const t = await published({ second: readFileSync(path, 'utf8') })
-    assert.equal(t.panel.deepTrace, 'failed')
-    assertHeld(t)
+    const t = await reviewed({ second: readFileSync(path, 'utf8') })
+    assert.ok(!t.result.ok, 'nothing is left to publish, so nothing is posted twice')
+    assert.equal(t.result.stage, 'deep-trace')
+    assert.equal(t.result.failure.kind, 'usage-limit')
   })
 
   it('leaves no hold for running checks when the second reading failed', async () => {
@@ -400,6 +449,126 @@ describe('a light trace, and a deep one before an approval', () => {
     const rig = build({ ...APPROVING, outcome: { panel, diff } })
     await rig.step()
     assert.deepEqual(rig.w.approved(), [])
-    assert.ok((rig.w.commented()[0]?.body ?? '').includes(WHY))
+    const body = rig.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`Not approved: ${NOT_RUN}. Ask for the review again to run it.`), body)
+    assert.ok(!body.includes(WHY), 'nothing was left unfinished')
   })
+
+  it('gives the second reading the whole of what is left of the budget', async () => {
+    const t = await published({ options: { totalBudgetUsd: 1 } })
+    // the trace and three lenses at 0.10 each came before it
+    assert.equal(t.traces()[1]?.budget, '0.6')
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  const tight: [string, number, string, Spec][] = [
+    ['has nothing left to run on', 0.4, '$0.00', {}],
+    ['cannot check what it found', 0.5, '$0.10', { second: answer(found('major')) }],
+    [
+      'is cut off by the budget',
+      1,
+      '$0.60',
+      {
+        second: JSON.stringify({
+          type: 'result',
+          subtype: 'error_max_budget_usd',
+          is_error: true,
+        }),
+      },
+    ],
+  ]
+  for (const [name, totalBudgetUsd, left, spec] of tight) {
+    it(`tells the owner alone about the budget when the second reading ${name}`, async () => {
+      const t = await published({ ...spec, options: { totalBudgetUsd } })
+      assert.equal(t.panel.deepTrace, 'failed')
+      assert.deepEqual(t.rig.w.approved(), [])
+      const summary = t.step.notification?.summary ?? ''
+      assert.ok(summary.includes(WHY), summary)
+      const total = totalBudgetUsd.toFixed(2)
+      assert.ok(
+        summary.includes(
+          `this review had ${left} left for it of \`review_budget_usd\` = $${total}`,
+        ),
+        summary,
+      )
+      const body = t.rig.w.commented()[0]?.body ?? ''
+      assert.ok(body.includes(SAID), body)
+      assert.doesNotMatch(body, /review_budget_usd|budget/)
+    })
+  }
+
+  for (const unusable of ['cross', 'verifier'] as const) {
+    it(`does not count the second reading as done when the ${unusable} answer on it is unusable`, async () => {
+      const t = await published({ second: answer(found('major')), unusable })
+      assert.equal(t.panel.deepTrace, 'failed')
+      assert.deepEqual(t.rig.w.approved(), [])
+      assert.ok((t.rig.w.commented()[0]?.body ?? '').includes(SAID))
+    })
+  }
+
+  it('does not count the second reading as done when its tie-break does not finish', async () => {
+    // the examiner calls it a nit, so the two disagree and a tie-break is asked
+    const t = await published({
+      second: answer(found('major')),
+      examined: 'nit',
+      unusable: 'tiebreak',
+    })
+    assert.ok(t.runs.some((r) => r.pass === 'tiebreak'))
+    assert.equal(t.panel.deepTrace, 'failed')
+    assert.deepEqual(t.rig.w.approved(), [])
+  })
+
+  it('a second problem with the same title elsewhere in the file is a finding of its own', async () => {
+    const t = await published({
+      first: answer(found('minor', 12, 'the same words')),
+      second: answer(found('minor', 14, 'the same words')),
+    })
+    assert.equal(t.panel.blocking.length, 2)
+  })
+
+  it('asks without its own request for changes, which the step takes back, before saying no', async () => {
+    const earlier = {
+      entries: [
+        {
+          key: 'src/a.ts|correctness|the old problem',
+          title: 't',
+          path: 'src/a.ts',
+          severity: 'major' as const,
+          status: 'fixed' as const,
+          cited: 'src/a.ts:1',
+        },
+      ],
+    }
+    const setup: Setup = { ...APPROVING, requestChanges: true, requestRow: STANDING }
+    const answers: boolean[] = []
+    await reviewed({
+      first: answer(found('minor')),
+      verdict: 'unsure',
+      options: {
+        wouldApprove: async ({ panel, diff }) => {
+          const input = { ...build(setup).input, panel: { ...panel, earlier }, diff }
+          answers.push(await wouldApprove(input))
+          return false
+        },
+      },
+    })
+    assert.deepEqual(answers, [true])
+  })
+
+  const unread: [string, Setup][] = [
+    ['the pull request', { ...APPROVING, pull: 'throws' }],
+    ['its commits', { ...APPROVING, commits: { nothing: 'useful' } }],
+    ['its state', { ...APPROVING, prState: 'throws' }],
+  ]
+  for (const [name, publish] of unread) {
+    it(`reads deeply when ${name} cannot be read while asking`, async () => {
+      for (const spec of [
+        { publish },
+        { publish, first: answer(found('minor')), verdict: 'unsure' as const },
+      ]) {
+        const t = await reviewed(spec)
+        assert.equal(t.traces().length, 2)
+      }
+    })
+  }
 })

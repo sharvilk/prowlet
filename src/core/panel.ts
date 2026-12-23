@@ -43,7 +43,7 @@
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { locate, unopenable } from './outsideDiff.js'
-import { halfSpent, passBudgetUsd } from './budget.js'
+import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
 import type { Coverage } from './coverage.js'
@@ -581,7 +581,8 @@ function applySettlement(unit: SplitUnit, severity: Severity, reason: string): b
 
 /**
  * Whether the second reading reported what the first already did: the same file, category and title, no more severe,
- * and the first one still standing. One it rates higher, or that the first had refuted or lowered, is checked afresh.
+ * on the same or overlapping lines (or both without one), and the first one still standing. One it rates higher, or that
+ * the first had refuted or lowered, is checked afresh.
  */
 function repeats(finding: Finding, earlier: readonly PanelFinding[]): boolean {
   const key = fingerprintOf(finding.path, finding.category, finding.title)
@@ -590,15 +591,22 @@ function repeats(finding: Finding, earlier: readonly PanelFinding[]): boolean {
       one.verdict !== 'refuted' &&
       !one.lowered &&
       fingerprintOf(one.path, one.category, one.title) === key &&
+      ((one.line === null && finding.line === null) || overlap(one, finding)) &&
       SEVERITIES.indexOf(one.severity) >= SEVERITIES.indexOf(finding.severity),
   )
 }
 
-/** Failures that end the review even from the second reading: a stop, and a pass that broke out of its sandbox. */
+/**
+ * Failures that end the review even from the second reading: a stop, a pass that broke out of its sandbox, and Claude
+ * turning the seat away (a usage limit, a throttle, an administrator's pause), which puts the job back as for any pass.
+ */
 const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
   'outside-read',
   'forbidden-tool',
+  'usage-limit',
+  'throttle',
+  'admin-pause',
 ])
 
 /** The lenses' own cost, Reads and findings, for the record. */
@@ -810,6 +818,8 @@ async function runPasses(
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
   let followupOpened: ReadonlySet<string> = new Set()
+  /** Some pass that the review went on without stopped at its budget. */
+  let overBudget = false
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
   const spellings = realRoot === undefined ? root : [root, realRoot]
 
@@ -987,6 +997,7 @@ async function runPasses(
     if (ran.ok && answer?.ok) return { ran, answer: answer.value }
     // What the pass cost is still charged, and a forbidden call it made and was refused still counts.
     if (!ran.ok) {
+      if (ran.failure.kind === 'budget') overBudget = true
       spentUsd += ran.chargedUsd
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
@@ -1040,8 +1051,10 @@ async function runPasses(
       : (options.traceModel ?? options.model ?? null)
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
+  // With the first trace off, an approval still needs one trace, whatever the two efforts say.
   const readsTwice =
-    options.wouldApprove !== undefined && isLighterEffort(traceEffort, approvalEffort)
+    options.wouldApprove !== undefined &&
+    (options.trace === false || isLighterEffort(traceEffort, approvalEffort))
   const traceRun = (pass: 'trace' | 'deep-trace', ahead: PassName[], effort: Effort) =>
     run(
       pass,
@@ -1390,7 +1403,9 @@ async function runPasses(
   // The tie-break: one pass over every split unit at once. A unit it settles is no longer split; one it leaves
   // open (not answered, its file not opened, no reason) stays split and counts at its higher severity. It adds no Reads to the
   // coverage, like the refuter.
-  async function tiebreak(judged: ReadonlySet<PanelFinding>): Promise<PanelReviewResult | null> {
+  async function tiebreak(
+    judged: ReadonlySet<PanelFinding>,
+  ): Promise<PanelReviewResult | 'unfinished' | null> {
     const { blocking, groups } = grouped()
     const units =
       lensesDisagree === 'hold'
@@ -1433,7 +1448,8 @@ async function runPasses(
       options.tiebreakEffort ?? DEFAULT_REVIEW_SETTINGS.tiebreakEffort,
     )
     if (tie !== null && 'stop' in tie) return tie.stop
-    if (tie !== null) {
+    if (tie === null) return 'unfinished'
+    {
       signals = addSignals(signals, tie.answer.signals)
       const opened = filesRead(tie.ran.value.toolCalls, spellings)
       for (const unit of units) {
@@ -1459,7 +1475,7 @@ async function runPasses(
     return null
   }
   const tied = await tiebreak(new Set(all))
-  if (tied !== null) return tied
+  if (tied !== null && tied !== 'unfinished') return tied
   /** What stands of everything judged so far: the earlier findings settled, the dismissals and the notes applied. */
   function standing() {
     // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
@@ -1607,11 +1623,23 @@ async function runPasses(
   }
   if (!approvable) return done({ ...assembled(), deepTrace: 'not_run' })
 
+  // What is left of the review's budget is the second reading's: the whole of it for the trace, then what that left
+  // for the checks of what it found.
+  const total = options.totalBudgetUsd
+  const leftUsd = total === null ? null : Math.max(0, total - spentUsd)
+  const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
+  overBudget = false
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
     lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })
     now = standing()
-    return done({ ...assembled(), deepTrace: 'failed' })
+    return done({
+      ...assembled(),
+      deepTrace: 'failed',
+      ...(overBudget && total !== null && leftUsd !== null
+        ? { deepTraceBudget: { leftUsd, totalUsd: total } }
+        : {}),
+    })
   }
   /** A pass that failed here ends the review only when it must; otherwise it is charged and recorded. */
   const softly = (stage: PanelStage, ran: FailedRun): PanelReviewResult => {
@@ -1621,6 +1649,7 @@ async function runPasses(
     spentUsd += ran.chargedUsd
     forbiddenRefused += ran.forbiddenRefused
     passRecords.push(ran.record)
+    if (ran.failure.kind === 'budget') overBudget = true
     return unread()
   }
 
@@ -1633,11 +1662,11 @@ async function runPasses(
   }
   if (moved !== null) return unread()
 
-  const second = await traceRun(
-    'deep-trace',
-    ['deep-trace', 'cross', 'verifier', ...tb],
-    approvalEffort,
-  )
+  if (nothingLeft()) {
+    overBudget = true
+    return unread()
+  }
+  const second = await traceRun('deep-trace', ['deep-trace'], approvalEffort)
   if (!second.ok) return softly('deep-trace', second)
   const again = parseFindings(
     second.value.text,
@@ -1667,12 +1696,18 @@ async function runPasses(
     options.maxVerifiedFindings === null
       ? null
       : Math.max(0, options.maxVerifiedFindings - toVerifyCount)
+  if (nothingLeft() && added.some((item) => isAboveNit(item.finding.lensSeverity))) {
+    // its findings cannot be checked, so they stay unverified and block
+    overBudget = true
+    return unread()
+  }
   const broke = await judge(added, left)
   if (broke !== null) {
     // what it found is kept, unchecked, so it blocks as a finding past the verifier's cap does
     return broke.ran === undefined ? unread() : softly(broke.stage, broke.ran)
   }
   const settledAgain = await tiebreak(new Set(added.map((item) => item.finding)))
+  if (settledAgain === 'unfinished') return unread()
   if (settledAgain !== null) {
     const hard = !settledAgain.ok && HARD_SECOND_READING_FAILURES.has(settledAgain.failure.kind)
     return hard ? settledAgain : unread()

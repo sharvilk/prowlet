@@ -18,7 +18,7 @@ import { menubarChecks } from './doctor-menubar.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
-import { isLighterEffort } from './usage.js'
+import { isLighterEffort, secondTraceRoom } from './usage.js'
 import type { CheckResult, Choice, StateView } from './doctor-types.js'
 import { formatSize } from './history.js'
 import { NODE_MINIMUM, nodeIsNewEnough } from './nodeVersion.js'
@@ -219,7 +219,10 @@ async function followed(
   }
 }
 
-export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
+export async function fileChecks(
+  ports: DoctorPorts,
+  store: StateView | null = null,
+): Promise<CheckResult[]> {
   const { setup, app } = ports
   const out: CheckResult[] = []
   const show = (path: string): string => shellPath(path, setup.home)
@@ -328,9 +331,16 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
           ),
         )
         const { effort, traceEffort, approvalTraceEffort, tiebreakEffort } = resolved.config.review
-        const secondReading = isLighterEffort(traceEffort, approvalTraceEffort)
-          ? `A review that would be approved reads the trace again at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).`
-          : `No second trace runs before an approval: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
+        const budget = resolved.config.schedule.reviewBudgetUsd
+        const room =
+          budget === null || (trace && !isLighterEffort(traceEffort, approvalTraceEffort))
+            ? ''
+            : ` ${secondTraceRoom(budget, store?.listUsage(null) ?? [])}`
+        const secondReading = !trace
+          ? `A review that would be approved runs the trace at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
+          : isLighterEffort(traceEffort, approvalTraceEffort)
+            ? `A review that would be approved reads the trace again at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
+            : `No second trace runs before an approval: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
         out.push(
           result(
             'review.effort',
@@ -783,7 +793,7 @@ export async function runDoctor(
     ...(await signInChecks(ports, context, await pinnedAccount(ports))),
     ...(await serviceChecks(ports, store, openFailure, await windowEnabled(ports))),
     ...stateDatabaseChecks(openFailure),
-    ...(await fileChecks(ports)),
+    ...(await fileChecks(ports, store)),
     ...(await approvalChecks(ports)),
     ...(await requestChecks(ports, store)),
     await shimCheck(ports, context),

@@ -391,6 +391,7 @@ export function panelVerdict(
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       ...(panel.deepTrace === undefined || panel.deepTrace === 'done' ? {} : { lightRead: true }),
+      ...(panel.deepTrace === 'failed' ? { unfinishedRead: true } : {}),
       redactions: secrets + homePaths,
       redactionKinds: panel.signals.redactionKinds,
       tooBig: false,

@@ -70,7 +70,7 @@ import type { DismissedFacts } from './earlierFindings.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
-import { attemptSentence, sumUsage } from './usage.js'
+import { attemptSentence, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -1266,6 +1266,9 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
+      (record.panel.deepTraceBudget === undefined
+        ? ''
+        : `; ${secondTraceBudgetClause(record.panel.deepTraceBudget)}`) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
       (asideSentence === '' ? '' : `; ${asideSentence}`) +
       (memorySentence === '' ? '' : `; ${memorySentence}`)

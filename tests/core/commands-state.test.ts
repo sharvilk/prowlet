@@ -393,6 +393,15 @@ describe('every stateful command', () => {
 })
 
 describe('prowlet status', () => {
+  it('says that a budget has to leave room for the trace an approval needs', async () => {
+    const h = harness({ kind: 'text', text: `${PIN}[schedule]\nreview_budget_usd = 10\n` })
+    const { out } = await h.run('status')
+    assert.match(
+      out,
+      /trace +at medium effort; at xhigh effort before an approval\. An approval needs room in `review_budget_usd` \(\$10\.00\) for a second trace after the other passes\.\n/,
+    )
+  })
+
   it('shows one screen for a fresh install with nothing watched', async () => {
     const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('status')

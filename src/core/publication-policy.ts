@@ -418,6 +418,7 @@ function gatesOf(
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
     lightRead: verdict.lightRead === true,
+    unfinishedRead: verdict.unfinishedRead === true,
   })
 }
 
@@ -546,9 +547,13 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   // A paused queue still drafts: it does not post.
   const posting = input.publish === 'post' && input.paused === false
   const standing = verdict.blocking > 0 || verdict.questions > 0
+  // A second reading that was needed and did not finish is said beside the findings too.
   const comment = (): Decision => ({
     kind: 'comment',
     reason: standing ? 'findings' : 'no_blocking',
+    ...(posting && verdict.unfinishedRead === true && approval?.ownerSwitch === true
+      ? { notApproved: 'light_read' as const }
+      : {}),
   })
   // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
   // Any other value than absent or "lens" is not recognised and takes the stricter rule.
@@ -602,7 +607,12 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (posting && verdict.questions > 0 && approvesWithMinors(verdict, approval)) {
     const decided = approvedWithMinors()
     if (decided.kind === 'approve') return decided
-    if (decided.kind === 'comment' && decided.notApproved === 'light_read') return decided
+    if (
+      decided.kind === 'comment' &&
+      (decided.notApproved === 'light_read' || decided.notApproved === 'not_reread')
+    ) {
+      return decided
+    }
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).

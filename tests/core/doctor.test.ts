@@ -1064,6 +1064,16 @@ describe('doctor: config.toml and the state folder', () => {
       (await check('[review]\ntrace_effort = "xhigh"\n')).message,
       /No second trace runs before an approval: `trace_effort` is already at or above `approval_trace_effort` \(`xhigh`\)\./,
     )
+    // with the first trace off there is one before an approval, and it is not a second one
+    for (const effort of ['medium', 'xhigh']) {
+      const off = await check(`[review]\ntrace = false\ntrace_effort = "${effort}"\n`)
+      assert.match(off.message, /A review that would be approved runs the trace at `xhigh` first/)
+      assert.doesNotMatch(off.message, /again|No second trace/)
+    }
+    assert.match(
+      (await check('[schedule]\nreview_budget_usd = 10\n')).message,
+      /An approval needs room in `review_budget_usd` \(\$10\.00\) for a second trace after the other passes\./,
+    )
   })
 
   it('reports where links open on its own line, apart from the limits', async () => {
