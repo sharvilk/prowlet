@@ -42,6 +42,10 @@ export function outsideLabel(outside: OutsideDiff): string {
 export const OUTSIDE_CLEARS =
   'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
 
+/** The same, said after a finding on a changed line that shows the same problem outside the diff. */
+export const OUTSIDE_PLACE_CLEARS =
+  'The place outside the changed files clears when that file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
 /** What the passes that check a finding are told about a file the diff does not change. */
 export function outsideFileNote(outside: OutsideDiff): string {
   if (outside.exists) return 'not changed by this pull request'
@@ -118,18 +122,30 @@ export function outsidePath(
  * changes. `tree` holds the commit's paths in comparable form.
  */
 export function locate(
-  finding: { path: string; outside?: OutsideDiff; wasOutside?: true },
+  finding: {
+    path: string
+    line?: number | null
+    endLine?: number | null
+    anchor?: string
+    outside?: OutsideDiff
+    wasOutside?: true
+  },
   diff: ParsedDiff,
   tree: ReadonlySet<string>,
 ): void {
-  if (
-    findDiffFile(diff, finding.path) !== undefined ||
-    findRenamedAway(diff, finding.path) !== undefined
-  ) {
+  const name = comparablePath(finding.path)
+  const file = findDiffFile(diff, finding.path)
+  // One that was outside the diff keeps the mark when the diff deletes its file: nothing but a dismissal clears it.
+  const gone = finding.wasOutside === true && file?.status === 'deleted' && !tree.has(name)
+  if (!gone && (file !== undefined || findRenamedAway(diff, finding.path) !== undefined)) {
     delete finding.outside
     return
   }
-  const name = comparablePath(finding.path)
+  if (gone) {
+    finding.line = null
+    finding.endLine = null
+    if (finding.anchor !== undefined) finding.anchor = 'general'
+  }
   const exists = tree.has(name)
   const folder = !exists && [...tree].some((held) => held.startsWith(`${name}/`))
   finding.outside = { exists, ...(folder ? { folder } : {}) }

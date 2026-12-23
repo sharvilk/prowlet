@@ -25,7 +25,13 @@
 // model or from the pull request is ever put into an outcome.
 
 import type { OutsideDiff } from './outsideDiff.js'
-import { OUTSIDE_CLEARS, outsideMarkdown, outsideOf, placeWords } from './outsideDiff.js'
+import {
+  OUTSIDE_CLEARS,
+  OUTSIDE_PLACE_CLEARS,
+  outsideMarkdown,
+  outsideOf,
+  placeWords,
+} from './outsideDiff.js'
 import {
   AGAIN_LINE,
   APPROVED_HEADLINE,
@@ -620,6 +626,8 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
   const keptLast = lastLine(kept)
   const otherLast = lastLine(other)
   if (kept.path !== other.path) return false
+  // two findings about one file as a whole point at one place
+  if (kept.outside !== undefined && other.outside !== undefined) return true
   if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
     return false
   }
@@ -662,9 +670,10 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewe
       : named.length === 1
         ? (named[0] as string)
         : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
-  const clears = members.some((member) => member.outside !== undefined)
-    ? ` The one outside the changed files stays until then: ${OUTSIDE_CLEARS}`
-    : ''
+  const clears =
+    kept.outside === undefined && ordered.some((member) => member.outside !== undefined)
+      ? ` ${OUTSIDE_PLACE_CLEARS}`
+      : ''
   return `The same problem also shows at ${list}.${clears}`
 }
 
@@ -803,7 +812,7 @@ function nitEntry(input: ReadInput, finding: CleanedFinding, full: boolean): str
 
 /** What follows a finding outside the diff in the body: how it goes away. */
 const clearsAfter = (finding: CleanedFinding): string =>
-  finding.outside === undefined ? '' : `\n\n  ${OUTSIDE_CLEARS}`
+  finding.outside === undefined || finding.severity === 'nit' ? '' : `\n\n  ${OUTSIDE_CLEARS}`
 
 function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
   return `${nitEntry(input, finding, full)}${clearsAfter(finding)}`

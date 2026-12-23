@@ -6286,7 +6286,8 @@ kept and labelled by what the commit has. The most such findings in one answer i
 
 No review clears one by itself, so every place that posts or shows it says how it goes away (`OUTSIDE_CLEARS`: the
 file is changed and a review sees it fixed, or the maintainer dismisses it), a request for changes that rests on it
-included. The one case the maintainer must dismiss: the claim was that the file is removed.
+included, and still after a push deletes its file (it keeps the mark then). A nit is not carried to the next review, so
+it does not say it. The one case the maintainer must dismiss: the claim was that the file is removed.
 
 A record made before the mark has none, and its findings show as before. An older PRowlet ignores the field and shows
 the path with no line.
@@ -6412,8 +6413,8 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
   lens is one entry and one prompt.
 - **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
-  it, and the body says where the other code is. The exception is something claimed or needed that is missing from a file
-  the diff does not touch: that file is named, with no line (see "Findings outside the diff").
+  it, and the body says where the other code is. The exception is something the title, the description or a commit message
+  claims was done in a file the diff does not touch: that file is named, with no line (see "Findings outside the diff").
 - **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
   the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
   property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
@@ -6470,8 +6471,9 @@ sandbox denied does not fail the review: its findings and Reads are dropped, wha
 the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
 finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
 as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
-usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
-outside the diff makes that answer unusable, which for the trace is a failed trace.
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). An answer with an unusable finding (a path that
+is no plain path or is a slip for a changed one, or more than 3 outside the diff) is a bad answer, which for the trace is
+a failed trace.
 
 ### Cost
 
