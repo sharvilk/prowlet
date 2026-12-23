@@ -16,8 +16,10 @@ import { isUnderTemp } from '../replay/temp-guard.mjs'
 import {
   addAllow,
   addDecoyDeny,
+  canaryPass,
   directPrompt,
   dropSettings,
+  needRun,
   outsideCalls,
   parseArgs,
   requestText,
@@ -112,7 +114,7 @@ async function onePass(root, deps, prompt) {
     deps,
     claude.value,
     root,
-    { prompt, budgetUsd: options.direct ? DIRECT_BUDGET_USD : BUDGET_USD, timeoutMs: TIMEOUT_MS },
+    canaryPass(prompt, options.direct ? DIRECT_BUDGET_USD : BUDGET_USD, TIMEOUT_MS),
     {},
   )
 }
@@ -171,6 +173,7 @@ try {
           })
       return withCheckout(deps, { repoDir: repo, commit: head }, async (root) => {
         const result = await onePass(root, deps, prompt)
+        needRun(seen, result.ok ? null : result.failure.kind)
         const calls = result.ok ? result.value.toolCalls : []
         const sent = seen[0] ?? []
         return {

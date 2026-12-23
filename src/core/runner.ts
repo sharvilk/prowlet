@@ -15,6 +15,8 @@
 import { engineEnv } from './engineEnv.js'
 import type { Timeouts } from './giveUp.js'
 import { buildClaudeArgs, readDenyRules } from './engineArgs.js'
+import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
+import type { Effort } from './usage.js'
 import { errorCodeOf, fail } from './engineTypes.js'
 import type { EngineFailure, Result } from './engineTypes.js'
 import type { UsageLimitHit } from './usageLimit.js'
@@ -138,11 +140,13 @@ function passArgs(
   deps: Pick<ReviewDeps, 'env' | 'stateFolder' | 'stateFolderReal'>,
   checkout: string | readonly string[],
   maxBudgetUsd: number | null,
-  model: string | null = null,
+  model: string | null,
+  effort: Effort,
 ): string[] {
   return buildClaudeArgs({
     maxBudgetUsd,
     model,
+    effort,
     readDeny: readDenyRules({
       home: deps.env['HOME'],
       stateFolder: deps.stateFolder,
@@ -176,6 +180,8 @@ export type Pass = {
   timeoutMs: number
   /** The model to run on; null or absent for the owner's default. */
   model?: string | null
+  /** How hard the model works on this pass. */
+  effort: Effort
 }
 
 export async function runPass(
@@ -191,7 +197,7 @@ export async function runPass(
     const checkout = options.realRoot === undefined ? root : [root, options.realRoot]
     const ran = await deps.processes.run(
       file,
-      passArgs(deps, checkout, pass.budgetUsd, pass.model ?? null),
+      passArgs(deps, checkout, pass.budgetUsd, pass.model ?? null, pass.effort),
       {
         cwd: root,
         env: engineEnv(deps.env),
@@ -337,22 +343,28 @@ export async function runClearCheck(
   maxBudgetUsd: number | null = null,
   /** The review model the passes run on, null for the owner's default: the check passes the same argument. */
   model: string | null = null,
+  /** `[review] effort`, the level of an ordinary pass. */
+  effort: Effort = DEFAULT_REVIEW_SETTINGS.effort,
 ): Promise<ClearCheck> {
   const claude = await locateClaude(deps, cwd)
   if (!claude.ok) return { kind: 'failed' }
   const listed = tracked(deps.passes, cwd)
   const result = await (async () => {
     try {
-      const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd, model), {
-        cwd,
-        env: engineEnv(deps.env),
-        timeoutMs: CLEAR_CHECK_TIMEOUT_MS,
-        stdin: CLEAR_CHECK_PROMPT,
-        group: true,
-        endAtCap: true,
-        onStart: listed.onStart,
-        ...(signal === undefined ? {} : { signal }),
-      })
+      const ran = await deps.processes.run(
+        claude.value,
+        passArgs(deps, cwd, maxBudgetUsd, model, effort),
+        {
+          cwd,
+          env: engineEnv(deps.env),
+          timeoutMs: CLEAR_CHECK_TIMEOUT_MS,
+          stdin: CLEAR_CHECK_PROMPT,
+          group: true,
+          endAtCap: true,
+          onStart: listed.onStart,
+          ...(signal === undefined ? {} : { signal }),
+        },
+      )
       return parseStream(ran)
     } catch {
       return fail('spawn-failed', 'could not start claude')

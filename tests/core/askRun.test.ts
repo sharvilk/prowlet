@@ -122,7 +122,7 @@ describe('what a question runs', () => {
     const deny = readDenyRules({ home: '/Users/x', checkout: [ROOT] })
     assert.deepEqual(
       world.runs[0]?.args,
-      buildClaudeArgs({ maxBudgetUsd: null, model: 'sonnet', readDeny: deny }),
+      buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, model: 'sonnet', readDeny: deny }),
     )
     const args = world.runs[0]?.args ?? []
     assert.equal(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob')

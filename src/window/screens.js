@@ -857,6 +857,8 @@ export const PALETTE_VIEWS = [
   ['Requested changes', LIST_HREF.requested],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
+  ['People', LIST_HREF.people],
+  ['Bots', LIST_HREF.bots],
   ['Activity', '#/activity'],
   ['Usage', '#/usage'],
   ['Settings', '#/settings'],

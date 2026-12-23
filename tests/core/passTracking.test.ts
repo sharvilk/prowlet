@@ -41,7 +41,7 @@ function rig(run: (options: StartOptions) => Promise<Ran>) {
   return { deps, events }
 }
 
-const pass = { prompt: 'p', budgetUsd: null, timeoutMs: 1000 }
+const pass = { prompt: 'p', budgetUsd: null, timeoutMs: 1000, effort: 'medium' as const }
 
 describe('a pass is on the list while it runs', () => {
   it('writes the run down at its start and strikes it out when it ends', async () => {

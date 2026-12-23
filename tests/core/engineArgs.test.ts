@@ -168,7 +168,7 @@ describe('the read deny rules', () => {
 
   it('are sent as the one --settings argument of the vector, as valid JSON holding nothing else', () => {
     const rules = readDenyRules({ home: '/Users/x', stateFolder: STATE, checkout: ROOT })
-    const args = buildClaudeArgs({ maxBudgetUsd: null, readDeny: rules })
+    const args = buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, readDeny: rules })
     assert.deepEqual(denyOf(args), rules)
     assert.deepEqual(args.slice(0, 4), ['-p', '--setting-sources', 'user', '--settings'])
   })

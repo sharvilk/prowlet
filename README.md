@@ -73,7 +73,9 @@ prowlet --version
 Always name the `beta` tag when you install or update. To update, run the same install
 again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
 release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
-service that is not there yet). Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
+service that is not there yet). If you have the menu bar owl, run `prowlet menubar install` after an update too: the
+owl shows the new menu text by itself, but the app that draws it is rebuilt only by that command (or `prowlet init`);
+`prowlet menubar status` and `prowlet doctor` say when it is out of date. Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
 locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. On a Mac, a changed startup file is loaded only from a screen session (Terminal on the Mac itself): over SSH, from cron or under `sudo -u` the service is restarted as it is, the file is left alone, and one line says to run `prowlet restart` at the screen.
 
 When macOS stops the service (logout, a restart, `prowlet restart` or a reload by `prowlet service install`), launchd waits up to 180 seconds
@@ -594,6 +596,18 @@ two, because a pass reads its prompt again within seconds; on a subscription Cla
 one. The dollars `prowlet usage` shows are API prices, so they fall with this; your plan may count cached tokens against
 its limits in its own way.
 
+How hard Claude works on a pass (its effort) is also part of the cost, and it is PRowlet's setting, not the one you use
+in your own sessions: PRowlet tells Claude Code the level as it starts each pass. Under `[review]`, `effort` (`"medium"`) covers the lenses,
+the other short passes, chat answers and the usage-limit check, `trace_effort` (`"xhigh"`) the trace and
+`tiebreak_effort` (`"xhigh"`) the tie-break; each takes `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. A higher
+level thinks longer and costs more. Claude Code ignores a level the model does not support. Two things in
+your Claude settings still win: `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block replaces these levels, and `maxEffortLevel`
+(yours or your organisation's) caps them.
+
+A pass also does not read your `CLAUDE.md` files, one your organisation manages, or Claude Code's auto memory, so you do
+not pay for them in every prompt and they do not steer a review. The rest of your Claude settings file still applies. To tell reviews something about a repository, put it
+in the repository's instruction files or `REVIEW.md`, or keep a [note](#notes-about-a-repository).
+
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
@@ -625,6 +639,7 @@ refused.
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
+| | `effort` (`"medium"`), `trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the trace and the tie-break, chat answers and the usage-limit check. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
 | `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `ask_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
@@ -1236,8 +1251,8 @@ from another host), and shows what the terminal's `prowlet inbox`, `prowlet tui`
 holds the PRowlet owl, a Home tab and one closable tab for each pull request you open (up to 8), a search button that is
 the place the command palette will go (⌘K), and Pause or Resume. A sidebar on the left holds the screens (Home,
 Activity, Usage, Settings) and counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call), what
-PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed) and the repositories, every count
-read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
+PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed), **People** and **Bots** under "By
+author", and the repositories, every count read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
 by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl blinks when idle, scans while
 a review runs, pulses when something needs you, closes its eyes when paused and is still for a problem; with "reduce
 motion" set in the system nothing moves, and the state is always in words too. The top bar, the sidebar and the status
@@ -1257,6 +1272,10 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
   on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
   the oldest read behind it is), Merged, Withdrawn and Kept from approval.
+- **People** and **Bots**: People is what needs you, grouped by who wrote it, the author with the most waiting first.
+  Bots is the pull requests from bots that asked for your review: PRowlet does not review them, so review them on GitHub.
+  It lists those PRowlet last read in the past 14 days, so one may have been merged or closed since. People lists at
+  most 500 pull requests, the longest waiting first; the counts are of all of them.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
@@ -1493,8 +1512,8 @@ and quitting it never stops a review.
  ┌──────────────────────────────────────────────────────┐
  │ Running · 7 of 10 reviews today                      │ ← click: opens the window
  │ Needs you (2)                                        │
- │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
- │  acme/web #58 · Sensitive files · draft ready · 2 h  │
+ │  acme/web #58 · 1 finding · draft ready · 20 min     │ ← click: opens that pull request in your browser
+ │  acme/api #412 · Too big to review in full · 2 h     │
  │ Recent                                               │
  │  Approved · acme/auth #31 · 12 min                   │
  │ Open PRowlet                                      ⌘O │ ← the window
@@ -1507,6 +1526,12 @@ The example uses invented repositories. The owl has a picture per state, and eac
 or a movement alone: the plain face when nothing needs you, a dot when something does (the count is written beside
 it), narrowed eyes while a review runs, closed eyes while reviewing is paused, and crossed eyes when something is wrong.
 Its spoken name, for VoiceOver, says the same in words ("PRowlet, 2 pull requests need you").
+
+A row's reason is a short phrase shown whole ("From a fork", "Review no longer asked"); when a row is long, the
+repository's owner is left out first. While reviewing is paused the first row says since when and how many reviews wait
+("Paused 6 d ago · 26 waiting"), with "Resume reviewing" directly under it. When nothing in the menu can help, a row says
+what to run: `prowlet service install` while the service is stopped, `prowlet doctor` when the menu cannot be read, and
+`prowlet init` when no repository is set up.
 
 ```bash
 prowlet menubar install
@@ -1530,9 +1555,12 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
-- **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
-  the rest of the menu works. Quit ends only the owl until the next login.
-- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl and still offers Quit. Run
+- **A click that fails says so.** A small alert titled PRowlet shows the command's one-line reason (your home folder written
+  as `~`, at most 240 characters), with OK; it closes itself after a minute. One shows at a time, and the menu keeps updating
+  while it does. A click's command is ended after 60 seconds, which is not reported as a failure.
+- **Your settings apply.** With `[window] enabled = false` the status line says the window is off (unless a review is
+  running, the daily limit is reached or no repository is set up) and no row opens it; the rest of the menu works. Quit ends only the owl until the next login.
+- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl, names `prowlet doctor` and still offers Quit. Run
   `prowlet doctor` (it reports the menu bar) or `prowlet menubar status`.
 - **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
   is changed. Planned for later versions.

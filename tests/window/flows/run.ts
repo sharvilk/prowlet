@@ -77,6 +77,13 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
 }
 const title = (text: string): string =>
   `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+/** Nothing on the screen is wider than the window or runs out of its row. */
+const fits = async (page: Page): Promise<void> => {
+  const wide = await page.eval<string[]>(
+    `[document.documentElement, ...document.querySelectorAll('#screen .lrow, #screen .lgroup-h, #screen .chips, #screen .panel')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).slice(0, 5)`,
+  )
+  assert.deepEqual(wide, [])
+}
 const confirmOpen = (page: Page): Promise<boolean> =>
   page.eval<boolean>("document.getElementById('confirm').open")
 const confirmAndWait = async (page: Page): Promise<void> => {
@@ -3088,6 +3095,8 @@ flow('window layout', async ({ page }, step) => {
     '#/needs-you',
     '#/needs-you/blockers',
     '#/backlog',
+    '#/people',
+    '#/bots',
     '#/posted/approved',
     '#/pull/acme/api/101',
     '#/activity',
@@ -3423,6 +3432,205 @@ flow('window layout', async ({ page }, step) => {
     }
     assert.deepEqual(bad, [])
     await page.viewport(1280)
+  })
+})
+
+// The last flows before the session ends: they add rows of their own and leave the store changed.
+
+flow('bots', async ({ page, server }, step) => {
+  await step('opens from the sidebar, and says so when no bot has asked', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'Bots')
+    await page.waitFor(title('Bots'), 'the Bots screen')
+    assert.equal(await hash(page), '#/bots')
+    await has(page, 'No pull request from a bot in the repositories PRowlet watches')
+  })
+  await step('lists the pull requests from bots with their links', async () => {
+    const now = Date.now()
+    const skipped = (repo: string, number: number, age: number): void => {
+      server.store.saveCheck({
+        repo,
+        number,
+        seenUpdatedAt: new Date(now - age).toISOString(),
+        verdict: 'skipped',
+        reason: 'bot_author',
+        baseline: false,
+        checkedAt: now - age,
+        fingerprint: null,
+        detail: null,
+      })
+    }
+    skipped('acme/api', 901, 5 * MIN)
+    skipped('acme/web', 902, 90 * MIN)
+    skipped(LONG_REPO, 903, 3000 * MIN)
+    await page.click('#refresh')
+    await page.waitFor('document.querySelectorAll("#screen li.botrow").length === 3', 'the rows')
+    await has(page, 'PRowlet does not review these')
+    await has(page, 'a bot opened it')
+    assert.equal(
+      await page.eval('document.querySelector("#screen li.botrow a").href'),
+      'https://github.com/acme/api/pull/901',
+    )
+  })
+  for (const width of [700, 1024, 1440, 1920]) {
+    await step(`${width}: the list fits`, async () => {
+      await page.viewport(width, 900)
+      await sleep(150)
+      await fits(page)
+    })
+  }
+})
+
+flow('people', async ({ page, server }, step) => {
+  const groups = (): Promise<string[]> =>
+    page.eval<string[]>(
+      '[...document.querySelectorAll("#screen .agroup .lgroup-name")].map((e) => e.textContent)',
+    )
+  await step('opens from the sidebar with a group per author, the old address too', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'People')
+    await page.waitFor(title('People'), 'the People screen')
+    assert.equal(await hash(page), '#/people')
+    assert.ok((await groups()).includes('sam-r'))
+    await go(page, '#/next/people', title('People'))
+    await page.waitFor('document.querySelector("#screen .agroup") !== null', 'the groups')
+    assert.equal(
+      await page.eval('document.querySelector("#side-lists [data-key=side-people]").ariaCurrent'),
+      'page',
+    )
+  })
+  await step('a chip shows one author', async () => {
+    await page.click('button[data-key="chip-author:sam-r"]')
+    assert.deepEqual(await groups(), ['sam-r'])
+    await page.click('button[data-key="show-all"]')
+    assert.ok((await groups()).length > 1)
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/needs-you', title('Needs you'))
+    await page.click('button[data-key="chip-repo:acme/web"]')
+    await page.click('button[data-key="show-all"]')
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/people', title('People'))
+  })
+  await step('a row menu dismisses its pull request after asking', async () => {
+    const rows = (): Promise<number> => page.count('#screen .agroup li.lrow')
+    const before = await rows()
+    await page.click('#screen .agroup li.lrow details.row-menu summary')
+    await page.click('#screen .agroup li.lrow details[open] button[data-action="dismiss"]')
+    await confirmAndWait(page)
+    await page.waitFor(
+      `document.querySelectorAll('#screen .agroup li.lrow').length === ${before - 1}`,
+      'the row to leave',
+    )
+  })
+
+  await step('a long name, 100 pull requests of one author and 100 authors', async () => {
+    const now = Date.now()
+    const waiting = (number: number, author: string, title: string): void => {
+      server.store.saveCheck(
+        {
+          repo: 'acme/api',
+          number,
+          seenUpdatedAt: null,
+          verdict: 'accepted',
+          reason: null,
+          baseline: false,
+          checkedAt: now - 60 * MIN,
+          fingerprint: null,
+          detail: null,
+        },
+        {
+          repo: 'acme/api',
+          number,
+          headSha: headOf(number),
+          baseSha: headOf(1),
+          baseRef: 'main',
+          title,
+          author,
+          via: 'user',
+          state: 'backlog',
+          source: 'notification',
+        },
+      )
+      const id = server.store.raiseNotification({
+        kind: 'needs_you',
+        jobId: null,
+        repo: 'acme/api',
+        number,
+        headSha: headOf(number),
+        title,
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now - number * MIN,
+      })
+      assert.notEqual(id, null)
+      server.store.markSent(id as number, now - number * MIN)
+    }
+    for (let i = 0; i < 100; i++) waiting(2000 + i, 'prolific-dev', `Change number ${i}`)
+    for (let i = 0; i < 100; i++) waiting(3000 + i, `dev-${i}`, `One change by author ${i}`)
+    const long = 'an-author-with-a-very-long-login-name-of-39'
+    for (let i = 0; i < 101; i++)
+      waiting(4000 + i, long, i === 0 ? '' : `Long ${'word '.repeat(30)}`)
+    await page.click('#refresh')
+    await page.waitFor('document.querySelectorAll("#screen .agroup").length > 100', 'the groups')
+    assert.deepEqual((await groups()).slice(0, 2), [long, 'prolific-dev'])
+  })
+  for (const width of [700, 1024, 1440, 1920]) {
+    await step(`${width}: the list fits`, async () => {
+      await page.viewport(width, 900)
+      await page.eval('document.querySelector("main").scrollTo(0, 0); window.scrollTo(0, 0)')
+      await sleep(200)
+      await fits(page)
+    })
+  }
+  await step('a list cut at 1000 says so', async () => {
+    const now = Date.now()
+    for (let i = 0; i < 1000; i++) {
+      const id = server.store.raiseNotification({
+        kind: 'needs_you',
+        jobId: null,
+        repo: 'acme/web',
+        number: 5000 + i,
+        headSha: headOf(5000 + i),
+        title: `Older change ${i}`,
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now - 60 * MIN,
+      })
+      server.store.markSent(id as number, now - 60 * MIN)
+    }
+    await page.viewport(1440, 900)
+    await page.click('#refresh')
+    await page.waitFor(
+      'document.getElementById("screen").innerText.includes("only the newest 1000")',
+      'the cut notice',
+    )
+    await has(page, 'Only the 500 that have waited longest are listed')
+    await fits(page)
+  })
+  await step('nothing waiting says so, and leads to Bots', async () => {
+    const now = Date.now()
+    for (let pass = 0; pass < 5; pass++)
+      for (const n of server.store.listInboxCandidates(1000)) {
+        if (n.notifiedAt === null) server.store.markHandled(n.id, now)
+        server.store.markTouched(n.id, now)
+      }
+    await page.viewport(1280)
+    await page.click('#refresh')
+    await page.waitFor(
+      'document.getElementById("screen").innerText.includes("Nothing needs you right now")',
+      'the empty list',
+    )
+    await page.shot('people-empty')
+    await page.click('#screen a[data-key="to-bots"]')
+    await page.waitFor(title('Bots'), 'the Bots screen')
   })
 })
 
