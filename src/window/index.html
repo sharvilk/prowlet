@@ -94,7 +94,17 @@
           <a href="#/memory" data-screen="memory" data-key="nav-memory">Memory</a>
           <a href="#/settings" data-screen="settings" data-key="nav-settings">Settings</a>
         </nav>
-        <div id="side-lists"></div>
+        <button
+          type="button"
+          id="lists-toggle"
+          class="btn lists-toggle"
+          aria-expanded="false"
+          aria-controls="side-lists"
+        >
+          Lists <span id="lists-count" class="count" aria-hidden="true"></span
+          ><span id="lists-count-words" class="sr"></span>
+        </button>
+        <div id="side-lists" role="group" aria-label="Lists" tabindex="-1"></div>
       </aside>
       <main id="screen" tabindex="-1">
         <h1 class="page">PRowlet</h1>

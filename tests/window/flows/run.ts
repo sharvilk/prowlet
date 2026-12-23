@@ -2593,9 +2593,8 @@ flow('window sizes', async ({ page }, step) => {
         legend: number
         firstRepo: number
       }>(`(() => {
-        const side = document.getElementById('side')
-        side.scrollTop = side.scrollHeight
         const lists = document.getElementById('side-lists')
+        lists.scrollTop = lists.scrollHeight
         const last = lists.lastElementChild.getBoundingClientRect()
         const legend = lists.querySelector('.side-legend').getBoundingClientRect()
         const repo = lists.querySelector('[data-key^="side-repo-"]').getBoundingClientRect()
@@ -3045,6 +3044,199 @@ flow('requests for changes', async ({ page, server }, step) => {
       ),
       0,
     )
+  })
+})
+
+// What is wrong with the screen on show at this size, one line each; empty when nothing is.
+const LAYOUT_PROBLEMS = `(() => {
+  const out = []
+  const doc = document.documentElement
+  if (doc.scrollHeight > innerHeight) out.push('the page scrolls down: ' + doc.scrollHeight + ' in ' + innerHeight)
+  if (doc.scrollWidth > innerWidth) out.push('the page scrolls sideways: ' + doc.scrollWidth + ' in ' + innerWidth)
+  const toggle = document.getElementById('lists-toggle').getClientRects().length > 0
+  if (toggle !== innerWidth < 900) out.push('the Lists button is ' + (toggle ? 'shown' : 'missing'))
+  for (const t of document.querySelectorAll('#screen :is(.lrow, .grp-row, .recent-row) .ttl')) {
+    const w = t.getBoundingClientRect().width
+    if (t.getClientRects().length > 0 && w < 120) out.push('a title has ' + Math.round(w) + ' px: ' + t.textContent)
+  }
+  const bar = document.getElementById('tabbar').getBoundingClientRect()
+  const tabs = [...document.querySelectorAll('#tabbar .tab')]
+  for (const tab of tabs.filter((t) => !t.hidden)) {
+    const num = tab.querySelector('.rnum')
+    const edge = num ? num.getBoundingClientRect().right : tab.getBoundingClientRect().right
+    const label = num ? num.closest('.label').getBoundingClientRect().right : bar.right
+    if (edge > bar.right + 1 || edge > label + 1) out.push('a tab is cut: ' + tab.textContent)
+  }
+  const hidden = tabs.filter((t) => t.hidden).length
+  const more = document.querySelector('#tabbar .tab-more')
+  if ((more ? more.textContent : '') !== (hidden === 0 ? '' : hidden + ' more')) out.push('hidden tabs are not counted')
+  if (more && more.getBoundingClientRect().right > bar.right + 1) out.push('the more button is cut')
+  for (const a of document.querySelectorAll('#side nav a')) {
+    const r = a.getBoundingClientRect()
+    if (r.height === 0 || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth) out.push('out of view: ' + a.textContent)
+  }
+  return out
+})()`
+
+flow('window layout', async ({ page }, step) => {
+  const LONG_PULL = `#/pull/${LONG_REPO}/151`
+  const screens = [
+    '#/',
+    '#/needs-you',
+    '#/needs-you/blockers',
+    '#/backlog',
+    '#/posted/approved',
+    '#/pull/acme/api/101',
+    '#/activity',
+    '#/usage',
+    '#/memory',
+    '#/settings',
+  ]
+  const show = async (to: string): Promise<void> => {
+    await go(
+      page,
+      to,
+      `location.hash === ${JSON.stringify(to)} && !!document.getElementById('title')`,
+    )
+  }
+  for (const n of ['#/pull/acme/api/102', '#/pull/acme/api/104', LONG_PULL]) await show(n)
+  for (const width of [420, 560, 700, 860, 1024, 1200, 1280, 1366, 1440, 1920]) {
+    await step(`${width}: every screen fits, titles and tabs stay readable`, async () => {
+      const problems: string[] = []
+      for (const height of [600, 800]) {
+        await page.viewport(width, height)
+        for (const to of [LONG_PULL, ...screens]) {
+          await show(to)
+          const found = await page.eval<string[]>(LAYOUT_PROBLEMS)
+          problems.push(...found.map((p) => `${height} ${to}: ${p}`))
+        }
+        await show('#/')
+        await page.click('button[data-key="list-changes"]')
+        const found = await page.eval<string[]>(LAYOUT_PROBLEMS)
+        problems.push(...found.map((p) => `${height} Commented: ${p}`))
+        await page.click('#screen button[data-list]')
+      }
+      assert.deepEqual(problems.slice(0, 6), [])
+    })
+  }
+
+  const listsOpen = (): Promise<boolean> =>
+    page.eval<boolean>("document.getElementById('side-lists').getClientRects().length > 0")
+  const focusedOn = (): Promise<string> =>
+    page.eval<string>(
+      "document.activeElement.id || (document.getElementById('side-lists').contains(document.activeElement) ? 'in-lists' : document.activeElement.tagName)",
+    )
+  await step('a narrow window has one row of screens and the lists behind a button', async () => {
+    await page.viewport(420, 600)
+    await show('#/')
+    const row = await page.eval<{ tops: number; side: number }>(
+      `({ tops: new Set([...document.querySelectorAll('#side nav a, #lists-toggle')].map((e) => Math.round(e.getBoundingClientRect().top))).size, side: document.getElementById('side').getBoundingClientRect().height })`,
+    )
+    assert.deepEqual(row.tops, 1, 'the screens and the button are not on one row')
+    assert.ok(row.side < 50, `the row is ${row.side} px high`)
+    assert.equal(await listsOpen(), false)
+    const needs = await page.eval<string>(
+      'document.querySelector(\'#side-lists [data-key="side-needs"] .n\').textContent',
+    )
+    assert.equal(await page.text('#lists-count'), needs)
+    assert.ok(
+      (await page.eval<string>("document.getElementById('lists-toggle').textContent")).includes(
+        `${needs} need you`,
+      ),
+    )
+  })
+  await step('the button opens the lists and focus goes in; Escape gives it back', async () => {
+    await page.eval("document.getElementById('lists-toggle').focus()")
+    await page.press('Enter')
+    assert.equal(await listsOpen(), true)
+    assert.equal(await focusedOn(), 'in-lists')
+    assert.equal(
+      await page.eval("document.getElementById('lists-toggle').getAttribute('aria-expanded')"),
+      'true',
+    )
+    assert.ok(
+      await page.eval<boolean>(
+        "document.getElementById('side-lists').getBoundingClientRect().bottom <= innerHeight",
+      ),
+      'the lists run past the window',
+    )
+    await page.shot('layout-420-lists-open')
+    await page.press('Escape')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  await step('a click outside closes them, and a choice closes them', async () => {
+    await page.click('#lists-toggle')
+    await page.click('#statusbar')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+    await page.click('#lists-toggle')
+    await page.click('#side-lists [data-key="side-backlog"]')
+    await page.waitFor(title('Backlog'), 'the Backlog')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'title')
+    await page.click('#lists-toggle')
+    await page.click('#side-lists [data-key="side-backlog"]')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  await step('a short sidebar keeps the screens in view and scrolls only the lists', async () => {
+    await page.viewport(1280, 600)
+    await show('#/pull/acme/api/101')
+    await page.eval("document.getElementById('side-lists').scrollTop = 9999")
+    const seen = await page.eval<{ scrolled: number; home: number; page: number }>(
+      `({ scrolled: document.getElementById('side-lists').scrollTop, home: document.querySelector('#side nav a').getBoundingClientRect().top, page: document.documentElement.scrollTop })`,
+    )
+    assert.ok(seen.scrolled > 0, 'the lists do not scroll')
+    assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
+  })
+  await step('a severity heading has room above the line under it', async () => {
+    const pad = await page.eval<{ top: string; bottom: string }>(
+      `(() => { const s = getComputedStyle(document.querySelector('.sev-group > .group-head')); return { top: s.paddingTop, bottom: s.paddingBottom } })()`,
+    )
+    assert.deepEqual(pad, { top: '10px', bottom: '10px' })
+    await page.eval("document.querySelector('.sev-group').scrollIntoView({ block: 'center' })")
+  })
+  await step('the palette tells its pull requests apart at 420', async () => {
+    await page.viewport(420, 800)
+    await show('#/')
+    await page.click('#search')
+    await page.waitFor('document.getElementById("palette").open', 'the palette')
+    const bad = await page.eval<string[]>(
+      `[...document.querySelectorAll('#palette-list .palette-item .mono ~ .palette-title')].filter((t) => t.getBoundingClientRect().width < 120 || t.scrollWidth > t.clientWidth + 1).map((t) => t.textContent)`,
+    )
+    assert.deepEqual(bad, [])
+  })
+  await step('the state words beside the owl show whole', async () => {
+    await page.press('Escape')
+    const words = [
+      'Usage limit until 15:05 PST',
+      'PRowlet cannot be reached',
+      'Switched off by an administrator',
+    ]
+    const bad: string[] = []
+    for (const width of [420, 560, 700, 1024, 1440]) {
+      await page.viewport(width, 800)
+      for (const word of words) {
+        const fits = await page.eval<boolean>(`(() => {
+          const el = document.getElementById('owl-word')
+          const before = el.textContent
+          el.textContent = ${JSON.stringify(word)}
+          const bar = document.querySelector('.brand').getBoundingClientRect()
+          const r = el.getBoundingClientRect()
+          const ok = el.scrollWidth <= el.clientWidth + 1 && r.top >= bar.top && r.bottom <= bar.bottom && document.getElementById('refresh').getBoundingClientRect().right <= innerWidth
+          if (!${width === 420 && word === words[0]}) el.textContent = before
+          return ok
+        })()`)
+        if (!fits) bad.push(`${width}: ${word}`)
+        if (width === 420 && word === words[0]) {
+          await page.shot('layout-420-owl-words')
+          await page.eval("document.getElementById('owl-word').textContent = ''")
+        }
+      }
+    }
+    assert.deepEqual(bad, [])
+    await page.viewport(1280)
   })
 })
 

@@ -52,9 +52,46 @@ references turn ligatures off.
 +--------------+------------------------------------------------------------------------------+
 | Running  1 reviewing  2 queued  0 backlog  0 failed  Usage limit: clear           $1.50 today |
 +---------------------------------------------------------------------------------------------+
-  232 px sidebar; below 900 px the sidebar sits above the content (at most 40% of the height)
-  and tables scroll sideways
+  232 px sidebar. The five screen links stay put; only the lists under them scroll.
 ```
+
+```
+  below 900 px                                        below 720 px the tabs get their own row
++---------------------------------------------+     +---------------------------+
+| owl PRowlet | tabs          | ⌘K  Refresh   |     | owl PRowlet    ⌘K Refresh |
++---------------------------------------------+     | Home | acme/api#412 x     |
+| Home Activity Usage Memory Settings [Lists 3]|     +---------------------------+
++-------------------------------+-------------+
+|   the screen                  | the lists,  |   open over the page from the
+|                               | when open   |   "Lists" button
++-------------------------------+-------------+
+| status bar                                  |
++---------------------------------------------+
+```
+
+The page itself never scrolls: `main` and the sidebar's lists scroll inside the frame at every width. Both are
+positioned, so the text kept for screen readers inside them (`.sr`, placed absolutely) scrolls with them instead of
+stretching the document.
+
+**The lists on a narrow window** (below 900 px). The side menu is one row: the five screen links and a "Lists" button
+carrying the number of pull requests that need you (amber, with "N need you" for a screen reader; nothing when the
+number is zero). The button opens the rest of the side menu over the page and focus goes to its first link. A choice, a
+click outside, tabbing out, Escape, a change of screen or widening the window closes it; after Escape, an outside click
+on nothing focusable, or a choice of the screen already shown, focus is back on the button, and after a choice of
+another screen it is on that screen's heading. `setLists` and the listeners beside it are in `app.js`.
+
+**What gives way when room is short**, each by the room the part really has:
+
+| Part | When | What happens |
+|---|---|---|
+| Home's Needs you rows | the list panel is 740 px or narrower (window 900 px or wider) | the author goes under the title, and the repository column is 150 px |
+| A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference and wait, then title, severities, author, menu |
+| The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
+| The search button | Home, the open tab and "N more" do not fit the tab strip | only its shortcut shows |
+| The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
+| Tabs | window below 720 px | a row of their own under the controls |
+| The palette's pull requests | window 560 px or narrower | reference, then title, then tag, each on its own lines |
+| The owl's state word | always | wraps beside the wordmark, never cut; at 560 px or narrower it takes the wordmark's place (which a screen reader still reads) |
 
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
@@ -154,7 +191,7 @@ not move at all; a pause's closed eyes are a still pose, not an animation.
 `.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
 technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
 Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
-session is signed out. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
+session is signed out, whose heading is the size of a list screen's title. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
 stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
@@ -750,7 +787,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
 palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, the message of an action while the next one runs or on another screen, a lost connection, an error
-reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
+reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window, keyboard-only use, and every screen at ten widths from 420 to 1920 px and at 600 and 800 px high: no page scroll, no title column under 120 px, no tab cut), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 

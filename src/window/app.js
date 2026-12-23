@@ -66,6 +66,7 @@ import {
   readSucceeded,
   refreshFailed,
   refreshSucceeded,
+  sideCounts,
   sidebarView,
   setShownZone,
   signatureOf,
@@ -136,6 +137,8 @@ const notice = document.getElementById('notice')
 const dialog = document.getElementById('confirm')
 const tabbar = document.getElementById('tabbar')
 const sideLists = document.getElementById('side-lists')
+const side = document.getElementById('side')
+const listsToggle = document.getElementById('lists-toggle')
 const statusbar = document.getElementById('statusbar')
 const copyField = document.getElementById('copy-field')
 const topActions = document.getElementById('top-actions')
@@ -310,11 +313,20 @@ const MORE_ROOM = 92
  */
 function fitTabBar() {
   tabbar.querySelector('.tab-more')?.remove()
+  const topbar = tabbar.parentElement
+  topbar.classList.remove('tight')
   const items = [...tabbar.querySelectorAll('.tab')]
-  for (const item of items) item.hidden = false
+  for (const item of items) {
+    item.hidden = false
+    item.classList.remove('shrink')
+  }
   if (items.length < 2) return
   const widths = items.map((item) => item.getBoundingClientRect().width)
   const active = items.findIndex((item) => item.classList.contains('on'))
+  // a strip too narrow for Home, the open tab and the "more" button takes the search button's words first
+  const needed = widths[0] + (active > 0 ? widths[active] : 0) + MORE_ROOM
+  const total = widths.reduce((sum, width) => sum + width, 0)
+  if (total > tabbar.clientWidth && needed > tabbar.clientWidth) topbar.classList.add('tight')
   const fits = fitTabs(widths, tabbar.clientWidth, active, MORE_ROOM)
   const hidden = fits.filter((f) => !f).length
   if (hidden === 0) return
@@ -328,7 +340,68 @@ function fitTabBar() {
   more.title = 'More open pages: the command palette lists them'
   more.textContent = `${hidden} more`
   tabbar.append(more)
+  // Home, the open tab and the button may still be wider than the strip: the open tab gives way, keeping its number
+  items[active]?.classList.add('shrink')
 }
+
+/** On a narrow window the sidebar's lists are behind a button and open over the page. */
+const narrow = window.matchMedia('(max-width: 899px)')
+const listsOpen = () => side.classList.contains('lists-open')
+
+function setLists(open) {
+  side.classList.toggle('lists-open', open)
+  listsToggle.setAttribute('aria-expanded', String(open))
+}
+
+/** Closes the lists and gives focus back to their button. */
+function dismissLists() {
+  setLists(false)
+  listsToggle.focus()
+}
+
+/** How many pull requests need the owner, on the button, so it is seen with the lists closed. */
+function drawListsCount(inbox) {
+  const count = inbox === null ? 0 : sideCounts(inbox).needsYou
+  const words = count === 0 ? '' : `${count}${inbox.truncated ? '+' : ''}`
+  document.getElementById('lists-count').textContent = words
+  document.getElementById('lists-count-words').textContent =
+    words === '' ? '' : `, ${words} need you`
+}
+
+listsToggle.addEventListener('click', () => {
+  if (listsOpen()) return setLists(false)
+  setLists(true)
+  ;(sideLists.querySelector('a') ?? sideLists).focus()
+})
+// a choice closes them; one that names the screen already shown moves nothing, so focus goes back to the button
+sideLists.addEventListener('click', (event) => {
+  const link = event.target instanceof window.Element ? event.target.closest('a') : null
+  if (link === null || !listsOpen()) return
+  if (link.hash === location.hash) dismissLists()
+  else setLists(false)
+})
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !listsOpen()) return
+  if (document.querySelector('dialog[open]') !== null) return
+  event.preventDefault()
+  dismissLists()
+})
+document.addEventListener('click', (event) => {
+  if (!listsOpen() || !(event.target instanceof window.Node)) return
+  if (sideLists.contains(event.target) || listsToggle.contains(event.target)) return
+  const held =
+    sideLists.contains(document.activeElement) || document.activeElement === document.body
+  if (held) dismissLists()
+  else setLists(false)
+})
+// Tab out of them closes them too
+side.addEventListener('focusout', (event) => {
+  const to = event.relatedTarget
+  if (!(to instanceof window.Node) || sideLists.contains(to) || to === listsToggle) return
+  setLists(false)
+})
+window.addEventListener('hashchange', () => setLists(false))
+narrow.addEventListener('change', () => setLists(false))
 
 /** The owl's state and, for a state that holds reviewing back, its words beside it. */
 function drawOwl(inbox, unreachable = false) {
@@ -379,6 +452,7 @@ function drawFrame(inbox, now) {
     fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
+    drawListsCount(null)
     if (health === null) redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
     else drawStatus(now)
     return
@@ -393,6 +467,7 @@ function drawFrame(inbox, now) {
   fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
   redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
+  drawListsCount(inbox)
 }
 
 function say(sentences) {

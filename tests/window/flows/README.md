@@ -142,7 +142,8 @@ and the sidebar the same); `tabs at 1024` checks a tab that does not fit is coun
 three widths` takes the Home, repository, Usage, dismissed-finding and stale status bar screens at each width. The
 seed's started counter is set from the reviews that ended today, so the counts on a screen agree.
 
-Limits: it needs Chrome at the usual macOS or Linux path; one window size (1280 by 800, and 700 for the narrow flow);
+Limits: it needs Chrome at the usual macOS or Linux path; flows run at 1280 by 800 unless one sets a size (`window layout`
+takes every screen at ten widths from 420 to 1920 and at 600 and 800 high);
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
 same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
 pixels; headless Chrome does not show the operating system's own focus or notification surfaces.

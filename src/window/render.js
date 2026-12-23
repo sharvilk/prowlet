@@ -237,7 +237,7 @@ const SEVERITIES = ['blocker', 'major', 'minor', 'nit', 'question']
 export function findingWords(counts) {
   if (counts === null || typeof counts !== 'object') return null
   const parts = SEVERITIES.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map(
-    (s) => `${counts[s]} ${s === 'question' ? (counts[s] === 1 ? 'question' : 'questions') : s}`,
+    (s) => `${counts[s]} ${counts[s] === 1 ? s : `${s}s`}`,
   )
   const total = SEVERITIES.reduce(
     (sum, s) => sum + (Number.isInteger(counts[s]) ? counts[s] : 0),
@@ -1811,7 +1811,7 @@ export function mascot(name) {
 export function messageView(title, text) {
   return [
     mascot('problem'),
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, title),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, title),
     h('p', { class: 'big' }, text),
   ]
 }
