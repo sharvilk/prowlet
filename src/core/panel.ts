@@ -719,6 +719,7 @@ async function runPasses(
   // A tree that lists nothing while the folder holds files means the index is gone; the twin check
   // would then pass everything.
   if (treePaths.length === 0 && regularFiles.size > 0) throw new Error('the tree listing is empty')
+  const inCommit = new Set(treePaths.map(comparablePath))
   const byFold = new Map<string, Set<string>>()
   for (const path of treePaths) {
     const fold = foldName(path)
@@ -1007,7 +1008,7 @@ async function runPasses(
       return { ok: false, stage: 'trace', failure: ran.failure }
     }
     const answer = ran.ok
-      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' })
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' }, inCommit)
       : null
     if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
@@ -1049,7 +1050,7 @@ async function runPasses(
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
-    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
+    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens }, inCommit)
     if (!answer.ok) {
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
@@ -1111,7 +1112,7 @@ async function runPasses(
       topUpPrompt(input, targets),
       options.topupTimeoutMs,
       ['top-up', ...fu, 'cross', 'verifier', ...tb],
-      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }),
+      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
     )
     if (topUp !== null && 'stop' in topUp) return topUp.stop
     if (topUp !== null) {
@@ -1135,7 +1136,6 @@ async function runPasses(
   // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
-  const inCommit = new Set(treePaths.map(comparablePath))
   /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
   const placedNow = (finding: EarlierFinding): EarlierFinding => {
     const now = { ...finding }

@@ -88,9 +88,14 @@ export function outsideMarkdown(
  * the repository only: no root, `..`, `.git`, scheme, drive or line suffix, nothing hidden or live. A changed file
  * written another way (an `a/` or `b/` prefix, another case) is a mistake about that file, not a finding about
  * another one, and so is a path with a folder in it that ends a changed path or ends with one (`api/src/a.ts` or
- * `src/a.ts` for each other).
+ * `src/a.ts` for each other), unless `inCommit`, the commit's own paths, has a file of that very name: `docs/README.md`
+ * is not a slip for a changed `README.md` when both are there.
  */
-export function outsidePath(diff: ParsedDiff, path: string): string | null {
+export function outsidePath(
+  diff: ParsedDiff,
+  path: string,
+  inCommit?: ReadonlySet<string>,
+): string | null {
   const plain = comparablePath(path)
   if (/^[~/]|[:\\\p{Cc}\u{2028}\u{2029}]/u.test(plain) || !isPlainPath(plain)) return null
   const parts = plain.split('/')
@@ -102,8 +107,9 @@ export function outsidePath(diff: ParsedDiff, path: string): string | null {
     .flatMap((file) => [file.path, file.oldPath ?? file.path])
     .map((name) => comparablePath(name).toLowerCase())
   const ends = (long: string, short: string): boolean => long.endsWith(`/${short}`)
+  const real = inCommit?.has(plain) === true
   const near = (name: string): boolean =>
-    name === key || (key.includes('/') && (ends(name, key) || ends(key, name)))
+    name === key || (!real && key.includes('/') && (ends(name, key) || ends(key, name)))
   return changed.some(near) ? null : plain
 }
 

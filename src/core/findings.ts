@@ -508,6 +508,8 @@ export function validateFindings(
   raw: unknown,
   diff: ParsedDiff,
   source: FindingSource,
+  /** The reviewed commit's paths, in comparable form, when the caller has them. */
+  inCommit?: ReadonlySet<string>,
 ): FindingsResult {
   if (!isRecord(raw)) return reject('not-an-object', 'the answer is not a JSON object')
   const list = raw.findings
@@ -577,7 +579,7 @@ export function validateFindings(
     const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
 
     const shown = anchorOf(diff, path, line.value, endLine.value)
-    const elsewhere = shown === null ? outsidePath(diff, path) : null
+    const elsewhere = shown === null ? outsidePath(diff, path, inCommit) : null
     if (shown === null && elsewhere === null) {
       return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
     }

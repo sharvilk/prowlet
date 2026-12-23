@@ -638,6 +638,23 @@ describe('a path that is nearly a changed file, or names nothing', () => {
     assert.ok(run(rawFinding('f1', { path: 'other/c.ts' })).ok)
   })
 
+  it('keeps such a path when the commit has a file of that very name, which is no slip', () => {
+    const at = (path: string, inCommit: string[]) =>
+      validateFindings(
+        { findings: [rawFinding('f1', { path })] },
+        nested,
+        source,
+        new Set(inCommit),
+      )
+    assert.ok(at('web/api/src/c.ts', ['api/src/c.ts', 'web/api/src/c.ts']).ok)
+    assert.ok(at('src/c.ts', ['api/src/c.ts', 'src/c.ts']).ok)
+    assert.ok(!at('src/c.ts', ['api/src/c.ts']).ok)
+    assert.ok(
+      !at('API/src/c.ts', ['api/src/c.ts', 'API/src/c.ts']).ok,
+      'another case of a changed file',
+    )
+  })
+
   it('says there is no such file, or that it is a folder', async () => {
     const at = (path: string, i: number) => rawFinding(`f${i}`, { path, title: `t ${path}` })
     const result = await review({

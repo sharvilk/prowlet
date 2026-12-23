@@ -6266,7 +6266,8 @@ change. Such a finding is kept beside the others.
 A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
 control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
 prefix or in another case is a mistake about that file and rejects the answer, and so is a path with a folder in it
-that ends a changed path or ends with one (`api/src/a.ts` and `src/a.ts` for each other). A bare name is not: it is
+that ends a changed path or ends with one (`api/src/a.ts` and `src/a.ts` for each other) while the commit has no file
+of that very name. A bare name is not: it is
 kept and labelled by what the commit has. The most such findings in one answer is
 `MAX_OUTSIDE_DIFF` (3).
 
