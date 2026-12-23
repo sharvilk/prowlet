@@ -960,7 +960,7 @@ describe('prowlet ask: a usage limit says when it lifts', () => {
     const { out } = await r.run('ask', REF, '--history')
     assert.match(
       out,
-      /try again after 10:00\. It may be sooner: PRowlet checks every 15 minutes, and `prowlet resume` checks now\./,
+      /try again after 10:00\. It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now\./,
     )
   })
 

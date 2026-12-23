@@ -53,7 +53,7 @@ export function askFailureSentence(reason: AskFailureReason, detail: FailureDeta
       return detail.resetAt === undefined || detail.resetAt === null
         ? "Claude's usage limit is reached; try again later."
         : detail.waiting === true
-          ? `Claude's usage limit is reached; try again after ${detail.resetAt}. It may be sooner: PRowlet checks every 15 minutes, and \`prowlet resume\` checks now.`
+          ? `Claude's usage limit is reached; try again after ${detail.resetAt}. It may be sooner: PRowlet keeps checking, and \`prowlet resume\` checks now.`
           : `Claude's usage limit is reached; try again after ${detail.resetAt}.`
     case 'github_unreadable':
       return 'GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.'

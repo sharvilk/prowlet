@@ -305,6 +305,24 @@ const failResult = (kind: EngineFailure['kind'], detail: string, limit?: EngineF
     failure: { kind, detail, ...(limit === undefined ? {} : { limit }) },
   }) as PanelReviewResult
 
+/** A queued job behind a wait that just ended, so a run makes its check. */
+const endedWait = (number: number) => {
+  enqueue(number)
+  store.patchState({
+    usageLimit: {
+      until: T0 - 1,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: T0 - 3_600_000,
+      scope: '',
+      source: 'reset',
+      resetText: null,
+    },
+  })
+}
+
 describe('every stateful command', () => {
   it('turns a bad configuration into one line per problem, exit 1, and touches nothing', async () => {
     const h = harness({ kind: 'text', text: '[notify]\nmacos = "true"\nbogus = 1\n' })
@@ -1482,7 +1500,7 @@ describe('prowlet pause and resume', () => {
       },
     })
   const THEN =
-    ' whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and checks every 15 minutes\n'
+    ' whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps checking\n'
 
   it('during a usage-limit wait, asks for a check now and says when it happens', async () => {
     const h = harness()
@@ -1988,24 +2006,43 @@ describe('prowlet run --once', () => {
   })
 
   it('gives the usage-limit check the reviewer pass’s share of the review budget, or none', async () => {
-    const withBudget = harness({ kind: 'text', text: `${WATCH_ALL}review_budget_usd = 1\n` })
+    const withBudget = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}review_budget_usd = 1\n[review]\ntrace_model = "review_model"\n`,
+    })
+    endedWait(1)
+    withBudget.setReviewer(() => Promise.resolve(okResult(0)))
     await withBudget.run('run', '--once')
     assert.deepEqual(withBudget.checkBudgets, [
       reviewOptionsFor({ reviewBudgetUsd: 1 }).reviewerBudgetUsd,
     ])
     assert.notEqual(withBudget.checkBudgets[0], null)
 
-    const without = harness()
+    const without = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\n`,
+    })
+    endedWait(2)
+    without.setReviewer(() => Promise.resolve(okResult(0)))
     await without.run('run', '--once')
     assert.deepEqual(without.checkBudgets, [null])
   })
 
   it('gives the usage-limit check the review model, or none', async () => {
-    const withModel = harness({ kind: 'text', text: `${WATCH_ALL}review_model = "opus"\n` })
+    const withModel = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}review_model = "sonnet"\n[review]\ntrace_model = "review_model"\n`,
+    })
+    endedWait(3)
+    withModel.setReviewer(() => Promise.resolve(okResult(0)))
     await withModel.run('run', '--once')
-    assert.deepEqual(withModel.checkModels, ['opus'])
+    assert.deepEqual(withModel.checkModels, ['sonnet'])
 
-    const without = harness()
+    const without = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\n`,
+    })
+    endedWait(4)
     await without.run('run', '--once')
     assert.deepEqual(without.checkModels, [null])
   })
@@ -2210,7 +2247,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 1)
     assert.match(
       out,
-      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15; checked every 15 minutes, so it may be sooner\n$/,
+      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15; PRowlet keeps checking, so it may be sooner\n$/,
     )
     const back = store.listJobs()[0]
     assert.deepEqual([back?.state, back?.attempts], ['queued', 0])

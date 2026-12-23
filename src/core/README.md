@@ -539,12 +539,24 @@ turn, so a check is at most one poll late, and a failing watch pass (GitHub unre
  wait in force ── 15 min, or asked ──► store checkedAt, drop asked ──► check
    answered ───────────────────────► cleared, until = now; history: "Claude answers again before the stated reset"
    limited, another believed reset ► the wait takes it (until, resetText, scope, source, at); one history line
-   limited, same, none or disbelieved ► nothing; no history line, no notice
-   failed, or ended by a stop ─────► nothing
+   limited, same, none or disbelieved ► nothing; a history line only if the owner asked for this check
+   failed ─────────────────────────► nothing; a history line only if the owner asked
+   ended by a stop ────────────────► nothing
 ```
 
 None of these touches `hits`, `relimits` or `failedChecks`' retry rule, so PRowlet never pauses itself because of them.
-A review that then hits the limit again is counted as usual. The stored pause carries `checkedAt` (written before the
+
+**An answer that was wrong.** An answered check stores `early` (how many since a review worked or a reset passed) and
+`wasUntil`. A limit that reaches such a cleared pause before `wasUntil` is not a re-limit: `hits` and `relimits` stay,
+and the wait goes back to the stated reset (the new message's when it states a believed one). The next early check waits
+`EARLY_CHECK_MS * 2^early`: 30 minutes, 1, 2, then at most 4 hours (`EARLY_CHECK_MAX_MS`). A review that works clears
+the pause, and a limit after a passed reset starts a pause without `early`, so both are back to 15 minutes.
+
+```text
+ wait to T ─15m─► answered ─► review refused ─► wait to T ─30m─► answered ─► refused ─► wait to T ─1h─► ...
+```
+
+The stored pause carries `checkedAt` (written before the
 check starts, so a service that keeps dying does not check at every start) and `asked`. Both are optional: an older pause
 reads without them and is due 15 minutes after `at`; a `checkedAt` ahead of the clock or not a number is ignored. While
 the check at the end of a wait is being retried (`failedChecks` above 0), only that schedule runs, unless asked.
@@ -552,16 +564,27 @@ the check at the end of a wait is being retried (`failedChecks` above 0), only t
 `prowlet resume` during a wait sets `asked` (and ends a pause, if any). The service checks on its next turn, at most one
 check a minute (`ASKED_CHECK_GAP_MS`). It prints one of: `Claude is asked now`, `within a minute, Claude is asked`,
 `it is quiet hours; when they end, Claude is asked`, or `the service is not running; when it starts, Claude is asked`,
-each followed by `whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and checks
-every 15 minutes`. With no pause and no wait it prints `not paused`.
+each followed by `whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps
+checking`. With no pause and no wait it prints `not paused`. A check asked for that does not end the wait writes one
+history line: `you asked: Claude is still at its usage limit` (or `the check got no answer from Claude`)
+`; still waiting until <time>; PRowlet keeps checking, so it may be sooner`.
 
 **The check at the end of a wait.** When a usage-limit pause ends and a review is about to start (and an open Claude
 session, if `wait_for_interactive` is on, has not held it back), the scheduler runs one tiny check first. It starts
-`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured, so the same model; the same environment and absolute program lookup), sends the prompt
-`Reply with the single word: ok` on standard input and allows 60 seconds. It uses the reviews' own model, never a cheaper
-one, because a limit can be specific to a model (the classifier has an `opus` scope, and a weekly limit was hit on an Opus
-request): a cheaper model could answer while reviews are still refused, and PRowlet would resume into the limit again
-and again. It runs in
+`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured; the model below; the same environment and absolute program lookup), sends the prompt
+`Reply with the single word: ok` on standard input and allows 60 seconds. A limit can cover one model only, and a check
+on another model would answer while reviews are still refused, so both checks (during and after a wait) pick the model
+(`checkModels` in `scheduling.ts`):
+
+| The stored pause and settings | Model asked | If that check fails (not limited) |
+| --- | --- | --- |
+| `scope` is `opus` | `opus` | nothing more |
+| otherwise, `[review] trace` on | `trace_model` (default `opus`) | then `[schedule] review_model` |
+| trace off, `lenses_disagree = "tiebreak"` | `tiebreak_model` | then `review_model` |
+| trace off and no tie-break, or the pass set to `"review_model"` | `review_model`, else Claude's default | nothing more |
+
+The second try is for a plan that cannot use the demanding model: reviews still run without it, so the check must not
+fail for ever. It runs in
 a fresh empty folder made for that one check under the same private temporary root the review workspaces use (never the
 state folder, so nothing it can read is PRowlet's), and the folder is removed afterwards whatever the outcome (answered,
 limited, failed, timed out, aborted). A stop request aborts it and a check it ended records nothing. The process port

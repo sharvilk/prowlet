@@ -7,6 +7,8 @@ import type { Ran } from '../../src/core/ports.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ClearCheck, WorkspacePort } from '../../src/core/runner.js'
+import { DEFAULT_REVIEW_SETTINGS } from '../../src/core/reviewSettings.js'
+import type { ReviewSettings } from '../../src/core/reviewSettings.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import type { ScheduleConfig } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
@@ -70,6 +72,9 @@ const enqueue = (number: number): void => {
   )
 }
 
+/** One model for every pass, so a failed check is asked once. */
+const ONE_MODEL = { review: { ...DEFAULT_REVIEW_SETTINGS, traceModel: null } }
+
 /** Waiting for open sessions is off by default; these tests turn it on unless they say otherwise. */
 function setup(
   over: Partial<ScheduleConfig> = {},
@@ -79,6 +84,7 @@ function setup(
     timeouts?: Timeouts
     limits?: Limits
     stop?: AbortSignal
+    review?: ReviewSettings
     /** Runs while a check is in flight. */
     onCheck?: () => void
   } = {},
@@ -87,7 +93,7 @@ function setup(
   const clock = fixedClock(NOON)
   const asked = { sessions: 0 }
   /** The clear check answers from this list, then `answered`; `calls` counts how often it ran. */
-  const checks = { calls: 0, script: [] as ClearCheck[] }
+  const checks = { calls: 0, script: [] as ClearCheck[], models: [] as (string | null)[] }
   const sessions: SessionDetector = {
     detect() {
       asked.sessions++
@@ -104,8 +110,10 @@ function setup(
     timeouts: tune.timeouts ?? DEFAULT_TIMEOUTS,
     retries: tune.retries ?? DEFAULT_RETRIES,
     rng: { next: () => 0 },
-    clearCheck: async () => {
+    ...(tune.review === undefined ? {} : { review: tune.review }),
+    clearCheck: (model) => async () => {
       checks.calls++
+      checks.models.push(model)
       tune.onCheck?.()
       return checks.script.shift() ?? { kind: 'answered' }
     },
@@ -265,7 +273,7 @@ describe('scheduling', () => {
 
 describe('a usage limit', () => {
   it('pauses the queue, puts the job back with no attempt and takes the review off the count', async () => {
-    const { scheduling, clock, checks } = setup({ dailyCap: 5 })
+    const { scheduling, clock, checks } = setup({ dailyCap: 5 }, undefined, ONE_MODEL)
     enqueue(1)
     enqueue(2)
     const claimed = store.claimNext(NOON)
@@ -639,7 +647,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
   describe('the check at the end of a wait', () => {
     /** A limit hit with a stated reset, the clock moved to the pause's end. */
     const paused = async (text = SESSION_LIMIT) => {
-      const ctx = setup()
+      const ctx = setup({}, undefined, ONE_MODEL)
       enqueue(1)
       const claimed = claim(ctx.clock)
       ctx.scheduling.onFailure(claimed.id, ctx.scheduling.recordStart(), limitFailure(text))
@@ -743,7 +751,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         timeouts: DEFAULT_TIMEOUTS,
         retries: DEFAULT_RETRIES,
         rng: { next: () => 0 },
-        clearCheck: () => Promise.reject(new Error('boom')),
+        clearCheck: () => () => Promise.reject(new Error('boom')),
       })
       const action = await throwing.nextAction()
       assert.equal(action.action, 'wait')
@@ -802,7 +810,7 @@ describe('stop requests and old throttles', () => {
       retries: DEFAULT_RETRIES,
       rng: { next: () => 0 },
       stop: stop.signal,
-      clearCheck: async (signal) => {
+      clearCheck: () => async (signal) => {
         received = signal
         stop.abort()
         return { kind: 'failed' }
@@ -1054,7 +1062,7 @@ describe('a check while a usage-limit wait is still in force', () => {
   })
 
   it('changes nothing when the check fails, however often, and tries again 15 minutes later', async () => {
-    const r = setup()
+    const r = setup({}, undefined, ONE_MODEL)
     waiting()
     r.checks.script = Array.from({ length: 5 }, () => ({ kind: 'failed' }) as const)
     const ran = await minutes(r, 75)
@@ -1161,5 +1169,142 @@ describe('a check while a usage-limit wait is still in force', () => {
     waiting({ failedChecks: 1, until: NOON + 8 * HOUR })
     await minutes(r, 60)
     assert.equal(r.checks.calls, 0)
+  })
+})
+
+describe('early checks that answer while reviews are still refused', () => {
+  const MIN = 60_000
+  const HOUR = 60 * MIN
+  const UNTIL = NOON + 71 * HOUR
+  const stored = (): UsagePause => store.getState().usageLimit as UsagePause
+  const waiting = (over: Partial<UsagePause> = {}): void =>
+    store.patchState({
+      usageLimit: {
+        until: UNTIL,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: NOON,
+        scope: '',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+        ...over,
+      },
+    })
+
+  async function firstCheck(r: ReturnType<typeof setup>): Promise<void> {
+    r.clock.set(NOON + 15 * MIN)
+    await r.scheduling.nextAction()
+  }
+
+  it('asks with the model the limit names, else the most demanding pass’s model', async () => {
+    const review = (over: Partial<ReviewSettings>): ReviewSettings => ({
+      ...DEFAULT_REVIEW_SETTINGS,
+      ...over,
+    })
+    const cases: [string, ReviewSettings, string | null][] = [
+      ['opus', review({ traceModel: 'haiku' }), 'opus'],
+      ['', review({}), 'opus'],
+      ['weekly', review({ traceModel: 'haiku' }), 'haiku'],
+      ['', review({ trace: false, tiebreakModel: 'haiku' }), 'haiku'],
+      ['', review({ traceModel: null }), 'sonnet'],
+      ['', review({ trace: false, lensesDisagree: 'hold' }), 'sonnet'],
+    ]
+    for (const [scope, settings, model] of cases) {
+      const r = setup({ reviewModel: 'sonnet' }, undefined, { review: settings })
+      waiting({ scope })
+      await firstCheck(r)
+      assert.deepEqual(r.checks.models, [model], JSON.stringify([scope, settings]))
+    }
+  })
+
+  it('asks with the same model after a passed reset', async () => {
+    const r = setup({ reviewModel: 'sonnet' }, undefined, { review: DEFAULT_REVIEW_SETTINGS })
+    waiting({ until: NOON - 1, at: NOON - HOUR })
+    enqueue(1)
+    await r.scheduling.nextAction()
+    assert.deepEqual(r.checks.models, ['opus'])
+  })
+
+  it('asks the reviews’ model when the demanding one gives no answer, but not for a limit that names it', async () => {
+    for (const [scope, models] of [
+      ['', ['opus', 'sonnet']],
+      ['opus', ['opus']],
+    ] as const) {
+      const r = setup({ reviewModel: 'sonnet' }, undefined, { review: DEFAULT_REVIEW_SETTINGS })
+      r.checks.script = [{ kind: 'failed' }]
+      waiting({ scope })
+      await firstCheck(r)
+      assert.deepEqual(r.checks.models, models)
+    }
+  })
+
+  it('does not count the limit that follows, goes back to the stated reset and doubles the gap up to 4 hours', async () => {
+    const r = setup({}, undefined, { retries: { ...DEFAULT_RETRIES, usageLimitRepeats: 1 } })
+    waiting()
+    enqueue(1)
+    let now = NOON
+    for (const gap of [15, 30, 60, 120, 240, 240]) {
+      r.clock.set(now + gap * MIN - 1)
+      assert.equal((await r.scheduling.nextAction()).action, 'wait', `${gap} minutes`)
+      now += gap * MIN
+      r.clock.set(now)
+      assert.equal((await r.scheduling.nextAction()).action, 'run', `${gap} minutes`)
+      const claimed = store.claimNext(now)
+      assert.ok(claimed)
+      const result = r.scheduling.onFailure(
+        claimed.id,
+        r.scheduling.recordStart(),
+        limitFailure(LIMIT_WITHOUT_TIME),
+      )
+      assert.equal(result, 'paused')
+      assert.deepEqual(
+        [stored().until, stored().source, stored().hits, stored().relimits, stored().cleared],
+        [UNTIL, 'reset', 1, 0, false],
+      )
+    }
+    assert.equal(store.getState().paused, false)
+
+    r.scheduling.recordSuccess()
+    assert.equal(store.getState().usageLimit, null)
+  })
+
+  it('takes a reset the refused review states, and is back to 15 minutes after a passed reset', async () => {
+    const r = setup()
+    waiting()
+    await firstCheck(r)
+    enqueue(1)
+    const claimed = store.claimNext(r.clock.now())
+    assert.ok(claimed)
+    r.scheduling.onFailure(claimed.id, r.scheduling.recordStart(), limitFailure(SESSION_LIMIT))
+    const until = stored().until
+    assert.equal(until, at('2026-11-25T23:45:00Z') + RESET_MARGIN_MIN_MS)
+    // the reset passes, the check is answered and the review is refused again: an ordinary re-limit
+    r.clock.set(until)
+    assert.equal((await r.scheduling.nextAction()).action, 'run')
+    const again = store.claimNext(until)
+    assert.ok(again)
+    r.scheduling.onFailure(again.id, r.scheduling.recordStart(), limitFailure(LIMIT_WITHOUT_TIME))
+    assert.equal(stored().relimits, 1)
+    assert.equal(stored().early, undefined)
+  })
+
+  it('writes one history line when a check the owner asked for is still limited or unanswered', async () => {
+    const r = setup()
+    waiting()
+    const hit = classifyUsageLimit("You've hit your weekly limit")
+    assert.ok(hit)
+    r.checks.script = [{ kind: 'limited', hit }, { kind: 'failed' }, { kind: 'failed' }]
+    for (const minute of [1, 3]) {
+      r.clock.set(NOON + minute * MIN)
+      store.patchState({ usageLimit: { ...stored(), asked: true } })
+      await r.scheduling.nextAction()
+      await r.scheduling.nextAction()
+    }
+    assert.deepEqual(r.conditions, [
+      { kind: 'usage-limit-asked', result: 'limited', until: UNTIL },
+      { kind: 'usage-limit-asked', result: 'failed', until: UNTIL },
+    ])
   })
 })

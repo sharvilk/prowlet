@@ -34,6 +34,7 @@ import type { Clock, Rng } from './ports.js'
 import type { EngineFailure } from './engineTypes.js'
 import type { InteractiveState } from './interactive.js'
 import type { Limits } from './limits.js'
+import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
@@ -108,6 +109,8 @@ export type SchedulingCondition =
   | { kind: 'usage-limit-answered-early'; stated: boolean }
   /** An early check hit a limit with another reset than the stored one, and the wait took it. */
   | { kind: 'usage-limit-reset-moved'; until: number }
+  /** A check the owner asked for did not end the wait, which still ends at `until`. */
+  | { kind: 'usage-limit-asked'; result: 'limited' | 'failed'; until: number }
   /** What the check at the end of a usage-limit wait found; `until` is the next try or the new pause's end. */
   | {
       kind: 'usage-limit-check'
@@ -172,10 +175,10 @@ export function createScheduling(deps: {
   /** Draws the random part of the wait after a stated reset. */
   rng: Rng
   /**
-   * The small check at the end of a usage-limit wait. Without it (the `status` command) the scheduler
-   * only says the check is due and never runs one.
+   * The small check of a usage-limit wait, on the model given (null for Claude's default). Without it
+   * (the `status` command) the scheduler only says the check is due and never runs one.
    */
-  clearCheck?: (signal?: AbortSignal) => Promise<ClearCheck>
+  clearCheck?: (model: string | null) => (signal?: AbortSignal) => Promise<ClearCheck>
   /** A stop request: it ends a running check, and a check it ended changes nothing. */
   stop?: AbortSignal
   /** Ignore the saved request-reserve hold: `status` sets it when no service is running, so a hold a killed one left says nothing. */
@@ -246,13 +249,35 @@ export function createScheduling(deps: {
     })
   }
 
+  /**
+   * The check must ask a model the limit covers, or it answers while reviews are refused: the model the
+   * limit names, else the one the most demanding pass runs on (the trace, else the tie-break).
+   */
+  const checkModels = (pause: UsagePause): (string | null)[] => {
+    if (pause.scope === 'opus') return ['opus']
+    const review = deps.review ?? DEFAULT_REVIEW_SETTINGS
+    const judge = review.trace
+      ? review.traceModel
+      : review.lensesDisagree === 'tiebreak'
+        ? review.tiebreakModel
+        : null
+    const demanding = judge ?? config.reviewModel
+    // a plan without the demanding model still runs reviews, so its failed check is asked again on theirs
+    return demanding === config.reviewModel ? [demanding] : [demanding, config.reviewModel]
+  }
+
   /** Runs the check; a failure to run it is a failed check. */
-  const ask = async (check: (signal?: AbortSignal) => Promise<ClearCheck>): Promise<ClearCheck> => {
-    try {
-      return await check(deps.stop)
-    } catch {
-      return { kind: 'failed' }
+  const ask = async (pause: UsagePause): Promise<ClearCheck> => {
+    let result: ClearCheck = { kind: 'failed' }
+    for (const model of checkModels(pause)) {
+      try {
+        result = (await deps.clearCheck?.(model)(deps.stop)) ?? result
+      } catch {
+        result = { kind: 'failed' }
+      }
+      if (result.kind !== 'failed' || deps.stop?.aborted === true) break
     }
+    return result
   }
 
   /**
@@ -261,8 +286,7 @@ export function createScheduling(deps: {
    * The time is stored before the check starts, so a service that keeps dying does not check at every start.
    */
   const earlyCheck = async (): Promise<void> => {
-    const check = deps.clearCheck
-    if (check === undefined) return
+    if (deps.clearCheck === undefined) return
     const started = clock.now()
     const pause = storedPause()
     if (!earlyCheckDue(pause, started) || pause === null) return
@@ -270,15 +294,27 @@ export function createScheduling(deps: {
     if (config.quietHours !== null && inQuietHours(started, config.quietHours, config.timeZone))
       return
     store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started } })
-    const result = await ask(check)
-    if (deps.stop?.aborted === true || result.kind === 'failed') return
+    const result = await ask(pause)
+    if (deps.stop?.aborted === true) return
     // Read again: `resume` may have written while Claude was asked, and another limit is not this one.
     const current = storedPause()
     if (current === null || current.at !== pause.at || current.cleared) return
     const now = clock.now()
+    const askedAndStill = (found: 'limited' | 'failed'): void => {
+      if (pause.asked !== true) return
+      deps.onCondition?.({ kind: 'usage-limit-asked', result: found, until: current.until })
+    }
+    if (result.kind === 'failed') return askedAndStill('failed')
     if (result.kind === 'answered') {
       store.patchState({
-        usageLimit: { ...withoutAsk(current), until: now, cleared: true, failedChecks: 0 },
+        usageLimit: {
+          ...withoutAsk(current),
+          until: now,
+          cleared: true,
+          failedChecks: 0,
+          early: (current.early ?? 0) + 1,
+          wasUntil: current.until,
+        },
       })
       deps.onCondition?.({
         kind: 'usage-limit-answered-early',
@@ -294,7 +330,9 @@ export function createScheduling(deps: {
       previous: null,
       rng,
     })
-    if (seen.source !== 'reset' || seen.resetText === current.resetText) return
+    if (seen.source !== 'reset' || seen.resetText === current.resetText) {
+      return askedAndStill('limited')
+    }
     store.patchState({
       usageLimit: {
         ...current,
@@ -310,11 +348,8 @@ export function createScheduling(deps: {
   }
 
   /** What the check at the end of a wait found, applied to the stored pause. */
-  const settleCheck = async (
-    pause: UsagePause,
-    check: (signal?: AbortSignal) => Promise<ClearCheck>,
-  ): Promise<void> => {
-    const result = await ask(check)
+  const settleCheck = async (pause: UsagePause): Promise<void> => {
+    const result = await ask(pause)
     // A stop request ended the check: it says nothing about the seat, so nothing is recorded.
     if (deps.stop?.aborted === true) return
     const now = clock.now()
@@ -373,7 +408,7 @@ export function createScheduling(deps: {
           resetText: pause.resetText,
         }
       }
-      await settleCheck(pause, deps.clearCheck)
+      await settleCheck(pause)
       return decide(input(interactive))
     },
 

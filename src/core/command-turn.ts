@@ -597,6 +597,11 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
         `a check found another reset for the usage limit: paused until ${formatLocal(condition.until, zone)}; ${MAY_BE_SOONER}`,
       )
       return
+    case 'usage-limit-asked':
+      note(
+        `you asked: ${condition.result === 'limited' ? 'Claude is still at its usage limit' : 'the check got no answer from Claude'}; still waiting until ${formatLocal(condition.until, zone)}; ${MAY_BE_SOONER}`,
+      )
+      return
     case 'usage-limit-check': {
       const until = condition.until === null ? '' : formatLocal(condition.until, zone)
       note(

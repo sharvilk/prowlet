@@ -750,12 +750,19 @@ reset that Claude stated, or for a growing time when it stated none. The limit c
 Claude account, or your limit changes. So while it waits, PRowlet asks Claude for one word 15 minutes after the limit
 was seen, and every 15 minutes after that, whether or not a review is queued:
 
-- Claude answers: the wait is over, and reviews start by your usual rules. The history says so.
+- Claude answers: the wait is over, and reviews start by your usual rules. The history says so. If the next review is
+  refused anyway, PRowlet goes back to waiting for the stated reset and checks less often: the gap doubles each time
+  (30 minutes, 1 hour, 2, then every 4 hours) until a review works or the reset passes. That does not count towards
+  PRowlet pausing itself.
 - Still limited: PRowlet goes on waiting. When the message states another reset (another account has its own), the wait
   takes that one. These checks never count towards PRowlet pausing itself.
 - Anything else (no network, for one): nothing changes, and it asks again 15 minutes later.
 
-`prowlet resume` asks at once (at most once a minute), and ends your pause too if you made one. In the menu bar it is
+The question goes to the model the limit names, else to the model of your reviews' most demanding pass (the trace, on
+`opus` unless you changed it), and to the review model when that one gives no answer.
+
+`prowlet resume` asks at once (at most once a minute), and ends your pause too if you made one. If Claude is still
+limited, `prowlet log` says so. In the menu bar it is
 **Check now**. No check runs while reviews are paused, in quiet hours or while a review runs.
 
 ## The inbox and its JSON
@@ -862,7 +869,7 @@ An item of `needsYou` or `recent`:
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
 | `breaker` | `{ until }` or null | reviews failed in a row; `until` is ISO 8601 text, or null while the next review is the test |
-| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks made every 15 minutes |
+| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks PRowlet keeps making |
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |

@@ -47,7 +47,7 @@ export async function pauseCommand(context: CommandContext): Promise<number> {
 
 /** When Claude is asked and what follows, for a `resume` during a usage-limit wait. */
 function checkSentence(when: string): string {
-  return `${when} whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and checks every 15 minutes`
+  return `${when} whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps checking`
 }
 
 export async function resumeCommand(context: CommandContext): Promise<number> {

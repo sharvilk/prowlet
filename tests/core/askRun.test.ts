@@ -492,7 +492,7 @@ describe('the usage limit', () => {
     const done = failed(result, 'usage_limit')
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles). It may be sooner: PRowlet checks every 15 minutes, and `prowlet resume` checks now.",
+      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
     assert.equal(world.runs.length, 0)
     assert.equal(world.github.calls.length, 0)
@@ -509,7 +509,7 @@ describe('the usage limit', () => {
     const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 2026-12-02 07:30 (America/Los_Angeles). It may be sooner: PRowlet checks every 15 minutes, and `prowlet resume` checks now.",
+      "Claude's usage limit is reached; try again after 2026-12-02 07:30 (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
   })
 
@@ -1198,7 +1198,7 @@ describe('last fix round', () => {
     )
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 2026-12-02 02:30 (America/Los_Angeles). It may be sooner: PRowlet checks every 15 minutes, and `prowlet resume` checks now.",
+      "Claude's usage limit is reached; try again after 2026-12-02 02:30 (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
   })
 
