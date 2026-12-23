@@ -187,6 +187,7 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       assert.deepEqual(
         run.envNames.filter((n) => n !== '__CF_USER_TEXT_ENCODING'),
         [
+          'CLAUDE_CODE_PROMPT_CACHE_TTL',
           'GIT_CONFIG_COUNT',
           'GIT_CONFIG_KEY_0',
           'GIT_CONFIG_KEY_1',

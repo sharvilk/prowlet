@@ -392,7 +392,8 @@ one pass    turn 1            turn 2            turn 3 ...
 
 It changes no prompt, no model and no answer. Each read starts the five minutes again, so only a single turn longer than
 that would write its prompt a second time. The owner's own `promptCacheTtl` setting does not apply to a pass, and a
-`CLAUDE_CODE_PROMPT_CACHE_TTL` in the shell the service starts from never reaches it. With an API key, or past the plan's
+`CLAUDE_CODE_PROMPT_CACHE_TTL` in the shell the service starts from never reaches it. One in the `env` block of the
+owner's Claude settings does: Claude Code puts that block over the environment it was started with. With an API key, or past the plan's
 included usage, Claude Code already uses five minutes, so nothing changes there.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
