@@ -135,6 +135,7 @@ sensitive_files = "post"             # "post" (default): a change to workflows, 
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
 read_docs_and_tests = true           # true (default): when the full-read guard would hold an approval and every unread file is an ordinary documentation or test file, one small pass opens just those; false: off (allowed on owner/*)
+first_review_wait_minutes = 5        # whole minutes, 0 to 30 (default 5): a first review waits until its head has stood still this long; 0 starts at once (allowed on owner/*; see the first-review wait below)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 # A request for changes is made only where an exact entry says `request_changes = true` with `publish = "post"` (see
@@ -334,7 +335,7 @@ a session is open, in this order, and returns the first that applies:
 | 1 | a job is `reviewing` | wait, `already-running` | no time: when it ends |
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
-| 2 | nothing is `queued` | `idle` | |
+| 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
 | 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end |
 | 3 | a rate-limit signal that was not a usage limit holds reviews (below) | wait, `throttle` | the hold's end |
 | 3 | the request reserve is holding the background reads (see "The request reserve" under "Rate limits"); `status` ignores a saved hold when the service is not running | wait, `request-reserve` | GitHub's hourly reset |
@@ -644,6 +645,38 @@ for no cap`) that `init` and `doctor` will show; the waits are shown by `describ
 2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews started today" (only when `max_reviews_per_day` is set), "waiting until ...: a
 Claude Code session is open (checked again soon)". A `review_model` that is not a plain model name is the issue `'schedule.review_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"`. No alerts exist.
 
+### The wait before a first review (`firstReviewWait.ts`)
+
+```text
+ job queued for a head ──► ready at  min( job.createdAt + first_review_wait_minutes * 60000,
+   createdAt = when PRowlet               pr_checks.first_seen_at + 30 minutes )
+   first recorded that head
+        │                                 waits only while: state queued, not a follow-up (rereview),
+        │ a new head is a new job,        not promoted (owner asked), asked = 0, the repository is still
+        │ so its clock restarts           allowed, first_review_wait_minutes > 0
+        ▼
+ firstReviewWaits(store, watch, now) ──► { until: jobId -> ready-at, ids, earliest }   (nothing kept between calls)
+        ├─ scheduling.ts: the queued count excludes these jobs; with none ready, `decide` returns wait `first-review-wait`
+        ├─ watcher.ts claimReviewJob: store.claimNext(now, ids) leaves them in the queue (`id NOT IN` the skipped ids)
+        └─ status, the pull request page and the terminal UI: "waiting for the head to stand still (N min left)"
+```
+
+The decision reads only stored times: `jobs.created_at` (the clock of the head's own job, so a restart cannot reset it)
+and `pr_checks.first_seen_at` (the pull request's first sighting, for the ceiling). There is no timer or map per pull
+request: the scheduler asks again at its own pace, and a waiting job's turn comes back by itself when the time passes.
+A dry run (`createScheduling({ dry })`, `claimReviewJob(deps, true)`) never waits. A job stamped after `now` (the clock was set
+back) does not wait. The pull request's first sighting is read under the job's repository key; `pr_checks` is keyed by the
+name the pull request was listed under, which differs only after a repository rename, and then the lookup finds nothing and
+the ceiling counts from the head's own job. A force-push undone brings back a head whose job row is reused, so it does not
+wait again. The ceiling is the constant `FIRST_REVIEW_CEILING_MS` (30 minutes), also the largest `first_review_wait_minutes`; it is
+not a setting because a longer one would only starve a busy pull request. Nothing about a waiting job reaches the
+history. A pull request that closes, is merged or leaves the owner's list while its job waits has the job dropped by the
+same refusal that drops any waiting job (see "A refusal after queueing"); a job whose repository left the allow-list
+does not wait, so the claim drops it at once. A job put back after a failed claim or a usage limit has an old
+`created_at`, so it never waits again. Follow-ups, owner-asked reviews and `first_review_wait_minutes = 0` bypass the wait
+entirely, so those paths are exactly what they were. The wait only delays the claim: what a review reads, decides and
+posts is unchanged, and a follow-up keeps `[rereview] quiet_minutes`.
+
 ## The loop behind `prowlet start` (`loop.ts`)
 
 A state machine over injected effects: the clock, `sleep` (which a stop request ends early), the watch pass, the scheduler's
@@ -857,6 +890,75 @@ When a read fails the error is thrown and the job leaves the claim:
   notification row in the same transaction, with the fixed sentence `The review could not start: PRowlet could not
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
+
+## A review stops when its head moved (`headWatch.ts`, `panel.ts`, `budget.ts`)
+
+A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
+still the commit under review. When the head moved and the review has spent less than half of its budget, the review
+stops there and its pull request goes to the new head; the passes that would have followed are never paid for. Before
+this a review whose head moved ran every pass and was thrown away at the publish step.
+
+```text
+ pass 1 ─► [spent less than half?] ─ no ─► pass 2 ─► ... (as always; the publish step still looks at the head)
+                 │ yes
+                 ▼
+          GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
+                 │ another head
+                 ▼
+          the panel returns `head-moved` (spend so far kept) ─► the job ends `superseded`, nothing is posted,
+          one history line, the pull request is marked pending ─► the next pass queues the new head
+```
+
+- **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
+  request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed on the `deadlines` port, kept
+  apart from the loop's pacing sleeper; when it elapses, the request and the timer are ended): with GitHub hanging, ten
+  boundaries cost about 50 seconds in all, not ten 30-second reads. PRowlet holds no newer head of its own while a
+  review runs (the poll and the review take turns in one process), so a local source would always say "not moved". The
+  question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. At most one
+  request goes out per pass boundary, and none once half the budget is spent.
+- **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
+  the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
+  `head.sha` is not a 40-digit or 64-digit commit id (the two the claim accepts) counts as "not moved".
+- **The half-budget guard.** With `review_budget_usd` set, the review is past half when the dollars it has spent are at
+  least half of the budget. With no budget, the guard uses the passes' weights from `budget.ts`: the weight of the passes
+  that ran against the weight of those that ran plus those still to come (`halfSpent`; the passes still to come always
+  count the cross-examination and the verifier, and the tie-break while `lenses_disagree` is `tiebreak`). Worked for the
+  trace, the three always-on lenses, the cross-examination and the verifier, with `lenses_disagree = "hold"` (weights
+  4, 3, 2, 2, 1.5, 2: 14.5 in all): at the boundary after the trace that is 4 of 14.5, so a review is stopped there;
+  at the boundary before the intent lens, after the trace and the correctness lens, it is 7 of 14.5 and the review is
+  still stopped; before the security lens, after the trace, the correctness lens and the intent lens, it is 9 of 14.5
+  and the review finishes. With the tie-break on (weight 2) or the risk lens (weight 2) the total is larger and the
+  guard stops a review a little later. The guard is what keeps a pull request that is pushed to every few minutes from
+  starving: a review that has done most of its work finishes and posts, and the publish step still refuses a moved head.
+- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag
+  or its ask count above 0, carried to the claimed job as `ownerAsked`: a row saved again after a refusal was lifted
+  keeps its ask count but is not always promoted, and the ask must not be lost) and a dry run are never stopped by this
+  rule; they run as before.
+- **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
+  returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed
+  and the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the
+  passes that ran (outcome `stopped`), the job is retired `superseded` (not a failure, never counted by the circuit
+  breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
+  `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a
+  stopped review, unlike an abort, which gives it back: the review used the owner's Claude seat, so it counts as a
+  review started, and the new head's review counts again.
+  `prowlet status`, `queue` and the window show it like any superseded review. A stop is not a success: it does not
+  reset the breaker's failure streak, the usage-limit repeat count or the throttle streak, which a review that ran to
+  its end resets.
+  If the owner stops PRowlet just as the answer arrives, the owner's stop wins: the job goes back as for any stop, and
+  the run exits as stopped.
+- **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
+  (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
+- **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
+  (`the pull request moved on during the review, so the review was stopped`); it exists only between the panel and the
+  run loop and is never stored as a job's failure.
+- **What the new head waits for.** Nothing new: the next pass reads the pull request, queues the new head, and the head
+  follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
+- **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
+  "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
+- **Resource impact.** One timer and one controller per question, both given back when it ends (the deadline's timer is
+  ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
+  stays in the way is bounded by the guard above.
 
 ## A killed service's leftovers (`passRecovery.ts`)
 
@@ -1652,7 +1754,7 @@ not read by the policy.
 | `dependency-manifest` | `package.json`, `requirements*.txt`, `requirements.in`, `constraints.txt`, `environment.yml`, `bunfig.toml`, `.bunfig.toml`, `build.sbt`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Gemfile`, `pom.xml`, `*.csproj`, `.npmrc`, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `.yarn/releases/`, `.yarn/plugins/`, `.yarn/cache/`, `.yarn/sdks/`, `.pnp.cjs`, `.pnp.loader.mjs`, and the build-tool wrappers and registry config: `gradle/wrapper/`, `gradlew`, `.mvn/`, `mvnw`, `.cargo/config.toml`, `NuGet.config`, `conanfile.py`, `conanfile.txt`, `gems.rb`, `gems.locked`, `Package@swift-<version>.swift` at any depth, a `.scala` file directly under a `project/` folder at any depth, unless the path has a `src` folder (sbt build definitions: `backend/project/Dependencies.scala` is one, `src/main/scala/project/Model.scala` is not), and the version catalogs and requirement folders: `gradle/*.versions.toml`, `requirements/*.txt`, `requirements/*.in` |
 | `lockfile` | a lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `go.sum`, `poetry.lock`, `Gemfile.lock`, `deno.lock`, `mix.lock`, `Package.resolved`, `gradle.lockfile`, `pdm.lock`, `paket.lock`, `conan.lock`, `Gopkg.lock`, `packages.config`, `go.work.sum`, `gradle/verification-metadata.xml`, and any `*.lock`, `*.lockfile`, `*-lock.json`, `*-lock.yaml` or `*-lock.yml`) unless its change is hashes-only |
 | `repository-settings` | `CODEOWNERS` anywhere, `dependabot.yml`, `renovate.json`, `.renovaterc`, `.renovaterc.json`, `.gitmodules`, `.gitattributes`, `.github/settings.yml`, `.github/settings.yaml`, `.renovaterc.json5`, `.github/rulesets/`, `.mergify/`, `.mergify.yml`, `.github/mergify.yml`, `.kodiak.toml` (merge bots). A bare `settings.yml` elsewhere is not on the list |
-| `review-instructions` | `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `SKILL.md`, `AGENT.md`, `QWEN.md`, `WARP.md`, `CRUSH.md`, `AGENTS.override.md`, `.mcp.json` at any depth, anything under `.claude/`, `.cursor/` (so `.cursor/rules/`), `.clinerules/`, `.windsurf/` or `.gemini/`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/instructions/`, `.github/prompts/`, `.github/agents/`, `.github/chatmodes/`, `.github/copilot-instructions.md`, `.vscode/mcp.json` (Claude Code, Bun and the other tools load these files on their own) |
+| `review-instructions` | `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `SKILL.md`, `AGENT.md`, `QWEN.md`, `WARP.md`, `CRUSH.md`, `CONVENTIONS.md` (Aider's conventions file), `AGENTS.override.md`, `.mcp.json` at any depth, anything under a `memory-bank/` folder (Cline's memory bank; the match ignores case, like the rest of the table, and holds a `memory-bank/` folder in application code too, such as `src/memory-bank/x.ts`, which fails toward the owner's approval, the policy's direction; `docs/memory-bank-guide.md`, `docs/my-memory-bank/x.md` and `CONVENTIONS.txt` are not on the list), `.aider.conf.yml` at any depth (the file that makes Aider load `CONVENTIONS.md` through `read:`, and whose `test-cmd` and `lint-cmd` run shell commands; `docs/aider.conf.yml.md` is not on the list), `.aider.model.settings.yml` at any depth (Aider reads it on its own, and its `extra_params` go into the model call, so a change could redirect where the code and the prompt are sent; `aider.model.settings.yml` without the dot is not on the list), anything under `.cline/` (Cline's current home for rules, skills and hooks, which run commands; `.clinerules/` is the older layout), anything under `.agents/skills/` at any depth (Cline reads project skills there; the rest of `.agents/` is not on the list, because the docs name nothing else in it), anything under a `cline_docs/` folder (where the first Cline memory-bank instructions kept the bank; Cline's current docs no longer mention the name, so it is held to be safe), anything under `.claude/`, `.cursor/` (so `.cursor/rules/`), `.clinerules/`, `.windsurf/` or `.gemini/`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/instructions/`, `.github/prompts/`, `.github/agents/`, `.github/chatmodes/`, `.github/copilot-instructions.md`, `.vscode/mcp.json` (Claude Code, Bun and the other tools load these files on their own, or, for `CONVENTIONS.md` and a memory bank, when the tool's settings tell it to: Aider loads `CONVENTIONS.md` only through `/read`, `--read` or `read:` in `.aider.conf.yml`, and Cline reads its memory bank because its custom instructions say so) |
 | `migration` | `migrations/`, `db/migrate/`, `sql/ddl/`, `sql/dml/`, `prisma/migrations/`, `alembic/` |
 | `secrets` | `.env*`, `*.pem`, `*.key`, `id_rsa`, `credentials`, `credentials.*`, `secret.*`, `secrets.*`, data files with `secret`, `secrets`, `credential` or `credentials` in the name (`.json`, `.yaml`, `.yml`, `.toml`, `.env`, `.ini`, `.txt`, `.properties`), `*-secrets.yaml`, `*-secrets.yml`, `.pgpass`, `.htpasswd`, `.sops.yaml` |
 | `infrastructure` | `*.tf`, `*.tfvars`, `Dockerfile*`, `docker-compose*.yml`, `k8s/`, `serverless.yml`, `serverless.yaml`, `serverless.ts`, `serverless.js`; `helm/`, `charts/` and `infra/` only at the top of the repository or under a folder whose `Chart.yaml` is among the changed files (so `src/charts/` is not on the list). A document in an infrastructure folder is let through only from an allow-list: a Markdown (`.md`) or reStructuredText (`.rst`) file whose base name is `README`, `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY` (case ignored), or that sits under a folder named `docs` or `doc` (case ignored). The extension is checked as written in the diff, before any case folding, and must be lower-case `.md` or `.rst` on every side of a rename: Ansible skips only a lower-case `.md`, `.rst` or `.txt` in an inventory or module folder (any folder `ansible.cfg` names), so `.markdown`, `.adoc`, `.asciidoc`, `README.MD` and `HISTORY.RST` stay held. So `infra/README.md` is not infrastructure, but `infra/notes.md` and `charts/app/config/app.md` are. Only the folder rules are lifted for it, and every other kind keeps its rule (`infra/AGENTS.md` is still an agent's instruction file, `.github/workflows/README.md` is still a workflow, `secrets/README.md` still a secret, `db/migrations/README.md` still a migration). A rename between a document and anything else is judged as if the document were not one, so a rename out of or into an infrastructure folder counts as the something else. A Helm chart is detected by a changed `Chart.yaml` (the folder holding it) or by a `helm` or `charts` folder (the folder itself or the one under it); in a detected chart only the `README` at the chart's own root is let through, because a chart's `.Files` reads every other file in it. Known limit: a chart the code cannot detect can have a file approved: a `README` within one folder of a `helm` or `charts` folder that is itself the chart (`helm/docs/README.md`), or a README or `docs/` file of a chart under another folder such as `k8s/` whose `Chart.yaml` is unchanged (`k8s/app/docs/x.md`); Helm reads such a file only when a template reads it, and then as data. The lift also stops for the folders the code names: a document under `template/`, `templates/`, `crds/`, `files/`, `roles/`, `group_vars/`, `host_vars/`, `.terraform/` or a folder whose name ends in `.d` (a chart's `templates/deploy.md` is rendered as a manifest; logrotate reads every file in `logrotate.d/` as configuration) stays infrastructure, and so does anything under an `inventory`, `inventories`, `library`, `module_utils`, `roles`, `group_vars`, `host_vars` or `*_plugins` folder, `docs/` included. These folder lists are a second net under the allow-list; a folder a tool loads under another name (one `ansible.cfg` names) is covered only by the extension rule. And it holds only for a regular file: the diff's mode of every side of the change (`new file mode`, `deleted file mode`, `old mode`/`new mode`, the `index` line) must be `100644`, so an executable, a link, a submodule, or a file whose mode the diff does not give (a pure rename has no mode line) keeps the folder rule. An executable document (`100755` on any side) is `auto-run` in any folder |
@@ -3586,6 +3688,7 @@ sensitive_files = "post"       # "hold": a change to sensitive files goes to you
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 read_docs_and_tests = true     # false: no small pass opens unread documentation and test files before the full-read guard decides (default true)
+first_review_wait_minutes = 5  # 0 to 30: how long a new head must stand still before its first review (0: at once)
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -6653,7 +6756,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
-| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
+| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |
+| `headWatch.ts` | `headWatch`: the conditional read of a pull request's head that a running review makes between its passes |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |

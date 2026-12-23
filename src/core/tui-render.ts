@@ -16,6 +16,7 @@
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
 import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
+import { stillHeadWords } from './stateWords.js'
 import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
 import { entriesOf, pullKey, selectedRow } from './tui-state.js'
@@ -606,7 +607,8 @@ export const reviewNowWords = (review: ReviewNow): string => {
       : review.held === 'usage_limit'
         ? ' (waiting for the usage limit to reset)'
         : ''
-  return `Queued for review · place ${review.place}${held}`
+  const still = review.waitMinutes === undefined ? '' : ` · ${stillHeadWords(review.waitMinutes)}`
+  return `Queued for review · place ${review.place}${held}${still}`
 }
 
 const labeled = (label: string, value: string, width: number): Line[] => {

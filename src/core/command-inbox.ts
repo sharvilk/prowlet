@@ -19,6 +19,7 @@
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox } from './views.js'
 import type { HealthView, InboxItem, InboxView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
@@ -33,7 +34,16 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
     const { clock, app } = context.ports
     const now = clock.now()
     const zone = config.schedule.timeZone
-    const view = readInbox(store, await app.lock.inspect(), zone, now, config.schedule.dailyCap)
+    const view = readInbox(
+      store,
+      await app.lock.inspect(),
+      zone,
+      now,
+      config.schedule.dailyCap,
+      undefined,
+      [],
+      firstReviewWaits(store, config.watch, now).until,
+    )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
   })

@@ -129,6 +129,7 @@ const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {
   'bad-cross': 'other',
   'checkout-failed': 'other',
   'pull-request-moved': 'other',
+  'head-moved': 'other',
   'too-big': 'big',
   'prompt-too-large': 'big',
   'sanitize-failed': 'other',

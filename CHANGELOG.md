@@ -32,6 +32,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A review that nobody asked for by hand now stops when its pull request gets a new commit. Before each pass after the
+  first, PRowlet asks GitHub once (a free "not modified" answer while nothing changed) whether the head is still the one
+  under review; if it moved and the review has spent less than half of its budget (`review_budget_usd`, or, with none
+  set, less than half of its expected work), the review ends there, posts nothing, keeps its cost in `prowlet usage`,
+  and the new commit is reviewed instead. Before, such a review ran every pass and was thrown away at the end. The log
+  shows one line, `stopped: the head moved to <commit> during the review`. A review you asked for (`prowlet review`,
+  Review now, asking again) and a dry run are never stopped this way, a review past half its budget finishes as before,
+  and a check that cannot reach GitHub never stops a review.
+
 - A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
   does not set `lowered_holds_approval`. Such a review is posted as a Comment, or kept as a private draft where the
   repository does not post, instead of an approval. The posted Comment says only that approving is left to the
@@ -69,6 +78,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
   sensitive files never wait this way. Of the maintainer's 42 recorded reviews, 1 would have waited and would have
   been approved with its comments once its checks passed. A review whose only findings are minor questions is not
   held this way; it stays a Comment.
+- `CONVENTIONS.md` (Aider's conventions file) and every file under a `memory-bank/` folder (Cline's memory bank) are
+  now treated like `AGENTS.md`: a change to one needs your own approval, and the extra pass that opens unread
+  documentation files never counts them as plain documentation. The names match in any letter case, and a
+  `memory-bank/` folder inside application code is held too, which errs toward your own approval. A change to
+  `.aider.conf.yml` is held as well: it is the file that makes Aider load `CONVENTIONS.md`, and it can run commands.
+  So are `.aider.model.settings.yml` (its `extra_params` go into the model call), anything under `.cline/` (Cline's
+  rules, skills and hooks, which run commands), anything under `.agents/skills/` (skills Cline reads) and anything
+  under `cline_docs/` (the folder the first Cline memory-bank instructions used). Other names, such as
+  `docs/memory-bank-guide.md` and `CONVENTIONS.txt`, are unchanged.
+- A first review now waits until the pull request's head has stood still for 5 minutes, and never longer than 30
+  minutes from when PRowlet first saw the pull request. A push of a new head in that time starts the wait again (a head PRowlet already had, such as a force-push undone, does not wait a second time), so a burst of
+  pushes gets one review of the last head instead of a review that is overtaken. A review you ask for yourself
+  (`prowlet review`, Review now) starts at once, and a follow-up after a push keeps its own `quiet_minutes`.
+  `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
+  The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
+  reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
 
 ## [0.1.0-beta.15] - 2026-12-21
 

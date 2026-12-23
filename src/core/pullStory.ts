@@ -293,7 +293,13 @@ export function pullStory(
       : stateWords({
           state: view.review?.state === 'reviewing' ? 'reviewing' : newest.state,
           ...(view.review?.state === 'queued'
-            ? { place: view.review.place, held: view.review.held ?? null }
+            ? {
+                place: view.review.place,
+                held: view.review.held ?? null,
+                ...(view.review.waitMinutes === undefined
+                  ? {}
+                  : { waitMinutes: view.review.waitMinutes }),
+              }
             : {}),
           failure: newest.failure,
           commit: shortSha(newest.headSha),

@@ -39,6 +39,7 @@ export type FailureKind =
   | 'bad-cross'
   | 'checkout-failed'
   | 'pull-request-moved'
+  | 'head-moved'
   | 'too-big'
   | 'prompt-too-large'
   | 'sanitize-failed'

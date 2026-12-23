@@ -37,7 +37,7 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
-import { passBudgetUsd } from './budget.js'
+import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
 import type { Coverage } from './coverage.js'
@@ -144,6 +144,12 @@ export type PanelOptions = {
    * null for no budget: no pass is given `--max-budget-usd` and each keeps only its time limit.
    */
   totalBudgetUsd: number | null
+  /**
+   * Asked before each pass after the first, while the review has spent less than half of its budget: the new head's
+   * commit id when the pull request's head moved on, null when it did not or could not be read. A commit id ends the
+   * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
+   */
+  headMoved?: () => Promise<string | null>
   lensTimeoutMs: number
   topupTimeoutMs: number
   crossTimeoutMs: number
@@ -304,6 +310,7 @@ const LENSES: readonly LensName[] = [...ALWAYS_ON_LENSES, RISK_LENS]
  */
 const HARD_OPTIONAL_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
+  'head-moved',
   'outside-read',
   'forbidden-tool',
   'prompt-too-large',
@@ -771,6 +778,39 @@ async function runPasses(
       }
   > {
     const total = options.totalBudgetUsd
+    // Between passes, a review that has spent less than half of its budget stops when its head moved on. Nothing has
+    // been started for this pass, so there is nothing to end and nothing more to pay.
+    if (
+      options.headMoved !== undefined &&
+      passUsage.length > 0 &&
+      request.signal?.aborted !== true &&
+      !halfSpent({
+        totalUsd: total,
+        spentUsd,
+        ran: passUsage.map((used) => used.pass),
+        ahead,
+      })
+    ) {
+      let moved: string | null = null
+      try {
+        moved = await options.headMoved()
+      } catch {
+        // a head that cannot be read is a head that did not move
+      }
+      if (moved !== null) {
+        return {
+          ok: false,
+          failure: {
+            kind: 'head-moved',
+            detail: 'the pull request moved on during the review',
+            ...(spentUsd > 0 ? { spentUsd } : {}),
+          },
+          chargedUsd: 0,
+          forbiddenRefused: 0,
+          record: { pass, costUsd: 0, readCalls: 0, forbiddenRefused: 0, outsideRefused: 0 },
+        }
+      }
+    }
     const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
     const ran = await runPass(
       deps,
