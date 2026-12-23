@@ -16,7 +16,7 @@
 //   0    answered
 //   1    failed or refused: any failure reason, not reviewed, an ask already pending, the service not running (or a
 //        one-off command such as `run --once` holds the lock instead), the service on another version, a question
-//        cancelled somewhere else, a question that is no longer in the state database
+//        cancelled somewhere else, a question that is no longer in the state database, `asks_per_day` used up
 //   2    a usage mistake: a bad reference, a missing question, a repository not on the allow-list
 //   3    still working: the wait (`ask_minutes` plus one minute) ran out; the question keeps running in the service
 //   130  cancelled with Ctrl-C (129 and 143 for a closed terminal and `kill`): one conditional update of this question's
@@ -86,6 +86,8 @@ export const SERVICE_UNREADABLE =
   'the background service recorded a version PRowlet cannot read; run prowlet restart'
 export const busySentence = (label: string): string =>
   `an ask is already running for this pull request; wait for it or see prowlet ask ${label} --history`
+export const dayLimitSentence = (limit: number, resetsAt: number, zone: string): string =>
+  `today's limit of ${limit} ${limit === 1 ? 'question' : 'questions'} is used up (asks_per_day under [limits] in config.toml); the count starts again at ${formatLocal(resetsAt, zone)} (${zone})`
 export const GONE = 'the question is no longer in the state database'
 export const historyCut = (shown: number): string =>
   `older questions are not shown: this list stops at the newest ${shown}`
@@ -352,6 +354,7 @@ async function ask(
   if (made.kind === 'not_ready') return refuse(made.sentence)
   if (made.kind === 'empty') return usage(context, SYNOPSIS)
   if (made.kind === 'busy') return refuse(busySentence(label))
+  if (made.kind === 'day_limit') return refuse(dayLimitSentence(made.limit, made.resetsAt, zone))
   // `not_allowed` was refused above, before the history was looked at.
   if (made.kind !== 'asked') return EXIT_USAGE
   const { id, askedAt: startedAt } = made

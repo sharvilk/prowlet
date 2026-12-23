@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { MAX_TURNS_JSON_CHARS } from '../../src/core/chatTurns.js'
 import type { ChatTurn, TurnOutcome } from '../../src/core/chatTurns.js'
+import { AskWindows } from '../../src/core/askWindows.js'
 import { openWindow, windowActions } from '../../src/core/command-window.js'
 import { resolveConfig } from '../../src/core/config.js'
 import {
@@ -16,6 +17,7 @@ import {
   SESSION_COOKIE,
   SESSION_LABEL,
   SESSION_SLIDE_MS,
+  SESSION_TTL_MS,
   createLocalApi,
 } from '../../src/core/localApi.js'
 import type {
@@ -107,7 +109,9 @@ function rig(options: { toml?: string; actions?: Partial<WindowActions> } = {}) 
   const wakes: number[] = []
   const refusals: RefusalKind[] = []
   const context = { args: [], io: { out: () => undefined, err: () => undefined }, ports }
+  const held = new AskWindows()
   const handle = createLocalApi({
+    askWindows: held,
     notes: NO_NOTES,
     token: TOKEN,
     safeEqual,
@@ -124,7 +128,7 @@ function rig(options: { toml?: string; actions?: Partial<WindowActions> } = {}) 
     clock,
     refused: (kind) => refusals.push(kind),
   })
-  return { handle, clock, wakes, refusals, ran }
+  return { handle, clock, wakes, refusals, ran, held }
 }
 
 /** A request the page's own fetch sends; each test breaks one thing. */
@@ -158,6 +162,7 @@ const get = (target: string, over: Partial<LocalApiRequest> = {}): LocalApiReque
   })
 
 const ASK = '/api/ask/acme/api/7'
+const OTHER = '/api/ask/acme/api/8'
 const CANCEL = `${ASK}/cancel`
 const asking = (question: string): string => JSON.stringify({ question })
 const ask = (question = 'why?', target = ASK, over: Partial<LocalApiRequest> = {}) =>
@@ -201,6 +206,21 @@ const enqueue = (number = 7, question = 'q'): number => {
   assert.ok(id !== null)
   return id
 }
+
+describe('a body that looks like an answer', () => {
+  it('is read as a body, not taken for the reply, at /api/proof with no token', async () => {
+    const r = rig()
+    const reply = await r.handle(
+      post('/api/proof', '{"status":1,"body":""}', {
+        origin: undefined,
+        cookie: undefined,
+        secFetchSite: undefined,
+        fetchMetadata: false,
+      }),
+    )
+    assert.deepEqual([reply.status, reply.body], [400, BAD])
+  })
+})
 
 describe('asking from the window', () => {
   it('stores one question from the window and answers 202 with its id, without waiting for an answer', async () => {
@@ -470,7 +490,6 @@ describe('asking from the window', () => {
 })
 
 describe('one question at a time', () => {
-  const OTHER = '/api/ask/acme/api/8'
   const second = { cookie: cookieOf(T0 - 1) }
 
   it('refuses a second question for a pull request that has one waiting or running, from any window or the command', async () => {
@@ -574,6 +593,91 @@ describe('one question at a time', () => {
   })
 })
 
+const renewedOf = (answer: LocalApiResponse): string => {
+  const cookie = /^([^;]+)/.exec(answer.setCookie ?? '')?.[1]
+  assert.ok(cookie !== undefined)
+  return cookie
+}
+
+describe('what the window keeps in memory', () => {
+  const MIN = 60_000
+
+  it('keeps nothing for a window that never asked, however often its cookie is renewed or replayed', async () => {
+    const r = rig()
+    for (let i = 1; i <= 50; i += 1) {
+      r.clock.set(T0 + SESSION_SLIDE_MS + i)
+      assert.ok((await r.handle(get(ASK))).setCookie)
+    }
+    assert.equal(r.held.size, 0)
+  })
+
+  it('gives one renewed cookie a minute to a window with a question, so replays do not grow it', async () => {
+    const r = rig()
+    assert.equal((await r.handle(ask())).status, 202)
+    assert.equal(r.held.size, 1)
+    const seen = new Set<string>()
+    for (let i = 1; i <= 200; i += 1) {
+      r.clock.set(T0 + SESSION_SLIDE_MS + i)
+      seen.add(renewedOf(await r.handle(get(ASK))))
+    }
+    assert.equal(seen.size, 1)
+    assert.equal(r.held.size, 2)
+    r.clock.set(T0 + SESSION_SLIDE_MS + 1 + MIN)
+    const later = renewedOf(await r.handle(get(ASK)))
+    assert.ok(!seen.has(later))
+    assert.equal(r.held.size, 3)
+    for (const cookie of [cookieOf(T0), ...seen, later]) {
+      assert.equal((await r.handle(ask('next', OTHER, { cookie }))).status, 409)
+    }
+  })
+
+  it('forgets a question that has ended at the next renewal, with no unknown cookie needed', async () => {
+    const r = rig()
+    await r.handle(ask())
+    r.clock.set(T0 + SESSION_SLIDE_MS + 1)
+    await r.handle(get(ASK))
+    finishOldest()
+    await r.handle(get(ASK))
+    assert.equal(r.held.size, 0)
+  })
+
+  it('forgets a question that has ended when the same window asks again, and an expired cookie', async () => {
+    const r = rig()
+    await r.handle(ask())
+    finishOldest()
+    assert.equal((await r.handle(ask('again'))).status, 202)
+    assert.equal(r.held.size, 1)
+    r.clock.set(T0 + SESSION_TTL_MS)
+    const late = cookieOf(T0 + SESSION_TTL_MS - SESSION_SLIDE_MS - 1)
+    await r.handle(get(ASK, { cookie: late }))
+    assert.equal(r.held.size, 0)
+  })
+
+  it('keeps nothing for a question that was not stored', async () => {
+    const r = rig()
+    assert.equal((await r.handle(ask('q', '/api/ask/acme/api/9'))).status, 422)
+    assert.equal(r.held.size, 0)
+  })
+})
+
+describe('the daily limit from the window', () => {
+  it('answers 429 with a fixed body, and the window may ask again another day', async () => {
+    const r = rig({ toml: `${CONFIG}[limits]\nasks_per_day = 1\n` })
+    assert.equal((await r.handle(ask())).status, 202)
+    finishOldest({ state: 'failed', answer: null, cannotTell: null, failure: 'timeout' })
+    const refused = await r.handle(ask('again'))
+    assert.deepEqual(
+      [refused.status, refused.body],
+      [429, '{"error":"the daily question limit is reached"}'],
+    )
+    assert.equal((await r.handle(ask('other', OTHER))).status, 429)
+    assert.equal(r.held.size, 0)
+    r.clock.set(Date.parse('2026-12-03T00:00:00Z'))
+    const next = cookieOf(Date.parse('2026-12-03T00:00:00Z'))
+    assert.equal((await r.handle(ask('tomorrow', ASK, { cookie: next }))).status, 202)
+  })
+})
+
 describe('cancelling from the window', () => {
   const cancel = post(CANCEL, '{}')
 
@@ -619,6 +723,37 @@ describe('cancelling from the window', () => {
     enqueue(99)
     assert.equal((await r.handle(post('/api/ask/acme/api/99/cancel', '{}'))).status, 404)
     assert.equal(turns(99)[0]?.state, 'asked')
+  })
+
+  it('cancels only the turn it names, when it names one', async () => {
+    const r = rig()
+    const first = enqueue()
+    finishOldest()
+    const second = enqueue()
+    const stale = await r.handle(post(CANCEL, JSON.stringify({ turn: first })))
+    assert.deepEqual([stale.status, stale.body], [404, NOT_FOUND])
+    assert.equal(turns()[1]?.state, 'asked')
+    const named = await r.handle(post(CANCEL, JSON.stringify({ turn: second })))
+    assert.deepEqual([named.status, named.body], [200, '{"ok":true}'])
+    assert.equal(turns()[1]?.state, 'cancelled')
+  })
+
+  it('takes a turn only as a positive safe integer, and nothing else in the body', async () => {
+    const r = rig()
+    enqueue()
+    for (const body of [
+      '{"turn":0}',
+      '{"turn":-1}',
+      '{"turn":1.5}',
+      '{"turn":"1"}',
+      '{"turn":null}',
+      '{"turn":9007199254740992}',
+      '{"turn":1,"other":1}',
+    ]) {
+      const answer = await r.handle(post(CANCEL, body))
+      assert.deepEqual([answer.status, answer.body], [400, BAD], body)
+    }
+    assert.equal(turns()[0]?.state, 'asked')
   })
 
   it('takes a body of exactly {}', async () => {

@@ -198,8 +198,10 @@ that comes next. Its threat model:
   fixed functions that run the terminal's own commands or their storing half, with the account pin of the running service left alone), and
   it never serves the GitHub token or any credential.
   A session can also read a pull request's chat questions and answers, ask a question about a pull request PRowlet
-  has reviewed (at most 4,000 characters; it spends your Claude usage, one pending question per pull request and per
-  window, answered one at a time) and cancel a pending one. The question is treated as text only: it goes to Claude
+  has reviewed (at most 4,000 characters) and cancel a pending one. Each question spends your Claude usage. What bounds
+  that: one question runs at a time, at most one is pending for each pull request and for each window, each may take
+  `ask_minutes` (10), and `[limits] asks_per_day`, when you set it, caps the questions of a local day. Without it there is
+  no daily bound. A cancelled question may already have spent some. The question is treated as text only: it goes to Claude
   through your own `claude` with read-only tools, and is never read as a repository, a path, a command or a setting.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
   cross-site form, a script on another site or a page on another port of this machine fails at least four of them:

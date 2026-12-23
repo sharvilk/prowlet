@@ -132,9 +132,12 @@ export { CUT_NOTE, NO_SOURCE_NOTE }
 const MIN_RETRY_MS = 1_000
 const MIN_BUDGET_USD = 0.01
 
-/** The question as it may be used: hidden characters out, then secrets, and no carriage return left to rewrite a line on a terminal. */
+/**
+ * The question as it may be used: hidden characters and carriage returns out (no return is left to rewrite a line on a
+ * terminal), then secrets, so that neither can split one past the redaction.
+ */
 export function cleanQuestion(question: string): string {
-  return withoutCarriageReturns(redactSecrets(stripHidden(question).text).text)
+  return redactSecrets(withoutCarriageReturns(stripHidden(question).text)).text
 }
 
 /** A reset wording as a time to read after "after": the wording's own lead word is left off. */

@@ -147,10 +147,14 @@ export function windowActions(
     })
     return result
   }
-  const cancelAsk = async (repo: string, number: number): Promise<CancelAskResult> => {
+  const cancelAsk = async (
+    repo: string,
+    number: number,
+    turn?: number,
+  ): Promise<CancelAskResult> => {
     let result: CancelAskResult = 'failed'
     await withState(silent, ({ store }) => {
-      result = store.requestTurnCancel(repo, number, context.ports.clock.now())
+      result = store.requestTurnCancel(repo, number, context.ports.clock.now(), turn)
       return Promise.resolve(EXIT_OK)
     })
     return result
