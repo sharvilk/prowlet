@@ -65,7 +65,8 @@ export function failureSentence(turn: ChatTurn, shown: Shown): string {
   const lifts = limitLiftsAt(notes)
   return askFailureSentence(turn.failure, {
     askMs: shown.askMs,
-    ...(limitWaited(notes) ? { waiting: true } : {}),
+    // said of a wait still ahead only: a question read again later may be older than the wait's end
+    ...(limitWaited(notes) && lifts !== null && lifts > shown.now ? { waiting: true } : {}),
     ...(lifts === null ? {} : { resetAt: absoluteLocal(lifts, shown.now, shown.zone) }),
   })
 }

@@ -237,10 +237,11 @@ export function homeAlert(inbox) {
     actions = [activity()]
   } else if (health.usageLimit !== null) {
     // paused, PRowlet does not ask Claude in between, and the end of the limit starts nothing by itself
-    text =
-      health.paused === null
+    const keepsChecking =
+      (health.quietHours ?? null) === null
         ? 'PRowlet keeps checking whether Claude answers again, for example after you switch accounts.'
-        : 'No review starts after that until you resume.'
+        : 'When quiet hours end, PRowlet checks again whether Claude answers.'
+    text = health.paused === null ? keepsChecking : 'No review starts after that until you resume.'
     actions = [health.paused === null ? checkNowButton(ALERT_BUTTON_KEY) : resume(), usage()]
   } else if (health.paused !== null) {
     text =

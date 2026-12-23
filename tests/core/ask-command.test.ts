@@ -964,6 +964,25 @@ describe('prowlet ask: a usage limit says when it lifts', () => {
     )
   })
 
+  it('says nothing keeps checking for a wait that has ended since', async () => {
+    const r = rig({ config: `${CONFIG}[schedule]\ntime_zone = "America/Los_Angeles"\n` })
+    ask(
+      'why?',
+      outcome({
+        state: 'failed',
+        answer: null,
+        sources: null,
+        failure: 'usage_limit',
+        costUsd: null,
+        notes: writeNotes([{ kind: 'limit_lifts', at: T0 - 60_000, waiting: true }]),
+      }),
+      T0 - 3600_000,
+    )
+    const { out } = await r.run('ask', REF, '--history')
+    assert.match(out, /usage limit/)
+    assert.doesNotMatch(out, /keeps checking|prowlet resume/)
+  })
+
   const failedBy = (lifts: number): TurnOutcome =>
     outcome({
       state: 'failed',

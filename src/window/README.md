@@ -148,7 +148,7 @@ amber while the poll fails (the age of the last read of the documents that worke
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
 check, only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
-out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12:02 AM zone or sooner"; "or sooner" while PRowlet keeps checking, so not while it is paused), and today's cost in mono at API
+out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12:02 AM zone or sooner"; "or sooner" while PRowlet keeps checking, so not while it is paused or stopped), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
 **Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the

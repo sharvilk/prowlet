@@ -383,6 +383,9 @@ describe('the one alert', () => {
     const pausedToo = { ...waiting, paused: { by: 'you', since: null } }
     assert.match(button(pausedToo), /^Resume/)
     assert.doesNotMatch(textOf(alert(pausedToo)), /or sooner|keeps checking/)
+    const quiet = textOf(alert({ ...waiting, quietHours: { until: ago(-HOUR / 2) } }))
+    assert.match(quiet, /When quiet hours end, PRowlet checks again/)
+    assert.doesNotMatch(quiet, /keeps checking/)
     const cases: Record<string, unknown>[] = [
       { service: { running: false, pid: null } },
       { adminSwitchedOff: true },

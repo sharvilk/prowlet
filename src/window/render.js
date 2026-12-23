@@ -204,9 +204,9 @@ export function limitEnd(iso, { zone = shownZone } = {}) {
   })
 }
 
-/** The same, "or sooner" while PRowlet keeps asking whether Claude answers again, which it does not do while paused. */
+/** The same, "or sooner" while PRowlet keeps asking whether Claude answers again: not while it is paused or stopped. */
 export const limitEndWords = (health) =>
-  `${limitEnd(health.usageLimit.until)}${(health.paused ?? null) === null ? ' or sooner' : ''}`
+  `${limitEnd(health.usageLimit.until)}${(health.paused ?? null) === null && health.service?.running !== false ? ' or sooner' : ''}`
 
 /** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
 export function absoluteDate(iso, { zone = shownZone } = {}) {
