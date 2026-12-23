@@ -145,6 +145,8 @@ const shownFindings = (prompt: string): Shown[] => {
 type StandIn = {
   intent?: unknown[]
   correctness?: unknown[]
+  /** The cross-examiner links every finding to the first one it was shown. */
+  linked?: boolean
   /** The refuter's verdict on every finding, and the files it opens. */
   verdict?: string
   opens?: string[]
@@ -181,11 +183,13 @@ async function review(spec: StandIn) {
         return stream({ answers: asked.map(({ id }) => ({ id, answer, cited })) }, opens)
       }
       if (prompt.startsWith('Below are findings reported')) {
-        const assessments = shownFindings(prompt).map((f) => ({
+        const shown = shownFindings(prompt)
+        const assessments = shown.map((f, i) => ({
           id: f.id,
           stance: 'agree',
           severity: f.severity,
           reason: '',
+          ...(spec.linked === true && i > 0 ? { same_as: shown[0]?.id } : {}),
         }))
         return stream({ assessments }, [])
       }
@@ -705,6 +709,61 @@ describe('how a finding outside the diff goes away', () => {
     }
     const record = { ...recordOf(result.panel), postedKind: 'nothing' as const }
     assert.ok(pullDetail({ record, usage: [] })?.forAuthor?.includes(CLEARS))
+  })
+
+  const posted = async (result: { panel: PanelResult; diff: string }): Promise<string> => {
+    const outcome = { panel: result.panel, diff: result.diff }
+    const t = build({ publish: 'post', outcome })
+    await t.step()
+    return t.w.commented()[0]?.body ?? ''
+  }
+  const times = (text: string, words: string): number => text.split(words).length - 1
+
+  it('is still said once a push has deleted its file, with the label', async () => {
+    const earlier = await earlierAfter({ intent: [UNCHANGED] })
+    const followup = { answer: 'fixed', cited: 'docs/guide.md is gone', opens: [] as string[] }
+    const again = { ...UNCHANGED, line: 1 }
+    for (const intent of [[], [again]]) {
+      const run = await review({ ...deleted, intent, followup, options: { earlier } })
+      assert.deepEqual(
+        run.panel.blocking.map((f) => [f.path, f.line, f.anchor, f.outside]),
+        [['docs/guide.md', null, 'general', { exists: false }]],
+      )
+      const body = await posted(run)
+      assert.match(body, /No such file at this commit: `docs\/guide\.md`/)
+      assert.equal(times(body, CLEARS), 1, body)
+    }
+  })
+
+  it('is said once when two passes report the same claim, which is one place', async () => {
+    const run = await review({ intent: [UNCHANGED], correctness: [UNCHANGED], linked: true })
+    const body = await posted(run)
+    assert.doesNotMatch(body, /same problem also shows/i)
+    assert.equal(times(body, CLEARS), 1, body)
+    const record = { ...recordOf(run.panel), postedKind: 'nothing' as const }
+    const forAuthor = pullDetail({ record, usage: [] })?.forAuthor ?? ''
+    assert.match(forAuthor, /docs\/guide\.md/)
+    assert.doesNotMatch(forAuthor, /Also at/)
+  })
+
+  it('reads as a sentence when it is folded into a finding on a changed line', async () => {
+    const run = await review({ intent: [UNCHANGED], correctness: [rawFinding('f1')], linked: true })
+    const t = build({ publish: 'post', outcome: { panel: run.panel, diff: run.diff } })
+    await t.step()
+    const comment = t.w.commented()[0]
+    const all = [comment?.body ?? '', ...(comment?.comments ?? []).map((c) => c.body)].join('\n')
+    assert.doesNotMatch(all, /stays until then|: It clears/)
+    assert.match(all, /also shows at .*docs\/guide\.md/)
+    assert.equal(times(all, 'when the maintainer dismisses it'), 1, all)
+  })
+
+  it('is not said of a nit, which the next review does not carry', async () => {
+    const run = await review({ intent: [{ ...UNCHANGED, severity: 'nit' }] })
+    const t = build({ publish: 'post', outcome: { panel: run.panel, diff: run.diff } })
+    await t.step()
+    const body = [...t.w.commented(), ...t.w.approved()].map((r) => r.body).join('\n')
+    assert.match(body, /docs\/guide\.md/)
+    assert.ok(!body.includes(CLEARS), body)
   })
 
   it('is said by a request for changes that stands only on it', async () => {

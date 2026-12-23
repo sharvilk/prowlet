@@ -91,11 +91,14 @@ export function postedView(
         role,
         severity: role === 'question' ? 'question' : item.severity,
         foldedInto: null,
-        alsoAt: absorbed.map((a) => ({
-          file: a.kept.file,
-          line: a.kept.line,
-          ...outsideOf(a.kept.outside),
-        })),
+        alsoAt: absorbed
+          // two findings about one file outside the diff, which have no line, point at one place
+          .filter((a) => !(a.kept.outside && item.kept.outside && a.kept.file === item.kept.file))
+          .map((a) => ({
+            file: a.kept.file,
+            line: a.kept.line,
+            ...outsideOf(a.kept.outside),
+          })),
       })
     }
   }
