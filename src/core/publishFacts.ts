@@ -6,6 +6,7 @@
 //   /pulls/N/commits ────► readCommitMessages   at most 250 messages; a failed read or a count that does not match says it is incomplete
 //   /pulls/N (again) ────► readLivePull         the fresh read the publisher checks before it writes
 //   /pulls/N/reviews ────► findPendingReview    the viewer's own pending review that carries this head's marker
+//   /issues/N/timeline ──► requestUsedByAnother whether another person's review used up the owner's request
 
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
@@ -24,6 +25,7 @@ export const GITHUB_COMMIT_LIST_MAX = 250
 const PAGE_SIZE = 100
 const COMMIT_PAGES = 3
 const REVIEW_PAGES = 5
+const TIMELINE_PAGES = 5
 
 /** What the reads below wait before their one retry of a transient failure. */
 export const RETRY_AFTER_MS = 2000
@@ -476,6 +478,96 @@ export async function ownerHasNotReviewedSince(
 ): Promise<boolean | null> {
   const seen = await viewerHistory(http, repo, number, viewer, head, Number.POSITIVE_INFINITY)
   return seen.kind === 'read' ? seen.latestIsProwletReview : null
+}
+
+/** The pull request's timeline, oldest first; null unless every page was read and there is no further one. */
+async function readTimeline(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  sleep?: Sleep,
+): Promise<Record<string, unknown>[] | null> {
+  const { owner, name } = splitRepoKey(repo)
+  const events: Record<string, unknown>[] = []
+  for (let page = 1; page <= TIMELINE_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `/repos/${owner}/${name}/issues/${number}/timeline?per_page=${PAGE_SIZE}&page=${page}`,
+      sleep,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return null
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      if (!isRecord(entry)) return null
+      events.push(entry)
+    }
+    const after = linkAfter(got.link)
+    if (after === 'bad_link') return null
+    if (after === 'last' && body.length < PAGE_SIZE) return events
+  }
+  return null
+}
+
+/** Whom a `review_requested` or `review_request_removed` event names; null when it names nobody readable. */
+function namedBy(event: Record<string, unknown>): { login: string } | { teamId: number } | null {
+  const login = optionalRecord(event, 'requested_reviewer')?.['login']
+  if (typeof login === 'string') return { login }
+  const teamId = wholeNumber(optionalRecord(event, 'requested_team')?.['id'])
+  return teamId === null ? null : { teamId }
+}
+
+/**
+ * Whether the owner's request was used up by somebody else's review: a team of theirs was asked, another person
+ * reviewed after that, and since the newest request for them neither was it removed by hand nor did they review by
+ * hand. GitHub takes a team off the requested reviewers when one of its members reviews, and records no removal. A
+ * timeline that cannot be read whole answers no.
+ */
+export async function requestUsedByAnother(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  owner: { login: string; teamIds: readonly number[] | null },
+  sleep?: Sleep,
+): Promise<boolean> {
+  const events = await readTimeline(http, repo, number, sleep)
+  if (events === null) return false
+  const login = asciiLower(owner.login)
+  let teamAsked = false
+  let usedUp = false
+  let ended = false
+  for (const event of events) {
+    const kind = event['event']
+    if (kind === 'review_requested' || kind === 'review_request_removed') {
+      const who = namedBy(event)
+      if (who === null) {
+        // a removal that names nobody may be the owner's
+        if (kind === 'review_request_removed') return false
+        continue
+      }
+      const theirs =
+        'login' in who
+          ? asciiLower(who.login) === login
+          : owner.teamIds?.includes(who.teamId) === true
+      if (!theirs) continue
+      if (kind === 'review_request_removed') ended = true
+      else {
+        teamAsked = 'teamId' in who
+        usedUp = false
+        ended = false
+      }
+    } else if (kind === 'reviewed') {
+      const by = optionalRecord(event, 'user')?.['login']
+      const state = event['state']
+      if (typeof by !== 'string' || typeof state !== 'string') return false
+      if (state.toLowerCase() === 'pending') continue
+      if (asciiLower(by) !== login) usedUp = true
+      else {
+        const body = typeof event['body'] === 'string' ? event['body'] : ''
+        if (readMarker(body, by, owner.login) === null) ended = true
+      }
+    }
+  }
+  return teamAsked && usedUp && !ended
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

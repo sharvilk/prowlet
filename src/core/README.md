@@ -2268,7 +2268,8 @@ request was read again and passed (open, not a draft, head still the reviewed he
 asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
 `paused`), `config.toml` read again still says `publish = "post"` for the repository, neither the pull request's labels
 nor its author are on the skip lists, and the owner is still a requested reviewer, directly or through one of their teams
-(the same check the head-move pass uses; teams that cannot be listed count any requested team). If the answer is a
+(the same check the head-move pass uses, except that a team counts only when the owner's teams can be listed), or
+their request still stands behind the review although GitHub no longer lists them (`standsInFor`, below). If the answer is a
 reason (`paused`, `setting_changed`, `skipped`, `not_requested`, `unreadable`), nothing is posted and the same review is
 made as a private draft with the drafted footer (`kept_as_draft`; the owner is told with a needs-you notice that says
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
@@ -3338,8 +3339,8 @@ withdrawn in the pass that sees the move, not after the quiet period (the table 
   list, so the follow-up is queued with 0.
 
 `prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
-(`publishStep.ts`, read once into the `Look`) is `asked > 0`, or `followUp` while the owner's own history allows it, and it
-replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
+(`publishStep.ts`, read once into the `Look`, and only when GitHub no longer lists the owner) is `asked > 0`, or `followUp`
+while the owner's own history allows it, or a request another person's review used up (below), and it replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
 Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
 `ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
 latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
@@ -3348,6 +3349,29 @@ too. Without the stand-in the review is a private draft, as for an unrequested r
 needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
 job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
 a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
+
+**A request used up by another person's review** (`requestUsedByAnother`, `publishFacts.ts`). GitHub takes a team off the
+requested reviewers as soon as one of its members reviews, and its timeline records no removal. A removal by hand is
+recorded. The publish step reads the timeline, so the two can be told apart, and only when the two rules above did not
+already answer.
+
+```text
+ /issues/N/timeline   five pages of 100 at most, oldest first, read once per step
+        │
+        │  review_requested (a team of theirs, or the owner)      ─► the newest request; what came before is forgotten
+        │  review_request_removed (the owner, or a team of theirs) ─► does not stand
+        │  reviewed, by someone else                              ─► the request may have been used up
+        │  reviewed, by the owner, without a PRowlet marker       ─► does not stand
+        ▼
+ stands only when the newest request is a team's, another person reviewed after it, and nothing ended it
+```
+
+It does not stand either when the owner's teams cannot be listed, or when the timeline cannot be read whole: a failed
+page, a sixth page, a `Link` header that cannot be followed, an entry that is not an object, a `reviewed` event with no
+author or state, or a removal that names nobody. Then the review is a private draft, as for any request that is gone. A
+direct request is used up only by the owner's own review, so it never stands this way. The claim is unchanged: a job whose
+request is used up before the review starts is dropped there. A follow-up after a posted review needs no new rule, since
+its job carries `request_spent`.
 
 A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
 publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never

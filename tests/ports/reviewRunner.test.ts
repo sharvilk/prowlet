@@ -30,7 +30,10 @@ import { credentialArgs, gitReviewRunner } from '../../src/ports/reviewRunner.js
 import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { git, scratch } from '../hostileFixture.js'
-import { pullJson } from '../fixtures/github.js'
+import { TEAM_CORE, pullJson } from '../fixtures/github.js'
+import { publishStep } from '../../src/core/publishStep.js'
+import { PULL, build } from '../publishStepRig.js'
+import type { Setup as PublishSetup } from '../publishStepRig.js'
 
 let dir = ''
 before(async () => {
@@ -2336,5 +2339,44 @@ describe('the repository’s own instruction files, read from the default branch
     const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     assert.equal(result.panel.repoMemory, undefined)
+  })
+})
+
+describe('from the real git clone and the stand-in claude to what GitHub is asked', () => {
+  /** A review of the world's pull request, carried through the publish step over a scripted GitHub. */
+  async function carried(name: string, over: { setup?: PublishSetup; body?: string } = {}) {
+    const w = await world(name)
+    const body = over.body ?? 'Adds a line to app.txt.'
+    const run = await w.runner({ github: () => githubFor({ body }) })(
+      w.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
+    assert.ok(run.ok, JSON.stringify(run))
+    const t = build({ publish: 'post', ...over.setup })
+    const pull = pullJson({ head: w.head, users: [], teams: [], body })
+    t.gh.on(PULL, () => json(200, pull))
+    const step = await publishStep({
+      ...t.input,
+      job: { ...t.input.job, headSha: w.head, baseSha: w.base },
+      notified: { ...t.input.notified, headSha: w.head },
+      panel: run.panel,
+      diff: run.diff,
+      ...(run.pullText === undefined ? {} : { pullText: run.pullText }),
+    })
+    return { ...t, step }
+  }
+
+  it('posts the Comment when a teammate’s review used up the team’s request', async () => {
+    const t = await carried('e2e-used-request', {
+      setup: {
+        via: 'team',
+        timeline: [
+          { event: 'review_requested', requested_team: { id: TEAM_CORE } },
+          { event: 'reviewed', user: { login: 'team-mate' }, state: 'approved', body: '' },
+        ],
+      },
+    })
+    assert.equal(t.w.commented().length, 1, t.step.note)
+    assert.equal(t.step.notification?.kind, 'posted')
   })
 })

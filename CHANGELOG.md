@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A teammate who reviews first no longer leaves the finished review as a private draft. When your team's request is used
+  up by another person's review while PRowlet is reading, the review goes out as it would have. A request taken off by
+  hand, or a review you wrote yourself since, still keeps it private.
+
 ## [0.1.0-beta.18] - 2026-12-23
 
 ### Added

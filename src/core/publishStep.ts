@@ -17,7 +17,8 @@
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
 //                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
 //                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
-//                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
+//                            lists, still requested, or the request used up by another person's review) ─► one
+//                            createCommentReview, or a draft when the look says no
 //                   approve: the same checks, then the approval's own last look (every approval gate over facts read
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
 //                            above goes out instead, and a Comment held back by the pull request's state alone, or
@@ -111,6 +112,7 @@ import {
   readCommitMessages,
   readLivePull,
   readPullDetails,
+  requestUsedByAnother,
 } from './publishFacts.js'
 import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
 import { stillRequested } from './gate.js'
@@ -1135,17 +1137,24 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
 }
 
 /**
- * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again,
- * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. The second
- * holds only while nothing of the owner's own came after PRowlet's last review of theirs: a review they wrote by hand
- * since ends it, as does a history that cannot be read. It is read once, and only when a follow-up needs it.
+ * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again;
+ * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list, and nothing
+ * of theirs came after PRowlet's last review of theirs (a review they wrote by hand since ends that, as does a history
+ * that cannot be read); or somebody else's review used the request up (`requestUsedByAnother`). The timeline is read
+ * only when neither of the first two holds.
  */
 async function standsInFor(input: PublishStepInput, owner: string): Promise<boolean> {
   const { job } = input
   if (job.asked > 0) return true
-  if (job.followUp !== true) return false
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  return (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
+  if (
+    job.followUp === true &&
+    (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
+  ) {
+    return true
+  }
+  const teamIds = input.state.teamIds
+  return requestUsedByAnother(input.http, repo, job.number, { login: owner, teamIds }, input.sleep)
 }
 
 /**
