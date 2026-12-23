@@ -1181,38 +1181,58 @@ notes as background; the judging passes none. A group's prompts carry a map of t
 own introduction and gets, per group, the added, removed and edited declarations and exported names read by code from
 the hunk headers and `+`/`-` lines (`bigDeclarations.ts`, at most 100,000 characters, risk files first).
 
-**Levels.** `skimmed` is only: recorded data in a test or fixture folder, lockfiles, `node_modules`. Anything under
+**Levels.** `skimmed` is only: recorded data in a test or fixture folder, lockfiles, `node_modules` not below `src/`.
+Markup (`.html`, `.xml`) only under `__snapshots__`, `cassettes`, `testdata`, `test-data`, or a `test`/`tests` folder at
+the top of the repository or of a package, never below `src`, `app`, `views`, `templates` or `public`. Below `src` or
+`app`, `fixtures`, `recordings` and `spec` folders skim only `.json`, `.jsonl`, `.ndjson`, `.snap` and `.har`, and not a
+file whose name a source file of the change mentions. Anything under
 `db`, `config`, `deploy`, `public`, `static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk
 list but a lockfile, an executable and a link are `full`. A test or document is `lighter`, the rest `full`.
 
 **Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
-checks. Before each part its cap is `min(review_budget_usd, max($2, left for parts / parts still to run))`, never more
-than what is left; after the first part, none starts with less than $2. The glance is the exception: it takes what is
-left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that. Inside a
-part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends when its cap
-is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not "unread".
+checks. `least` is `min($6, review_budget_usd)` (`PART_LEAST_USD`: about one real review). Before each part its cap is
+`min(review_budget_usd, max(least, left for parts / parts still to run))`, never more than what is left; after the first
+part, none starts with less than `least`. So $30 runs about three parts of code. The glance is the exception: it takes
+what is left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that.
+Inside a part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends
+when its cap is spent, and a pass with no reported cost is charged its share. The trace of a part runs at
+`PART_TRACE_EFFORT` (medium), or `trace_effort` when lower. Coverage leaves the skimmed files out, so they are not
+"unread".
 
-**The result** carries `big = { lines, hold, partial, outOfMoney, groups, notReached, skimmed }`. `lines` and the
-counts in them come from what was opened. `hold` is the first reason it may not be approved, each with its own owner
-sentence in `approvalGates.ts`:
+When no part finished a pass and every failed one ran out of money, the failure is `budget` with `big = { setting,
+budgetUsd, partUsd, needUsd }`. The job is failed at once with `engine:big-budget:<setting>:<value>:<part>:<need>`, the
+owner is told once ("every part of this large pull request ran out of money before it finished: each had at most $6.
+Raise `big_review_budget_usd` (now $30) to about $50, then run `prowlet review`, or review it yourself"), and
+`requeueBudgetFailures` never queues it again.
+
+**The result** carries `big = { lines, hold, partial, nothingLooked, inPart, unread, parts, again, outOfMoney, groups,
+notReached, skimmed }`. `lines` and the counts come from what was opened: a file is "read in full" only when it was
+opened whole and the correctness pass of its part (the lighter pass, for a test or document) finished, else it is in
+`inPart`. `unread`, `parts` and `again` are the same by folder (`{ folder, count, of }`), which the posted review lists.
+A lens record is filed under the pass that ran, so `lighter`, `skimmed` and `across` are not called `correctness`; their
+findings are. `hold` is the first reason it may not be approved, each with its own owner sentence in `approvalGates.ts`
+and a public clause of its own (`publicNotApprovedSentence`). It wins over "the intent check did not run".
 
 | `hold` | When |
 | --- | --- |
+| `big_nothing` | only skimmed files, and the glance did not finish (the one review posted with no lens run) |
+| `big_data_only` | only skimmed files; no pass across runs |
 | `big_stopped` | Claude stopped answering after something was read, so no more parts were started |
 | `big_not_reached` | a file no pass was shown (money, or a part that never finished) |
 | `big_lines` | a changed line in no finished pass (a failed piece of a long file, or one line longer than a pass) |
 | `big_unopened` | a file no Read covered |
+| `big_opened_part` | a file opened only in part |
 | `big_pass_failed` | a pass of a part did not finish |
 | `big_trace_off` | `trace = false` |
 | `big_across` | the pass across did not finish |
 | `big_checks` | the cross-examination or verifier did not finish |
 | `big_skim` | the skimmed files were not looked at |
-| `big_data_only` | only skimmed files |
 
 `partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read.
-The record keeps `coverage.big` (groups, and at most 200 paths each of the files not reached and skimmed, with their
-counts) for `prowlet findings` and the window; older versions ignore it. A second review of the same commit passes its
-`notReached` back as `big.first`, and the parts holding those files run first.
+The record keeps `coverage.big` (groups, and at most 200 paths each of the files not reached, read in part and skimmed,
+with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only. A second review
+of the same commit passes its `notReached` back as `big.first`: the parts holding those files run first, and `again`
+says which of them were read.
 
 | What goes wrong | What happens |
 | --- | --- |
@@ -1220,7 +1240,8 @@ counts) for `prowlet findings` and the window; older versions ignore it. A secon
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
 | Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
 | The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
-| No part finished (also when only money stopped each pass) | a failed review, tried again, never final after one attempt |
+| No part finished, and a pass failed for another reason than money | a failed review, tried again |
+| No part finished, and only money stopped each pass | `budget`: failed at once, the owner told once, never queued again by itself |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
 | A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
 
