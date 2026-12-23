@@ -1053,7 +1053,7 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(standard.status, 'ok')
     assert.equal(
       standard.message,
-      'Reviews ask Claude for `medium` effort, the trace for `xhigh` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three.',
+      "Reviews ask Claude for `medium` effort, the trace for `xhigh` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three, and a `maxEffortLevel` there, or in your organisation's settings, caps them.",
     )
     assert.match(
       (await check('[review]\neffort = "low"\ntrace_effort = "high"\ntiebreak_effort = "max"\n'))

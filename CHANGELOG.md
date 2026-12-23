@@ -12,15 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A review now depends on PRowlet's settings, not on your own Claude Code settings. Two things change. A review no longer
-  reads your `CLAUDE.md` files or Claude Code's auto memory: each pass is smaller, and anything in them that steered your
-  reviews no longer does (put it in the repository's `REVIEW.md` or instruction files, or keep it with `prowlet
-  remember`). And the effort level you use in your own sessions no longer applies. Reviews use `medium`, with `xhigh`
-  for the trace and the tie-break. If your Claude settings had another level, set `effort`, `trace_effort` and
-  `tiebreak_effort` under `[review]` in `config.toml` to it to get the earlier behaviour back (`"low"`, `"medium"`,
-  `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. A
-  `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings still overrides all three. Your Claude Code must
-  know the `--effort` option; `prowlet doctor` fails and says so when it does not.
+- Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
+  files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
+  a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
+  `prowlet remember`. Reviews now run at `medium` effort, and the trace and the tie-break at `xhigh`, whatever level you
+  use yourself. To choose others, set `effort`, `trace_effort` and `tiebreak_effort` under `[review]` in `config.toml`
+  (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. The rest
+  of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
+  and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
+  when it does not.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

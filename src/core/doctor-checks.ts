@@ -331,7 +331,7 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
           result(
             'review.effort',
             'ok',
-            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all three.`,
+            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all three, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
           ),
         )
         const link = describeLinks(resolved.config)

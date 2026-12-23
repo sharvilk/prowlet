@@ -3,7 +3,15 @@
 // error, and the refusal to start when a GitHub token variable is set.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,12 +20,19 @@ import { after, describe, it } from 'node:test'
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
 import { outsideTouches } from '../../src/core/tripwire.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
+import type { Effort } from '../../src/core/usage.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 
 type Lib = {
   CANARY_ALLOW: string
   CANARY_DENY: string
   addDecoyDeny(args: readonly string[], rule?: string): string[]
+  canaryPass(
+    prompt: string,
+    budgetUsd: number,
+    timeoutMs: number,
+  ): { prompt: string; budgetUsd: number; timeoutMs: number; effort: Effort }
+  needRun(sent: readonly unknown[], failureKind: string | null): void
   parseArgs(argv: string[]): {
     scratch: string
     withoutDeny: boolean
@@ -112,6 +127,28 @@ describe('canary: the two argument rewrites', () => {
     assert.deepEqual(added.slice(0, full.length), full)
     assert.deepEqual(added.slice(full.length), ['--allowedTools', 'Read(~/prowlet-canary*)'])
     assert.equal(lib.CANARY_ALLOW, 'Read(~/prowlet-canary*)')
+  })
+})
+
+describe('canary: the pass', () => {
+  it('sends a pass the product can start: its effort is one the arguments accept', () => {
+    const pass = lib.canaryPass('look', 0.5, 1000)
+    const args = buildClaudeArgs({
+      maxBudgetUsd: pass.budgetUsd,
+      readDeny: [],
+      effort: pass.effort,
+    })
+    assert.equal(args[args.indexOf('--effort') + 1], 'medium')
+    assert.deepEqual(pass, { prompt: 'look', budgetUsd: 0.5, timeoutMs: 1000, effort: 'medium' })
+  })
+
+  it('stops with an error when claude was never started, since an empty report reads as a safe one', () => {
+    assert.throws(() => lib.needRun([], 'spawn-failed'), /never started \(spawn-failed\)/)
+    assert.throws(() => lib.needRun([], null), /never started/)
+    lib.needRun([['-p']], null)
+    const script = readFileSync(join(process.cwd(), 'scripts/probes/canary/run.mjs'), 'utf8')
+    assert.match(script, /canaryPass\(prompt,/)
+    assert.match(script, /needRun\(seen,/)
   })
 })
 

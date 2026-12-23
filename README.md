@@ -598,11 +598,12 @@ How hard Claude works on a pass (its effort) is also part of the cost, and it is
 in your own sessions: PRowlet tells Claude Code the level as it starts each pass. Under `[review]`, `effort` (`"medium"`) covers the lenses,
 the other short passes, chat answers and the usage-limit check, `trace_effort` (`"xhigh"`) the trace and
 `tiebreak_effort` (`"xhigh"`) the tie-break; each takes `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. A higher
-level thinks longer and costs more. Claude Code ignores a level the model does not support. One thing outranks these:
-`CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings.
+level thinks longer and costs more. Claude Code ignores a level the model does not support. Two things in
+your Claude settings still win: `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block replaces these levels, and `maxEffortLevel`
+(yours or your organisation's) caps them.
 
-A pass also does not read your `CLAUDE.md` files or Claude Code's auto memory, so you do not pay for them in every
-prompt, and what you tell your own sessions does not steer a review. To tell reviews something about a repository, put it
+A pass also does not read your `CLAUDE.md` files, one your organisation manages, or Claude Code's auto memory, so you do
+not pay for them in every prompt and they do not steer a review. The rest of your Claude settings file still applies. To tell reviews something about a repository, put it
 in the repository's instruction files or `REVIEW.md`, or keep a [note](#notes-about-a-repository).
 
 ## Limits, timeouts and tries

@@ -396,8 +396,8 @@ that would write its prompt a second time. The owner's own `promptCacheTtl` sett
 owner's Claude settings does: Claude Code puts that block over the environment it was started with. With an API key, or past the plan's
 included usage, Claude Code already uses five minutes, so nothing changes there.
 
-**What a pass is given.** A review depends on PRowlet's settings, not on how you have set up your own Claude Code
-sessions:
+**What a pass is given.** The instructions and the effort level of your own Claude Code sessions do not reach a review; the
+rest of your Claude settings file does:
 
 ```
 claude -p, one pass
@@ -405,11 +405,12 @@ claude -p, one pass
               trace, correctness and intent passes, the repository's own instruction files (prompts.ts puts them there)
               --model (when set)   --effort (always)   --settings (the deny list)
               CLAUDE_CODE_PROMPT_CACHE_TTL=5m
-  not given   your CLAUDE.md files                 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  not given   CLAUDE.md files, yours or managed    CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
               Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
               your effort level                    --effort
   still read  your own Claude settings file (--setting-sources user). Its `env` block is put over the environment
-              above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort
+              above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort, and a
+              `maxEffortLevel` caps it
 ```
 
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
