@@ -111,6 +111,7 @@ import {
 } from './prompts.js'
 import type { TiebreakUnit, TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
+import type { Effort } from './usage.js'
 import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from './giveUp.js'
 import { foldName } from './sanitize.js'
@@ -137,6 +138,12 @@ export type PanelOptions = {
   tiebreakModel?: string | null
   /** How long the tie-break pass may run; absent means the built-in time. */
   tiebreakTimeoutMs?: number
+  /** The effort of every pass but the trace and the tie-break; absent means the built-in `medium`. */
+  effort?: Effort
+  /** The effort of the trace pass; absent means the built-in `xhigh`. */
+  traceEffort?: Effort
+  /** The effort of the tie-break pass; absent means the built-in `xhigh`. */
+  tiebreakEffort?: Effort
   /** What happens to findings the lenses rated on both sides of the nit line; absent means a tie-break pass. */
   lensesDisagree?: LensesDisagree
   /**
@@ -766,6 +773,7 @@ async function runPasses(
     timeoutMs: number,
     ahead: PassName[],
     model: string | null = options.model ?? null,
+    effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
   ): Promise<
     | { ok: true; value: StreamRun; chargedUsd: number }
     | {
@@ -816,7 +824,7 @@ async function runPasses(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs, model },
+      { prompt, budgetUsd, timeoutMs, model, effort },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -919,12 +927,13 @@ async function runPasses(
     ahead: PassName[],
     parse: (text: string) => Result<A>,
     model?: string | null,
+    effort?: Effort,
   ): Promise<
     | { stop: PanelReviewResult }
     | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
     | null
   > {
-    const ran = await run(name, prompt, timeoutMs, ahead, model)
+    const ran = await run(name, prompt, timeoutMs, ahead, model, effort)
     if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { stop: { ok: false, stage: name, failure: ran.failure } }
     }
@@ -991,6 +1000,7 @@ async function runPasses(
       options.traceModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.traceModel
         : (options.traceModel ?? options.model ?? null),
+      options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort,
     )
     if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage: 'trace', failure: ran.failure }
@@ -1323,6 +1333,7 @@ async function runPasses(
       options.tiebreakModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.tiebreakModel
         : (options.tiebreakModel ?? options.model ?? null),
+      options.tiebreakEffort ?? DEFAULT_REVIEW_SETTINGS.tiebreakEffort,
     )
     if (tie !== null && 'stop' in tie) return tie.stop
     if (tie !== null) {

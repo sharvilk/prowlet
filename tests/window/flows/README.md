@@ -112,6 +112,10 @@ of a long name is on screen in the sidebar, the lists and Home); two backlog job
 notification found later; a routine-check history (six, one that queued, three, each a `found:` row) and a "Dropped" row for a review
 the owner asked for.
 
+The last flows before the session ends add rows of their own: `bots` (the empty list, then three skipped pull requests,
+at 700, 1024, 1440 and 1920) and `people` (groups, a chip, Dismiss from a row, then 100 pull requests of one author, 100
+authors and a 39-character name at the four widths, the list cut at 1000, and the empty list).
+
 Flows for them: `backlog` (Home's Queue figure opens the list, the sidebar marks it, Review now asks first and moves
 the job to the queue); `activity checks` (the hidden checks and how many, the dropped row's reason, Show them with a
 count and times, Hide them, the Checks chip, each step ending with the row it names scrolled into view for its

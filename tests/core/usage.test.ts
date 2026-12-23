@@ -386,7 +386,7 @@ describe('the review model setting', () => {
   })
 
   it('reaches the engine arguments as `--model <value>` and is absent when unset', () => {
-    const base = { maxBudgetUsd: null, readDeny: [] }
+    const base = { effort: 'medium' as const, maxBudgetUsd: null, readDeny: [] }
     assert.ok(!buildClaudeArgs(base).includes('--model'))
     assert.ok(!buildClaudeArgs({ ...base, model: null }).includes('--model'))
     const args = buildClaudeArgs({ ...base, model: 'sonnet' })
@@ -398,7 +398,7 @@ describe('the review model setting', () => {
   it('is refused by the engine arguments when it is not a plain name', () => {
     for (const bad of ['a b', '--dangerous', 'x;y', '']) {
       assert.throws(
-        () => buildClaudeArgs({ maxBudgetUsd: null, readDeny: [], model: bad }),
+        () => buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, readDeny: [], model: bad }),
         /model name/,
       )
     }

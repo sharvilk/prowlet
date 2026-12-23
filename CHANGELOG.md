@@ -10,14 +10,36 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- In the window, **People** lists the pull requests that need you grouped by who wrote them, the author with the most
+  waiting first, with a chip to show one author. Its sidebar row counts the pull requests, as Needs you does.
+- In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
+  review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
+
 ### Changed
 
+- Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
+  files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
+  a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
+  `prowlet remember`. Reviews now run at `medium` effort, and the trace and the tie-break at `xhigh`, whatever level you
+  use yourself. To choose others, set `effort`, `trace_effort` and `tiebreak_effort` under `[review]` in `config.toml`
+  (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. The rest
+  of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
+  and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
+  when it does not.
 - A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
   failed ones included; the next is refused until the day turns. Set your own number with `asks_per_day` under `[limits]`
   in `config.toml`, or 0 for no limit. The setting existed but did nothing until now.
 
 ### Fixed
 
+- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
+  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
+  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
+  run; it also says so when no repository is set up or it cannot read PRowlet.
+- A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
+  installed gets this with `prowlet menubar install`.
 - Any program on this computer could stop the service with one malformed request to the window's address; a web page
   could not; the installed service (launchd, or systemd) started it again.
 - A secret pasted into a question is now removed even when a carriage return splits it.

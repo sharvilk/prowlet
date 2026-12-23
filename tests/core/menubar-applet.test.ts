@@ -10,7 +10,13 @@ import { describe, it } from 'node:test'
 import {
   AGENT_LABEL,
   AGENT_MARKER,
+  ALERT_DEADLINE_SECONDS,
+  ALERT_MAX,
+  ALERT_SECONDS,
+  ALERT_NOT_STARTED,
+  ALERT_UNKNOWN,
   BUNDLE_ID,
+  CLICK_SECONDS,
   COMMAND_SECONDS,
   POLL_SECONDS,
   agentPlist,
@@ -20,9 +26,15 @@ import {
   isOurAgent,
   plistEdits,
 } from '../../src/core/menubar-applet.js'
-import { ICON_STATES, MENU_MODEL_VERSION, unreachableModel } from '../../src/core/menubar-model.js'
+import {
+  ICON_STATES,
+  MENU_MODEL_VERSION,
+  buildMenuModel,
+  unreachableModel,
+} from '../../src/core/menubar-model.js'
 import { nodeAppletFiles } from '../../src/ports/menubar.js'
 import { nodeProcesses } from '../../src/ports/process.js'
+import { inbox, waiting } from '../menubarFixtures.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const INPUT = { nodePath: '/opt/node/bin/node', cliPath: '/opt/prowlet/bin/prowlet.mjs' }
@@ -406,5 +418,280 @@ describe('a real osacompile', { skip: process.platform !== 'darwin' }, () => {
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
+  })
+})
+
+describe(
+  "the applet's own handlers, run by osascript",
+  { skip: process.platform !== 'darwin' },
+  () => {
+    // The applet's source with its `run` renamed, so that nothing is put in the menu bar and no command is started:
+    // the test's `run` reads a model, fills a menu that is never shown and prints each row.
+    const harness = `${appletSource(INPUT)
+      .replace('on run\n', 'on startApplet()\n')
+      .replace('end run\n', 'end startApplet\n')}
+on run argv
+\tset theData to current application's NSData's dataWithContentsOfFile:(item 1 of argv)
+\tset theModel to my parseModel(theData)
+\tif theModel is missing value then return "refused"
+\tset aMenu to current application's NSMenu's alloc()'s initWithTitle:"test"
+\taMenu's setAutoenablesItems:false
+\tmy fillMenu(aMenu, theModel's objectForKey:"rows")
+\tset out to ""
+\trepeat with i from 0 to ((aMenu's numberOfItems()) - 1)
+\t\tset theItem to (aMenu's itemAtIndex:i)
+\t\tif (theItem's isSeparatorItem()) as boolean then
+\t\t\tset out to out & "---" & linefeed
+\t\telse
+\t\t\tset out to out & ((theItem's title()) as text) & tab & ((theItem's isEnabled()) as boolean) & tab & ((theItem's keyEquivalent()) as text) & tab & ((theItem's accessibilityLabel()) as text) & linefeed
+\t\tend if
+\tend repeat
+\treturn out
+end run
+`
+
+    const draw = async (model: string): Promise<string> => {
+      const folder = mkdtempSync(join(tmpdir(), 'prowlet-applet-run-'))
+      try {
+        writeFileSync(join(folder, 'harness.applescript'), harness)
+        writeFileSync(join(folder, 'model.json'), model)
+        const ran = await nodeProcesses.run(
+          '/usr/bin/osascript',
+          [join(folder, 'harness.applescript'), join(folder, 'model.json')],
+          { cwd: folder, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 60_000 },
+        )
+        assert.equal(ran.exit.code, 0, ran.stderr)
+        return ran.stdout.trimEnd()
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+      }
+    }
+
+    it('draws every row of a paused menu: titles whole, only rows with an action enabled, the spoken text', async () => {
+      const model = buildMenuModel({
+        inbox: inbox({
+          needsYou: waiting(2),
+          health: {
+            paused: { by: 'you', since: '2026-12-03T10:00:00.000Z' },
+            queue: { reviewing: 0, queued: 26, backlog: 0, failed: 0 },
+          },
+        }),
+        windowEnabled: true,
+        dailyCap: 10,
+        drawCount: false,
+      })
+      const lines = (await draw(JSON.stringify(model))).split('\n').map((l) => l.split('\t'))
+      assert.deepEqual(
+        lines.map((l) => l[0]),
+        model.rows.map((r) => (r.kind === 'separator' ? '---' : r.title)),
+      )
+      for (const [i, row] of model.rows.entries()) {
+        if (row.kind === 'separator') continue
+        const [, enabled, key, spoken] = lines[i] as string[]
+        assert.equal(enabled, String(row.kind === 'item' && row.action !== undefined), row.title)
+        assert.equal(key, row.kind === 'item' ? (row.key ?? '') : '', row.title)
+        assert.equal(spoken, row.spoken)
+      }
+      assert.equal(lines[0]?.[0], 'Paused 6 d ago · 26 waiting')
+      assert.equal(lines[1]?.[0], 'Resume reviewing')
+    })
+
+    it('draws the fallback menu, and refuses what is not the model', async () => {
+      const drawn = await draw(JSON.stringify(unreachableModel()))
+      assert.ok(drawn.startsWith("Can't reach PRowlet\tfalse"), drawn)
+      assert.ok(drawn.includes('Run prowlet doctor in Terminal\tfalse'), drawn)
+      for (const bad of ['', 'not json', '[1]', '{"version":99,"rows":[]}']) {
+        assert.equal(await draw(bad), 'refused', bad)
+      }
+    })
+  },
+)
+
+describe('a click whose command fails', { skip: process.platform !== 'darwin' }, () => {
+  // The applet's own handlers with a stand-in for `prowlet` and for the program that shows the alert, which writes
+  // down the message it was given. The harness turns the run loop itself, as the running applet would.
+  const stand = `const word = process.argv[2]
+if (word === 'ok') process.stderr.write('prowlet: a note, not a failure\\n')
+if (word === 'fail') {
+  process.stderr.write(
+    'prowlet: /Users/me/My Files/.prowlet/config.toml: the window is off; see acme/api\\n  at open (file:///x/y.js:1)\\n',
+  )
+  process.exitCode = 1
+}
+if (word === 'long') { process.stderr.write('prowlet: ' + 'x'.repeat(900) + '\\n'); process.exitCode = 1 }
+if (word === 'crash') throw new Error('boom')
+if (word === 'hang') setTimeout(() => {}, 60_000)
+if (word === 'killed') process.kill(process.pid, 'SIGKILL')
+if (word === 'paths') {
+  const home = process.env.HOME
+  process.stderr.write(
+    'prowlet: at:' + home + "/a (b), c's;d/x=/Users/o'neil/y (x); /Users/other is not yours, see acme/api; run \\x60chmod 700 " + home + '/.prowlet\\x60\\n',
+  )
+  process.exitCode = 1
+}
+if (word === 'menubar') process.stdout.write('{"version":1}')
+if (word === 'slow') {
+  setTimeout(() => {
+    process.stderr.write('prowlet: it failed after the poll ended\\n')
+    process.exitCode = 1
+  }, 1500)
+}
+`
+
+  /** Runs one click per word, `before` a line run first, and returns the alert's messages and what was left running. */
+  const click = async (
+    words: string[],
+    { seconds = CLICK_SECONDS, node = process.execPath, quit = false, poll = false } = {},
+  ): Promise<{ shown: string[]; left: string }> => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-applet-click-'))
+    try {
+      const cli = join(folder, 'stand.mjs')
+      const alert = join(folder, 'alert.sh')
+      const shown = join(folder, 'shown')
+      writeFileSync(cli, stand)
+      // the message is the last argument
+      writeFileSync(
+        alert,
+        `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$last" >> '${shown}'\n`,
+        {
+          mode: 0o755,
+        },
+      )
+      const harness = `${appletSource({ nodePath: node, cliPath: cli })
+        .replace('on run\n', 'on startApplet()\n')
+        .replace('end run\n', 'end startApplet\n')
+        // the harness has no status item to draw on
+        .replace('on render(theModel)', 'on drawModel(theModel)')
+        .replace('end render\n', 'end drawModel\n')}
+on render(theModel)
+end render
+
+on run
+\tset alertProgram to ${appleScriptString(alert)}
+\tset clickSeconds to ${seconds}
+\tset pollTask to missing value
+\tset pollAgain to false
+\tset timerArmed to true
+\tset alertTask to missing value
+\tset clickTasks to current application's NSMutableArray's array()
+\tset clickPipes to current application's NSMutableArray's array()
+\tset clickDeadlines to current application's NSMutableArray's array()
+\tset clickErrors to current application's NSMutableDictionary's dictionary()
+${poll ? '\tmy startPoll()\n' : ''}${words.map((w) => `\tmy startCommand({${appleScriptString(w)}})`).join('\n')}
+\tif ${quit} then
+\t\tset theTask to clickTasks's objectAtIndex:0
+\t\tmy endCommands()
+\t\ttheTask's waitUntilExit()
+\t\treturn (theTask's isRunning()) as text
+\tend if
+\trepeat 100 times
+\t\tif ((clickTasks's |count|()) as integer) is 0 then exit repeat
+\t\tcurrent application's NSRunLoop's currentRunLoop()'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.1)
+\t\t-- unless a poll is what is tested, the one that follows a click is not started here
+\t\tif not ${poll} then set pollTask to true
+\t\tmy reapClicks()
+\t\tif ${poll} and pollTask is not missing value then my checkPoll()
+\tend repeat
+\tif alertTask is not missing value then alertTask's waitUntilExit()
+\treturn ((clickTasks's |count|()) as integer) as text
+end run
+`
+      writeFileSync(join(folder, 'harness.applescript'), harness)
+      const ran = await nodeProcesses.run(
+        '/usr/bin/osascript',
+        [join(folder, 'harness.applescript')],
+        {
+          cwd: folder,
+          env: { PATH: '/usr/bin:/bin', HOME: "/Volumes/homes/jo (work), o'neil" },
+          timeoutMs: 60_000,
+        },
+      )
+      assert.equal(ran.exit.code, 0, ran.stderr)
+      return {
+        shown: existsSync(shown) ? readFileSync(shown, 'utf8').trimEnd().split('\n') : [],
+        left: ran.stdout.trim(),
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }
+
+  it('shows the sentence of the command, without folders or the stack trace', async () => {
+    const { shown, left } = await click(['fail'])
+    assert.deepEqual(shown, ['~/My Files/.prowlet/config.toml: the window is off; see acme/api'])
+    assert.equal(left, '0')
+  })
+
+  it("keeps a click's sentence when a poll ends while the command still runs", async () => {
+    const { shown } = await click(['slow'], { poll: true })
+    assert.deepEqual(shown, ['it failed after the poll ended'])
+  })
+
+  it('writes a home folder as ~, whatever its name, so a command in the sentence still works', async () => {
+    const [shown] = (await click(['paths'])).shown
+    assert.equal(
+      shown,
+      "at:~/a (b), c's;d/x=~/y (x); ~ is not yours, see acme/api; run `chmod 700 ~/.prowlet`",
+    )
+  })
+
+  it('says the crash sentence for a command a signal ended', async () => {
+    assert.deepEqual((await click(['killed'])).shown, [ALERT_UNKNOWN])
+  })
+
+  it('passes a message that starts with a dash as a message, not as script', async () => {
+    const line = appletSource(INPUT)
+      .split('\n')
+      .find((l) => l.startsWith('property alertArguments : '))
+    assert.ok(line !== undefined)
+    const list = line.slice(line.indexOf('{') + 1, -1)
+    const args = (JSON.parse(`[${list}]`) as string[]).map((a) =>
+      // the same arguments, with a script that gives the message back instead of showing it
+      a.startsWith('display alert') ? 'return item 1 of argv' : a === 'activate' ? '' : a,
+    )
+    assert.equal(args.at(-1), '--')
+    const message = '-e do shell script "id"'
+    const ran = await nodeProcesses.run('/usr/bin/osascript', [...args, message], {
+      cwd: tmpdir(),
+      env: { PATH: '/usr/bin:/bin' },
+      timeoutMs: 30_000,
+    })
+    assert.equal(ran.exit.code, 0, ran.stderr)
+    assert.equal(ran.stdout.trimEnd(), message)
+  })
+
+  it('ends an alert that outlived its time, so it cannot hold back the later ones', async () => {
+    assert.ok(ALERT_DEADLINE_SECONDS > ALERT_SECONDS)
+    const source = appletSource(INPUT)
+    const show = source.slice(source.indexOf('on showAlert'), source.indexOf('end showAlert'))
+    assert.ok(show.includes("alertDeadline's timeIntervalSinceNow()"))
+    assert.ok(show.includes("alertTask's terminate()"))
+  })
+
+  it('says nothing for a command that worked', async () => {
+    assert.deepEqual(await click(['ok']), { shown: [], left: '0' })
+  })
+
+  it('cuts a long sentence, and says a fixed one for a crash and for a program that cannot start', async () => {
+    const [long] = (await click(['long'])).shown
+    assert.equal(long?.length, ALERT_MAX)
+    assert.deepEqual((await click(['crash'])).shown, [ALERT_UNKNOWN])
+    assert.deepEqual((await click(['ok'], { node: '/nowhere/node' })).shown, [ALERT_NOT_STARTED])
+  })
+
+  it('does not call a command ended for being too slow a failure', async () => {
+    assert.deepEqual(await click(['hang'], { seconds: 1 }), { shown: [], left: '0' })
+  })
+
+  it('leaves nothing running when the applet quits', async () => {
+    assert.deepEqual(await click(['hang'], { quit: true }), { shown: [], left: 'false' })
+  })
+
+  it('gives a click longer than a poll, and shows the alert from a program of its own', () => {
+    assert.ok(CLICK_SECONDS > COMMAND_SECONDS)
+    const source = appletSource(INPUT)
+    assert.ok(source.includes('property alertProgram : "/usr/bin/osascript"'))
+    assert.ok(source.includes('giving up after 60'))
+    assert.ok(!source.includes('runModal'), 'a modal alert would hold the poll')
   })
 })
