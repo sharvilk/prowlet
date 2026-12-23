@@ -648,6 +648,35 @@ describe('the peer address', () => {
   })
 })
 
+describe('an answer that cannot be sent', () => {
+  it('is answered 500 and leaves the service up', async () => {
+    const window = nodeWindow({ folder: dir, files: nodeFiles })
+    const listened = await window.listen({
+      port: 0,
+      handle: () => Promise.resolve({ status: 1, body: '' }),
+    })
+    assert.ok(listened.ok)
+    servers.push(listened.server)
+    for (let i = 0; i < 2; i += 1) {
+      const reply = await call(listened.server.port, { path: '/api/health' })
+      assert.deepEqual(
+        [reply.status, reply.body],
+        [500, '{"error":"the service could not answer"}'],
+      )
+    }
+  })
+
+  it('a body that looks like an answer, posted to /api/proof with no token, is read as a body', async () => {
+    const { port } = await serve()
+    const reply = await call(port, {
+      method: 'POST',
+      path: '/api/proof',
+      body: '{"status":1,"body":""}',
+    })
+    assert.deepEqual([reply.status, reply.body], [400, '{"error":"bad request"}'])
+  })
+})
+
 describe('the token file', () => {
   const path = (): string => join(dir, 'state', WINDOW_TOKEN_NAME)
 

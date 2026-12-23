@@ -1237,3 +1237,72 @@ describe('prowlet ask: the question vanishes, and a long history', () => {
     assert.match((await r.run('ask', REF, '--history')).out, / {2}· {2}cancelled\n/)
   })
 })
+
+describe('prowlet ask: the daily limit', () => {
+  const limited = (n: number, zone = 'UTC'): string =>
+    `${CONFIG}[schedule]\ntime_zone = "${zone}"\n[limits]\nasks_per_day = ${n}\n`
+  const sentence =
+    "prowlet: today's limit of 2 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (UTC)\n"
+
+  const ended = (state: 'answered' | 'failed' | 'cancelled', askedAt = T0): void => {
+    const id = store.enqueueTurn({
+      repo: REPO,
+      number: NUMBER,
+      headSha: record().headSha,
+      question: 'q',
+      askedFrom: 'window',
+      askedAt,
+    })
+    assert.ok(id !== null)
+    if (state === 'cancelled') {
+      store.requestTurnCancel(REPO, NUMBER, askedAt, id)
+      return
+    }
+    store.claimNextTurn()
+    store.finishTurn(
+      id,
+      outcome(
+        state === 'failed'
+          ? { state, answer: null, sources: null, cannotTell: null, failure: 'timeout' }
+          : {},
+      ),
+      askedAt + 1,
+    )
+  }
+
+  it('refuses with exit 1 once the day holds that many questions, cancelled and failed ones too', async () => {
+    ended('cancelled')
+    ended('failed')
+    const r = rig({ config: limited(2) })
+    const refused = await r.run('ask', REF, 'one more')
+    assert.deepEqual([refused.code, refused.out, refused.err], [1, '', sentence])
+    const json = await r.run('ask', REF, 'one more', '--json')
+    assert.deepEqual([json.code, json.out, json.err], [1, '', sentence])
+    assert.equal(turns().length, 2)
+  })
+
+  it('counts the local day of the owner’s time zone, and nothing of the day before', async () => {
+    // T0 is 09:00 on the 2nd in Los Angeles; its day began at 08:00 UTC
+    const midnight = Date.parse('2026-12-02T08:00:00Z')
+    ended('answered', midnight - 1)
+    const r = rig({ config: limited(1, 'America/Los_Angeles') })
+    serve(r, outcome())
+    assert.equal((await r.run('ask', REF, 'first of the day')).code, 0)
+    const refused = await r.run('ask', REF, 'second')
+    assert.equal(refused.code, 1)
+    assert.match(refused.err, /again at 2026-12-03 00:00 \(America\/Los_Angeles\)/)
+  })
+
+  it('takes 50 a day when the setting is absent, and has no limit when it is 0', async () => {
+    for (let i = 0; i < 49; i += 1) ended('answered')
+    const plain = rig({ config: CONFIG })
+    serve(plain, outcome())
+    assert.equal((await plain.run('ask', REF, 'the fiftieth')).code, 0)
+    const refused = await rig({ config: CONFIG }).run('ask', REF, 'one more')
+    assert.equal(refused.code, 1)
+    assert.match(refused.err, /today's limit of 50 questions is used up/)
+    const open = rig({ config: limited(0) })
+    serve(open, outcome())
+    assert.equal((await open.run('ask', REF, 'one more')).code, 0)
+  })
+})

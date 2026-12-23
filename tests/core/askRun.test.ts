@@ -1304,3 +1304,16 @@ describe('the GitHub read bound of one question', () => {
     assert.equal(r.nonGet.length, 0)
   })
 })
+
+describe('cleanQuestion', () => {
+  it('redacts a secret that a carriage return or a hidden character split in two', () => {
+    const secret = ['ghp', '_', '0123456789abcdefghij', 'klmnopqrstuvwxyzAB'].join('')
+    for (const split of ['\r', String.fromCharCode(0x200b)]) {
+      const typed = `why ${secret.slice(0, 12)}${split}${secret.slice(12)} here`
+      const cleaned = cleanQuestion(typed)
+      assert.ok(!cleaned.includes(secret.slice(0, 12)), JSON.stringify(split))
+      assert.ok(!cleaned.includes(secret.slice(12)), JSON.stringify(split))
+      assert.ok(cleaned.startsWith('why ') && cleaned.endsWith(' here'))
+    }
+  })
+})

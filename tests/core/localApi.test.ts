@@ -82,8 +82,9 @@ const FAKE_GITHUB_TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
 const PORT = 4321
 const LOCK = { held: true as const, pid: 4123 }
 /** The session cookie value for `token`, issued at `at` milliseconds. */
-const signed = (token: string, at: number): string =>
-  `v1.${at}.${hmacBase64Url(token, `${SESSION_LABEL}${at}`)}`
+const signedOver = (token: string, times: string): string =>
+  `v1.${times}.${hmacBase64Url(token, `${SESSION_LABEL}${times}`)}`
+const signed = (token: string, at: number): string => signedOver(token, `${at}`)
 /** The session the default request carries: signed with the rig's token at the start of the test clock. */
 const SID = signed(TOKEN, T0)
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
@@ -165,6 +166,9 @@ function rig(
     rememberNote: (repo: string, text: string) =>
       recorded.actions.rememberNote(repo, text).then(() => actionResult),
     removeNote: (id: string) => recorded.actions.removeNote(id).then(() => actionResult),
+    ask: (repo: string, number: number, question: string) =>
+      recorded.actions.ask(repo, number, question),
+    cancelAsk: (repo: string, number: number) => recorded.actions.cancelAsk(repo, number),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -481,6 +485,27 @@ describe('the guards', () => {
     assert.deepEqual(compared, [], 'a malformed value is refused before any comparison')
   })
 
+  it('refuses a renewed cookie whose sign-in time was changed, dropped, added or moved', async () => {
+    const r = bare()
+    const at = T0 - 5
+    const status = async (value: string): Promise<number> =>
+      (await r.handle(request({ cookie: `${SESSION_COOKIE}=${value}` }))).status
+    const renewed = signedOver(TOKEN, `${T0}.${at}`)
+    assert.equal(await status(renewed), 200)
+    const mac = renewed.split('.')[3] as string
+    const plain = signed(TOKEN, T0).split('.')[2] as string
+    for (const value of [
+      `v1.${T0}.${at + 1}.${mac}`,
+      `v1.${T0}.${mac}`,
+      `v1.${at}.${T0}.${mac}`,
+      `v1.${T0}.${at}.${plain}`,
+      `v1.${T0}.0${at}.${mac}`,
+      `v1.${T0}.${at}.${at}.${mac}`,
+    ]) {
+      assert.equal(await status(value), 403, value)
+    }
+  })
+
   it('refuses a cookie that was tampered with: another time, another MAC, another version, extra parts, a long MAC', async () => {
     const r = bare()
     const [version, time, mac] = signed(TOKEN, T0).split('.') as [string, string, string]
@@ -539,7 +564,7 @@ describe('the guards', () => {
     assert.equal(slid.status, 200)
     assert.equal(
       slid.setCookie,
-      `${SESSION_COOKIE}=${signed(TOKEN, T0 + SESSION_SLIDE_MS + 1)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+      `${SESSION_COOKIE}=${signedOver(TOKEN, `${T0 + SESSION_SLIDE_MS + 1}.${T0}`)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
     )
     // the fresh cookie outlives the old one by the time between them
     const fresh = (slid.setCookie ?? '').split(';')[0] as string
@@ -919,7 +944,7 @@ describe('the guards', () => {
     }
   })
 
-  it('has no write but the ten actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
+  it('has no write but the twelve actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
@@ -2951,6 +2976,8 @@ describe('the actions', () => {
         postDraft: () => Promise.reject(new Error('no')),
         rememberNote: () => Promise.reject(new Error('no')),
         removeNote: () => Promise.reject(new Error('no')),
+        ask: () => Promise.reject(new Error('no')),
+        cancelAsk: () => Promise.reject(new Error('no')),
       },
       clock: fixedClock(T0),
       refused: () => undefined,

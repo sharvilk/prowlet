@@ -244,6 +244,8 @@ export const NO_ACTIONS: WindowActions = {
   postDraft: () => Promise.reject(new Error('no action expected')),
   rememberNote: () => Promise.reject(new Error('no action expected')),
   removeNote: () => Promise.reject(new Error('no action expected')),
+  ask: () => Promise.reject(new Error('no action expected')),
+  cancelAsk: () => Promise.reject(new Error('no action expected')),
 }
 
 /** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
@@ -272,6 +274,14 @@ export function recordingActions(result: ActionResult = { exit: 0, message: 'don
       postDraft: (repo, number) => note(`post ${repo}#${number}`),
       rememberNote: (repo, text) => note(`remember ${repo} ${text}`),
       removeNote: (id) => note(`remove-note ${id}`),
+      ask: (repo, number, question) => {
+        calls.push(`ask ${repo}#${number} ${question}`)
+        return Promise.resolve({ kind: 'asked' as const, turn: calls.length })
+      },
+      cancelAsk: (repo, number) => {
+        calls.push(`cancel-ask ${repo}#${number}`)
+        return Promise.resolve('cancelled' as const)
+      },
     },
   }
 }

@@ -2,8 +2,8 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it, except `prompt_repo_memory_chars` (24,000 until set), `history_rows_kept`
-// (20,000) and `notifications_kept` (5,000), so the database stops growing on its own; all
+// Every key here is off until the owner sets it, except `prompt_repo_memory_chars` (24,000 until set), `asks_per_day` (50),
+// and `history_rows_kept` (20,000) and `notifications_kept` (5,000), so the database stops growing on its own; all
 // are whole numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a
 // setting: a limit GitHub or the operating system forces (the review body size, the page size), the pre-trust scan's
 // fixed sizes and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as
@@ -35,9 +35,9 @@
 //   reserve_requests             GitHub requests left alone: when a response shows fewer than this remain in the hour, the
 //                                  background passes stop and wait for the reset (reserve.ts)
 //
-// And the ones that bound a chat question about a pull request (nothing answers one yet; the keys are read and shown):
+// And the ones that bound a chat question about a pull request:
 //
-//   asks_per_day                 questions asked a local day
+//   asks_per_day                 questions asked a local day, from the terminal and the window together (50 until set; 0 for no limit)
 //   ask_diff_chars               diff characters put in a question's prompt
 //   ask_conversation_entries     conversation entries read for a question
 //   ask_comment_chars            characters of one comment put in a question's prompt
@@ -85,6 +85,9 @@ export const DEFAULT_HISTORY_ROWS_KEPT = 20_000
 /** The handled notifications kept until the owner sets `notifications_kept`; one still to be sent is never removed. */
 export const DEFAULT_NOTIFICATIONS_KEPT = 5_000
 
+/** The chat questions a local day takes until the owner sets `asks_per_day`: far above ordinary use, and an end to a page or program that asks without stopping. */
+export const DEFAULT_ASKS_PER_DAY = 50
+
 /** What the repository's instruction files may take in a prompt until the owner sets `prompt_repo_memory_chars`. */
 export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
 
@@ -120,6 +123,7 @@ export const LIMITS_UNTIL_SET: Limits = {
   promptRepoMemoryChars: DEFAULT_PROMPT_REPO_MEMORY_CHARS,
   historyRowsKept: DEFAULT_HISTORY_ROWS_KEPT,
   notificationsKept: DEFAULT_NOTIFICATIONS_KEPT,
+  asksPerDay: DEFAULT_ASKS_PER_DAY,
 }
 
 /** The limits that are a count or a size; the others hold a word. */
