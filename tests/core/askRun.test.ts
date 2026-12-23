@@ -445,7 +445,9 @@ describe('a failed question that was stopped by a usage limit keeps when it lift
     const until = Date.parse('2026-12-02T15:00:00Z')
     const world = rig({ state: { usageLimit: pausedUntil(until) } })
     const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
-    assert.deepEqual(readNotes(done.outcome.notes), [{ kind: 'limit_lifts', at: until }])
+    assert.deepEqual(readNotes(done.outcome.notes), [
+      { kind: 'limit_lifts', at: until, waiting: true },
+    ])
     const other = failed(
       (await ask({ replies: [{ stdout: '', over: { timedOut: true } }] })).result,
       'timed_out',
@@ -484,13 +486,24 @@ describe('a failed question that was stopped by a usage limit keeps when it lift
 })
 
 describe('the usage limit', () => {
+  it('says nothing about checking while reviews are paused, when no check runs', async () => {
+    const world = rig({
+      state: { usageLimit: pausedUntil(Date.parse('2026-12-02T15:00:00Z')), paused: true },
+    })
+    const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
+    assert.equal(
+      done.sentence,
+      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles).",
+    )
+  })
+
   it('fails at once with the reset time and starts nothing when a stored limit is in force', async () => {
     const world = rig({ state: { usageLimit: pausedUntil(Date.parse('2026-12-02T15:00:00Z')) } })
     const result = await answerTurn(world.deps, TURN)
     const done = failed(result, 'usage_limit')
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles).",
+      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
     assert.equal(world.runs.length, 0)
     assert.equal(world.github.calls.length, 0)
@@ -507,7 +520,7 @@ describe('the usage limit', () => {
     const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 2026-12-02 07:30 (America/Los_Angeles).",
+      "Claude's usage limit is reached; try again after 2026-12-02 07:30 (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
   })
 
@@ -1196,7 +1209,7 @@ describe('last fix round', () => {
     )
     assert.equal(
       done.sentence,
-      "Claude's usage limit is reached; try again after 2026-12-02 02:30 (America/Los_Angeles).",
+      "Claude's usage limit is reached; try again after 2026-12-02 02:30 (America/Los_Angeles). It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.",
     )
   })
 
@@ -1289,5 +1302,18 @@ describe('the GitHub read bound of one question', () => {
       assert.equal(pages, 5, `${list}: ${pages} pages`)
     }
     assert.equal(r.nonGet.length, 0)
+  })
+})
+
+describe('cleanQuestion', () => {
+  it('redacts a secret that a carriage return or a hidden character split in two', () => {
+    const secret = ['ghp', '_', '0123456789abcdefghij', 'klmnopqrstuvwxyzAB'].join('')
+    for (const split of ['\r', String.fromCharCode(0x200b)]) {
+      const typed = `why ${secret.slice(0, 12)}${split}${secret.slice(12)} here`
+      const cleaned = cleanQuestion(typed)
+      assert.ok(!cleaned.includes(secret.slice(0, 12)), JSON.stringify(split))
+      assert.ok(!cleaned.includes(secret.slice(12)), JSON.stringify(split))
+      assert.ok(cleaned.startsWith('why ') && cleaned.endsWith(' here'))
+    }
   })
 })

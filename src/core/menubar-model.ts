@@ -111,6 +111,8 @@ const COUNT_TEXT_MAX = 99
 export const OPEN_LABEL = 'Open PRowlet'
 export const PAUSE_LABEL = 'Pause reviewing'
 export const RESUME_LABEL = 'Resume reviewing'
+/** Asks Claude now during a usage-limit wait; it runs the same command as resuming. */
+export const CHECK_NOW_LABEL = 'Check now'
 export const QUIT_LABEL = 'Quit (reviews keep running)'
 
 /** The needs-you reasons in the words of a menu row: the reason alone, understandable on its own. */
@@ -541,12 +543,12 @@ function conditionOf(
       kind: 'paused',
       line:
         left >= 60_000
-          ? `Paused · usage limit · resumes in ${ageShort(left)}`
+          ? `Paused · usage limit · resumes in ${ageShort(left)} or sooner`
           : 'Paused · Claude usage limit',
       spoken: 'paused, usage limit reached',
       open: OPEN_LABEL,
       ...(left >= 60_000
-        ? { said: `Paused, Claude usage limit, resumes in ${ageSpoken(left)}` }
+        ? { said: `Paused, Claude usage limit, resumes in ${ageSpoken(left)} or sooner` }
         : {}),
     }
   }
@@ -726,6 +728,14 @@ export function buildMenuModel(input: MenuInput): MenuModel {
       kind: 'item',
       title: RESUME_LABEL,
       spoken: RESUME_LABEL,
+      action: { type: 'resume' },
+    })
+  } else if (inbox.health.usageLimit !== null) {
+    // the same command: during a wait it asks Claude now; a pause has its own row and no checks
+    rows.push({
+      kind: 'item',
+      title: CHECK_NOW_LABEL,
+      spoken: CHECK_NOW_LABEL,
       action: { type: 'resume' },
     })
   }

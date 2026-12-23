@@ -153,6 +153,11 @@ export function startOfLocalDay(ms: number, timeZone: string): number {
   return wallInstants(timeZone, { year, month, day }, 0, 0)[0] as number
 }
 
+/** The first instant of the local calendar day after the one `ms` falls on. Past its noon, whatever the clocks do at midnight. */
+export function startOfNextLocalDay(ms: number, timeZone: string): number {
+  return startOfLocalDay(startOfLocalDay(ms, timeZone) + 36 * 3_600_000, timeZone)
+}
+
 /** The start of the clock hour `ms` falls in, in the zone (a zone with a half-hour offset has its hours at :30). */
 export function hourStart(ms: number, timeZone: string): number {
   const p = localParts(ms, timeZone)

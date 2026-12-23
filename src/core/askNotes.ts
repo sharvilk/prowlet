@@ -23,8 +23,11 @@ export type AnswerNote =
   | { kind: 'answer_cut' }
   /** The model was not given all of the pull request: a read failed or a cut was made. */
   | { kind: 'left_out' }
-  /** The usage limit that stopped the question lifts at this instant (ms). */
-  | { kind: 'limit_lifts'; at: number }
+  /**
+   * The usage limit that stopped the question lifts at this instant (ms). `waiting`: PRowlet itself
+   * was waiting out the limit, so it checks for an earlier end.
+   */
+  | { kind: 'limit_lifts'; at: number; waiting?: boolean }
 
 const WHOLE = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
@@ -41,7 +44,9 @@ function readNote(value: unknown): AnswerNote | null {
     case 'sources_dropped':
       return WHOLE(v['count']) ? { kind: 'sources_dropped', count: v['count'] } : null
     case 'limit_lifts':
-      return WHOLE(v['at']) ? { kind: 'limit_lifts', at: v['at'] } : null
+      return WHOLE(v['at'])
+        ? { kind: 'limit_lifts', at: v['at'], ...(v['waiting'] === true ? { waiting: true } : {}) }
+        : null
     case 'no_source':
     case 'answer_cut':
     case 'left_out':
@@ -86,6 +91,11 @@ export function noteSentence(note: AnswerNote): string | null {
 export function limitLiftsAt(notes: readonly AnswerNote[]): number | null {
   for (const note of notes) if (note.kind === 'limit_lifts') return note.at
   return null
+}
+
+/** Whether the note says PRowlet was waiting the limit out. */
+export function limitWaited(notes: readonly AnswerNote[]): boolean {
+  return notes.some((note) => note.kind === 'limit_lifts' && note.waiting === true)
 }
 
 /** An instant as the owner's clock reads it: the time alone when it is today, else the date and time. */

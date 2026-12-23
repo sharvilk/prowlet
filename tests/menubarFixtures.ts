@@ -37,6 +37,8 @@ export function health(overrides: Partial<Health> = {}): Health {
     usageLimit: null,
     throttle: null,
     reserve: null,
+    quietHours: null,
+    dailyCap: null,
     interrupted: false,
     queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
     today: { reviews: 7, attempts: 7, outputTokens: null, costUsd: null, partial: false },

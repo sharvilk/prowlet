@@ -16,6 +16,7 @@
 //
 //     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 
+import { MAY_BE_SOONER } from './usageLimit.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
@@ -43,6 +44,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       undefined,
       [],
       firstReviewWaits(store, config.watch, now).until,
+      config.schedule.quietHours,
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
@@ -94,7 +96,11 @@ export function healthLine(health: HealthView, now: number): string {
   if (health.paused !== null) parts.push(`paused by ${health.paused.by}`)
   if (health.adminSwitchedOff) parts.push('Claude is switched off for this account')
   if (health.breaker !== null) parts.push('reviews are failing in a row')
-  if (health.usageLimit !== null) parts.push('waiting for the Claude usage limit')
+  if (health.usageLimit !== null) {
+    // no checks run while reviews are paused
+    const checked = health.paused === null ? ` (${MAY_BE_SOONER})` : ''
+    parts.push(`waiting for the Claude usage limit${checked}`)
+  }
   if (health.throttle !== null) parts.push('waiting out a rate limit')
   if (health.reserve !== null) parts.push('background checks are waiting for GitHub requests')
   if (health.interrupted) parts.push('the service stopped while a review was running')

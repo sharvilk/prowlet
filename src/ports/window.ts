@@ -7,7 +7,7 @@
 //
 //   socket (127.0.0.1 only, at most 32 open) ─► requestListener ─► handle(request) ─► status, headers, JSON body
 //     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
-//                                                                 └ POST body: read only when the handler asks, at most 1 KiB (8 KiB for a finding's dismissal or undo and for adding a note)
+//                                                                 └ POST body: read only when the handler asks, at most 1 KiB (8 KiB for a finding's dismissal or undo and for adding a note, 16 KiB for a question)
 //
 // Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and never a CORS header: a
 // page on another origin cannot read a reply. Its content type is JSON unless the handler names another (the page's
@@ -225,6 +225,7 @@ function describe(request: IncomingMessage): LocalApiRequest {
     secFetchMode: one(headers['sec-fetch-mode']),
     secFetchDest: one(headers['sec-fetch-dest']),
     contentType: headers['content-type'],
+    accept: headers.accept,
     fetchMetadata: Object.keys(headers).some((name) => name.startsWith('sec-fetch-')),
     authorization: headers.authorization,
     body: (limit) => readBody(request, limit),
@@ -244,6 +245,14 @@ export function requestListener(
     handle(describe(request))
       .catch((): LocalApiResponse => ({ status: 500, body: FAILED }))
       .then((answer) => send(response, answer))
+      // An answer that cannot be written (a status that is no status) must not end the process.
+      .catch(() => {
+        try {
+          send(response, { status: 500, body: FAILED })
+        } catch {
+          request.socket.destroy()
+        }
+      })
       .finally(() => clearTimeout(timer))
   }
 }

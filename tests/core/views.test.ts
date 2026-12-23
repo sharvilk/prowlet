@@ -631,6 +631,23 @@ describe('healthView', () => {
     assert.equal(healthView(healthInput({ jobs, lock: { held: true, pid: 1 } })).interrupted, false)
   })
 
+  it('says when quiet hours or a reached daily cap hold the reviews', () => {
+    const none = healthView(healthInput())
+    assert.equal(none.quietHours, null)
+    assert.equal(none.dailyCap, null)
+    const minute = Math.floor((NOW % (24 * HOUR)) / MIN)
+    const quiet = { startMinute: minute, endMinute: (minute + 60) % (24 * 60) }
+    const held = healthView(
+      healthInput({ zone: 'UTC', reviewsToday: 3, schedule: { quietHours: quiet, dailyCap: 3 } }),
+    )
+    assert.equal(held.quietHours?.until, NOW - (NOW % MIN) + HOUR)
+    assert.deepEqual(held.dailyCap, { cap: 3 })
+    const room = healthView(
+      healthInput({ reviewsToday: 2, schedule: { quietHours: null, dailyCap: 3 } }),
+    )
+    assert.equal(room.dailyCap, null)
+  })
+
   it('leaves out an ended throttle and a cleared usage limit', () => {
     const state = {
       ...INITIAL_WATCH_STATE,

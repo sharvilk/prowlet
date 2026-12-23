@@ -36,6 +36,8 @@ export type FailureDetail = {
   resetAt?: string | null
   /** The instant the usage limit lifts (ms), kept with the failed question; null when nothing says. */
   liftsAt?: number | null
+  /** PRowlet is waiting the limit out, and checks for an earlier end. */
+  waiting?: boolean
   /** The longest one answer may take, in milliseconds. */
   askMs?: number
 }
@@ -50,7 +52,9 @@ export function askFailureSentence(reason: AskFailureReason, detail: FailureDeta
     case 'usage_limit':
       return detail.resetAt === undefined || detail.resetAt === null
         ? "Claude's usage limit is reached; try again later."
-        : `Claude's usage limit is reached; try again after ${detail.resetAt}.`
+        : detail.waiting === true
+          ? `Claude's usage limit is reached; try again after ${detail.resetAt}. It may be sooner: PRowlet keeps checking, and \`prowlet resume\` checks now.`
+          : `Claude's usage limit is reached; try again after ${detail.resetAt}.`
     case 'github_unreadable':
       return 'GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.'
     case 'clone_unavailable':

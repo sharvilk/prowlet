@@ -9,6 +9,7 @@ import {
   minuteOfDay,
   nextLocalTime,
   startOfLocalDay,
+  startOfNextLocalDay,
   wallInstants,
 } from '../../src/core/zonedTime.js'
 
@@ -128,6 +129,18 @@ describe('the start of a local day and of a clock hour', () => {
       startOfLocalDay(Date.parse('2026-11-01T20:00:00Z'), LA),
       Date.parse('2026-11-01T07:00:00Z'),
     )
+  })
+
+  it('starts the next day once, on days of 23 and 25 hours and where midnight comes twice or not at all', () => {
+    const next = (iso: string, zone: string): string =>
+      new Date(startOfNextLocalDay(at(iso), zone)).toISOString()
+    assert.equal(next('2026-06-10T15:00:00Z', LA), '2026-06-11T07:00:00.000Z')
+    assert.equal(next('2026-03-08T08:00:00Z', LA), '2026-03-09T07:00:00.000Z')
+    assert.equal(next('2026-11-01T07:00:00Z', LA), '2026-11-02T08:00:00.000Z')
+    // Havana reads 00:00 at 04:00 and again at 05:00 UTC: the second is the same day.
+    assert.equal(next('2026-11-01T04:30:00Z', 'America/Havana'), '2026-11-02T05:00:00.000Z')
+    // Santiago jumps from midnight to 01:00 on 2026-09-06.
+    assert.equal(next('2026-09-05T15:00:00Z', 'America/Santiago'), '2026-09-06T04:00:00.000Z')
   })
 
   it('starts the hour at the zone clock: :30 UTC for a zone with a half-hour offset', () => {
