@@ -24,6 +24,8 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
   usageLimit: null,
   throttle: null,
   reserve: null,
+  quietHours: null,
+  dailyCap: null,
   interrupted: false,
   queue: { reviewing: 1, queued: 2, backlog: 0, failed: 0 },
   today: { reviews: 7, attempts: 8, outputTokens: 95954, costUsd: 7.66, partial: false },

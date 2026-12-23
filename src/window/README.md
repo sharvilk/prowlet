@@ -52,9 +52,52 @@ references turn ligatures off.
 +--------------+------------------------------------------------------------------------------+
 | Running  1 reviewing  2 queued  0 backlog  0 failed  Usage limit: clear           $1.50 today |
 +---------------------------------------------------------------------------------------------+
-  232 px sidebar; below 900 px the sidebar sits above the content (at most 40% of the height)
-  and tables scroll sideways
+  232 px sidebar. The five screen links stay put; only the lists under them scroll.
 ```
+
+```
+  below 900 px                                        below 720 px the tabs get their own row
++---------------------------------------------+     +---------------------------+
+| owl PRowlet | tabs          | ⌘K  Refresh   |     | owl PRowlet    ⌘K Refresh |
++---------------------------------------------+     | Home | acme/api#412 x     |
+| Home Activity Usage Memory Settings [Lists 3]|     +---------------------------+
++-------------------------------+-------------+
+|   the screen                  | the lists,  |   open over the page from the
+|                               | when open   |   "Lists" button
++-------------------------------+-------------+
+| status bar                                  |
++---------------------------------------------+
+```
+
+The page itself never scrolls: `main` and the sidebar's lists scroll inside the frame at every width. Both are
+positioned, so the text kept for screen readers inside them (`.sr`, placed absolutely) scrolls with them instead of
+stretching the document.
+
+**The lists on a narrow window** (below 900 px). The side menu is one row: the five screen links and a "Lists" button
+carrying the number of pull requests that need you (amber, with "N need you" for a screen reader, "1 needs you" for one;
+nothing when the number is zero). The button opens the rest of the side menu over the page and focus goes to its first
+link. The open lists take at most the room under the side menu's row, down to the status bar, whatever banner or notice
+is showing, and scroll inside it. A choice, a click outside, tabbing out, Escape, a change of screen or widening the
+window closes them. After Escape, a click on a part that takes no focus (the status bar), or a choice of the screen
+already shown, focus is back on the button; a click in the content leaves focus on the content; after a choice of
+another screen it is on that screen's heading. Narrowing the window while a list link has focus moves focus to the
+button, since the link is then hidden. `setLists` and the listeners beside it are in `app.js`.
+
+**What gives way when room is short**, each by the room the part really has:
+
+| Part | When | What happens |
+|---|---|---|
+| Home's Needs you rows | the list panel is 740 px or narrower, or the window below 900 px | the author goes under the title (and the repository column is 150 px at 900 px and wider) |
+| A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference with the age and menu at its end, then title, first finding, then the counts with the author after them |
+| The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
+| Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
+| The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
+| The search button | Home, the open tab and "N more" do not fit the tab strip, or the window is below 900 px | only its shortcut shows (its name for a screen reader stays "Jump to a pull request or run a command") |
+| A setting's row | window 560 px or narrower | the value and its key go under the name, and a long key wraps |
+| The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
+| Tabs | window below 720 px | a row of their own under the controls |
+| The palette's pull requests | window 560 px or narrower | reference, then title, then tag, each on its own lines |
+| The owl's state word | always | wraps beside the wordmark, never cut; at 560 px or narrower it takes the wordmark's place (which a screen reader still reads) |
 
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
@@ -95,7 +138,7 @@ The row of the list on screen is the current page (`aria-current`). No count is 
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
 **Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (regular weight), then
-reviewing (with "since HH:MM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
+reviewing (with "since 3:05 PM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
 backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
 differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
 stopped while a review was running and "GitHub check failed: <sentence>" when the last pass could not reach GitHub (a
@@ -105,9 +148,9 @@ amber while the poll fails (the age of the last read of the documents that worke
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
 check, only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
-out otherwise), the usage-limit state ("Usage limit: clear" or "until HH:MM zone"), and today's cost in mono at API
+out otherwise), the usage-limit state ("Usage limit: clear" or "until 3:05 PM zone"), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
-**Usage limit until HH:MM zone**, **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
+**Usage limit until 3:05 PM zone**, **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
 cost stay.
@@ -155,7 +198,7 @@ not move at all; a pause's closed eyes are a still pose, not an animation.
 `.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
 technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
 Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
-session is signed out. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
+session is signed out, whose heading is the size of a list screen's title. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
 stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
@@ -168,6 +211,25 @@ latin1 string and sent as its bytes (`binary` in the response); the package gate
 still reads their licences.
 
 **Also here.** A repository row in the sidebar opens that repository's Needs you list, and the command palette is in.
+
+## When something cannot be said
+
+The page says nothing it cannot back up, and no click leads nowhere.
+
+| Situation | What the page does |
+| --- | --- |
+| An address cannot be read and the screen on the page is another address's (a first load, or a click on a side link, tab or pull request while the service is down or answering with errors) | draws "Cannot read <title>" with why, what to do and a **Retry** button (`cannotReadView`), with that address's title and current side link; it also retries by itself at the next full read |
+| The same address cannot be read again | the screen stays, under the banner |
+| The banner, when nothing was ever read | says nothing about figures shown |
+| The service cannot be reached, or answers with errors, with a screen already drawn. This is what a real stop looks like: the window is served by the service's own process | the screen is drawn again from what was last read, in the past form (`setConnectionLost`): Home heads its panel "Reviewing when last read" with no running time, the status bar says "1 reviewing when last read", and the pull request page and list row tags say the same; the banner says since when, when the figures shown were read, what to run, and has a **Copy command** button |
+| The service says it is stopped while it still answers (rare: the lock is free but something serves the page) | Home heads its panel "Interrupted" with no running time, the status bar says "0 reviewing, 1 interrupted", and the pull request page and list row tags say "Interrupted" for a review still recorded as running (`runningWords`) |
+| What to do about a stopped service | every sentence says "If it does not come back, run prowlet status in a terminal." (`STATUS_COMMAND`, `START_SERVICE`), with a **Copy command** button in the banner, on Home's alert and on the pull request page. It does not name `prowlet service install`: that is not the answer on a machine with no background service, or for someone running `--no-service` or `--dry` |
+| A hold on reviews: the service stopped, switched off by an administrator, failing in a row, the usage limit, a pause, a rate limit, the GitHub request reserve, the daily cap, quiet hours | "Next in line", the Backlog's intro and the heading of Home's alert are one sentence (`holdWords`); the first that holds, in that order, is named |
+| The address changes, or the session ends, with the confirmation or the palette open | the dialog closes and nothing is sent |
+| The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
+| Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page; whichever element scrolls is found at the time, the screen or, in a narrow window, the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown |
+| Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan, a path outside the checkout, the review budget) | the pull request page's header and confirmation say to expect the same stop, and what would have to differ (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
+| A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page only |
 
 ## Staying live
 
@@ -254,9 +316,9 @@ data: a figure the records cannot give is not drawn.
 
 **The one alert.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
-limit, background checks held for GitHub requests, then growth: over the last three hours at least 6 requests arrived,
+limit, reviews and background checks held for GitHub requests, the daily cap, quiet hours, then growth: over the last three hours at least 6 requests arrived,
 at least twice as many as reviews run, and something is queued. Each says what and why in plain words and has at
-most two actions that exist: Resume (only while paused), Open Usage, Open Activity. With nothing off there is no alert.
+most two actions that exist: Resume (only while paused), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no alert.
 Pause stays in the top bar.
 
 **Lists.** Five buttons (a toggle group, `aria-pressed`) with the true counts of the last 24 hours (Needs you is the
@@ -274,12 +336,12 @@ anything else (facts PRowlet could not read, an author or viewer it could not id
 (`aria-expanded`) that opens it in place. A group shows its count, up to three repositories with their counts (the owner is left out of those names when every repository on Home shares one), the age of
 its oldest item, and up to four rows, oldest first: reference in mono (a link to that pull request's page here), title on
 one line with an ellipsis, author (from the pull request's job; empty when PRowlet has none), age, and an Actions menu with
-Open in GitHub, Review again and Dismiss. Then "N more in this group". The one group action is "Open first": the oldest
+Open in GitHub, Review again and Dismiss. Then "N more in this group", a link to the group's own page. The one group action is "Open first": the oldest
 item's pull request page. There is no "Post all": bulk posting was not chosen.
 
 **Reviewing now.** The job the service is running (reference and how long ago it started on one line, the title under it) and the next three queued in
 claim order with "and N more queued" ("Reviews are paused." beside the heading while paused). PRowlet records each pass
-when a review ends, so the pass in progress is not shown and the panel says so. Empty: "Nothing is being reviewed right now."
+when a review ends, so the pass in progress is not shown and the panel says so. Empty: "Nothing is being reviewed right now." With the service stopped the heading is "Interrupted", the job has no running time and a line says it runs again once PRowlet is started. With the service out of reach the heading is "Reviewing when last read", with no running time.
 
 **Arrived vs reviewed.** Seven hourly bars on the owner's clock (the last hour in progress). The bars are plain elements
 with a height class in steps of 5% of the largest count (the page's content policy forbids inline styles); a count above
@@ -577,7 +639,8 @@ commands are the other way. The list of repositories has no control (a note belo
   record of this repository." (a pull request is not what it does not know). When the command refuses
   before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and the reason the
   owner typed is put back in the dialog the next time the same button opens it for the same finding of the same pull
-  request (`app.js` keys it by repository, number and finding, and clears it when the owner goes to another screen).
+  request (kept in the page by the finding's fingerprint, `reasonKey`, so a newer review's finding with the same number does not
+  get it; it goes once the dismissal is accepted, or when the field is emptied).
 
 - `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
   security, which includes findings on security-sensitive files and in any file where the same review found a security
@@ -651,8 +714,8 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Usage, empty / one attempt / cut at 100 (**fixed**)              | "No review has run in this period." / "1 attempt" / "Older entries are not shown. The totals above count all of them."                                                                                                       | `counts attempts in the singular and the plural`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
 | Memory, list / one repository / empty / unreadable folder / unreadable file | the repositories with their note counts / the notes newest first with their figures, the entries not used and the files the last review read / "No notes yet" with how to add one / one sentence and no count / that repository's own sentence | `tests/window/memory.test.ts` |
 | Settings                                                         | read only                                                                                                                                                                                                                    | `Settings: read only, says to change them in the terminal, and has no control` |
-| Cannot reach the service                                         | banner "Could not reach PRowlet since HH:MM" over the last figures; the live region says it once                                                                                                                             | `shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works`; `counts only a fetch that rejects as unreachable` |
-| The service answered with an error (**fixed**)                   | banner "PRowlet answered with an error since HH:MM. The figures shown are the last it gave."                                                                                                                                 | `words a reply with an error apart from a service that cannot be reached`; `counts a 200 that the page then cannot draw as an answer` |
+| Cannot reach the service                                         | banner "Could not reach PRowlet since H:MM PM. The figures shown are from before that, read at H:MM PM." and the `prowlet status` sentence; the live region says it once                                                                                                                             | `shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works`; `counts only a fetch that rejects as unreachable` |
+| The service answered with an error (**fixed**)                   | banner "PRowlet answered with an error since H:MM PM.", with "The figures shown are from before that, read at H:MM PM." once something has been read                                                                                                                                 | `words a reply with an error apart from a service that cannot be reached`; `counts a 200 that the page then cannot draw as an answer` |
 | Session missing, expired or used (403)                           | the whole screen becomes "Open PRowlet again", polling stops                                                                                                                                                                 | `shows the command sentence on success and a lead in words on failure; a refused session signs out`; `stops the window only on a 403, and returns the JSON otherwise` |
 
 ## What each action does
@@ -676,7 +739,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the change shows once it is done."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the next action starts | the message of the action before goes at once, not when the next answer arrives | `takes the last message away when the next action starts, before anything is sent`; the flow `messages` |
-| Any action                   | the owner went to another screen while its dialog was open or while it ran | the answer shows there with the pull request or repository it is about in front ("acme/api#101: Could not do that: ..."), unless its sentence already names it; focus stays where it is | `names what an answer is about when the owner went to another screen while the action ran`; the flow `messages` |
+| Any action                   | the owner went to another screen while it ran | the answer shows there with the pull request or repository it is about in front ("acme/api#101: Could not do that: ..."), unless its sentence already names it; focus stays where it is | `names what an answer is about when the owner went to another screen while the action ran`; the flow `messages` |
 | Any action                   | the session is gone (403)                       | "Open PRowlet again"                                                                                                                     | `shows the command sentence on success and a lead in words on failure; a refused session signs out` |
 
 ### Post as a Comment review
@@ -752,7 +815,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
 palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, the message of an action while the next one runs or on another screen, a lost connection, an error
-reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
+reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window, keyboard-only use, and every screen at ten widths from 420 to 1920 px and at 600 and 800 px high: no page scroll, no title column under 120 px, no tab cut), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 
@@ -774,17 +837,14 @@ Where the window differs from the design it was built from, each a decision chec
 
 - The window shows nothing about a pull request GitHub has closed or merged until the service's touch sweep marks the
   item (hourly for the first day, then every 6 hours); the store alone cannot know.
-- Review again on an item whose review is refused for a fixed cause (too big, a `REVIEW.md` hit, an unreadable tree)
-  queues a job that fails the same way; the only feedback is "queued" and then a new card with the same reason.
 - The owl says "Checking" until the window's first answer arrives; after a read that fails it says "PRowlet cannot be
   reached" (with the banner), and goes back to the real state at the next good read.
 - Every time in the window (absolute times in lists, the timeline, Activity and Usage, the usage-limit end, the banner
   and the live region) is shown in the owner's configured zone (`schedule.time_zone`), the zone Home's hourly chart,
   Usage's days and "today" are counted in. The service names it in `health.zone`; the status bar says "Times in <zone>"
-  once, and until the first answer arrives the computer's own zone is used. When the computer's zone differs, "5 minutes
+  once, and until the first answer arrives the computer's own zone is used. A time of day has one form, 12-hour
+  ("3:05 PM", `clockTime`), the one the dates in the lists have. When the computer's zone differs, "5 minutes
   ago" is still right but a clock reading is the owner's, not the computer's.
-- Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
 - Home's Started today figure shows the cost under it; the terminal's health line does not show today's cost.
 - The unit tests do not run `app.js` or `render.js` against a DOM (the views are tested as node trees); focus, the
   dialog and real fetches are covered by the flow harness above, not by `pnpm check`.
-- Opening the page at `localhost` instead of `127.0.0.1` is refused with a bare JSON error, not a page.

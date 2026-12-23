@@ -328,7 +328,7 @@ describe('the status bar says how fresh it is', () => {
       },
       null,
     )
-    assert.match(text, /1 reviewing since \d\d:\d\d/)
+    assert.match(text, /1 reviewing since \d{1,2}:\d\d.[AP]M/)
     assert.match(bar({}, null), /0 reviewing\|/)
   })
 

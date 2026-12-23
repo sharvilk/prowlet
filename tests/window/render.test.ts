@@ -702,6 +702,10 @@ describe('words, not glyphs', () => {
     assert.equal(render.findingWords({}), null)
     assert.equal(render.findingWords(null), null)
     assert.equal(render.findingWords({ question: 1 }), '1 finding (1 question)')
+    assert.equal(
+      render.findingWords({ blocker: 8, major: 1, minor: 2, nit: 3, question: 2 }),
+      '16 findings (8 blockers, 1 major, 2 minors, 3 nits, 2 questions)',
+    )
   })
 })
 
@@ -736,7 +740,7 @@ describe('the screens', () => {
     )
     const stopped = text({ health: { ...health, service: { running: false, pid: null } } })
     assert.match(stopped, /PRowlet is not running\./)
-    assert.match(stopped, /prowlet start/)
+    assert.match(stopped, /prowlet status/)
     assert.match(stopped, /Nothing needs you right now\./)
     const paused = text({
       health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },
@@ -941,7 +945,7 @@ describe('the page file', () => {
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
-    assert.match(css, /\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
     assert.match(css, /@media \(max-width: 899px\)/)
@@ -1082,14 +1086,14 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(render.bannerText(state), null)
     const failed = render.refreshFailed(state, T)
     state = failed.state
-    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM\. /)
     const again = render.refreshFailed(state, T + 60_000)
     assert.equal(
       again.state.failedSince,
       T,
       'the time is when contact was lost, not the latest try',
     )
-    assert.equal(render.bannerText(again.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(again.state, 'UTC') ?? '', /since 3:05.PM\. /)
     const back = render.refreshSucceeded(again.state, route, home(1), T + 120_000)
     assert.equal(render.bannerText(back.state), null)
   })
@@ -1114,7 +1118,7 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.ok(refused instanceof render.Unreachable && !(refused instanceof render.NeedsOpen))
     let state = render.newRefreshState()
     for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
-    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM\. /)
     const back = render.refreshSucceeded(state, route, home(0), T + 30_000)
     assert.equal(render.bannerText(back.state), null)
     assert.deepEqual(back.say, ['PRowlet is reachable again.'])
@@ -1177,7 +1181,7 @@ describe('the refresh: the banner, what is announced, and the counter that drops
       manual: true,
       zone: 'UTC',
     }).say
-    assert.deepEqual(homeSay, ['2 pull requests need you. Updated at 15:05.'])
+    assert.match(homeSay.join('|'), /^2 pull requests need you\. Updated at 3:05.PM\.$/)
     const other = render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T, {
       manual: true,
     })
@@ -1234,9 +1238,9 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     )
   })
 
-  it('writes the time of day as 24-hour hours and minutes', () => {
-    assert.equal(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), '09:03')
-    assert.equal(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), '23:59')
+  it('writes the time of day as the lists do', () => {
+    assert.match(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), /^9:03.AM$/)
+    assert.match(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), /^11:59.PM$/)
   })
 })
 
@@ -2608,13 +2612,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         'sb-state problem',
       ])
       const limit = first({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limit[0], /^Usage limit until \d\d:\d\d [A-Z]/)
+      assert.match(limit[0], /^Usage limit until \d{1,2}:\d\d.[AP]M [A-Z]/)
       assert.equal(limit[1], 'sb-state problem')
     })
 
     it('shows the usage limit in the bar too, GitHub requests left only while the record holds them, and no cost when there is none', () => {
       const limited = words({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limited, /Usage limit: until \d\d:\d\d [A-Z]/)
+      assert.match(limited, /Usage limit: until \d{1,2}:\d\d.[AP]M [A-Z]/)
       assert.equal(words({}).includes('GitHub requests'), false)
       const held = words({
         reserve: {
@@ -2701,6 +2705,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
     assert.equal(mascot?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
+    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['class'], 'lh')
   })
 })
 
@@ -2986,7 +2991,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       ['usageLimit', render.absoluteTime(until, { withZoneName: true })],
       ['paused', 'Reviewing is paused.'],
       ['throttle', 'Reviews are waiting out a rate limit.'],
-      ['reserve', 'Background checks are waiting for GitHub requests.'],
+      ['reserve', 'Reviews and background checks are waiting for GitHub requests.'],
     ]
     let remaining: Record<string, unknown> = { ...all }
     for (const [key, words] of ordered) {
@@ -3100,11 +3105,14 @@ describe('what each state says, in words (the case map in src/window/README.md)'
 
   it('words a reply with an error apart from a service that cannot be reached', () => {
     const lost = render.refreshFailed(render.newRefreshState(), T0)
-    assert.equal(render.bannerText(lost.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    assert.match(
+      render.bannerText(lost.state, 'UTC') ?? '',
+      /^Could not reach PRowlet since 3:05.PM\. If it does not come back, run prowlet status in a terminal\.$/,
+    )
     const answered = render.refreshFailed(render.newRefreshState(), T0, { answered: true })
     assert.match(
       render.bannerText(answered.state, 'UTC') ?? '',
-      /^PRowlet answered with an error since 15:05\./,
+      /^PRowlet answered with an error since 3:05.PM\./,
     )
     assert.match(answered.say[0] ?? '', /answered with an error/)
     assert.doesNotMatch(answered.say[0] ?? '', /Could not reach/)
@@ -3401,9 +3409,17 @@ describe('the frame as built', () => {
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
 
-    it('stacks the sidebar above the content below 900 px, capped in height, and keeps the usage limit and the cost', () => {
-      assert.match(media, /\.shell \{\s*flex-direction: column;/)
-      assert.match(media, /\.side \{[^}]*max-height: 40vh;/)
+    it('puts the sidebar above the content as one row below 900 px, its lists behind a button, and keeps the usage limit and the cost', () => {
+      // one column, the side menu's row and then the content in the room left
+      assert.match(
+        media,
+        /\.shell \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);\s*grid-template-rows: auto minmax\(0, 1fr\);/,
+      )
+      assert.match(media, /\.side \{[^}]*flex-direction: row;/)
+      assert.match(media, /#side-lists \{\s*display: none;/)
+      assert.match(media, /\.side\.lists-open #side-lists \{[^}]*position: absolute;/)
+      // the frame stays the height of the window: the page itself never scrolls
+      assert.doesNotMatch(media, /height: auto;\s*min-height: 100vh;/)
       assert.match(media, /\.sb-seg\.q \{\s*display: none;/)
       assert.match(media, /\.statusbar \{\s*flex-wrap: wrap;/)
       assert.equal(/\.sb-cost|\.sb-usage/.test(media), false)
