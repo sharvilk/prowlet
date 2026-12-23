@@ -612,6 +612,8 @@ export function countFixed(input: {
     if (final?.answer === 'fixed' && cited !== '' && input.accepted(earlier, cited))
       counts.accepted++
     else if (contradicted) counts.contradicted++
+    // Only a second try changes an answer, and only an unopened file earns one.
+    else if (first?.answer === 'fixed' && final?.answer !== 'fixed') counts.noFileOpened++
     else if (cited !== '' && input.notOpened(earlier)) counts.noFileOpened++
     else counts.nothingCited++
   }

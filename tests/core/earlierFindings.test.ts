@@ -3045,6 +3045,15 @@ describe('a "fixed" for a file that was not opened gets one more try', () => {
     }
   })
 
+  it('counts the first "fixed" as thrown away unopened when the second try says still', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: thenSecond({ answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:11' }] }),
+    })
+    assert.equal(run.panel.earlier?.checked?.noFileOpened, 1)
+    assert.equal(run.panel.earlier?.checked?.nothingCited, 0)
+  })
+
   it('makes no second try once the budget is used up', async () => {
     const run = await review({
       earlier: earlier(),
