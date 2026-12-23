@@ -20,7 +20,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `tiebreak_effort` under `[review]` in `config.toml` to it to get the earlier behaviour back (`"low"`, `"medium"`,
   `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. A
   `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings still overrides all three. Your Claude Code must
-  know the `--effort` option.
+  know the `--effort` option; `prowlet doctor` fails and says so when it does not.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

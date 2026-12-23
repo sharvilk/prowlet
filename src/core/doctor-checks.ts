@@ -582,11 +582,18 @@ export async function versionChecks(
           `Claude Code ${version} is installed; claude's help could not be read.`,
           'Run `claude --help` yourself and check that it answers.',
         )
-      : result(
-          'claude.version',
-          'ok',
-          `Claude Code ${version} is installed; ${/(^|\s)--bare\b/.test(help.text) ? "it has the `--bare` switch (PRowlet's reviews do not use it)" : 'it has no `--bare` switch'}.`,
-        ),
+      : !/(^|\s)--effort\b/.test(help.text)
+        ? result(
+            'claude.version',
+            'fail',
+            `Claude Code ${version} is installed; it has no \`--effort\` option, which PRowlet passes to every review, so no review can run.`,
+            'Update Claude Code: `claude update`.',
+          )
+        : result(
+            'claude.version',
+            'ok',
+            `Claude Code ${version} is installed; ${/(^|\s)--bare\b/.test(help.text) ? "it has the `--bare` switch (PRowlet's reviews do not use it)" : 'it has no `--bare` switch'}.`,
+          ),
     autoloadCheck(),
   ]
   const path = `${app.paths.folder}/${SEEN_FILE}`

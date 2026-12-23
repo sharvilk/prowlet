@@ -91,7 +91,10 @@ type Machine = {
   lockInspect?: () => Promise<{ held: false } | { held: true; pid: number }>
 }
 
-const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --model <m>\n')
+const BARE_HELP = ran(
+  0,
+  'Usage: claude [options]\n  --bare   Minimal mode\n  --effort <level>\n  --model <m>\n',
+)
 
 async function machine(options: Machine = {}) {
   const platform = options.platform ?? 'darwin'
@@ -1347,11 +1350,23 @@ describe('doctor: the Claude Code version', () => {
   })
 
   it('says when there is no --bare switch', async () => {
-    const m = await machine({ help: ran(0, 'Usage: claude\n  --barely\n') })
+    const m = await machine({ help: ran(0, 'Usage: claude\n  --barely\n  --effort <level>\n') })
     assert.equal(
       (await m.checks()).by('claude.version').message,
       'Claude Code 2.1.50 is installed; it has no `--bare` switch.',
     )
+  })
+
+  it('fails when Claude Code has no --effort option, since every review passes it', async () => {
+    for (const help of ['Usage: claude\n  --bare\n', 'Usage: claude\n  --efforts <x>\n']) {
+      const m = await machine({ help: ran(0, help) })
+      const row = (await m.checks()).by('claude.version')
+      assert.equal(row.status, 'fail', help)
+      assert.equal(
+        row.message,
+        'Claude Code 2.1.50 is installed; it has no `--effort` option, which PRowlet passes to every review, so no review can run.',
+      )
+    }
   })
 
   it('a help that fails is not read as "no --bare"', async () => {
