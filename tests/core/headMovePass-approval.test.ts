@@ -79,6 +79,8 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
   const pulls = new Map<number, PullAnswer>()
   const reviews = new Map<number, unknown[] | 'fail'>()
   const reads = new Map<number, number>()
+  const timelines = new Map<number, unknown[]>()
+  gh.on('/repos/acme/api/issues/', (p) => json(200, timelines.get(Number(p.split('/')[5])) ?? []))
   const mutable = {
     state: clearState(OLD) as PrState | 'throws',
     settings: SETTINGS as PostSettings | null,
@@ -130,7 +132,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
     },
     ...(over.switchOverride === undefined ? {} : { approvalSwitchOverride: over.switchOverride }),
   }
-  return { gh, w, pulls, reviews, deps, memory, mutable, reads }
+  return { gh, w, pulls, reviews, deps, memory, mutable, reads, timelines }
 }
 
 /** The record of a review that found nothing: what a hold with no finding of its own rests on. */
@@ -1762,9 +1764,50 @@ describe('the owner’s own review and the pull request’s other changes stop a
     }
   })
 
-  it('PRowlet’s own review, or an older review of the owner, does not stop it', async () => {
+  const byHandEarlier = {
+    id: 2,
+    state: 'COMMENTED',
+    user: { login: OWNER },
+    body: 'old, by hand',
+    submitted_at: submittedAt(T0 - 3 * 60 * 60_000),
+  }
+  const askedAt = (at: number) => ({
+    event: 'review_requested',
+    created_at: submittedAt(at),
+    requested_reviewer: { login: OWNER },
+  })
+
+  it('a review of the owner from before the hold, with no newer request, stops it', async () => {
+    const r = rig()
+    const n = 41
+    hold(n)
+    r.reviews.set(n, [byHandEarlier])
+    r.timelines.set(n, [askedAt(T0 - 4 * 60 * 60_000)])
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.match(notices().at(-1)?.summary ?? '', /reviewed the pull request yourself/)
+  })
+
+  it('a hold on a commit whose record says the scan matched is never approved', async () => {
+    const r = rig()
+    const n = 42
+    const id = hold(n, false)
+    store.saveReviewRecord({
+      ...plainRecord(id, n),
+      headSha: OLD,
+      coverage: {
+        ...plainRecord(id, n).coverage,
+        scan: { total: 1, signals: [{ source: 'body', code: 'ignore-prior' }] },
+      },
+    })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+  })
+
+  it('PRowlet’s own review, or a review of the owner from before they were asked again, does not stop it', async () => {
     const r = rig()
     hold(40)
+    r.timelines.set(40, [askedAt(T0 - 2 * 60 * 60_000)])
     r.pulls.set(40, { head: OLD })
     r.reviews.set(40, [
       {
@@ -1774,13 +1817,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
         body: `Comment\n\n${markerFor(OLD)}`,
         submitted_at: submittedAt(T0 - 10_000),
       },
-      {
-        id: 2,
-        state: 'COMMENTED',
-        user: { login: OWNER },
-        body: 'old, by hand',
-        submitted_at: submittedAt(T0 - 3 * 60 * 60_000),
-      },
+      byHandEarlier,
       {
         id: 3,
         state: 'APPROVED',

@@ -893,6 +893,7 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     author: job.author,
     via: job.via,
     asked: job.asked,
+    claimedAt: job.updatedAt,
     // A saved-again row (a refusal lifted, a head that came back) keeps its ask count but may not be promoted.
     ownerAsked: job.promoted || job.asked > 0,
     defaultBranch,

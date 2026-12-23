@@ -384,6 +384,8 @@ export type ReviewJob = {
   via: RequestedVia
   /** How many times the owner asked for this head to be reviewed again; the review's Comment carries it in its marker. */
   asked: number
+  /** When this review was claimed, in ms: a review the owner writes after it is never approved or gone over. */
+  claimedAt?: number
   /** The owner asked for this review (`prowlet review`, or asked again). Such a review is never stopped for a moved head. Absent means false. */
   ownerAsked?: boolean
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */

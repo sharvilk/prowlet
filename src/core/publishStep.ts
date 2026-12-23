@@ -114,6 +114,7 @@ import {
   listReviews,
   listAllReviews,
   lookAllReviews,
+  ownReviewStands,
   readCommitMessages,
   readLivePull,
   readPullDetails,
@@ -361,6 +362,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
   not_sent: 'PRowlet could not send it',
+  own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
 }
 /** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
 export const REQUEST_DISMISSED_SENTENCE =
@@ -1234,10 +1236,28 @@ export async function approvalLook(
       state,
     }),
   )
-  if (why === null) return null
+  if (why === null) return ownWords(input, repo)
   return why === 'state' && state !== null
     ? { why, notes: stateNotes(state, look.settings.acceptStaleApproval) }
     : { why }
+}
+
+/** Holds an approval or a request back where the owner's own review stands, or where that could not be read. */
+async function ownWords(
+  input: PublishStepInput,
+  repo: string,
+): Promise<{ why: 'own_review' | 'unreadable' } | null> {
+  const { login, teamIds } = input.state
+  if (login === null) return { why: 'unreadable' }
+  const stands = await ownReviewStands(
+    input.http,
+    repo,
+    input.job.number,
+    { login, teamIds },
+    input.job.claimedAt ?? Number.POSITIVE_INFINITY,
+  )
+  if (stands === false) return null
+  return { why: stands === true ? 'own_review' : 'unreadable' }
 }
 
 /**
@@ -1338,7 +1358,9 @@ export async function requestLook(
       return finding !== undefined && covered(finding)
     },
   })
-  return still ? null : 'dismissed'
+  if (!still) return 'dismissed'
+  const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
+  return (await ownWords(input, repo))?.why ?? null
 }
 
 /**

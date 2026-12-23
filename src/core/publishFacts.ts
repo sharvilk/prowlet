@@ -530,6 +530,16 @@ function namedBy(event: Record<string, unknown>): { login: string } | { teamId: 
   return teamId === null ? null : { teamId }
 }
 
+/** Whether an event's subject is the owner or a team of theirs. */
+function names(
+  who: { login: string } | { teamId: number },
+  owner: { login: string; teamIds: readonly number[] | null },
+): boolean {
+  return 'login' in who
+    ? asciiLower(who.login) === asciiLower(owner.login)
+    : owner.teamIds?.includes(who.teamId) === true
+}
+
 /**
  * Whether the owner, or a team of theirs, was taken off the requested reviewers by hand since the newest request for
  * them: GitHub records such a removal, and records none when a review uses a request up. Null when the timeline could
@@ -554,13 +564,49 @@ export async function requestRemovedByHand(
     }
     // with teams that cannot be listed, nothing says whether a team taken off was the owner's
     if ('teamId' in who && owner.teamIds === null && kind === 'review_request_removed') return null
-    const theirs =
-      'login' in who
-        ? asciiLower(who.login) === asciiLower(owner.login)
-        : owner.teamIds?.includes(who.teamId) === true
-    if (theirs) removed = kind === 'review_request_removed'
+    if (names(who, owner)) removed = kind === 'review_request_removed'
   }
   return removed
+}
+
+/**
+ * Whether the owner has words of their own on the pull request that PRowlet must not go over: a submitted review without
+ * PRowlet's marker (a thread reply counts) that came after `since` (when this review was claimed) or is not older than
+ * the newest request for them or a team of theirs. The timeline is read only when the second has to be decided. Null
+ * when the reviews or the timeline could not be read whole.
+ */
+export async function ownReviewStands(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  owner: { login: string; teamIds: readonly number[] | null },
+  since: number,
+): Promise<boolean | null> {
+  const list = await readReviewList(http, repo, number)
+  if (list === null || !list.complete) return null
+  const own = list.entries.filter(
+    (e) =>
+      isViewer(e, owner.login) &&
+      e.state !== 'PENDING' &&
+      (e.body === null || readMarker(e.body, e.login, owner.login) === null),
+  )
+  if (own.length === 0) return false
+  // a review whose time cannot be read counts as newer
+  const times = own.map((e) => e.submittedAt ?? Number.POSITIVE_INFINITY)
+  const newest = Math.max(...times)
+  if (newest > since) return true
+  const events = await readTimeline(http, repo, number)
+  if (events === null) return null
+  let asked = Number.NEGATIVE_INFINITY
+  for (const event of events) {
+    if (event['event'] !== 'review_requested') continue
+    const who = namedBy(event)
+    if (who === null || !names(who, owner)) continue
+    const at =
+      typeof event['created_at'] === 'string' ? Date.parse(event['created_at']) : Number.NaN
+    if (at > asked) asked = at
+  }
+  return newest >= asked
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

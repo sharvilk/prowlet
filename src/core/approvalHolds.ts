@@ -19,7 +19,7 @@
 //        │                                        base moved ─► settled
 //        ▼
 //   pre-trust scan of the live title and description ─► a hit: settled, needs-you
-//   the owner's own newer review (not PRowlet's) ─► settled, no approval
+//   the owner's own review, after the hold or with no newer request since (not PRowlet's) ─► settled, no approval
 //   logApproval ─► createApprovalReview ─► recordApproval (the job's outcome becomes `approved`)
 //        a lost answer ─► wait once, look again ─► found: record   not found: `unconfirmed`
 //
@@ -57,7 +57,12 @@ import {
   approvesWithMinors,
   noteAsideHolds,
 } from './publication-policy.js'
-import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts.js'
+import {
+  RETRY_AFTER_MS,
+  findViewerReviews,
+  ownReviewStands,
+  viewerHistory,
+} from './publishFacts.js'
 import type { ViewerHistory } from './publishFacts.js'
 import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
 import { USER_LOGIN } from './github-parse.js'
@@ -709,7 +714,8 @@ export async function reDecideHold(
     commitMessages: [],
     diff: '',
   })
-  if (scan.hit || scan.signals.length > 0) {
+  // the record says so too when this commit's scan matched, whatever the text reads now
+  if (scan.hit || scan.signals.length > 0 || record.coverage.scan !== undefined) {
     if (!env.dry) {
       settle(env, hold, SETTLED_LINES.hit)
       notice(env, hold, pull.title, PRETRUST_SENTENCE)
@@ -732,7 +738,21 @@ export async function reDecideHold(
     settle(env, hold, SETTLED_LINES.hit)
     return 'done'
   }
-  if (reviewed.byHandSince) {
+  // nor over one from before the hold that no newer request came after
+  const words = reviewed.byHandSince
+    ? true
+    : await ownReviewStands(
+        env.http,
+        hold.repo,
+        hold.number,
+        { login: env.login, teamIds: watcher.teamIds },
+        hold.heldAt,
+      )
+  if (words === null) {
+    defer()
+    return 'done'
+  }
+  if (words) {
     settle(env, hold, SETTLED_LINES.newer)
     notice(env, hold, pull.title, NEWER_REVIEW_SENTENCE)
     return 'done'

@@ -778,23 +778,49 @@ describe('an answer that was lost or refused', () => {
 
     it('one a row already has, a hand-made review, and one the owner replaced do not stop the request', async () => {
       const own = orphan(77)
+      // the owner's own words are older than the newest request for them
+      const earlier = '2026-12-01T09:00:00Z'
+      const timeline = [
+        {
+          event: 'review_requested',
+          created_at: '2026-12-01T10:00:00Z',
+          requested_reviewer: { login: OWNER },
+        },
+      ]
       const cases: [string, Setup][] = [
         ['a row has it', { requestIds: [77] }],
         [
           'by hand',
           {
-            reviews: [{ id: 5, state: 'CHANGES_REQUESTED', user: { login: OWNER }, body: 'mine' }],
+            reviews: [
+              {
+                id: 5,
+                state: 'CHANGES_REQUESTED',
+                user: { login: OWNER },
+                body: 'mine',
+                submitted_at: earlier,
+              },
+            ],
           },
         ],
         [
           'replaced by the owner',
           {
-            reviews: [own, { id: 90, state: 'APPROVED', user: { login: OWNER }, body: 'by hand' }],
+            reviews: [
+              own,
+              {
+                id: 90,
+                state: 'APPROVED',
+                user: { login: OWNER },
+                body: 'by hand',
+                submitted_at: earlier,
+              },
+            ],
           },
         ],
       ]
       for (const [name, extra] of cases) {
-        const t = build({ ...ASKS, reviews: [own], ...extra })
+        const t = build({ ...ASKS, reviews: [own], timeline, ...extra })
         await t.step()
         assert.equal(t.w.changed().length, 1, name)
       }
