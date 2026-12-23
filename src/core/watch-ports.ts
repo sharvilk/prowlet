@@ -88,6 +88,8 @@ export type NewJob = Omit<
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** With `rereview`: it carries a review that had started to a new head (see `QueuedJob.began`). */
+  began?: boolean
   /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
   ownerRequested?: boolean
   /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
@@ -527,6 +529,8 @@ export type WatchStore = NotificationStore & {
    * it (SQLite's `data_version` and `total_changes()` together), so a reader can reuse an answer while it is unchanged.
    */
   changeMark(): string
+  /** Marks a claimed first review as started (see `QueuedJob.began`); any other job stays as it is. */
+  markBegan(id: number): void
   /**
    * Takes the next queued job and marks it being reviewed. Jobs that never failed come first (the
    * ones the owner asked for ahead of the rest, then oldest first); then the rest, the one that

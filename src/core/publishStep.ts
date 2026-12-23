@@ -1236,7 +1236,10 @@ export async function approvalLook(
       state,
     }),
   )
-  if (why === null) return ownWords(input, repo)
+  if (why === null) {
+    const held = await ownWords(input, repo)
+    return held === null ? null : { why: held.why }
+  }
   return why === 'state' && state !== null
     ? { why, notes: stateNotes(state, look.settings.acceptStaleApproval) }
     : { why }
@@ -1246,7 +1249,7 @@ export async function approvalLook(
 async function ownWords(
   input: PublishStepInput,
   repo: string,
-): Promise<{ why: 'own_review' | 'unreadable' } | null> {
+): Promise<{ why: 'own_review' | 'unreadable'; cut?: 'reviews_cut' | 'reviews_partial' } | null> {
   const { login, teamIds } = input.state
   if (login === null) return { why: 'unreadable' }
   const stands = await ownReviewStands(
@@ -1257,7 +1260,9 @@ async function ownWords(
     input.job.claimedAt ?? Number.POSITIVE_INFINITY,
   )
   if (stands === false) return null
-  return { why: stands === true ? 'own_review' : 'unreadable' }
+  if (stands === true) return { why: 'own_review' }
+  if (stands === null) return { why: 'unreadable' }
+  return { why: 'unreadable', cut: stands === 'cut' ? 'reviews_cut' : 'reviews_partial' }
 }
 
 /**
@@ -1360,7 +1365,8 @@ export async function requestLook(
   })
   if (!still) return 'dismissed'
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
-  return (await ownWords(input, repo))?.why ?? null
+  const held = await ownWords(input, repo)
+  return held === null ? null : (held.cut ?? held.why)
 }
 
 /**
@@ -2044,11 +2050,8 @@ async function liveEffect(
         'the publisher refused its input: this is a PRowlet fault, not a pull request one',
       ])
     case 're_review_needed':
-      // The head moved while a review the owner asked for again was running: the job goes back to the queue, and its
-      // claim carries the ask to the new head.
-      return input.job.asked > 0
-        ? { ...quiet(result.sentence), moved: true }
-        : quiet(result.sentence)
+      // The head moved while the review ran: the job goes back to the queue, and its claim carries it to the new head.
+      return { ...quiet(result.sentence), moved: true }
     case 'own_pull_request':
     case 'closed':
     case 'now_a_draft':

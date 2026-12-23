@@ -1193,7 +1193,8 @@ function toJob(row: Row): QueuedJob {
     failure: (row['failure'] as string | null) ?? null,
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
-    rereview: row['rereview'] === 1,
+    rereview: Number(row['rereview']) > 0,
+    began: row['rereview'] === 2,
     ownerRequested: row['owner_requested'] === 1,
     requestSpent: row['request_spent'] === 1,
     asked: row['asked'] as number,
@@ -1707,7 +1708,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.reason !== null &&
             !UNDECIDED_SKIPS.has(check.reason)
           const waitingWhere = `number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
-                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
+                   AND NOT (rereview > 0 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
           const waitingParams = [
             check.number,
             check.repo,
@@ -1800,7 +1801,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
-            job.rereview === true ? 1 : 0,
+            job.rereview === true ? (job.began === true ? 2 : 1) : 0,
             ownerRequested,
             requestSpent,
             carried,
@@ -1824,7 +1825,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           state,
           job.source,
           promoted,
-          job.rereview === true ? 1 : 0,
+          job.rereview === true ? (job.began === true ? 2 : 1) : 0,
           ownerRequested,
           requestSpent,
           carried,
@@ -1924,6 +1925,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         'SELECT (SELECT data_version FROM pragma_data_version) AS version, total_changes() AS changes',
       )
       return `${String(row?.['version'])}:${String(row?.['changes'])}`
+    },
+
+    markBegan(id) {
+      run('UPDATE jobs SET rereview = 2 WHERE id = ? AND rereview = 0 AND asked = 0', id)
     },
 
     claimNext(now, skip = []) {

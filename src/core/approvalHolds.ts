@@ -748,7 +748,7 @@ export async function reDecideHold(
         { login: env.login, teamIds: watcher.teamIds },
         hold.heldAt,
       )
-  if (words === null) {
+  if (typeof words !== 'boolean') {
     defer()
     return 'done'
   }

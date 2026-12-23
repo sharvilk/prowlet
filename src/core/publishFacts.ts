@@ -573,7 +573,7 @@ export async function requestRemovedByHand(
  * Whether the owner has words of their own on the pull request that PRowlet must not go over: a submitted review without
  * PRowlet's marker (a thread reply counts) that came after `since` (when this review was claimed) or is not older than
  * the newest request for them or a team of theirs. The timeline is read only when the second has to be decided. Null
- * when the reviews or the timeline could not be read whole.
+ * when the reviews or the timeline could not be read; `cut` or `partial` when the review list was (see `lookAllReviews`).
  */
 export async function ownReviewStands(
   http: GithubHttp,
@@ -581,9 +581,10 @@ export async function ownReviewStands(
   number: number,
   owner: { login: string; teamIds: readonly number[] | null },
   since: number,
-): Promise<boolean | null> {
+): Promise<boolean | 'cut' | 'partial' | null> {
   const list = await readReviewList(http, repo, number)
-  if (list === null || !list.complete) return null
+  if (list === null) return null
+  if (!list.complete) return list.atPageCap === true ? 'cut' : 'partial'
   const own = list.entries.filter(
     (e) =>
       isViewer(e, owner.login) &&

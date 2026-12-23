@@ -107,6 +107,11 @@ export type QueuedJob = {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
   rereview: boolean
   /**
+   * A first review that started, so it is finished although its request is used up meanwhile: it counts as a
+   * re-review at the claim, and is carried to a new head. Stored as `rereview` 2; absent means false.
+   */
+  began?: boolean
+  /**
    * GitHub listed the owner as a requested reviewer when the job was queued, or the owner asked for the review; a
    * re-review carries it from the job it follows. Rows from before it was recorded read false.
    */

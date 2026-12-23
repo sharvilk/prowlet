@@ -2324,7 +2324,7 @@ describe('prowlet run --once', () => {
       )
       assert.deepEqual(
         store.listJobs().map((j) => [j.headSha, j.state]),
-        [[sha(0xa1), 'superseded']],
+        [[sha(0xa1), 'queued']],
       )
       assert.deepEqual(
         store
@@ -2346,6 +2346,99 @@ describe('prowlet run --once', () => {
         store.listJobs().some((j) => j.headSha === NEW_HEAD),
         'the new head has its own job',
       )
+      assert.equal(store.listJobs().find((j) => j.headSha === sha(0xa1))?.state, 'superseded')
+    })
+
+    /** A teammate's review used the request up: GitHub lists nobody now, and the head is the new one. */
+    function usedUpAndPushed(h: Harness, timeline: unknown[] = []): void {
+      h.gh.on('/repos/acme/api/issues/', json(200, timeline))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: NEW_HEAD, users: [] })),
+      )
+    }
+
+    /** Reviews until nothing is left, and says which heads were reviewed. */
+    async function reviewedAfter(h: Harness): Promise<string[]> {
+      const heads: string[] = []
+      h.setReviewer((claimed) => {
+        heads.push(claimed.headSha)
+        return Promise.resolve(okResult(0))
+      })
+      for (let i = 0; i < 3; i++) await h.run('run', '--once')
+      return heads
+    }
+
+    const removal = [
+      { event: 'review_requested', requested_reviewer: { login: OWNER } },
+      { event: 'review_request_removed', requested_reviewer: { login: OWNER } },
+    ]
+
+    it('a running review whose request was used up is carried to the new head as a re-review', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+      assert.equal(store.listJobs().find((j) => j.headSha === NEW_HEAD)?.rereview, true)
+    })
+
+    it('a head that moves right before the write is carried too, and costs no second count of the day', async () => {
+      const h = harness()
+      enqueue(1)
+      let reads = 0
+      // the claim and the publish step's first read see the reviewed head; the read before the write does not
+      h.gh.on('/repos/acme/api/issues/', json(200, []))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        reads++ < 2
+          ? json(200, pullJson({ number: 1, head: sha(0xa1) }))
+          : json(200, pullJson({ number: 1, head: NEW_HEAD, users: [] })),
+      )
+      h.setReviewer(() => Promise.resolve(okResult(1)))
+      const { out } = await h.run('run', '--once')
+      assert.match(out, /moved during the review and is back in the queue\n$/)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a review that failed and waits in the queue is carried too', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() => Promise.resolve(failResult('engine-error', 'it broke')))
+      await h.run('run', '--once')
+      assert.equal(store.listJobs()[0]?.state, 'queued')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a review that failed is run on the same head once its request was used up', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() => Promise.resolve(failResult('engine-error', 'it broke')))
+      await h.run('run', '--once')
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: sha(0xa1), users: [] })),
+      )
+      assert.deepEqual(await reviewedAfter(h), [sha(0xa1)])
+    })
+
+    it('is not carried once the owner was taken off by hand', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      usedUpAndPushed(h, removal)
+      assert.deepEqual(await reviewedAfter(h), [])
+      assert.ok(!store.listJobs().some((j) => j.headSha === NEW_HEAD))
+    })
+
+    it('a review that had not begun when the request was used up is dropped, as before', async () => {
+      const h = harness()
+      enqueue(1)
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [])
+      assert.equal(store.listJobs()[0]?.state, 'dropped')
     })
 
     it('does not stop a review whose ask was kept by a row saved again with no promotion', async () => {

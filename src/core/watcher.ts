@@ -644,13 +644,12 @@ export function failedItsJob(error: unknown): boolean {
 }
 
 /**
- * The owner asked for this head to be reviewed again and its head moved before the review ran, or while it ran.
- * GitHub has dropped the owner from the requested reviewers since they reviewed the old head, so the next pass would
- * skip the new head; the ask, with its count, is written onto the new head's job instead, which passes the
- * requested-reviewer gate and posts its own Comment. The old job keeps no ask, so a head that comes back never posts
- * a second Comment for it.
+ * A job whose head moved is written onto the new head's job when the next pass would skip it, because GitHub no longer
+ * lists the owner: a review the owner asked for again (they reviewed the old head; the ask and its count go along, and
+ * the old job keeps none, so a head that comes back never posts a second Comment), and a first review that had started
+ * before another person's review used up the request.
  */
-function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
+function carryToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
   const { store, clock } = deps
   const previous = store.getCheck(job.repo, job.number)
   const now = clock.now()
@@ -679,17 +678,21 @@ function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): vo
       source: job.source,
       rereview: true,
       asked: job.asked,
+      ...(job.asked > 0 ? {} : { began: true, ownerRequested: true }),
     },
   )
   if (saved.job !== 'inserted') return
-  store.clearAsk(job.id)
+  if (job.asked > 0) store.clearAsk(job.id)
   store.addEvent(
     {
       kind: 'requested',
       repo: job.repo,
       number: job.number,
       headSha: pull.headSha,
-      detail: 'the head moved before the review you asked for again ran: queued for the new head',
+      detail:
+        job.asked > 0
+          ? 'the head moved before the review you asked for again ran: queued for the new head'
+          : 'the head moved after a review of it had started: queued for the new head',
     },
     now,
   )
@@ -799,7 +802,9 @@ async function prepareClaimed(
     }
     if (pull.headSha !== job.headSha) {
       store.retire(job.id, 'superseded', null, clock.now())
-      if (job.asked > 0) carryAskToNewHead(deps, job, pull)
+      if (job.asked > 0 || (job.began === true && verdict !== null && !verdict.ok)) {
+        carryToNewHead(deps, job, pull)
+      }
       store.recordPending(
         [
           {
