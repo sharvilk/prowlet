@@ -1495,8 +1495,8 @@ and quitting it never stops a review.
  ┌──────────────────────────────────────────────────────┐
  │ Running · 7 of 10 reviews today                      │ ← click: opens the window
  │ Needs you (2)                                        │
- │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
- │  acme/web #58 · 1 finding · draft ready · 20 min     │
+ │  acme/web #58 · 1 finding · draft ready · 20 min     │ ← click: opens that pull request in your browser
+ │  acme/api #412 · Too big to review in full · 2 h     │
  │ Recent                                               │
  │  Approved · acme/auth #31 · 12 min                   │
  │ Open PRowlet                                      ⌘O │ ← the window

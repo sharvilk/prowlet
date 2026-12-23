@@ -525,7 +525,7 @@ if (word === 'killed') process.kill(process.pid, 'SIGKILL')
 if (word === 'paths') {
   const home = process.env.HOME
   process.stderr.write(
-    'prowlet: at:' + home + "/a (b), c's;d/x=/Users/o'neil (x)/y; run \\x60chmod 700 " + home + '/.prowlet\\x60\\n',
+    'prowlet: at:' + home + "/a (b), c's;d/x=/Users/o'neil/y (x); /Users/other is not yours, see acme/api; run \\x60chmod 700 " + home + '/.prowlet\\x60\\n',
   )
   process.exitCode = 1
 }
@@ -629,7 +629,10 @@ end run
 
   it('writes a home folder as ~, whatever its name, so a command in the sentence still works', async () => {
     const [shown] = (await click(['paths'])).shown
-    assert.equal(shown, "at:~/a (b), c's;d/x=~/y; run `chmod 700 ~/.prowlet`")
+    assert.equal(
+      shown,
+      "at:~/a (b), c's;d/x=~/y (x); ~ is not yours, see acme/api; run `chmod 700 ~/.prowlet`",
+    )
   })
 
   it('says the crash sentence for a command a signal ended', async () => {

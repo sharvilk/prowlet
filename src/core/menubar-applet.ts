@@ -58,8 +58,8 @@ export const ALERT_UNKNOWN = 'That did not work. Run prowlet doctor in Terminal.
 /** Said when the command could not be started at all: Node or PRowlet has moved. */
 export const ALERT_NOT_STARTED =
   'PRowlet could not be started. Run prowlet menubar install in Terminal.'
-/** Another account's home folder, as far as the next slash: replaced with `~`, so no account name is shown. */
-const OTHER_HOME = String.raw`/(?:Users|home)/[^/\n]+(?=/)`
+/** Another account's home folder: replaced with `~`, so no account name is shown. */
+const OTHER_HOME = String.raw`/(?:Users|home)/[^/\s;,:()]+`
 /** An alert still running this long after it should have closed itself is ended. */
 export const ALERT_DEADLINE_SECONDS = ALERT_SECONDS + 10
 
