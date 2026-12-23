@@ -108,6 +108,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Editing `[review]` (`trace`, `trace_model`, `tiebreak_model`) or `[needs_you] lenses_disagree` in `config.toml` while
   the service runs now takes effect on the next review. Before, those edits waited for a restart, although the
   schedule, limits, timeouts and retries already applied within a turn.
+- In the window, the message of one action no longer stays on the screen while the next action runs; it goes when the
+  next one starts. And when you go to another screen while an action runs, its answer says which pull request or
+  repository it is about ("acme/api#12: Could not do that: ..."), instead of reading as if it were about the screen you
+  are on, and the keyboard focus stays where you put it.
 
 ## [0.1.0-beta.15] - 2026-12-21
 

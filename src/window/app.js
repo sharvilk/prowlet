@@ -18,6 +18,7 @@
 import {
   actionOutcome,
   actionRequest,
+  answerElsewhere,
   outcomeKind,
   bannerText,
   confirmView,
@@ -556,6 +557,9 @@ async function navigate() {
 /** Asks the service to do a confirmed action, shows what it answered, and reads the screen again. */
 async function perform(action, key) {
   if (!gate.start()) return
+  const at = location.hash
+  // the message of the action before is not about this one, so it goes now and not when this one is answered
+  showNotice(null)
   markBusy()
   // a removed note's row is gone after the redraw: focus goes to the next note's button, or to the heading
   const next = action.kind === 'remove-note' ? nextRemoveKey(key) : undefined
@@ -580,11 +584,16 @@ async function perform(action, key) {
     action.remember === true && !outcome.ok
       ? { key: reasonKey(action), reason: action.reason }
       : null
-  showNotice(outcome.say, noticeLifetime(outcome), outcome.warning === true)
+  const moved = location.hash !== at
+  showNotice(
+    moved ? answerElsewhere(action, outcome.say) : outcome.say,
+    noticeLifetime(outcome),
+    outcome.warning === true,
+  )
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
-  // an owner already typing the next note in the field keeps focus, caret and text
-  if (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text')
+  // on another screen, or when an owner is already typing the next note in the field, focus stays where it is
+  if (!moved && (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text'))
     focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
   schedule()
 }

@@ -898,6 +898,51 @@ flow('pause and resume', async ({ page }, step) => {
   })
 })
 
+// The page's own POSTs wait here until a step answers them, so a step can look at the screen while an action runs, and
+// none of them reaches the server or changes what another flow reads.
+const HOLD_POSTS = `(() => {
+  const real = window.fetch
+  window.__held = []
+  window.fetch = (path, init) =>
+    init?.method === 'POST' ? new Promise((answer) => window.__held.push(answer)) : real(path, init)
+})()`
+const answerHeld = (page: Page, status: number, message: string): Promise<unknown> =>
+  page.eval(
+    `window.__held.shift()(new Response(${JSON.stringify(JSON.stringify({ ok: status === 200, message }))}, { status: ${status} }))`,
+  )
+
+flow('messages', async ({ page }, step) => {
+  await page.eval(HOLD_POSTS)
+  const start = async (): Promise<void> => {
+    await page.click('button[data-key="review-pull"]')
+    await confirmAndWait(page)
+    await page.waitFor('window.__held.length === 1', 'the action to be sent')
+  }
+  const noticeHidden = (): Promise<boolean> =>
+    page.eval<boolean>("document.getElementById('notice').hidden")
+  await step('the last message goes when the next action starts', async () => {
+    await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await start()
+    await answerHeld(page, 422, 'the first answer')
+    await waitNotice(page, 'the first answer')
+    await start()
+    assert.ok(await noticeHidden(), 'the first answer still shows while the second action runs')
+    await answerHeld(page, 200, 'the second answer')
+    await waitNotice(page, 'the second answer')
+  })
+  await step('an answer on another screen says what it is about, and takes no focus', async () => {
+    await start()
+    await go(page, '#/needs-you', title('Needs you'))
+    assert.ok(await noticeHidden())
+    await page.eval("document.getElementById('refresh').focus()")
+    await answerHeld(page, 422, 'the head moved')
+    const said = await waitNotice(page, 'the head moved')
+    assert.match(said, /^acme\/api#101: Could not do that: the head moved/)
+    await sleep(300)
+    assert.equal(await page.eval('document.activeElement?.id'), 'refresh')
+  })
+})
+
 flow('narrow window', async ({ page }, step) => {
   await page.viewport(700)
   await go(page, '#/', title('Home'))

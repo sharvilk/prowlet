@@ -1041,6 +1041,23 @@ export function noticeLifetime(outcome) {
     : null
 }
 
+/** Whether a sentence already names this pull request or repository, and not a longer name that only starts with it. */
+const names = (say, about) =>
+  say
+    .split(about)
+    .slice(1)
+    .some((after) => !/^\.?[\w-]/.test(after))
+
+/**
+ * What an action's answer says when the owner went to another screen while it ran: the pull request or repository it is
+ * about comes first, so it is not read as being about the screen it shows on. Pause and Resume are about PRowlet itself.
+ */
+export function answerElsewhere(action, say) {
+  if (action.repo === undefined) return say
+  const about = action.number === undefined ? action.repo : `${action.repo}#${action.number}`
+  return names(say, about) ? say : `${about}: ${say}`
+}
+
 /** One action at a time: `start` says whether this one may begin; `release` frees the place. */
 export function newActionGate() {
   let busy = false

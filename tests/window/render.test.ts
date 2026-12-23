@@ -79,6 +79,7 @@ type Render = {
   ACTION_PENDING: string
   NOTICE_FADE_MS: number
   noticeLifetime(outcome: { ok?: boolean; pending?: boolean }): number | null
+  answerElsewhere(action: { repo?: string; number?: number }, say: string): string
   parseAction(data: unknown): { kind: string; repo?: string; number?: number } | null
   confirmView(
     action: unknown,
@@ -1810,10 +1811,40 @@ describe('what an action asks and says', () => {
     const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(
       script,
-      /showNotice\(outcome\.say, noticeLifetime\(outcome\), outcome\.warning === true\)/,
+      /showNotice\(\s*moved \? answerElsewhere\(action, outcome\.say\) : outcome\.say,\s*noticeLifetime\(outcome\),\s*outcome\.warning === true,?\s*\)/,
     )
     assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
     assert.match(script, /actionOutcome\(0, null, outcomeKind\(action\), action\.reason\)/)
+  })
+
+  it('takes the last message away when the next action starts, before anything is sent', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    const from = script.indexOf('async function perform(')
+    const body = script.slice(from, script.indexOf('\n}\n', from))
+    const cleared = body.indexOf('showNotice(null)')
+    assert.ok(from > 0 && cleared > body.indexOf('gate.start()'))
+    assert.ok(cleared < body.indexOf('await post('))
+  })
+
+  it('names what an answer is about when the owner went to another screen while the action ran', () => {
+    const pull = { repo: 'acme/api', number: 12 }
+    assert.equal(
+      render.answerElsewhere(pull, 'Could not do that: the head moved.'),
+      'acme/api#12: Could not do that: the head moved.',
+    )
+    assert.equal(render.answerElsewhere({ repo: 'acme/api' }, 'Kept.'), 'acme/api: Kept.')
+    assert.equal(render.answerElsewhere({}, 'Paused.'), 'Paused.')
+    for (const said of ['Queued acme/api#12.', 'acme/api#12 is queued', 'Queued acme/api#12'])
+      assert.equal(render.answerElsewhere(pull, said), said)
+    // a longer number or name is another pull request or repository
+    assert.equal(
+      render.answerElsewhere(pull, 'See acme/api#123.'),
+      'acme/api#12: See acme/api#123.',
+    )
+    assert.equal(
+      render.answerElsewhere({ repo: 'acme/api' }, 'See acme/api.js.'),
+      'acme/api: See acme/api.js.',
+    )
   })
 
   it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {
