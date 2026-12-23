@@ -562,6 +562,17 @@ describe("a group's page", () => {
     assert.match(view.map(textOf).join('|'), /Not in the changed files: docs\/guide\.md/)
   })
 
+  it('says in the preview how a finding outside the changed files goes away', () => {
+    const doc = pageDoc()
+    Object.assign((doc.rows[0] as { preview: { findings: object[] } }).preview.findings[0] ?? {}, {
+      line: null,
+      outside: { exists: false },
+    })
+    const text = lists.groupPageView(doc, NOW).map(textOf).join('|')
+    assert.match(text, /No such file at this commit: /)
+    assert.match(text, /It clears when the file is changed/)
+  })
+
   it('previews the row chosen, and says so when a pull request has no finding recorded', () => {
     const second = lists.groupPageView(pageDoc(), NOW, { ...lists.newListsUi(null), selected: 2 })
     const preview = flat(second).find((n) => n.tag === 'aside') as Node

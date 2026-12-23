@@ -634,6 +634,16 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /dismissed by you 2 h ago: test code/)
   })
 
+  it('says of a finding outside the changed files where it is and how it goes away', () => {
+    const state = detail(']')
+    const held = state.snapshot.pulls['acme/api#412']?.findings?.holding[0]
+    assert.ok(held)
+    held.outside = { exists: false }
+    const shown = text(state, 140)
+    assert.match(shown, /F1 major No such file at this commit: src\/a\.ts/)
+    assert.match(shown, /It clears when the file is changed .* maintainer dismisses it\./)
+  })
+
   it('shows a minor question as counted toward the limit, with the strict note', () => {
     const state = detail(']')
     const pull = state.snapshot.pulls['acme/api#412']

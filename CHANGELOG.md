@@ -36,9 +36,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review is no longer thrown away and started over because one finding names a file the pull request does not change,
   which is how "the description claims a fix in this file, and the change does not touch it" reads. The finding is kept
-  and shown as `Not in the changed files: <path>` with no line number, linked to the file at the reviewed commit in the
-  posted review when the file exists there. It is never an inline comment and holds an approval by its severity like any
-  other. An answer with more than three of them, or a path that is not a plain path of the repository, is still refused.
+  with no line number, is never an inline comment and holds an approval by its severity like any other. It reads
+  `Not in the changed files: <path>` (linked to the file in the posted review), or says that there is no such file at the
+  commit, or that the path is a folder. It clears when the file is changed and a review sees it fixed, or when you dismiss
+  it; deleting the file does not clear it. An answer with more than three of them, a path that is not a plain path of the
+  repository, or one that is nearly a changed file's path is still refused.
 - The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
   repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
   reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to

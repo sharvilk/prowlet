@@ -182,6 +182,7 @@ describe('prowlet findings', () => {
       listed.out,
       /F1 {2}major {2}Not in the changed files: docs\/guide\.md {2}The loop skips the last row\n/,
     )
+    assert.match(listed.out, / {6}It clears when the file is changed .* maintainer dismisses it\./)
     const done = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'it is elsewhere')
     assert.equal(done.code, 0, done.err)
     assert.match((await run('findings', 'acme/api#412')).out, /dismissed by you/)

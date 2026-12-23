@@ -96,9 +96,17 @@ const isDismissed = (finding) => finding.posted === 'dismissed'
 /** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
 const isSetAside = (finding) => finding.posted === 'set-aside'
 
-/** A finding's file, labelled when the review's diff did not change it. */
-const pathWords = (place) =>
-  place.outside === undefined ? place.file : `Not in the changed files: ${place.file}`
+/** A finding's file, saying what the reviewed commit has there when the review's diff did not change it. */
+const pathWords = (place) => {
+  if (place.outside === undefined) return place.file
+  if (place.outside.exists) return `Not in the changed files: ${place.file}`
+  return place.outside.folder
+    ? `A folder, not a file: ${place.file}`
+    : `No such file at this commit: ${place.file}`
+}
+
+const OUTSIDE_CLEARS =
+  'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
 
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
@@ -205,6 +213,9 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
+    finding.outside === undefined && !(finding.alsoAt ?? []).some((a) => a.outside !== undefined)
+      ? null
+      : h('p', { class: 'finding-note' }, OUTSIDE_CLEARS),
     hold !== null && hold.f.restsRequest === true
       ? h(
           'p',

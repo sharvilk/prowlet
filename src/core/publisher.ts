@@ -25,7 +25,7 @@
 // model or from the pull request is ever put into an outcome.
 
 import type { OutsideDiff } from './outsideDiff.js'
-import { outsideMarkdown, outsideOf, placeWords } from './outsideDiff.js'
+import { OUTSIDE_CLEARS, outsideMarkdown, outsideOf, placeWords } from './outsideDiff.js'
 import {
   AGAIN_LINE,
   APPROVED_HEADLINE,
@@ -662,7 +662,10 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewe
       : named.length === 1
         ? (named[0] as string)
         : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
-  return `The same problem also shows at ${list}.`
+  const clears = members.some((member) => member.outside !== undefined)
+    ? ` The one outside the changed files stays until then: ${OUTSIDE_CLEARS}`
+    : ''
+  return `The same problem also shows at ${list}.${clears}`
 }
 
 /** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
@@ -784,7 +787,7 @@ const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
  * on the same line under `title`; under `short` its first sentence and that sentence follow as indented paragraphs, and
  * under `full` (when the size allows) its whole body does.
  */
-function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
+function nitEntry(input: ReadInput, finding: CleanedFinding, full: boolean): string {
   const title = finding.title.replace(/\s+/g, ' ').trim()
   const head = `- ${place(finding, reviewedOf(input))} ${title}`
   if (input.nitDetail === 'full') {
@@ -798,14 +801,26 @@ function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): stri
   return rest.length === 0 ? head : `${head}\n\n${indent(rest.join('\n\n'))}`
 }
 
-function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
-  if (foldedNit(input, finding)) return nitLine(input, finding, full)
+/** What follows a finding outside the diff in the body: how it goes away. */
+const clearsAfter = (finding: CleanedFinding): string =>
+  finding.outside === undefined ? '' : `\n\n  ${OUTSIDE_CLEARS}`
+
+function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
+  return `${nitEntry(input, finding, full)}${clearsAfter(finding)}`
+}
+
+function listEntry(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
   const head = `- ${place(finding, reviewedOf(input))} ${heading(finding, kind)}`
   if (compactNit(input, finding)) {
     const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
     return [first, ...(rest.length === 0 ? [] : [indent(rest.join('\n\n'))])].join('\n\n')
   }
   return full ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}` : head
+}
+
+function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
+  if (foldedNit(input, finding)) return nitLine(input, finding, full)
+  return `${listEntry(input, finding, full, kind)}${clearsAfter(finding)}`
 }
 
 function indent(text: string): string {

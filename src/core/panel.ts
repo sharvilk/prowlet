@@ -37,7 +37,7 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
-import { locate } from './outsideDiff.js'
+import { locate, unopenable } from './outsideDiff.js'
 import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -1135,10 +1135,17 @@ async function runPasses(
   // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
+  const inCommit = new Set(treePaths.map(comparablePath))
+  /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
+  const placedNow = (finding: EarlierFinding): EarlierFinding => {
+    const now = { ...finding }
+    locate(now, diff, inCommit)
+    return now
+  }
   if (asked.length > 0) {
     const followup = await optionalPass(
       'followup',
-      followupPrompt(authorText, forFollowup(asked)),
+      followupPrompt(authorText, forFollowup(asked.map(placedNow))),
       options.verifyTimeoutMs,
       ['followup', 'cross', 'verifier', ...tb],
       (text) =>
@@ -1162,7 +1169,6 @@ async function runPasses(
     }
   }
 
-  const inCommit = new Set(treePaths.map(comparablePath))
   const work = shuffled(itemsOf(found), deps.rng)
   for (const item of work) locate(item.finding, diff, inCommit)
   work.forEach((item, index) => {
@@ -1248,6 +1254,7 @@ async function runPasses(
         // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
         if (
           verdict.severity !== undefined &&
+          !unopenable(finding) &&
           opened.has(comparablePath(finding.path)) &&
           SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
         ) {
@@ -1258,7 +1265,7 @@ async function runPasses(
       const unfounded =
         verdict.verdict === 'confirmed' && verdict.severity === undefined
           ? null
-          : !opened.has(comparablePath(finding.path))
+          : unopenable(finding) || !opened.has(comparablePath(finding.path))
             ? 'not read by the verifier'
             : verdict.reason.trim() === ''
               ? 'no reason given'
@@ -1348,6 +1355,7 @@ async function runPasses(
         if (
           decision === undefined ||
           !opened.has(comparablePath(unit.path)) ||
+          unit.members.some(unopenable) ||
           decision.reason.trim() === ''
         )
           continue
@@ -1373,14 +1381,19 @@ async function runPasses(
   const settled = settleEarlier({
     earlier,
     answers,
-    founded: (finding, cited) =>
-      fixStands({
+    founded: (finding, cited) => {
+      const fate = fateOf(diff, finding.path)
+      const own = fate.kind === 'renamed' ? fate.to : finding.path
+      return fixStands({
         path: finding.path,
         cited,
         opened: followupOpened,
-        fate: fateOf(diff, finding.path),
+        fate,
         deletedBefore: finding.deletedBefore,
-      }),
+        wasOutside: finding.wasOutside === true,
+        missing: !inCommit.has(comparablePath(own)),
+      })
+    },
   })
   const carried = carryEarlier(settled, {
     blocking,

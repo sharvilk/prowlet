@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import { authorMarkdown } from '../../src/core/authorText.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
+import { earlierFindingsOf, fingerprintOf, fixStands } from '../../src/core/earlierFindings.js'
 import { findingsViewOf } from '../../src/core/findingDismissals.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
@@ -13,7 +13,7 @@ import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
-import { FINDING_SHAPE } from '../../src/core/prompts.js'
+import { FINDING_SHAPE, reviewerPrompt } from '../../src/core/prompts.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import { asCleanedFinding } from '../../src/core/publisher.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
@@ -152,6 +152,8 @@ type StandIn = {
   followup?: { answer: string; cited: string; opens: string[] }
   diff?: string
   changed?: string[]
+  /** The commit's files; the changed ones and `docs/guide.md` when left out. */
+  files?: string[]
   options?: Partial<PanelOptions>
 }
 
@@ -196,7 +198,7 @@ async function review(spec: StandIn) {
       return stream({ verdicts }, spec.opens ?? ['src/a.ts'])
     },
   }
-  const files = [...new Set([...changed, 'docs/guide.md'])]
+  const files = spec.files ?? [...new Set([...changed, 'docs/guide.md'])]
   const workspace: WorkspacePort = {
     checkout: async () => ({ ok: true, value: { root: ROOT } }),
     list: async () => files.map((path) => ({ path, kind: 'file' as const })),
@@ -320,7 +322,7 @@ describe('a whole review with a finding outside the diff', () => {
       (posted.comments ?? []).map((c) => c.path),
       ['src/a.ts'],
     )
-    assert.match(posted.body, /Not in the changed files: `docs\/missing\.md`/)
+    assert.match(posted.body, /No such file at this commit: `docs\/missing\.md`/)
     assert.doesNotMatch(posted.body, /blob\/[0-9a-f]+\/docs/)
   })
 
@@ -329,7 +331,7 @@ describe('a whole review with a finding outside the diff', () => {
     const t = build({ publish: 'draft', outcome: { panel: run.panel, diff: run.diff } })
     await t.step()
     const draft = t.w.created()[0]
-    assert.match(draft?.body ?? '', /Not in the changed files: `docs\/missing\.md`/)
+    assert.match(draft?.body ?? '', /No such file at this commit: `docs\/missing\.md`/)
     assert.deepEqual(draft?.comments ?? [], [])
   })
 
@@ -354,7 +356,7 @@ describe('reading the record of a finding outside the diff', () => {
       ['docs/guide.md', null, { exists: true }],
       ['docs/missing.md', null, { exists: false }],
     ])
-    assert.match(record.findingsText, /Not in the changed files: docs\/missing\.md/)
+    assert.match(record.findingsText, /No such file at this commit: docs\/missing\.md/)
     const old = {
       ...record,
       findings: record.findings.map((f) => {
@@ -388,7 +390,7 @@ describe('reading the record of a finding outside the diff', () => {
     const text = detail?.forAuthor ?? ''
     const link = fileAddress('acme/api', HEAD, 'docs/guide.md')
     assert.ok(text.includes(`(Not in the changed files: [\`docs/guide.md\`](${link}))`), text)
-    assert.ok(text.includes('(Not in the changed files: `docs/missing.md`)'), text)
+    assert.ok(text.includes('(No such file at this commit: `docs/missing.md`)'), text)
     assert.equal(authorMarkdown(detail?.findings ?? [], HEAD, 'acme/api'), text)
   })
 
@@ -511,3 +513,195 @@ const recordStub: StoredReviewRecord = {
   cacheWriteTokens: null,
   createdAt: 1,
 }
+
+const DELETE_GUIDE = [
+  SMALL_DIFF.trimEnd(),
+  'diff --git a/docs/guide.md b/docs/guide.md',
+  'deleted file mode 100644',
+  '--- a/docs/guide.md',
+  '+++ /dev/null',
+  '@@ -1 +0,0 @@',
+  '-guide',
+  '',
+].join('\n')
+const EDIT_GUIDE = [
+  SMALL_DIFF.trimEnd(),
+  'diff --git a/docs/guide.md b/docs/guide.md',
+  '--- a/docs/guide.md',
+  '+++ b/docs/guide.md',
+  '@@ -1 +1,2 @@',
+  ' guide',
+  '+divider',
+  '',
+].join('\n')
+const WITH_GUIDE = ['src/a.ts', 'src/b.ts', 'docs/guide.md']
+const deleted = { diff: DELETE_GUIDE, changed: WITH_GUIDE, files: ['src/a.ts', 'src/b.ts'] }
+const edited = { diff: EDIT_GUIDE, changed: WITH_GUIDE }
+const earlierAfter = async (spec: StandIn) =>
+  earlierFindingsOf(recordOf((await review(spec)).panel))
+
+describe('what never clears a finding outside the diff', () => {
+  const fixed = { answer: 'fixed', cited: 'docs/guide.md is gone', opens: [] as string[] }
+
+  it('is not cleared by a push that deletes its file, then or later', async () => {
+    let earlier = await earlierAfter({ intent: [UNCHANGED] })
+    for (const push of [1, 2]) {
+      const spec = { ...deleted, followup: fixed, options: { earlier } }
+      const run = await review(spec)
+      assert.equal(run.panel.blocking.length, 1, `push ${push}`)
+      assert.equal(run.panel.gate, 'REVISE', `push ${push}`)
+      earlier = earlierFindingsOf(recordOf(run.panel))
+    }
+  })
+
+  it('is not cleared by deleting the file after a push that changed it', async () => {
+    const first = await earlierAfter({ intent: [UNCHANGED] })
+    const second = await earlierAfter({ ...edited, options: { earlier: first } })
+    const run = await review({ ...deleted, followup: fixed, options: { earlier: second } })
+    assert.equal(run.panel.blocking.length, 1)
+  })
+
+  it('keeps that when the finding is reported again on the changed file and then deleted', async () => {
+    const first = await earlierAfter({ intent: [UNCHANGED] })
+    const again = { ...UNCHANGED, line: 2 }
+    const second = await earlierAfter({ ...edited, intent: [again], options: { earlier: first } })
+    assert.equal(second.length, 1)
+    const run = await review({ ...deleted, followup: fixed, options: { earlier: second } })
+    assert.equal(run.panel.blocking.length, 1)
+  })
+
+  it('refuses the deletion itself, apart from the file being absent', () => {
+    const base = { path: 'docs/guide.md', cited: 'gone', opened: new Set<string>() }
+    const fate = { kind: 'deleted' as const }
+    assert.equal(fixStands({ ...base, fate }), true)
+    assert.equal(fixStands({ ...base, fate, wasOutside: true }), false)
+  })
+
+  it('is not cleared by a fixed answer on a missing file, whatever the pass says it opened', async () => {
+    const earlier = await earlierAfter({ intent: [ABSENT] })
+    const run = await review({
+      followup: { answer: 'fixed', cited: 'docs/missing.md:1 adds it', opens: ['docs/missing.md'] },
+      options: { earlier },
+    })
+    assert.deepEqual(where(run.panel), [['docs/missing.md', null, 'general', false, 'confirmed']])
+    assert.match(
+      run.prompted('Below are numbered findings that an earlier review'),
+      /there is no such file in the checkout/,
+    )
+  })
+
+  it('cannot be refuted or given a lower severity when the commit has no such file', async () => {
+    const run = await review({
+      intent: [rawFinding('f1', { path: 'DOCS/guide.md', category: 'other' })],
+      verdict: 'refuted',
+      opens: ['DOCS/guide.md'],
+    })
+    assert.deepEqual(
+      run.panel.blocking.map((f) => [f.path, f.verdict]),
+      [['DOCS/guide.md', 'unverified']],
+    )
+  })
+
+  it('loses its label when carried into a review whose diff changes the file', async () => {
+    const earlier = await earlierAfter({ intent: [UNCHANGED] })
+    const run = await review({ ...edited, options: { earlier } })
+    assert.deepEqual(
+      run.panel.blocking.map((f) => [f.path, f.outside]),
+      [['docs/guide.md', undefined]],
+    )
+  })
+})
+
+describe('a path that is nearly a changed file, or names nothing', () => {
+  const nested = parseDiff(
+    [
+      'diff --git a/api/src/c.ts b/api/src/c.ts',
+      '--- a/api/src/c.ts',
+      '+++ b/api/src/c.ts',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '',
+    ].join('\n'),
+  )
+
+  it('rejects a path that ends, or is ended by, a changed path', () => {
+    for (const path of ['api/src/a.ts', 'web/SRC/b.ts']) {
+      assert.ok(!run(rawFinding('f1', { path })).ok, path)
+    }
+    const short = validateFindings(
+      { findings: [rawFinding('f1', { path: 'src/c.ts' })] },
+      nested,
+      source,
+    )
+    assert.ok(!short.ok)
+    assert.ok(run(rawFinding('f1', { path: 'other/c.ts' })).ok)
+  })
+
+  it('says there is no such file, or that it is a folder', async () => {
+    const at = (path: string, i: number) => rawFinding(`f${i}`, { path, title: `t ${path}` })
+    const result = await review({
+      intent: ['a.ts', 'Docs/Guide.md', 'docs/gu\u0456de.md'].map(at),
+      correctness: ['docs', 'docs/guide.md'].map((path, i) => at(path, i + 3)),
+    })
+    const t = build({ publish: 'post', outcome: { panel: result.panel, diff: result.diff } })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    for (const words of [
+      'No such file at this commit: `a.ts`',
+      'No such file at this commit: `Docs/Guide.md`',
+      'No such file at this commit: `docs/gu\u0456de.md`',
+      'A folder, not a file: `docs`',
+      'Not in the changed files: [`docs/guide.md`]',
+    ]) {
+      assert.ok(body.includes(words), `${words}\n${body}`)
+    }
+    const told = shownFindings(result.prompted('Below are numbered claims'))
+    assert.equal(told.find((f) => f.path === 'docs')?.file, 'a folder, not a file')
+    assert.equal(findingsViewOf(recordOf(result.panel), {}, [])?.holding.length, 5)
+  })
+
+  it('asks for another file only for a claim of the text, never for an unchanged caller', () => {
+    for (const text of [
+      FINDING_SHAPE,
+      reviewerPrompt({ title: 't', diff: SMALL_DIFF, paths: [] }),
+    ]) {
+      assert.match(text, /title, the description or a commit message claims was done/)
+      assert.match(text, /A caller or other code that was not updated is not this case/)
+      assert.doesNotMatch(text, /claimed or needed/)
+    }
+  })
+})
+
+describe('how a finding outside the diff goes away', () => {
+  const CLEARS =
+    'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
+  it('is said wherever it is posted', async () => {
+    const result = await review({ intent: [UNCHANGED] })
+    const outcome = { panel: result.panel, diff: result.diff }
+    for (const publish of ['post', 'draft'] as const) {
+      const t = build({ publish, outcome })
+      await t.step()
+      const body = (publish === 'post' ? t.w.commented() : t.w.created())[0]?.body ?? ''
+      assert.ok(body.includes(CLEARS), body)
+    }
+    const record = { ...recordOf(result.panel), postedKind: 'nothing' as const }
+    assert.ok(pullDetail({ record, usage: [] })?.forAuthor?.includes(CLEARS))
+  })
+
+  it('is said by a request for changes that stands only on it', async () => {
+    const result = await review({
+      intent: [{ ...UNCHANGED, severity: 'blocker' }],
+      opens: ['docs/guide.md'],
+    })
+    const t = build({
+      publish: 'post',
+      requestChanges: true,
+      outcome: { panel: result.panel, diff: result.diff },
+    })
+    await t.step()
+    const body = t.w.changed()[0]?.body ?? ''
+    assert.ok(body.includes(CLEARS), body)
+  })
+})

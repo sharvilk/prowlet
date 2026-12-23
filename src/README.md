@@ -1263,8 +1263,8 @@ Choices the validator makes, and why:
   diff does not change, the usual case being "the description claims a fix in this file, and the change does not touch
   it". It is kept: `line` and `endLine` null, `anchor` general, `outside: { exists }`. A plain path is relative, with no
   `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`, control character, markup, address, secret or home
-  path, and at most 512 characters; a changed file with an `a/` or `b/` prefix or another case is a mistake about that
-  file and is not one. More than 3 in one answer reject it: a claim missing from one or two files is ordinary, four or
+  path, and at most 512 characters; a changed file in another case, or a path with a folder in it that ends a changed
+  path or ends with one (an `a/` or `b/` prefix among them), is a mistake about that file and is not one. More than 3 in one answer reject it: a claim missing from one or two files is ordinary, four or
   more is an answer that did not read the diff.
 - A file the diff shows but a line it does not (or a
   deleted, binary or renamed-away file, or no line at all) is kept as `general`.

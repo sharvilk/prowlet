@@ -1692,7 +1692,7 @@ describe('a finding outside the changed files', () => {
     const other = pull.findingCard(
       finding({ alsoAt: [{ file: 'docs/guide.md', line: null, outside: { exists: false } }] }),
     )
-    assert.match(textOf(other), /Also found at Not in the changed files: docs\/guide\.md/)
+    assert.match(textOf(other), /Also found at No such file at this commit: docs\/guide\.md/)
   })
 
   it('shows a hostile path as text only', () => {
@@ -1700,5 +1700,17 @@ describe('a finding outside the changed files', () => {
     const card = pull.findingCard(finding({ file, line: null, outside: { exists: true } }))
     assert.match(textOf(card), /Not in the changed files: docs\/<img/)
     assert.equal(nodesOf([card], (n) => n.tag === 'img' || n.tag === 'a').length, 0)
+  })
+})
+
+describe('what a finding outside the changed files says of its file', () => {
+  const card = (outside: unknown): string =>
+    textOf(pull.findingCard(finding({ file: 'docs', line: null, outside })))
+
+  it('names a folder or a missing file, and says how the finding goes away', () => {
+    assert.match(card({ exists: false }), /No such file at this commit: docs/)
+    assert.match(card({ exists: false, folder: true }), /A folder, not a file: docs/)
+    assert.match(card({ exists: true }), /It clears when the file is changed/)
+    assert.doesNotMatch(textOf(pull.findingCard(finding())), /It clears when/)
   })
 })

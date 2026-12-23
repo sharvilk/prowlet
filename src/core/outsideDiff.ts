@@ -8,8 +8,11 @@
 //        └─ not in it ─► plain repository path, not a near-miss of a changed file? ──no──► the answer is rejected
 //                                    │ yes
 //                                    ▼
-//                        outside: { exists }   `exists` is whether the reviewed commit has the file,
-//                                              filled in by the panel; a link is written only when it does
+//                        outside: { exists, folder? }   what the reviewed commit has under that name,
+//                                                       filled in by the panel; a link only for a file
+//
+// It never clears because its file is gone, and a file the commit does not have cannot be opened, so nothing
+// said about one counts. It goes away when the file is changed and a review sees it fixed, or when dismissed.
 
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
@@ -23,22 +26,47 @@ export const MAX_OUTSIDE_DIFF = 3
 
 /** Set on a finding whose file the diff does not change. */
 export type OutsideDiff = {
-  /** The reviewed commit holds a file of this name. */
+  /** The reviewed commit holds a file of exactly this name. */
   exists: boolean
+  /** The name is a folder of that commit. */
+  folder?: true
 }
 
 /** What stands before the path of a finding outside the diff, wherever a person reads it. */
-export const OUTSIDE_LABEL = 'Not in the changed files:'
+export function outsideLabel(outside: OutsideDiff): string {
+  if (outside.exists) return 'Not in the changed files:'
+  return outside.folder === true ? 'A folder, not a file:' : 'No such file at this commit:'
+}
+
+/** Said beside a finding outside the diff: no review clears it on its own. */
+export const OUTSIDE_CLEARS =
+  'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
+/** What the passes that check a finding are told about a file the diff does not change. */
+export function outsideFileNote(outside: OutsideDiff): string {
+  if (outside.exists) return 'not changed by this pull request'
+  return outside.folder === true
+    ? 'a folder, not a file'
+    : 'not changed by this pull request, and there is no such file in the checkout'
+}
+
+/** A finding the checkout holds no file for: nobody can have opened it, whatever a pass's stream says. */
+export const unopenable = (finding: { outside?: OutsideDiff }): boolean =>
+  finding.outside?.exists === false
 
 /** A stored or copied mark read back; anything that is not plainly `exists: true` gets no link. */
 export function outsideOf(mark: unknown): { outside?: OutsideDiff } {
   if (mark === undefined || mark === null) return {}
-  return { outside: { exists: (mark as Partial<OutsideDiff>).exists === true } }
+  const { exists, folder } = mark as Partial<OutsideDiff>
+  return {
+    outside: { exists: exists === true, ...(folder === true ? { folder } : {}) },
+  }
 }
 
 /** A finding's file as plain text shows it: labelled when the diff does not change it. */
 export function placeWords(path: string, outside: unknown): string {
-  return outside === undefined ? path : `${OUTSIDE_LABEL} ${path}`
+  const mark = outsideOf(outside).outside
+  return mark === undefined ? path : `${outsideLabel(mark)} ${path}`
 }
 
 /**
@@ -52,14 +80,15 @@ export function outsideMarkdown(
   commit: string,
 ): string {
   const linked = finding.outside.exists === true && isPlainPath(finding.path)
-  return `${OUTSIDE_LABEL} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
+  return `${outsideLabel(finding.outside)} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
 }
 
 /**
  * The path as it is kept for a finding outside the diff, or null when it cannot be one. A plain relative path inside
  * the repository only: no root, `..`, `.git`, scheme, drive or line suffix, nothing hidden or live. A changed file
  * written another way (an `a/` or `b/` prefix, another case) is a mistake about that file, not a finding about
- * another one.
+ * another one, and so is a path with a folder in it that ends a changed path or ends with one (`api/src/a.ts` or
+ * `src/a.ts` for each other).
  */
 export function outsidePath(diff: ParsedDiff, path: string): string | null {
   const plain = comparablePath(path)
@@ -72,7 +101,10 @@ export function outsidePath(diff: ParsedDiff, path: string): string | null {
   const changed = diff.files
     .flatMap((file) => [file.path, file.oldPath ?? file.path])
     .map((name) => comparablePath(name).toLowerCase())
-  return changed.includes(key) || changed.includes(key.replace(/^[ab]\//, '')) ? null : plain
+  const ends = (long: string, short: string): boolean => long.endsWith(`/${short}`)
+  const near = (name: string): boolean =>
+    name === key || (key.includes('/') && (ends(name, key) || ends(key, name)))
+  return changed.some(near) ? null : plain
 }
 
 /**
@@ -80,7 +112,7 @@ export function outsidePath(diff: ParsedDiff, path: string): string | null {
  * changes. `tree` holds the commit's paths in comparable form.
  */
 export function locate(
-  finding: { path: string; outside?: OutsideDiff },
+  finding: { path: string; outside?: OutsideDiff; wasOutside?: true },
   diff: ParsedDiff,
   tree: ReadonlySet<string>,
 ): void {
@@ -89,7 +121,13 @@ export function locate(
     findRenamedAway(diff, finding.path) !== undefined
   ) {
     delete finding.outside
-  } else finding.outside = { exists: tree.has(comparablePath(finding.path)) }
+    return
+  }
+  const name = comparablePath(finding.path)
+  const exists = tree.has(name)
+  const folder = !exists && [...tree].some((held) => held.startsWith(`${name}/`))
+  finding.outside = { exists, ...(folder ? { folder } : {}) }
+  finding.wasOutside = true
 }
 
 /** The address of a file at a commit, every path segment encoded, so no character of it can end a Markdown link. */

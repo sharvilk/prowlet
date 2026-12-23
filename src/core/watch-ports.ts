@@ -152,6 +152,8 @@ export type KeptFinding = {
   verdict: string
   /** Set when the diff did not change the file: the finding has no line. Absent on a record made before such findings were kept. */
   outside?: OutsideDiff
+  /** Set when the finding is, or was in an earlier review, outside the diff: deleting its file never clears it. */
+  wasOutside?: true
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent when it is a major or a blocker (a tagged minor counts as a minor). */
   claim?: true
   /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval unless the repository sets `lowered_holds_approval = false`. A nit with no such field comes from an older record and is read as lowered. */

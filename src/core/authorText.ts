@@ -12,7 +12,7 @@
 // rule and then written the way a posted review writes one, in a fenced block no line of it can close. A diagram the
 // rule refuses is replaced by a sentence saying one is left out.
 
-import { outsideMarkdown, placeWords } from './outsideDiff.js'
+import { OUTSIDE_CLEARS, outsideMarkdown, placeWords } from './outsideDiff.js'
 import { SEVERITIES, diagramFits, scrubText } from './findings.js'
 import { QUESTION_LEAD, diagramBlock, inert, shown } from './publisher.js'
 import type { DetailFinding } from './pullDetail.js'
@@ -70,6 +70,9 @@ function block(f: DetailFinding, repo: string, headSha: string): string {
     question ? QUESTION_LEAD : null,
     body === null ? null : inert(body),
     f.diagram === null ? null : diagramOf(f.diagram),
+    f.outside === undefined && !f.alsoAt.some((a) => a.outside !== undefined)
+      ? null
+      : OUTSIDE_CLEARS,
   ]
     .filter((p) => p !== null)
     .map((p) => `\n\n${p}`)

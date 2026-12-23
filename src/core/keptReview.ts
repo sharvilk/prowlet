@@ -55,6 +55,7 @@ function keptFinding(
     lens: finding.lens,
     verdict: finding.verdict,
     ...outsideOf(finding.outside),
+    ...(finding.wasOutside === true ? { wasOutside: true as const } : {}),
     ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),

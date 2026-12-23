@@ -6248,27 +6248,31 @@ change. Such a finding is kept beside the others.
 ```text
  lens answer ─► validateFindings (findings.ts)
                   │ path in the diff ─────────────► anchored inline or general
-                  │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}
+                  │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}, wasOutside
                   │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff)
                   ▼
- panel.ts: locate() sets `exists` from the commit's tree, before the cross-examination and again after the earlier,
+ panel.ts: locate() sets `exists` and `folder` from the commit's tree, before the cross-examination and again after the earlier,
            dismissed and set-aside findings are in (a file the diff now changes loses the mark)
                   ▼
  cross-examiner and refuter are told the file is unchanged, or that there is no such file
                   ▼
  gate and verdict count it by severity ─► record (`KeptFinding.outside`, inside the findings JSON; no column)
                   ▼
- labelled "Not in the changed files: <path>", never with a line, never an inline comment
+ labelled by what the commit has, never with a line, never an inline comment:
+   a file ──► "Not in the changed files: <path>"     a folder ──► "A folder, not a file: <path>"
+   nothing ─► "No such file at this commit: <path>"  (another case or look-alike letters included)
 ```
 
 A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
 control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
-prefix or in another case is a mistake about that file and rejects the answer. The most such findings in one answer is
+prefix or in another case is a mistake about that file and rejects the answer, and so is a path with a folder in it
+that ends a changed path or ends with one (`api/src/a.ts` and `src/a.ts` for each other). A bare name is not: it is
+kept and labelled by what the commit has. The most such findings in one answer is
 `MAX_OUTSIDE_DIFF` (3).
 
 | Reader | What it does with one |
 | --- | --- |
-| refuter | reads the named file like any other; a refutation or correction counts only if it opened the file, so one about a missing file stays blocking, unverified |
+| refuter | reads the named file like any other; a refutation or correction counts only if it opened the file. When the commit has no file of that name nothing counts as opening it (a Read by another case would succeed on macOS), so it stays blocking, unverified |
 | tie-break | the same rule: a missing file leaves the split standing at the higher severity |
 | grouping | never grouped: a group needs overlapping lines |
 | coverage, risk files | unchanged: only changed files are required or risky |
@@ -6277,7 +6281,11 @@ prefix or in another case is a mistake about that file and rejects the answer. T
 | record, `prowlet findings`, terminal screen, window, inbox preview, text for the author, `prowlet ask` | the label; the text for the author links like the publisher |
 | `prowlet ask` file sources | only a changed file can be cited as a line, as before |
 | dismissals, notes | by the same fingerprint (path, category, title) and the same rules |
-| follow-up review | carried until a cited fix, which needs the file opened; a missing file cannot be, so it is cleared by dismissing it or once the file exists |
+| follow-up review | told what the commit has there; carried until a cited fix, which needs the file opened. A file the commit does not have never clears it, deleted by the diff included (`fixStands`), and `wasOutside` (kept in the record) holds that after the diff has changed the file |
+
+No review clears one by itself, so every place that posts or shows it says how it goes away (`OUTSIDE_CLEARS`: the
+file is changed and a review sees it fixed, or the maintainer dismisses it), a request for changes that rests on it
+included. The one case the maintainer must dismiss: the claim was that the file is removed.
 
 A record made before the mark has none, and its findings show as before. An older PRowlet ignores the field and shows
 the path with no line.

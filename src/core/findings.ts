@@ -186,6 +186,8 @@ export type Finding = {
   anchor: 'inline' | 'general'
   /** Set when the diff does not change the file: the finding has no line and is never an inline comment. */
   outside?: OutsideDiff
+  /** It was outside the diff in this review or an earlier one, so deleting its file never clears it. */
+  wasOutside?: true
   source: FindingSource
   signals: TextSignals
 }
@@ -648,7 +650,7 @@ export function validateFindings(
       path: where.path,
       line: shown === null ? null : line.value,
       endLine: shown === null ? null : endLine.value,
-      ...(shown === null ? { outside: { exists: false } } : {}),
+      ...(shown === null ? { outside: { exists: false }, wasOutside: true as const } : {}),
       title: cleanTitle.text,
       body: cleanBody.text,
       evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
