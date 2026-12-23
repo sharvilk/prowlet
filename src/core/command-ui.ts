@@ -30,6 +30,7 @@ import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import { errorCodeOf } from './engineTypes.js'
 import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import { cleanLine } from './notifyEvent.js'
 import type { Ports, StopSignal } from './ports.js'
 import { parseKeys } from './tui-keys.js'
@@ -114,11 +115,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       now,
       config.schedule.dailyCap,
       rows,
+      [],
+      firstReviewWaits(store, config.watch, now).until,
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
     const state = store.getState()
+    const waits = firstReviewWaits(store, config.watch, now).until
     const pulls: Record<string, PullView> = {}
     const pullsTruncated: Record<string, boolean> = {}
     for (const item of [...inbox.needsYou, ...inbox.recent]) {
@@ -138,6 +142,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         number: item.number,
         notifications: notifications.rows,
         jobs,
+        firstWaits: waits,
         outcomes: store.listOutcomes(item.repo, item.number),
         events: pullEvents.rows,
         state,

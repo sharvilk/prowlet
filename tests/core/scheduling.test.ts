@@ -19,7 +19,7 @@ import { RESET_MARGIN_MIN_MS } from '../../src/core/usageLimit.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { LIMIT_RUNS, LIMIT_WITHOUT_TIME, SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
-import { fixedClock, plainFile } from '../fakes.js'
+import { NO_FIRST_WAIT, fixedClock, plainFile } from '../fakes.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
 
 const LA = 'America/Los_Angeles'
@@ -91,6 +91,7 @@ function setup(
     store,
     sessions,
     config: { ...DEFAULT_SCHEDULE, timeZone: LA, waitForInteractive: true, ...over },
+    watch: NO_FIRST_WAIT,
     limits: tune.limits ?? NO_LIMITS,
     timeouts: tune.timeouts ?? DEFAULT_TIMEOUTS,
     retries: tune.retries ?? DEFAULT_RETRIES,
@@ -606,6 +607,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        watch: NO_FIRST_WAIT,
         limits: NO_LIMITS,
         timeouts: DEFAULT_TIMEOUTS,
         retries: DEFAULT_RETRIES,
@@ -722,6 +724,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        watch: NO_FIRST_WAIT,
         limits: NO_LIMITS,
         timeouts: DEFAULT_TIMEOUTS,
         retries: DEFAULT_RETRIES,
@@ -740,6 +743,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        watch: NO_FIRST_WAIT,
         limits: NO_LIMITS,
         timeouts: DEFAULT_TIMEOUTS,
         retries: DEFAULT_RETRIES,
@@ -778,6 +782,7 @@ describe('stop requests and old throttles', () => {
       store,
       sessions: { detect: async () => 'closed' },
       config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+      watch: NO_FIRST_WAIT,
       limits: NO_LIMITS,
       timeouts: DEFAULT_TIMEOUTS,
       retries: DEFAULT_RETRIES,

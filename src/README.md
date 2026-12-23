@@ -32,8 +32,9 @@ Layers (derived from the code)
  │  watcher.ts, gate.ts, watch-scope.ts, pacing.ts, github-*.ts,          │
  │  watch-types.ts, watch-ports.ts: the watcher, queue and gate           │
  │               (see core/README.md)                                     │
- │  scheduler.ts, scheduling.ts, usageLimit.ts, interactive.ts,           │
- │  zonedTime.ts: when the next review may start, usage-limit pauses      │
+ │  scheduler.ts, scheduling.ts, firstReviewWait.ts, usageLimit.ts,       │
+ │  interactive.ts, zonedTime.ts: when the next review may start, the     │
+ │               first-review wait, usage-limit pauses                    │
  │               (see core/README.md, "The scheduler")                    │
  │  pretrust.ts: the pre-trust scan for steering text and hidden          │
  │               characters (see core/README.md, "The pre-trust scan")    │
