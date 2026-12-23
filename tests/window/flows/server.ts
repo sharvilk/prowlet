@@ -126,10 +126,18 @@ async function startIn(folder: string): Promise<Server> {
   }
 
   const base = fakePorts({ clock: { now: () => Date.now() }, rng: { next: () => Math.random() } })
+  let stopped = false
+  // the service's own lock, for the API's routes and for the commands its actions run
+  const lock = {
+    inspect: () =>
+      Promise.resolve(stopped ? { held: false as const } : { held: true as const, pid: 4123 }),
+    acquire: () => Promise.reject(new Error('the API never takes the lock')),
+  }
   const ports: Ports = {
     ...base,
     app: {
       ...base.app,
+      lock,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText + limits }),
       profile,
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
@@ -145,7 +153,6 @@ async function startIn(folder: string): Promise<Server> {
   )
 
   let failing: number | null = null
-  let stopped = false
   const raw: LocalApiHandle = createLocalApi({
     notes: readOnlyNotes(profile),
     token,
@@ -157,11 +164,7 @@ async function startIn(folder: string): Promise<Server> {
     hmac: window.hmac,
     pages,
     read: () => ({ config: resolved.config, store }),
-    lock: {
-      inspect: () =>
-        Promise.resolve(stopped ? { held: false as const } : { held: true as const, pid: 4123 }),
-      acquire: () => Promise.reject(new Error('the API never takes the lock')),
-    },
+    lock,
     actions,
     clock: { now: () => Date.now() },
     refused: () => undefined,

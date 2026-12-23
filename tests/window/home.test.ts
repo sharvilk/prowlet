@@ -359,7 +359,7 @@ describe('the one alert', () => {
     )
     assert.match(
       textOf(alert({ usageLimit: { until: ago(-HOUR) } })),
-      /waiting for the Claude usage limit.*The limit ends/,
+      /waiting for the Claude usage limit, until .* or sooner\..*keeps checking.*switch accounts/,
     )
     assert.match(
       textOf(alert({ paused: { by: 'you', since: null } })),
@@ -376,6 +376,16 @@ describe('the one alert', () => {
     )
     assert.match(textOf(both), /Reviewing is paused\./)
     assert.doesNotMatch(textOf(both), /faster than reviews/)
+    const waiting = { usageLimit: { until: ago(-HOUR) } }
+    const button = (over: Record<string, unknown>): string =>
+      textOf(byClass([alert(over)], 'alert-acts')[0] as Node)
+    assert.match(button(waiting), /^Check now/)
+    const pausedToo = { ...waiting, paused: { by: 'you', since: null } }
+    assert.match(button(pausedToo), /^Resume/)
+    assert.doesNotMatch(textOf(alert(pausedToo)), /or sooner|keeps checking/)
+    const quiet = textOf(alert({ ...waiting, quietHours: { until: ago(-HOUR / 2) } }))
+    assert.match(quiet, /When quiet hours end, PRowlet checks again/)
+    assert.doesNotMatch(quiet, /keeps checking/)
     const cases: Record<string, unknown>[] = [
       { service: { running: false, pid: null } },
       { adminSwitchedOff: true },

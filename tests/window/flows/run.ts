@@ -881,7 +881,7 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
   })
 })
 
-flow('pause and resume', async ({ page }, step) => {
+flow('pause and resume', async ({ page, server }, step) => {
   await go(page, '#/', title('Home'))
   await step('Pause asks first, then the strip and the owl change', async () => {
     await page.click('#top-actions button')
@@ -910,6 +910,44 @@ flow('pause and resume', async ({ page }, step) => {
       'the owl to wake',
     )
     assert.ok((await page.text('#statusbar')).includes('Running'))
+  })
+  await step('a usage limit says its day, and Check now asks Claude at once', async () => {
+    const now = Date.now()
+    const limit = {
+      until: now + 3 * 86_400_000,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: now,
+      scope: 'weekly',
+      source: 'reset' as const,
+      resetText: null,
+    }
+    server.store.patchState({ usageLimit: limit })
+    try {
+      await page.click('#refresh')
+      await has(page, 'Reviews are waiting for the Claude usage limit, until')
+      assert.match(await page.text('#statusbar'), /Usage limit until [A-Z][a-z]{2} \d{1,2}, /)
+      await page.shot('usage-limit-home')
+      await page.clickText('#screen button', 'Check now')
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      assert.match(await page.text('#confirm'), /Ask Claude now whether the usage limit is over/)
+      await page.shot('usage-limit-check-now')
+      await confirmAndWait(page)
+      await page.waitFor(
+        "document.body.innerText.includes('Claude is being asked now.')",
+        'the answer in words',
+      )
+      assert.equal(server.store.getState().usageLimit?.asked, true)
+    } finally {
+      server.store.patchState({ usageLimit: null })
+      await page.click('#refresh')
+    }
+    await page.waitFor(
+      "document.getElementById('statusbar').innerText.includes('Running')",
+      'the wait to be over',
+    )
   })
 })
 
@@ -3441,7 +3479,7 @@ flow('window layout', async ({ page, server }, step) => {
   await step('the state words beside the owl show whole', async () => {
     await page.press('Escape')
     const words = [
-      'Usage limit until 15:05 PST',
+      'Usage limit until Dec 26, 12:02 AM GMT+5:30',
       'PRowlet cannot be reached',
       'Switched off by an administrator',
     ]

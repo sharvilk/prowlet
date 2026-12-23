@@ -15,8 +15,10 @@
 // a limit.
 //
 // When a pause ends, `scheduling.ts` runs one tiny check before the next review (see `afterCheckFailed`
-// for the retry schedule), and the pause's own counters (`relimits`, `cleared`, `failedChecks`) live in
-// the stored `UsagePause`.
+// for the retry schedule). While the pause is still in force it runs the same check every
+// `EARLY_CHECK_MS` (see `earlyCheckDue`), since the limit can lift early: the owner switches to another
+// account or buys more. The pause's counters and the time of its last early check live in the stored
+// `UsagePause`.
 
 import type { Rng } from './ports.js'
 import { isValidTimeZone, localParts, nextLocalTime, wallInstants } from './zonedTime.js'
@@ -32,6 +34,14 @@ export const BACKOFF_FIRST_MS = 15 * 60_000
 export const BACKOFF_MAX_MS = 3 * 3_600_000
 /** The waits before the first, second and third retry of a failed check; later retries keep the last. */
 export const CHECK_RETRY_MS: readonly number[] = [2 * 60_000, 4 * 60_000, 8 * 60_000]
+/** While a wait is in force, Claude is checked this long after the limit was seen or last checked. */
+export const EARLY_CHECK_MS = 15 * 60_000
+/** The longest gap: it doubles each time a check answers and the next review is refused anyway. */
+export const EARLY_CHECK_MAX_MS = 4 * 3_600_000
+/** A check the owner asked for (`prowlet resume`) still waits this long after the one before it. */
+export const ASKED_CHECK_GAP_MS = 60_000
+/** What every sentence that says when a wait ends adds. */
+export const MAY_BE_SOONER = 'PRowlet keeps checking, so it may be sooner'
 /** Consecutive hits older than this start the count again. */
 const HITS_FORGOTTEN_AFTER_MS = 24 * 3_600_000
 /** A stored pause is never obeyed for longer than this after the limit was seen: an edited database cannot pause for ever. */
@@ -81,6 +91,14 @@ export type UsagePause = {
   source: 'reset' | 'backoff'
   /** The message's reset wording, when it had one. */
   resetText: string | null
+  /** When the last early check started (ms); absent before the first. */
+  checkedAt?: number
+  /** The owner asked for a check that has not started yet. */
+  asked?: boolean
+  /** Early checks answered since a review last worked or a reset passed; the gap between checks doubles with each. */
+  early?: number
+  /** When the wait an early check ended was to end (ms): a refused review goes back to it. */
+  wasUntil?: number
 }
 
 /** Wording about money or a spending allowance: waiting does not lift it. */
@@ -279,6 +297,25 @@ export function pauseAfterLimit(input: {
   rng: Rng
 }): UsagePause {
   const { hit, now, previous, rng } = input
+  // A check ended the wait early and the review was refused all the same. That is the check's mistake, not one more
+  // limit in a row: the counters stay, and the wait goes back to the stated reset unless this message states one.
+  if (
+    previous?.cleared === true &&
+    previous.early !== undefined &&
+    (previous.wasUntil ?? 0) > now
+  ) {
+    const fresh = pauseAfterLimit({ ...input, previous: null })
+    const { until, source, resetText } = fresh.source === 'reset' ? fresh : previous
+    return {
+      ...fresh,
+      until: fresh.source === 'reset' ? until : (previous.wasUntil as number),
+      source,
+      resetText,
+      hits: previous.hits,
+      relimits: previous.relimits,
+      early: previous.early,
+    }
+  }
   const recent = previous !== null && now - previous.at < HITS_FORGOTTEN_AFTER_MS
   const hits = recent ? previous.hits + 1 : 1
   const backoff = now + backoffMs(hits)
@@ -319,6 +356,29 @@ export function pauseAfterLimit(input: {
     source,
     resetText: hit.reset?.text ?? null,
   }
+}
+
+/** Whether the pause still holds reviews, so that a check could end it early. */
+export function waitInForce(pause: UsagePause | null, now: number): pause is UsagePause {
+  return pause !== null && !pause.cleared && pause.until > now
+}
+
+/**
+ * Whether an early check is due. The last one is read from the stored pause, so a restart neither
+ * starts the 15 minutes again nor checks at once. A recorded time ahead of the clock (a clock set
+ * back, an edited database) is ignored, and the check that follows writes a good one. While the
+ * check at the end of a wait is being retried (`failedChecks`), that schedule is the only one, but
+ * the owner can still ask.
+ */
+export function earlyCheckDue(pause: UsagePause | null, now: number): boolean {
+  if (!waitInForce(pause, now)) return false
+  const past = (t: number | undefined): t is number => t !== undefined && t <= now
+  const checked = past(pause.checkedAt) ? pause.checkedAt : undefined
+  if (pause.asked === true) return checked === undefined || now - checked >= ASKED_CHECK_GAP_MS
+  if (pause.failedChecks > 0) return false
+  const last = checked ?? (past(pause.at) ? pause.at : undefined)
+  const gap = Math.min(EARLY_CHECK_MAX_MS, EARLY_CHECK_MS * 2 ** Math.min(pause.early ?? 0, 10))
+  return last === undefined || now - last >= gap
 }
 
 /** What a failed check at the end of a wait does to the pause: let reviews start, or wait and check again. */
@@ -372,6 +432,13 @@ export function readUsagePause(
       cleared: stored.cleared ?? false,
       failedChecks: Math.max(0, Math.floor(stored.failedChecks ?? 0)),
       until: Math.min(stored.until, stored.at + MAX_PAUSE_MS, (now ?? Infinity) + MAX_PAUSE_MS),
+      // Never a reason to drop the pause: a value that does not read is as good as none.
+      ...(finite(v['checkedAt']) ? { checkedAt: v['checkedAt'] } : {}),
+      ...(v['asked'] === true ? { asked: true } : {}),
+      ...(finite(v['early']) && v['early'] >= 1 ? { early: Math.floor(v['early']) } : {}),
+      ...(finite(v['wasUntil'])
+        ? { wasUntil: Math.min(v['wasUntil'], (now ?? Infinity) + MAX_PAUSE_MS) }
+        : {}),
     },
     malformed: false,
   }

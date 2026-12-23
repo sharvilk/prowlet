@@ -165,7 +165,7 @@ describe('the clock jumps while a wait is in force', () => {
       2,
       'the limited run, then one more after the wake: not one for each missed minute',
     )
-    assert.equal(w.state.clearChecks, 1, 'one check for the one wait that ended')
+    assert.equal(w.state.clearChecks, 2, 'one check, of both models, for the one wait that ended')
     assert.deepEqual(
       p.store.listJobs().map((j) => [j.state, j.attempts]),
       [['queued', 0]],
@@ -185,7 +185,7 @@ describe('the clock jumps while a wait is in force', () => {
     enqueue(p.store)
     await p.start(DRAFT, 4)
     assert.equal(w.state.reviewerRuns, 2, 'the limited run, then one that works')
-    assert.equal(w.state.clearChecks, 1, 'one check for the one wait')
+    assert.equal(w.state.clearChecks, 2, 'one check, of both models, for the one wait')
     assert.deepEqual(
       p.store.listJobs().map((j) => j.state),
       ['done'],

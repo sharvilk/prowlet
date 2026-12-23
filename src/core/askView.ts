@@ -3,7 +3,7 @@
 
 import { askFailureSentence, ASK_FAILURE_REASONS } from './askFailures.js'
 import type { AskFailureReason } from './askFailures.js'
-import { absoluteLocal, limitLiftsAt, noteRecord, readNotes } from './askNotes.js'
+import { absoluteLocal, limitLiftsAt, limitWaited, noteRecord, readNotes } from './askNotes.js'
 import type { ChatTurn } from './chatTurns.js'
 import { isRecord } from './jsonShape.js'
 
@@ -61,9 +61,12 @@ export type Shown = { zone: string; now: number; askMs: number }
  */
 export function failureSentence(turn: ChatTurn, shown: Shown): string {
   if (!isReason(turn.failure)) return 'PRowlet could not answer; ask again.'
-  const lifts = limitLiftsAt(readNotes(turn.notes))
+  const notes = readNotes(turn.notes)
+  const lifts = limitLiftsAt(notes)
   return askFailureSentence(turn.failure, {
     askMs: shown.askMs,
+    // said of a wait still ahead only: a question read again later may be older than the wait's end
+    ...(limitWaited(notes) && lifts !== null && lifts > shown.now ? { waiting: true } : {}),
     ...(lifts === null ? {} : { resetAt: absoluteLocal(lifts, shown.now, shown.zone) }),
   })
 }

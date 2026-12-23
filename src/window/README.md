@@ -148,9 +148,9 @@ amber while the poll fails (the age of the last read of the documents that worke
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
 check, only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
-out otherwise), the usage-limit state ("Usage limit: clear" or "until 3:05 PM zone"), and today's cost in mono at API
+out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12:02 AM zone or sooner"; "or sooner" while PRowlet keeps checking, so not while it is paused or stopped), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
-**Usage limit until 3:05 PM zone**, **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
+**Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
 cost stay.
@@ -318,7 +318,8 @@ data: a figure the records cannot give is not drawn.
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
 limit, reviews and background checks held for GitHub requests, the daily cap, quiet hours, then growth: over the last three hours at least 6 requests arrived,
 at least twice as many as reviews run, and something is queued. Each says what and why in plain words and has at
-most two actions that exist: Resume (only while paused), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no alert.
+most two actions that exist: Resume (only while paused), Check now (the same action, during a usage-limit wait: it asks
+Claude at once whether it answers again), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no alert.
 Pause stays in the top bar.
 
 **Lists.** Five buttons (a toggle group, `aria-pressed`) with the true counts of the last 24 hours (Needs you is the
@@ -829,7 +830,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Remove note                  | a note in its row, after the dialog | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
-| Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
+| Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."; during a usage-limit wait, when Claude is asked ("Claude is being asked now. ...")                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the change shows once it is done."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the next action starts | the message of the action before goes at once, not when the next answer arrives | `takes the last message away when the next action starts, before anything is sent`; the flow `messages` |
 | Any action                   | the owner went to another screen while it ran | the answer shows there with the pull request or repository it is about in front ("acme/api#101: Could not do that: ..."), unless its sentence already names it; focus stays where it is | `names what an answer is about when the owner went to another screen while the action ran`; the flow `messages` |

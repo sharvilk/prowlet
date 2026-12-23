@@ -463,7 +463,7 @@ describe('what the person is told', () => {
           resetText: null,
         },
       }),
-      'paused until 2026-11-26 15:46: the Claude weekly limit was reached',
+      'paused until 2026-11-26 15:46: the Claude weekly limit was reached; PRowlet keeps checking, so it may be sooner',
     )
     assert.match(
       text({ interactive: 'open' }),

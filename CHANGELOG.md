@@ -12,10 +12,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
+  failed ones included; the next is refused until the day turns. Set your own number with `asks_per_day` under `[limits]`
+  in `config.toml`, or 0 for no limit. The setting existed but did nothing until now.
 - In the window, **People** lists the pull requests that need you grouped by who wrote them, the author with the most
   waiting first, with a chip to show one author. Its sidebar row counts the pull requests, as Needs you does.
 - In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
   review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
+- While PRowlet waits for the Claude usage limit, it now keeps asking Claude whether it answers again: every 15 minutes,
+  less often when reviews are still refused. If you switch to another Claude account, or the limit is lifted early,
+  reviews start again within that time instead of at the stated reset. `prowlet resume`, or **Check now** in the window
+  and the menu bar, asks at once. The window, `status`, `inbox` and the log say the wait may end sooner, and the window
+  gives its day, not only its hour.
 - The window's **Ask** tab works. Type a question about a pull request PRowlet has reviewed and press Enter: the tab shows
   the stage and a counter while it is answered, then the answer with its sources, cost and time, under your earlier
   questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding
@@ -25,6 +33,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window shows every time of day in one form, the 12-hour one its lists use ("3:05 PM"), in the banner, the status
+  bar, Activity and Home's hourly chart too.
+- Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
+  error. The request is still refused.
+- `prowlet inbox --json` says in `health` whether quiet hours or the daily cap hold reviews (`quietHours`, `dailyCap`).
 - Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
   files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
   a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
@@ -37,31 +50,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - In a window narrower than 900 px the side menu is one row (Home, Activity, Usage, Memory and Settings) with the rest
   behind a "Lists" button that shows how many pull requests need you. It used to take almost half the screen.
 - In a narrow window the open pages have a row of their own, and the list of open tabs is no longer squeezed to a sliver.
-- The window shows every time of day in one form, the 12-hour one its lists use ("3:05 PM"), in the banner, the status
-  bar, Activity and Home's hourly chart too.
-- Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
-  error. The request is still refused.
-- `prowlet inbox --json` says in `health` whether quiet hours or the daily cap hold reviews (`quietHours`, `dailyCap`).
-- A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
-  failed ones included; the next is refused until the day turns. Set your own number with `asks_per_day` under `[limits]`
-  in `config.toml`, or 0 for no limit. The setting existed but did nothing until now.
 
 ### Fixed
 
-- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
-  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
-  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
-  run; it also says so when no repository is set up or it cannot read PRowlet.
-- A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
-  installed gets this with `prowlet menubar install`.
-- In the window, pull request titles no longer vanish from a group's list (Blockers and the others) beside the preview,
-  and are no longer cut short on Home, in the finished lists or in the command palette when there is room to show them.
-- The window's page no longer scrolls as a whole, which pushed the top bar off and left a blank band at the bottom. In
-  a short window Home to Settings stay in view and only the lists under them scroll.
-- The words beside the owl ("Usage limit until ...", "PRowlet cannot be reached") are shown whole, the "Open PRowlet
-  again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
-  headings on a pull request's page have room above the line under them.
-- In a narrow window Settings no longer scrolls sideways with its values cut off.
 - In the window, a screen that cannot be read now says so, with a Retry button, instead of leaving the screen before it
   in place under the new address, or saying "Loading." for good.
 - When the window loses PRowlet (it does not answer, or answers with errors), nothing is left saying a review is running
@@ -78,9 +69,23 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
   the safety scan, a path outside the checkout, the review budget). An empty Backlog no longer claims reviews that never
   happened.
+- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
+  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
+  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
+  run; it also says so when no repository is set up or it cannot read PRowlet.
+- A secret pasted into a question is now removed even when a carriage return splits it.
 - Any program on this computer could stop the service with one malformed request to the window's address; a web page
   could not; the installed service (launchd, or systemd) started it again.
-- A secret pasted into a question is now removed even when a carriage return splits it.
+- A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
+  installed gets this with `prowlet menubar install`.
+- In the window, pull request titles no longer vanish from a group's list (Blockers and the others) beside the preview,
+  and are no longer cut short on Home, in the finished lists or in the command palette when there is room to show them.
+- The window's page no longer scrolls as a whole, which pushed the top bar off and left a blank band at the bottom. In
+  a short window Home to Settings stay in view and only the lists under them scroll.
+- The words beside the owl ("Usage limit until ...", "PRowlet cannot be reached") are shown whole, the "Open PRowlet
+  again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
+  headings on a pull request's page have room above the line under them.
+- In a narrow window Settings no longer scrolls sideways with its values cut off.
 
 ## [0.1.0-beta.17] - 2026-12-22
 
