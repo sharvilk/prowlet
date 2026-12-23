@@ -13,10 +13,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Added
 
 - A big pull request (3,000 changed lines or 100 files, set with `big_min_lines` and `big_min_files` under `[review]`)
-  is now reviewed in parts instead of being handed back as too big. Source is read in full, tests and documents
-  lightly, recorded data and generated files are skimmed, and one more pass looks across the parts. It is bounded by
-  money, not size: `big_review_budget_usd` (30, 0 for none). The review says how it was read and names what it did not
-  reach, approves only when everything was read, and waits while ordinary reviews are queued, for at most 6 hours.
+  is now reviewed in parts instead of being handed back as too big. Code is read in full, tests and documents lightly,
+  and only recorded test data, lockfiles and installed packages are skimmed; one more pass looks across the parts. It
+  is bounded by money, not size: `big_review_budget_usd` (30, 0 for none), shared over the parts with at least $2 and
+  at most `review_budget_usd` each. The review says how it was read, names what it did not reach, approves only when
+  everything was read, and waits while ordinary reviews are queued (at most 6 hours, not at all when you ask for it).
+  A second review of the same commit starts with what the first did not reach.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

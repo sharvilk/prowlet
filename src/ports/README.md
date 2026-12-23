@@ -1184,7 +1184,7 @@ commits uses the same rules. The review runner is its first caller and behaves a
  diff(dir, base, head, max, signal, whole)   git diff <base>...<head>; past `max_diff_chars` (when set) or the 4,000,000 characters
                                        the scan reads ─► diff-past-limit (tells which of the two)
  numstat(dir, base, head)              git diff --numstat -z: how large a diff is, read when a size stops it
-changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
+ changedFiles(dir, base, head)         git diff --name-only -z; a list cut at the output cap ─► too-many-files
  git(dir, args, options)               one git command with PRowlet's own settings; fetchInto(dir, refspec) adds the size check and the sign-in
 ```
 

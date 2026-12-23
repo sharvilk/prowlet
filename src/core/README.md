@@ -1155,7 +1155,7 @@ stream shape, the per-pass 32 MiB output cap, the coverage rules and every failu
 
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
 
-## Big pull requests (`bigFacts.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigReview.ts`)
+## Big pull requests (`bigFacts.ts`, `bigSplit.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigDeclarations.ts`, `bigReview.ts`)
 
 `runPanel` asks `bigRunOf` once: a pull request at either bar of `[review]` (`big_min_lines`, `big_min_files`) gets the
 finders of `runBigFinders` in place of the trace, lenses, top-up and reading pass; everything after them (follow-up,
@@ -1164,32 +1164,66 @@ cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same
 ```text
  bigFacts ── kind and level of every file, by code (full | lighter | skimmed)
     │
- diagnosis (no tools) ──► planBig: every file in one place; a level only rises; folders when it fails; risk groups first
-    │
-    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), top-up; diff of the group + map
-    ├─ lighter batches: one pass each, top-up
-    ├─ skimmed: one pass with no tools, names, sizes, samples
-    └─ across: the judge model, the findings and the map
+ diagnosis (no tools) ──► planBig: every file in a group; a level only rises; folders when it fails;
+    │                     small groups joined; risk groups first; large generated files last
+    │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
+    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
+    ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
+    ├─ skimmed: one pass with no tools: names, sizes, samples
+    └─ across: the judge model; the findings, and the names each group changes (no diff)
     │
  the shared tail: the passes that judge are given only the diff of the files their findings name
 ```
 
-Coverage leaves the skimmed files out, so they are not "unread". Money: `totalBudgetUsd` becomes the whole review's
-`big.budgetUsd`, and each part gets a scope of at most the ordinary review budget; a quarter is kept back, and a part
-is not started when the rest is spent. The result carries `big = { lines, notReached, incomplete }`; `incomplete`
-(a part unread or unfinished, no trace, the pass across or a check failed, or nothing but skimmed files) keeps the
-pull request from approval (`partly_read`).
+**What each pass is given** besides its files: the lenses as in an ordinary review; the lighter and across passes
+`REVIEW.md`, the owner's notes and the repository's instruction files, as the correctness lens; the skimmed pass the
+notes as background; the judging passes none. A group's prompts carry a map of the other parts. The across pass has its
+own introduction and gets, per group, the added, removed and edited declarations and exported names read by code from
+the hunk headers and `+`/`-` lines (`bigDeclarations.ts`, at most 100,000 characters, risk files first).
+
+**Levels.** `skimmed` is only: recorded data in a test or fixture folder, lockfiles, `node_modules`. Anything under
+`db`, `config`, `deploy`, `public`, `static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk
+list but a lockfile, an executable and a link are `full`. A test or document is `lighter`, the rest `full`.
+
+**Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
+checks. Before each part its cap is `min(review_budget_usd, max($2, left for parts / parts still to run))`, never more
+than what is left; after the first part, none starts with less than $2. Inside a part the passes share its cap by
+weight (`budget.ts`); a pass that hits its share ends alone, the part ends when its cap is spent, and a pass with no
+reported cost is charged its share. Coverage leaves the skimmed files out, so they are not "unread".
+
+**The result** carries `big = { lines, hold, partial, outOfMoney, groups, notReached, skimmed }`. `lines` and the
+counts in them come from what was opened. `hold` is the first reason it may not be approved, each with its own owner
+sentence in `approvalGates.ts`:
+
+| `hold` | When |
+| --- | --- |
+| `big_not_reached` | a file no pass was shown (money, or a part that never finished) |
+| `big_lines` | a changed line in no finished pass (a failed piece of a long file, or one line longer than a pass) |
+| `big_unopened` | a file no Read covered |
+| `big_pass_failed` | a pass of a part did not finish |
+| `big_trace_off` | `trace = false` |
+| `big_across` | the pass across did not finish |
+| `big_checks` | the cross-examination or verifier did not finish |
+| `big_skim` | the skimmed files were not looked at |
+| `big_data_only` | only skimmed files |
+
+`partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read.
+The record keeps `coverage.big` (groups, and at most 200 paths each of the files not reached and skimmed, with their
+counts) for `prowlet findings` and the window; older versions ignore it. A second review of the same commit passes its
+`notReached` back as `big.first`, and the parts holding those files run first.
 
 | What goes wrong | What happens |
 | --- | --- |
 | The diagnosis fails or answers nonsense | grouped by folder |
-| A finder pass fails, times out, spends its money or answers badly | the review goes on; not approved; files no pass read are named |
+| A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
+| Three failed passes in a row, none about money | a failed review, tried again |
+| No part finished (also when only money stopped each pass) | a failed review, tried again, never final after one attempt |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
-| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does |
-| Not one finder pass finished | a failed review, tried again as any other |
+| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
 
 The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
-one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours.
+one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
+asked for it. A first review still waiting for its head to stand still stays in the queue.
 
 ## The pre-trust scan (`pretrust.ts`)
 
@@ -1380,8 +1414,9 @@ paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule 
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
 
 With `inSlices: true` (a big pull request, see `bigReview.ts`) the diff has no size: it is read in slices of
-`diffChars`, each file a unit, a file longer than a slice in parts that overlap by 4,000 characters so a phrase on the
-edge is still found, and `normalisedChars` applies to each slice.
+`diffChars`, each file a unit, a file longer than a slice in parts. At least the last 4,000 characters are carried over
+each edge (whole lines, then the end of the line the edge falls in), so a phrase on the edge is still found, and
+`normalisedChars` applies to each slice.
 
 NFKC can expand a character many times (U+FDFA becomes 18), so text is normalised in chunks of 64 Ki characters
 against a budget of `normalisedChars` (10,000,000) for the whole scan;

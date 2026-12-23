@@ -424,6 +424,8 @@ running it; the code does not count days. `prowlet init` installs a background s
 `--dry`, so for the dry day run `prowlet init --no-service`, then `prowlet start --dry` in a terminal; once you are
 satisfied, `prowlet service install` starts the live service.
 
+A pull request at either big-review bar of `[review]` is reviewed in parts by `runBigReview`'s finders (`core/bigReview.ts`, described in [core/README.md](core/README.md#big-pull-requests-bigfactsts-bigsplitts-bigplants-bigpromptsts-bigdeclarationsts-bigreviewts)) in place of the finders below, and no size of diff stops it.
+
 A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 3 and 9 `claude -p` runs, one after another (`passes` on the result is the count),
 and by default none of them has a spending cap (only its time limit): `claude` is told `--max-budget-usd` only when
 `review_budget_usd` is set, and then that amount is the review's total, split across the passes by weight (`core/README.md`,
