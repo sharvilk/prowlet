@@ -38,6 +38,11 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - The service runs in a fixed-offset zone chosen when the harness starts (`harnessZone` in `seed.ts`: an `Etc/GMT-N`
   or `Etc/GMT+N` zone, whose sign is inverted, that makes it about noon there), so the seeded "today" (reviews up to 45
   minutes old) never crosses the owner's midnight, whatever the hour the harness runs at.
+- `asks.ts` answers chat questions with the service's own worker and answer engine over the same store, with `claude`
+  replaced by a script chosen by words in the question ("slowly" sends the answer in parts, "break" fails, "wait forever"
+  runs until it is cancelled, anything else answers at once); no program is started. The engine writes an answer once, at
+  the end, so the parts are laid over the running question as the API reads it, to show how the page draws a growing one.
+  `askFlows.ts` holds the Ask tab's flows, which run last: they add questions and change nothing else.
 - `server.ts` signs the page in the way `prowlet open --print` does (a one-time code in the address, posted by the page).
   The actions are the service's own command handlers; the fake GitHub answers the reads and the fake review writer
   records every write, so the flows can show that Post the draft submits one Comment and nothing else. No request leaves

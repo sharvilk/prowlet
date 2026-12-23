@@ -32,6 +32,7 @@ import { fakePorts } from '../../fakes.js'
 import { fakeWriter } from '../../fakeWriter.js'
 import type { FakeWriter } from '../../fakeWriter.js'
 import { pullJson } from '../../fixtures/github.js'
+import { startAsks } from './asks.js'
 import { seedNotes } from './notes.js'
 import { ME, NUMBERS, OWN_PULLS, draftIdOf, harnessZone, headOf, seed } from './seed.js'
 
@@ -131,11 +132,11 @@ async function startIn(folder: string): Promise<Server> {
       tokens: () => ({ get: () => Promise.resolve('ghp_fake'), invalidate: () => undefined }),
     },
   }
-  const actions = windowActions({
-    args: [],
-    io: { out: () => undefined, err: () => undefined },
-    ports,
-  })
+  const asks = startAsks(store, github, resolved.config.schedule.timeZone)
+  const actions = windowActions(
+    { args: [], io: { out: () => undefined, err: () => undefined }, ports },
+    () => asks.kick(),
+  )
 
   let failing: number | null = null
   const raw: LocalApiHandle = createLocalApi({
@@ -148,7 +149,7 @@ async function startIn(folder: string): Promise<Server> {
     randomId: window.randomId,
     hmac: window.hmac,
     pages,
-    read: () => ({ config: resolved.config, store }),
+    read: () => ({ config: resolved.config, store: asks.store }),
     lock: {
       inspect: () => Promise.resolve({ held: true as const, pid: 4123 }),
       acquire: () => Promise.reject(new Error('the API never takes the lock')),
@@ -221,6 +222,7 @@ async function startIn(folder: string): Promise<Server> {
     close: async () => {
       try {
         await listening?.close()
+        await asks.stop()
         store.close()
       } finally {
         await rm(folder, { recursive: true, force: true })

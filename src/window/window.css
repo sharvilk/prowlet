@@ -3490,6 +3490,8 @@ main:has(.ask) .ptabs {
   flex: none;
 }
 .ask > .ask-log {
+  /* holds the hidden words for a screen reader, which would otherwise make the page behind it scroll */
+  position: relative;
   flex: 1 0 140px;
   height: 0;
   overflow-y: auto;

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { askFlows } from './askFlows.js'
 import { startChrome } from './chrome.js'
 import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
 import type { CopyFolder } from './leftovers.js'
@@ -3097,6 +3098,8 @@ flow(
 )
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+askFlows(flow)
 
 async function main(): Promise<number> {
   await mkdir(SHOTS_ROOT, { recursive: true })
