@@ -506,6 +506,22 @@ describe('prowlet status', () => {
     assert.doesNotMatch(older.out, /asked again/)
   })
 
+  it('shows a first review that waits for its head to stand still, with the minutes left, in its own row and as the next step', async () => {
+    const h = harness()
+    enqueue(4, {}, { checkedAt: T0 - 2 * MIN })
+    const out = (await h.run('status')).out
+    assert.match(
+      out,
+      /\n {2}waiting {4,6}acme\/api#4 {2}waiting for the head to stand still \(3 min left\)\n/,
+    )
+    assert.match(
+      out,
+      /next {5,9}waiting until .*: waiting for the head to stand still \(3 min left\)\n/,
+    )
+    enqueue(5)
+    assert.doesNotMatch((await h.run('status')).out, /acme\/api#5 {2}waiting for/)
+  })
+
   it('a review records the repository id it read, and status does not show it', async () => {
     const h = harness()
     enqueue(1)

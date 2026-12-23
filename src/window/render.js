@@ -293,6 +293,13 @@ export function kindTag(kind, counts, why = null) {
   )
 }
 
+/** The note of a first review that waits for its head to stand still; empty when it is not waiting. */
+function stillHead(review) {
+  return Number.isInteger(review.waitMinutes) && review.waitMinutes > 0
+    ? ` · waiting for the head to stand still (${review.waitMinutes} min left)`
+    : ''
+}
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -308,7 +315,7 @@ export function reviewWords(review) {
       Number.isInteger(review.place) && review.place > 0
         ? `Queued for review · place ${review.place}`
         : 'Queued for review'
-    }${held}`
+    }${held}${stillHead(review)}`
   }
   return null
 }
@@ -328,7 +335,7 @@ export function againWords(review) {
     Number.isInteger(review.place) && review.place > 0
       ? `Queued again · place ${review.place}`
       : 'Queued again'
-  }${held}`
+  }${held}${stillHead(review)}`
 }
 
 /** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */

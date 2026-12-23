@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { Cdp, ConsoleLine } from './chrome.js'
+import { WATCH_NOTICE } from './notices.js'
 
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Escape: { code: 'Escape', vk: 27 },
@@ -64,6 +65,7 @@ export class Page {
     })
     for (const domain of ['Page', 'Runtime', 'Log', 'Network', 'DOM'])
       await page.send(`${domain}.enable`)
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: WATCH_NOTICE })
     await page.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 800,

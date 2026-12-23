@@ -481,6 +481,8 @@ export type WatchStore = NotificationStore & {
   listJobs(states?: readonly QueueState[]): QueuedJob[]
   /** The newest `limit` jobs of one pull request (any state), newest first; reads the `(repo, number)` index, never the whole table. */
   listPullJobs(repo: string, number: number, limit: number): QueuedJob[]
+  /** When PRowlet first found this pull request (its `pr_checks` row's first sighting); null when it holds no row. One primary-key lookup. */
+  pullFirstSeenAt(repo: string, number: number): number | null
   /** What PRowlet holds about what happened to a pull request since it spoke: its `head_seen` row, its newest jobs and, when `jobId` is given, that job too however old. Reads only. */
   pullSince(repo: string, number: number, jobId?: number | null): PullSince
   /**
@@ -492,9 +494,10 @@ export type WatchStore = NotificationStore & {
    * Takes the next queued job and marks it being reviewed. Jobs that never failed come first (the
    * ones the owner asked for ahead of the rest, then oldest first); then the rest, the one that
    * failed longest ago first. A job that just failed, or whose claim GitHub could not answer,
-   * therefore waits behind every other queued job, however it was queued.
+   * therefore waits behind every other queued job, however it was queued. Jobs whose ids are in `skip` (first
+   * reviews still waiting for their head to stand still) are left in the queue.
    */
-  claimNext(now: number): QueuedJob | undefined
+  claimNext(now: number, skip?: readonly number[]): QueuedJob | undefined
   /**
    * A claimed job that failed for a reason specific to it: back to the queue, or to `failed` with
    * the reason once it has failed `maxAttempts` times.
