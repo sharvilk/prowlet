@@ -14,7 +14,7 @@
 // file it was renamed to) the pass opened, or whose file the diff shows deleted. Otherwise it is carried: a missing
 // answer, an answer with nothing cited, a finding the pass never mentioned or was never asked about, and a pass that
 // gives no usable answer all leave it open. A finding the pass says is one problem with a new finding is linked to
-// it (linkEarlier), so it counts once. A hard failure of the pass ends the review with no record, so the earlier
+// it (linkEarlier), so it counts once; a new finding takes in one earlier finding at most. A hard failure of the pass ends the review with no record, so the earlier
 // record stays the newest. Pure code: the pass itself is in panel.ts.
 
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
@@ -294,7 +294,7 @@ const bySeverityThenKind = (a: EarlierFinding, b: EarlierFinding): number =>
   SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
   KIND_RANK[b.kind] - KIND_RANK[a.kind]
 
-/** One entry for the findings of one problem: the highest severity, the firmest kind, the heaviest lens, the claim tag. */
+/** One entry for the findings of one problem: the highest severity and the firmest kind. Each part keeps its own lens, claim tag and verdict. */
 function oneProblem(entries: readonly EarlierFinding[]): EarlierFinding {
   const [first, ...rest] = [...entries].sort(
     (a, b) => KIND_SECTION[a.kind] - KIND_SECTION[b.kind] || bySeverityThenKind(a, b),
@@ -306,9 +306,6 @@ function oneProblem(entries: readonly EarlierFinding[]): EarlierFinding {
     ...first,
     severity: [...parts].sort(bySeverityThenKind)[0]?.severity ?? first.severity,
     kind: firmest?.kind ?? first.kind,
-    lens: lensOfSet(parts, first.lens),
-    claim: parts.some((part) => part.claim),
-    verified: parts.every((part) => part.verified),
     storedIds: parts.flatMap((part) => part.storedIds ?? []),
     parts,
   }
@@ -363,14 +360,11 @@ export function joinLinkedEarlier(
   })
 }
 
-/** The most other findings of one problem the follow-up pass is shown beside the first. */
-const MAX_PARTS_SHOWN = 10
-
 /** What the follow-up pass is shown of each earlier finding. */
 export const forFollowup = (
   earlier: readonly EarlierFinding[],
 ): (Pick<EarlierFinding, 'id' | 'severity' | 'category' | 'path' | 'title' | 'body'> & {
-  also?: Pick<EarlierFinding, 'path' | 'title' | 'body'>[]
+  also?: Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'>[]
 })[] =>
   earlier.map(({ id, severity, category, path, title, body, parts }) => ({
     id,
@@ -383,8 +377,8 @@ export const forFollowup = (
       ? {}
       : {
           also: parts
-            .slice(1, 1 + MAX_PARTS_SHOWN)
-            .map((part) => ({ path: part.path, title: part.title, body: part.body })),
+            .slice(1)
+            .map(({ severity, path, title, body }) => ({ severity, path, title, body })),
         }),
   }))
 
@@ -452,7 +446,16 @@ export type Settled = {
   /** The findings that are still there, as findings of this review: they join its blocking findings, questions, refuted findings or nits as they held before. */
   open: PanelFinding[]
   /** The open findings the follow-up pass called one problem with a finding of this review (`from` in `open`, `to` among the new ones); see `linkEarlier`. */
-  links: { from: string; to: string }[]
+  links: EarlierLink[]
+  /** The findings of this review that already took an earlier one in, filled by `carryEarlier`. */
+  taken: string[]
+}
+
+export type EarlierLink = {
+  from: string
+  to: string
+  /** Every file the earlier finding names. */
+  paths: readonly string[]
 }
 
 /**
@@ -465,7 +468,7 @@ export function settleEarlier(input: {
   answers: ReadonlyMap<string, FollowupAnswer> | null
   founded: (earlier: EarlierFinding, cited: string) => boolean
 }): Settled {
-  const settled: Settled = { entries: [], open: [], links: [] }
+  const settled: Settled = { entries: [], open: [], links: [], taken: [] }
   for (const earlier of input.earlier) {
     const given = input.answers?.get(earlier.id)
     const cited = given === undefined ? '' : citedText(given.cited)
@@ -496,48 +499,52 @@ export function settleEarlier(input: {
     if (status === 'fixed') continue
     for (const part of parts) {
       const carried = carriedFinding(part, status === 'unsure')
-      if (earlier.parts !== undefined) {
-        // Whichever part the review keeps or the owner leaves, it weighs as the whole problem did.
-        carried.lens = lensOfSet(parts, carried.lens)
-        carried.source = { pass: 'reviewer', lens: carried.lens }
-        if (earlier.claim) carried.claim = true
-        if (part.id !== earlier.id) carried.sameAs = earlier.id
-      }
+      // The parts are linked, not rewritten: posting folds them and weighs the entry as the heaviest of them.
+      if (part.id !== earlier.id) carried.sameAs = earlier.id
       settled.open.push(carried)
     }
     // A question never joins a finding that stands, so only an answer of "still there" can link one.
     if (status === 'still' && given?.sameAs !== undefined) {
-      settled.links.push({ from: earlier.id, to: given.sameAs })
+      settled.links.push({
+        from: earlier.id,
+        to: given.sameAs,
+        paths: parts.map((part) => part.path),
+      })
     }
   }
   return settled
 }
 
+/** Whether `path`, or the name the diff renamed it to, is `other`. */
+function sameFile(diff: ParsedDiff, path: string, other: string): boolean {
+  const fate = fateOf(diff, path)
+  return [path, ...(fate.kind === 'renamed' ? [fate.to] : [])].some(
+    (name) => comparablePath(name) === comparablePath(other),
+  )
+}
+
 /**
- * Links each open earlier finding the follow-up pass matched to a new one, when that one still stands in `blocking`;
- * the posted review then folds the two into one entry. The new finding takes on the severity, the security or intent
- * weight and the claim tag of what folds into it, so folding never lowers what the approval sees. A link to a finding
- * that does not stand (refuted, a question, a nit, set aside, never reported) does nothing.
+ * Links an open earlier finding the follow-up pass matched to a new one, when that one still stands in `blocking` and is
+ * in a file the earlier one names; the posted review then folds the two into one entry, which weighs as the heaviest of
+ * them. Neither finding changes. A new finding takes in one earlier finding at most (the most severe that names it, then
+ * the first), so a pass that calls many findings the same as one cannot make them count as one. Every other link does
+ * nothing and its finding keeps its own entry.
  */
-export function linkEarlier(lists: ReviewLists, links: Settled['links']): void {
+export function linkEarlier(
+  lists: ReviewLists,
+  settled: Pick<Settled, 'links' | 'taken'>,
+  diff: ParsedDiff,
+): void {
   const all = [...lists.blocking, ...lists.dropped, ...lists.nits]
-  for (const { from, to } of links) {
-    const target = lists.blocking.find((finding) => finding.id === to && to.startsWith('F'))
+  const taken = new Set(settled.taken)
+  // The links are in the order of the earlier findings, most severe first, so the first one to a finding wins.
+  for (const { from, to, paths } of settled.links) {
+    const target = lists.blocking.find((finding) => finding.id === to)
     const source = all.find((finding) => finding.id === from)
-    if (target === undefined || source === undefined) continue
-    source.sameAs = target.id
-    const joined = [source, ...all.filter((finding) => finding.sameAs === source.id)]
-    for (const one of joined) {
-      // A refuted finding's severity is not one the posted entry takes on, here as when posting folds.
-      if (
-        one.verdict !== 'refuted' &&
-        SEVERITIES.indexOf(one.severity) > SEVERITIES.indexOf(target.severity)
-      ) {
-        target.severity = one.severity
-      }
-      if (one.claim === true) target.claim = true
-    }
-    target.lens = lensOfSet([target, ...joined], target.lens)
+    if (target === undefined || source === undefined || taken.has(to)) continue
+    if (!paths.some((path) => sameFile(diff, path, target.path))) continue
+    source.sameAs = to
+    taken.add(to)
   }
 }
 
@@ -660,6 +667,7 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
       continue
     }
     foldedInto.set(earlier.id, same.id)
+    settled.taken.push(same.id)
     if (SEVERITIES.indexOf(earlier.severity) > SEVERITIES.indexOf(same.severity)) {
       same.severity = earlier.severity
     }

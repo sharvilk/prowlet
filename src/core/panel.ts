@@ -1195,6 +1195,7 @@ async function runPasses(
           parseFollowup(
             text,
             subjects.map((finding) => finding.id),
+            reported.map((finding) => finding.id),
           ),
         undefined,
         undefined,
@@ -1490,7 +1491,7 @@ async function runPasses(
       : noteStep(options.notes, aside.lists, all, groups, options, setAside)
   const noteAside = [...byNotes.aside, ...byNotes.carried]
   // Last, so that a new finding takes an earlier one in only when it still stands.
-  linkEarlier(byNotes.lists, settled.links)
+  linkEarlier(byNotes.lists, settled, diff)
   blocking = byNotes.lists.blocking
   dropped = byNotes.lists.dropped
   // A group that held only because of a set-aside finding no longer holds.

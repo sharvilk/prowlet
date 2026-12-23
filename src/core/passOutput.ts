@@ -439,7 +439,6 @@ export function parseTiebreak(text: string, unitIds: readonly string[]): Result<
 }
 
 const FOLLOWUP_ANSWERS = ['fixed', 'still', 'unsure'] as const
-const NEW_FINDING_ID = /^F[1-9][0-9]{0,5}$/
 
 /** What the follow-up check answered for one earlier finding. */
 export type FollowupAnswer = {
@@ -447,7 +446,7 @@ export type FollowupAnswer = {
   cited: string
   /** The new finding it says is the same problem; never set beside `fixed`. */
   sameAs?: string
-  /** It said both fixed and `same_as`, which counts as still there. */
+  /** It said both fixed and `same_as` a new finding, which counts as still there. */
   contradicted?: true
 }
 
@@ -457,9 +456,14 @@ export type ParsedFollowup = { byId: Map<string, FollowupAnswer>; signals: TextS
 /**
  * The follow-up check's answer. An id it was not given, a word that is not fixed, still or unsure, two answers for one
  * finding or a citation over the limit make the whole answer unusable; a finding left out is not an error, it is read as
- * still there. A `same_as` that is not a finding id is ignored; beside `fixed` it makes the answer "still".
+ * still there. A `same_as` that is not the id of a new finding the pass was shown (`found`) is ignored; one that is,
+ * beside `fixed`, makes the answer "still".
  */
-export function parseFollowup(text: string, ids: readonly string[]): Result<ParsedFollowup> {
+export function parseFollowup(
+  text: string,
+  ids: readonly string[],
+  found: readonly string[] = [],
+): Result<ParsedFollowup> {
   const json = readJson(text, hasList('answers'))
   if (!json.ok) {
     return fail(
@@ -495,8 +499,8 @@ export function parseFollowup(text: string, ids: readonly string[]): Result<Pars
     if (cited === null) return fail('bad-verdicts', `${position}: its citation would not settle`)
     signals = addSignals(signals, cited.signals)
     const answer = item.answer as FollowupAnswer['answer']
-    const same = typeof item.same_as === 'string' && NEW_FINDING_ID.test(item.same_as)
-    const contradicted = answer === 'fixed' && typeof item.same_as === 'string'
+    const same = typeof item.same_as === 'string' && found.includes(item.same_as)
+    const contradicted = answer === 'fixed' && same
     byId.set(item.id, {
       answer: contradicted ? 'still' : answer,
       cited: cited.text,
