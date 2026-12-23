@@ -104,8 +104,9 @@ request, for example an organisation's single sign-on rule; GitHub's own words a
 
 A re-review job (queued by the head-move pass, below) is checked again at claim by the same gate, but two refusals do not
 apply to it: `not_requested` and `teams_unreadable`, because GitHub removes the owner from the requested reviewers once
-they have reviewed. The exception is a waiting follow-up whose owner was taken off by hand, which is dropped as
-`not_requested` (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
+they have reviewed. A first review that had started counts as a re-review here (see "A review that had started" below).
+The exception is a waiting job of either kind whose owner was taken off by hand, which is dropped as `not_requested`
+(see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
 own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
@@ -920,7 +921,9 @@ default branch name (`GET /repos/o/r` for `default_branch`) and returns a `Revie
           ─► GET the pull request ─► gone (404) ─► dropped (not_found)
                                   ─► the gate refuses now ─► dropped (the gate's reason; the skip is recorded too)
                                   ─► the head is not the queued head ─► superseded; the pull request is marked pending,
-                                                                         so the next pass reads it and queues the new head
+                                                                         so the next pass reads it and queues the new head;
+                                                                         a job asked for again, or a started one whose
+                                                                         request is used up, is written onto the new head
                                   ─► GET the repository (default branch) ─► the ReviewJob
  a retired job ─► the next queued job is tried (10 at most per call), then `undefined`
 ```
@@ -976,6 +979,27 @@ When a read fails the error is thrown and the job leaves the claim:
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
 
+### A review that had started
+
+A job counts as started (`began`, stored as `jobs.rereview = 2`, set by `markBegan`) once its review ran and the job went
+back to the queue: the run failed, met a usage limit or a throttle, was stopped, or its head moved. A job that never ran,
+and one a crash left `reviewing`, is not marked.
+
+```text
+ the review runs ─► teammate reviews (the team's request is used up) ─► author pushes B
+        │  ends without posting (head moved while reading, or right before the write: re_review_needed)
+        ▼
+ the job goes back to the queue at head A, marked started
+        ▼  claim
+ the gate says not_requested ─► started: passes, unless the timeline shows a removal by hand ─► dropped
+        ├─ head is still A ─► the review runs on A
+        └─ head is B       ─► A is superseded; a follow-up job for B is written (started too)
+ the gate still passes (the request stands) ─► A is superseded; the next pass queues B as any new head
+```
+
+History on the carry: `the head moved after a review of it had started: queued for the new head`. A moved head right
+before the write keeps the day's review count (it ran); one the owner asked for again gives it back, as before.
+
 ## A review stops when its head moved (`headWatch.ts`, `panel.ts`, `budget.ts`)
 
 A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
@@ -990,8 +1014,9 @@ this a review whose head moved ran every pass and was thrown away at the publish
           GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
                  │ another head
                  ▼
-          the panel returns `head-moved` (spend so far kept) ─► the job ends `superseded`, nothing is posted,
-          one history line, the pull request is marked pending ─► the next pass queues the new head
+          the panel returns `head-moved` (spend so far kept) ─► nothing is posted, one history line, the job goes back
+          to the queue and the pull request is marked pending ─► its claim ends it `superseded` (or carries it, see
+          "A review that had started"), and the next pass queues the new head
 ```
 
 - **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
@@ -1022,8 +1047,8 @@ this a review whose head moved ran every pass and was thrown away at the publish
 - **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
   returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed
   and the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the
-  passes that ran (outcome `stopped`), the job is retired `superseded` (not a failure, never counted by the circuit
-  breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
+  passes that ran (outcome `stopped`), the job goes back to the queue, behind the others, and its next claim retires it
+  `superseded` (not a failure, never counted by the circuit breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
   `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a
   stopped review, unlike an abort, which gives it back: the review used the owner's Claude seat, so it counts as a
   review started, and the new head's review counts again.
@@ -1389,13 +1414,15 @@ A matched commit is never approved and never has changes requested on it. Each p
 | the approval's last look (`approvalLook`) | the same gate, `scanMatched` |
 | a hold made by this review (waiting for the state or for checks) | none is made (`posted`) |
 | a hold made by an earlier review of the commit (`reDecideHold`) | `viewerHistory.scanHeld` ends it before the approval is written |
-| "Review again" at the same commit, the text since edited | `findViewerReviews.scanHeld`: a review of the owner's for this head carrying the scan sentence turns the decision the same way |
-| taking PRowlet's own request for changes back on "fixed" answers (which would unblock the merge) | `takeBackRequest` does not run; the record is `handedOver`, so the request pass takes nothing from it |
+| "Review again" at the same commit, the text since edited | the stored record of this head (`scanHeldAt`, from `coverage.scan`), or `findViewerReviews.scanHeld` (a posted or pending review of this head carrying the scan sentence): either turns the decision the same way |
+| taking PRowlet's own request for changes back on "fixed" answers (which would unblock the merge) | `takeBackRequest` does not run for a held commit (the record, or the review on GitHub, read before the dismissal); the record is `handedOver`, so the request pass takes nothing from it |
 | a follow-up of a new commit | a new scan of that commit |
 
-The later looks rest on the review on GitHub (`SCAN_LINE` in its body, with the head's marker), not on the database, so
-`prowlet reset` does not lose them. A private draft the owner deletes takes its sentence with it, and a review past the
-500 that are read is not seen.
+A commit is held when either the stored record or GitHub says so. The record survives a deleted draft, a review that
+wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_LINE`, with the head's marker) survives
+`prowlet reset`, which loses the record. Only a commit whose record is gone and whose draft was deleted is read afresh,
+and a review past the 500 that are read is not seen on GitHub. Each place in the posted sentence is PRowlet's own words:
+a plain path in backticks, a commit message by the first 7 characters of its commit.
 
 ### Known limits
 
@@ -2050,6 +2077,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9d    no hidden character in        hidden_in_code            (same exact sentence: it is about the change)          the change adds invisible characters to code, so PRowlet never approves it (the
         an added line                                                                                                  review says where)
   9e    the scan did not match          scan_signal               (same exact sentence: it is about the pull request)    text in this pull request reads like an order to an AI reviewer or holds hidden characters
+  last  no review of the owner's own    own_review                (the Comment says nothing of it)                       you have a review of your own on this pull request that PRowlet will not go over
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -3363,7 +3391,8 @@ withdrawn in the pass that sees the move, not after the quiet period (the table 
   list, so the follow-up is queued with 0.
 
 `request_spent` and `owner_requested` decide what may be queued, never what may be published: a review that began is
-posted whether or not GitHub still lists the owner. A follow-up after a Comment or an approval, with the owner off the
+posted whether or not GitHub still lists the owner (the owner's own review can still keep it from being an approval or a
+request: see "The owner's own words"). A follow-up after a Comment or an approval, with the owner off the
 list, is queued only while the job it follows proves the request and the owner's latest submitted review is PRowlet's own
 (`ownerHasNotReviewedSince`, `publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use).
 
@@ -3383,8 +3412,8 @@ as one of its members reviews, and its timeline records no removal; a removal by
 | Where it is read | removed | cannot say |
 | --- | --- | --- |
 | a head moved after a Comment or an approval | no follow-up, said once in the history | queued, as before |
-| a head moved after a needs-you or a draft | no re-review, said once | queued only if the owner reviewed it; else counted unread and read again next pass |
-| the claim of a waiting follow-up | dropped, as `not_requested` | it runs |
+| a head moved after a needs-you or a draft | no re-review, said once | queued only if the owner reviewed it; else counted unread, and the timeline is asked for again after an hour |
+| the claim of a waiting follow-up or started review | dropped, as `not_requested` | it runs |
 
 A request for changes of PRowlet's own is followed whatever the timeline says, and a review the owner asked for
 (`asked > 0` or promoted) is never dropped for it. A team whose members are assigned automatically is recorded as removed
@@ -3578,6 +3607,35 @@ Known limits:
 - A dismissal is one attempt per pass; an approval that cannot be dismissed (GitHub refuses, the token lacks the permission) stays and the owner is told once, so check the pull request.
 - A hold stopped by `approve = false`, `approvals off`, a pause or the switch in code is not dropped: it waits (a local look every 30 minutes after the first hour, no GitHub read), and approves the moment every gate holds again, unless the head moved, the pull request closed or the owner reviewed it themselves, and those are noticed once a local gate lifts.
 
+## The owner's own words
+
+PRowlet sends no approval and no request for changes over a review of the owner's own: it posts the Comment.
+`ownReviewStands` (`publishFacts.ts`) decides.
+
+```text
+ the owner's submitted reviews without PRowlet's marker (any state, a thread reply included)
+        none ─► does not stand (no timeline read)
+        one submitted after the review was claimed (ReviewJob.claimedAt; for a hold, when it was made) ─► stands
+        else the newest of them is not older than the newest review_requested for the owner or a team of theirs ─► stands
+                                                  older than it (asked again since) ─► does not stand
+ reviews unreadable or cut, or the timeline unreadable ─► cannot say: held the same way
+```
+
+Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. Asked again at
+10:30 instead of no request after 10:00: it may approve.
+
+| Road to an approval or a request | What looks | Held |
+| --- | --- | --- |
+| the first post, a follow-up, "Review again" | `approvalLook`, after every gate holds | `own_review` (or `unreadable`): the Comment |
+| a request for changes | `requestLook`, after everything else | `own_review`; a cut list says `reviews_cut` or `reviews_partial` |
+| taking PRowlet's request back, then approving | the take-back runs (it is PRowlet's own request); the approval passes `approvalLook` | the Comment |
+| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` | the hold ends with a needs-you; cannot say: left for the next pass |
+| found already posted after a crash | writes nothing | not applicable |
+
+The posted Comment says nothing of it. The owner's notification says
+`Not approved because: you have a review of your own on this pull request that PRowlet will not go over.` (or
+`Not requested because: ...`).
+
 ## The configuration file and the stateful commands
 
 The pure files behind `prowlet status|queue|review|pause|resume|log|run --once|start`. The router and the command table are
@@ -3731,13 +3789,13 @@ since they run the same command.
 When the head moves before the asked-again job is claimed, the claim retires that job as superseded and carries the ask
 to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` set and `asked`
 the old job's count, asked-for, and the old job's own `asked` goes back to 0 (a head that comes back never posts a second
-Comment for the old job). When the head moves while the asked-again review is running, the publisher answers
-`re_review_needed`; for a job with `asked > 0` the job goes back to the queue (no attempt counted, behind the other
-queued jobs) instead of finishing quietly, so its next claim sees the moved head and carries the ask the same way. Nothing is
-posted at the old head, and the screens show it queued again, never done with nothing posted. A new
-head whose job already ran is left alone. The history says "the head moved before the review you asked for again ran:
-queued for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the
-`re-reviews` row, which counts only head-move re-reviews.
+Comment for the old job). When the head moves while a review is running and it was about to write, the publisher answers `re_review_needed` and the
+job goes back to the queue instead of finishing quietly, so its next claim sees the moved head (no attempt counted, behind
+the other queued jobs). Nothing is posted at the old head, and the screens show it queued again, never done with nothing
+posted. For a job asked for again the claim carries the ask the same way, and the day's count is given back. A new head
+whose job already ran is left alone. The history says "the head moved before the review you asked for again ran: queued
+for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the `re-reviews`
+row, which counts only head-move re-reviews.
 
 What the new review does at a head PRowlet already wrote on:
 
