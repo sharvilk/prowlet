@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  DEFAULT_ASKS_PER_DAY,
   DEFAULT_HISTORY_ROWS_KEPT,
   DEFAULT_NOTIFICATIONS_KEPT,
   DEFAULT_PROMPT_REPO_MEMORY_CHARS,
@@ -28,7 +29,7 @@ const resolved = (text: string) => {
 }
 
 describe('the defaults of [limits]', () => {
-  it('has NO_LIMITS all null, and three defaults beside it', () => {
+  it('has NO_LIMITS all null, and four defaults beside it', () => {
     assert.ok(
       Object.entries(NO_LIMITS).every(([key, value]) => key === 'askScope' || value === null),
     )
@@ -36,12 +37,15 @@ describe('the defaults of [limits]', () => {
     assert.equal(DEFAULT_PROMPT_REPO_MEMORY_CHARS, 24_000)
     assert.equal(LIMITS_UNTIL_SET.historyRowsKept, DEFAULT_HISTORY_ROWS_KEPT)
     assert.equal(LIMITS_UNTIL_SET.notificationsKept, DEFAULT_NOTIFICATIONS_KEPT)
+    assert.equal(LIMITS_UNTIL_SET.asksPerDay, DEFAULT_ASKS_PER_DAY)
+    assert.equal(DEFAULT_ASKS_PER_DAY, 50)
     assert.deepEqual(
       {
         ...LIMITS_UNTIL_SET,
         promptRepoMemoryChars: null,
         historyRowsKept: null,
         notificationsKept: null,
+        asksPerDay: null,
       },
       NO_LIMITS,
     )
@@ -89,6 +93,7 @@ describe('describeLimits for prompt_repo_memory_chars', () => {
       'prompt_repo_memory_chars = 0',
       'history_rows_kept = 0',
       'notifications_kept = 0',
+      'asks_per_day = 0',
     ])
     assert.deepEqual(describeLimits({ ...LIMITS_UNTIL_SET, maxCommits: 7 }), ['max_commits = 7'])
   })

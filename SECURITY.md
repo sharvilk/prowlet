@@ -93,7 +93,7 @@ that comes next. Its threat model:
   first checks belongs to the user with no group or other permission bit (if the state folder is a symlink it follows it and checks the folder the
   link leads to; it reads the token with the service's own reader, which opens the file once without following links or waiting on a pipe, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
-  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the issue time keyed by the token>`, kept
+  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the time keyed by the token>`; a renewed one also carries, signed, when its window signed in; kept
   nowhere, valid 12 hours, renewed while the window is in use) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie.
   Every `/api` request needs a session whose MAC matches, compared in constant time. A restart ends every code but no
   session. The old swap of the token itself for a session was removed: nothing needs it any more.
@@ -200,8 +200,8 @@ that comes next. Its threat model:
   A session can also read a pull request's chat questions and answers, ask a question about a pull request PRowlet
   has reviewed (at most 4,000 characters) and cancel a pending one. Each question spends your Claude usage. What bounds
   that: one question runs at a time, at most one is pending for each pull request and for each window, each may take
-  `ask_minutes` (10), and `[limits] asks_per_day`, when you set it, caps the questions of a local day. Without it there is
-  no daily bound. A cancelled question may already have spent some. The question is treated as text only: it goes to Claude
+  `ask_minutes` (10), and a local day takes 50 questions unless you set `[limits] asks_per_day` (0 removes that bound). A
+  cancelled question may already have spent some. The question is treated as text only: it goes to Claude
   through your own `claude` with read-only tools, and is never read as a repository, a path, a command or a setting.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
   cross-site form, a script on another site or a page on another port of this machine fails at least four of them:

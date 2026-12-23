@@ -11,7 +11,7 @@ import type { ProwletConfig } from './config.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
-import { nextLocalTime, startOfLocalDay } from './zonedTime.js'
+import { startOfLocalDay, startOfNextLocalDay } from './zonedTime.js'
 
 export const NOT_REVIEWED =
   'PRowlet has not reviewed this pull request yet, so there is nothing to answer from'
@@ -61,8 +61,11 @@ export async function enqueueAsk(
       ? store.enqueueTurn(turn)
       : store.enqueueTurnWithin(turn, { max: limit, since: startOfLocalDay(askedAt, zone) })
   if (id === 'day_full') {
-    const resetsAt = nextLocalTime(askedAt, zone, { hour: 0, minute: 0 })
-    return { kind: 'day_limit', limit: limit as number, resetsAt }
+    return {
+      kind: 'day_limit',
+      limit: limit as number,
+      resetsAt: startOfNextLocalDay(askedAt, zone),
+    }
   }
   return id === null ? { kind: 'busy' } : { kind: 'asked', id, askedAt }
 }

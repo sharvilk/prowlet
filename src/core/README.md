@@ -3673,7 +3673,6 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
-| `askWindows.ts` | Which window has a question that has not ended, followed through each renewal of its cookie (see "Asking from the window"). |
 | `askEnqueue.ts`, `askView.ts` | `enqueueAsk` is the storing half of a question (allow-list, review record, cleaning, the one row), used by `prowlet ask` and the window's ask, and where `asks_per_day` is enforced (the store counts and inserts in one transaction); `askView.ts` turns a stored row into the `--json` record, the local API's turn and the failure's sentence. |
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
@@ -3756,7 +3755,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all; a closed pull request's rows also go 30 days after the close
 # notifications_kept = 5000   # handled notifications; 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
-# asks_per_day = 20            # chat questions a local day
+# asks_per_day = 50            # chat questions a local day; 50 until set, 0 for no limit
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
 # ask_conversation_entries = 50   # conversation entries read for a chat question
 # ask_comment_chars = 2000     # characters of one comment put in a chat question's prompt
@@ -3832,7 +3831,7 @@ through the structure that table already fills:
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
-| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | no limit |
+| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | 50 (`DEFAULT_ASKS_PER_DAY`) |
 | `[limits] ask_diff_chars` | diff characters put in the prompt; `0` is no limit | no limit |
 | `[limits] ask_conversation_entries` | conversation entries read; `0` is no limit | no limit |
 | `[limits] ask_comment_chars` | characters of one comment in the prompt; `0` is no limit | no limit |
@@ -4139,7 +4138,7 @@ only when there is one, so a write lock held by another process never stalls the
     ▼
  question cleaned (hidden characters, carriage returns, then secrets)
     ▼
- `asks_per_day` set and already used up today? ─ yes ─► refused, exit 1, no row
+ `asks_per_day` (50 until set) already used up today? ─ yes ─► refused, exit 1, no row
     ▼
  enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
     ▼
@@ -4186,8 +4185,8 @@ column, or a stored value that does not read as known notes, shows none. A usage
 | the service started on an older version than this command | `the background service is an older version (<its>; this command is <this>); run prowlet restart` | 1 |
 | the service started on another or newer version | `the background service is version <its> and this command is version <this>; run prowlet restart` | 1 |
 | the service recorded a version that is not a version | `the background service recorded a version PRowlet cannot read; run prowlet restart` | 1 |
-| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` |
-| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 20 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
+| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` | 1 |
+| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 50 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
 | the question failed | the reason's sentence from the failures table above (a code this version does not know: `PRowlet could not answer; ask again.`); with `--json` the record is on stdout as well | 1 |
 | the question was cancelled in another place | `cancelled` | 1 |
 | the question's row is gone while the command waits | `the question is no longer in the state database` | 1 |
@@ -5698,16 +5697,21 @@ nothing. Guards 8 and 9 run after the session check, so a request without a sess
 **The session.** A session is a signed cookie; the service keeps no list of them. On a good code the handler sets
 
 ```text
- prowlet_session=v1.<issuedAtMs>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
-                      mac = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + issuedAtMs))     (32 bytes, 43 characters)
+ prowlet_session=v1.<times>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+                    times = <issuedAtMs>                   at sign-in
+                            <issuedAtMs>.<signedInAtMs>    in a renewed cookie: when its window signed in
+                    mac   = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + times))     (32 bytes, 43 characters)
 
- a request is signed in when      the value has exactly that shape (version v1, 1 to 15 digits with no leading zero, a 43-character MAC)
-                              and the MAC equals the one the token gives for that time (constant time)
+ a request is signed in when      the value has exactly that shape (version v1, one or two times of 1 to 15 digits with no leading zero, a 43-character MAC)
+                              and the MAC equals the one the token gives for those times (constant time)
                               and issuedAtMs is at most 60 s ahead of the clock (clock skew)
                               and now - issuedAtMs < 12 hours (SESSION_TTL_MS)
  the answer to a signed-in request older than 10 minutes (SESSION_SLIDE_MS) carries a fresh cookie, so a window in use
  never expires and an idle one ends 12 hours after its last refresh; the browser stores it without any script (HttpOnly)
 ```
+
+Every renewal keeps the sign-in time, so it tells one window from another however often a cookie was renewed, and with
+nothing kept in memory. It never makes a session last longer or end sooner. Two tabs of one browser are one window.
 
 What survives and what ends a session:
 
@@ -5842,17 +5846,12 @@ request").
 - **4,000 characters** are counted as code points. In UTF-8 they are at most 16,000 bytes, which is why this one route
   reads 16 KiB. A client that writes characters as `\uXXXX` escapes can pass 16 KiB sooner and gets `413`.
 - **One at a time.** A pull request has at most one question `asked` or `running`, from any door. A window has at most one
-  too: a window is its session cookie, followed through each renewal, and two tabs of one browser are one window. That
-  second rule is kept in memory (`askWindows.ts`), so a restart of the service forgets it. The worker answers one
+  too: a window is known by its sign-in time, which its session cookie carries through each renewal, and two tabs of one
+  browser are one window. That second rule is kept in memory, one entry for each window with a question, removed at the
+  next question from any window once its own has ended; a restart of the service forgets it. The worker answers one
   question at a time; the others wait in the order asked.
-- **What is kept, and for how long.** Only a window with a question that has not ended has an entry: its cookie value,
-  and each value it is renewed to. Ended questions and expired cookies are removed at the next question or renewal from
-  any window. While a question is held, a renewal gives the value made for that window under a minute ago, if there is
-  one, so a question gains at most one cookie a minute however often an old cookie is sent again. A window with no
-  question has no entry and gets a new value at each renewal. The rules that end a session are
-  unchanged; a value given again was issued under a minute earlier, so it expires that much sooner than a new one would.
-- **The daily limit.** With `[limits] asks_per_day` set, a question is refused (`429`) once that many were stored since
-  the local day began, whatever became of them. Questions leave the database only with a pull request closed for
+- **The daily limit.** A question is refused (`429`) once `[limits] asks_per_day` of them (50 until set, 0 for no limit)
+  were stored since the local day began, whatever became of them. Questions leave the database only with a pull request closed for
   `[rereview] keep_review_days` (at least a day) or with `prowlet reset`, which starts the count again.
 - **It does not queue behind the other actions,** and it never waits for the answer.
 - **Not checked here:** the usage limit (the worker fails the question as `usage_limit` with the reset time and starts no

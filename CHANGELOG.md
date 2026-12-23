@@ -12,9 +12,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- `[limits] asks_per_day` now does what it says. Once that many questions about pull requests have been asked in a local
-  day, from `prowlet ask` or the window, cancelled and failed ones included, the next is refused until the day turns.
-  Unset or 0 is still no limit. `prowlet status` names it among the optional ask limits.
+- A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
+  failed ones included; the next is refused until the day turns. Set your own number with `asks_per_day` under `[limits]`
+  in `config.toml`, or 0 for no limit. The setting existed but did nothing until now.
 
 ### Fixed
 
