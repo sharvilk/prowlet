@@ -268,7 +268,18 @@ describe('what a posted Comment says in public', () => {
         "approval is held by the reviewer's settings",
       )
     }
-    for (const why of voiced('left_to_reviewer')) {
+    // The reasons of a large pull request have clauses of their own, so its author knows why.
+    assert.equal(
+      publicNotApprovedSentence('big_not_reached', []),
+      "this pull request is too large to read whole within the reviewer's limits",
+    )
+    assert.equal(
+      publicNotApprovedSentence('big_pass_failed', []),
+      'a part of this large pull request could not be read',
+    )
+    for (const why of voiced('left_to_reviewer').filter(
+      (one) => !one.startsWith('big_') || one === 'big_trace_off',
+    )) {
       assert.equal(publicNotApprovedSentence(why, []), 'approving is left to the reviewer')
     }
     assert.ok(voiced('left_to_reviewer').includes('dropped'))

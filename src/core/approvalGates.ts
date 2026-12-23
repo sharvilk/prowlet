@@ -77,12 +77,14 @@ export const NOT_APPROVED_WHY = [
   'big_not_reached',
   'big_lines',
   'big_unopened',
+  'big_opened_part',
   'big_pass_failed',
   'big_trace_off',
   'big_across',
   'big_checks',
   'big_skim',
   'big_data_only',
+  'big_nothing',
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
@@ -121,6 +123,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   big_not_reached: 'some files of this large pull request were not reached',
   big_lines: 'some changed lines of this large pull request were not shown to any pass',
   big_unopened: 'some files of this large pull request were not opened',
+  big_opened_part: 'some files of this large pull request were opened only in part',
   big_pass_failed: 'a part of the review of this large pull request did not finish',
   big_trace_off: 'this is a large pull request and the trace pass is turned off (`[review] trace`)',
   big_across: 'the pass across the groups of this large pull request did not finish',
@@ -128,6 +131,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   big_skim: 'the recorded data of this large pull request was not looked at',
   big_data_only:
     'this large pull request is only recorded data, lock files or installed packages, which are only skimmed',
+  big_nothing:
+    'nothing of this large pull request was looked at: it is only recorded data, lock files or installed packages, and the pass that skims them did not finish',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   deletions_unsearched: 'no check searched for remaining uses of the deleted files',
@@ -197,12 +202,14 @@ export const NOT_APPROVED_VOICE: Readonly<
   big_not_reached: 'left_to_reviewer',
   big_lines: 'left_to_reviewer',
   big_unopened: 'left_to_reviewer',
+  big_opened_part: 'left_to_reviewer',
   big_pass_failed: 'left_to_reviewer',
   big_trace_off: 'left_to_reviewer',
   big_across: 'left_to_reviewer',
   big_checks: 'left_to_reviewer',
   big_skim: 'left_to_reviewer',
   big_data_only: 'left_to_reviewer',
+  big_nothing: 'left_to_reviewer',
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
@@ -293,8 +300,9 @@ export function changeApprovalBlock(
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
-  if (!f.intentRan) return 'lens'
+  // A large review's own reason says more than that one of its passes, the intent check, did not run.
   if (f.bigHold != null) return f.bigHold
+  if (!f.intentRan) return 'lens'
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
@@ -453,10 +461,32 @@ export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNo
  * otherwise a neutral clause that names no setting. For `state` it is the first clause about the pull
  * request itself, or the neutral clause when every blocking note is a limit of PRowlet's own reading.
  */
+const TOO_LARGE = "this pull request is too large to read whole within the reviewer's limits"
+const PART_UNREAD = 'a part of this large pull request could not be read'
+const PART_UNFINISHED = 'a part of the review of this large pull request did not finish'
+
+/** What a posted Comment says of a large review: its author should know why it was left to the reviewer. */
+const PUBLIC_BIG: Partial<Record<NotApprovedWhy, string>> = {
+  big_not_reached: TOO_LARGE,
+  big_stopped: PART_UNREAD,
+  big_lines: PART_UNREAD,
+  big_unopened: PART_UNREAD,
+  big_opened_part: PART_UNREAD,
+  big_pass_failed: PART_UNREAD,
+  big_skim: PART_UNREAD,
+  big_across: PART_UNFINISHED,
+  big_checks: PART_UNFINISHED,
+  big_data_only:
+    'it is only recorded data, lock files or installed packages, which are only skimmed',
+  big_nothing: 'it is only recorded data, lock files or installed packages',
+}
+
 export function publicNotApprovedSentence(
   why: NotApprovedWhy,
   notes: readonly StateNote[],
 ): string {
+  const big = PUBLIC_BIG[why]
+  if (big !== undefined) return big
   const voice = NOT_APPROVED_VOICE[why]
   if (voice !== 'author') return PUBLIC_CLAUSES[voice]
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]

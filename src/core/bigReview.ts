@@ -197,6 +197,8 @@ export type BigDone = {
   /** Claude stopped answering after something was read, so no more parts were started. */
   stopped: boolean
   skimmedSeen: boolean
+  /** Paths in a part whose correctness (or lighter) pass did not finish. */
+  inPart: string[]
   acrossDone: boolean
   traceOff: boolean
 }
@@ -278,6 +280,7 @@ function wanted(big: BigRun, cap: number, parts: number): BigBudget {
   }
 }
 
+/** What a finding of a pass is filed under: the passes of a large review find what correctness finds. */
 const lensOf = (pass: PassName): LensName =>
   pass === 'lighter' || pass === 'skimmed' || pass === 'across' ? 'correctness' : (pass as LensName)
 
@@ -319,7 +322,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const missed = (): void => {
       if (pass !== 'across' && pass !== 'skimmed') unfinished = true
     }
-    const entry = tally(lens)
+    // What ran is named by the pass itself, so a lighter or skimming pass is not called a correctness one.
+    const entry = tally(pass as LensName)
     if (!ran.ok) {
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
@@ -446,6 +450,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let skimmedSeen = false
   /** The most one part could spend, for the message when none finished a pass within it. */
   let partCap = 0
+  const inPart = new Set<string>()
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -472,6 +477,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const about = { ...author, diff, paths }
     const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
     let read = 0
+    const main: PassName = part.kind === 'group' ? 'correctness' : 'lighter'
+    let mainRan = false
     for (const [at, pass] of part.passes.entries()) {
       if (stopped || (at > 0 && partSpent())) {
         unfinished = true
@@ -514,7 +521,9 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       )
       if (typeof ran === 'object') return ran
       if (ran) read++
+      if (ran && pass === main) mainRan = true
     }
+    if (part.kind !== 'skimmed' && !mainRan) for (const file of part.files) inPart.add(file.path)
     if (part.kind === 'skimmed') skimmedSeen = read > 0
     else if (read === 0) hide()
     else {
@@ -546,7 +555,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
 
   big.scope = null
   let acrossDone = false
-  if (finished > 0) {
+  // Over skimmed files alone there is nothing to read together.
+  if (finished > 0 && parts.some((part) => part.kind !== 'skimmed')) {
     const sofar = ctx.found.flatMap((one) => one.findings)
     const ran = await finder(
       'across',
@@ -558,7 +568,17 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     acrossDone = ran
   }
 
-  const order: LensName[] = ['trace', 'correctness', 'intent', 'security', 'scrutiny', 'top-up']
+  const order: LensName[] = [
+    'trace',
+    'correctness',
+    'intent',
+    'security',
+    'scrutiny',
+    'top-up',
+    'lighter',
+    'skimmed',
+    'across',
+  ]
   for (const lens of order) {
     const entry = tallies.get(lens)
     if (entry === undefined) continue
@@ -581,6 +601,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     unfinished,
     stopped,
     skimmedSeen,
+    inPart: [...inPart],
     acrossDone,
     traceOff: !ctx.trace,
   }
@@ -602,7 +623,9 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
       ...coverage.required.filter((f) => f.unreadable !== undefined).map((f) => f.path),
     ].map(comparablePath),
   )
-  const counts = { full: 0, lighter: 0, diffOnly: 0, deleted: 0, binary: 0 }
+  const counts = { full: 0, lighter: 0, deleted: 0, binary: 0 }
+  const half = new Set([...done.inPart, ...done.linesNotShown].map(comparablePath))
+  const inPart: string[] = []
   const files = new Map(
     [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()].map((f) => [f.path, f]),
   )
@@ -612,11 +635,14 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     if (notReached.has(key)) continue
     if (file.status === 'deleted') counts.deleted++
     else if (binary.has(key)) counts.binary++
-    else if (opened.has(key)) counts[file.level === 'full' ? 'full' : 'lighter']++
-    else counts.diffOnly++
+    else if (opened.has(key) && !half.has(key)) counts[file.level === 'full' ? 'full' : 'lighter']++
+    else inPart.push(file.path)
   }
+  let openedInPart = 0
   for (const file of coverage.required) {
-    if (!file.covered && !notReached.has(comparablePath(file.path))) unopened++
+    if (file.covered || notReached.has(comparablePath(file.path))) continue
+    if (file.read) openedInPart++
+    else unopened++
   }
   const skimmed = plan.skimmed.length
   const said = [
@@ -626,7 +652,7 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     counts.lighter > 0
       ? `${many(counts.lighter, 'test or document', 'tests and documents')} read lightly`
       : '',
-    counts.diffOnly > 0 ? `${counts.diffOnly} read from the diff only` : '',
+    inPart.length > 0 ? `${many(inPart.length, 'file', 'files')} read in part` : '',
     counts.deleted > 0 ? `${many(counts.deleted, 'deleted file', 'deleted files')}` : '',
     counts.binary > 0
       ? `${many(counts.binary, 'image or other binary', 'images and other binaries')} not opened`
@@ -650,28 +676,33 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     ...(unchecked ? ['The checks of its findings did not finish.'] : []),
   ]
   const nothingClose = files.size === 0
+  const nothingLooked = nothingClose && !done.skimmedSeen
   const holds: [boolean, BigHold][] = [
+    [nothingLooked, 'big_nothing'],
+    [nothingClose, 'big_data_only'],
     [done.stopped, 'big_stopped'],
     [done.notReached.length > 0, 'big_not_reached'],
     [done.linesNotShown.length > 0, 'big_lines'],
     [unopened > 0, 'big_unopened'],
+    [openedInPart > 0, 'big_opened_part'],
     [done.unfinished, 'big_pass_failed'],
     [done.traceOff, 'big_trace_off'],
     [!done.acrossDone, 'big_across'],
     [unchecked, 'big_checks'],
     [skimmed > 0 && !done.skimmedSeen, 'big_skim'],
-    [nothingClose, 'big_data_only'],
   ]
   const readCount = counts.full + counts.lighter + counts.deleted
   const partial =
     done.notReached.length > 0 ||
     done.linesNotShown.length > 0 ||
-    counts.diffOnly > 0 ||
+    inPart.length > 0 ||
     (skimmed > 0 && !done.skimmedSeen)
   return {
     lines,
     hold: holds.find(([applies]) => applies)?.[1] ?? null,
     partial: partial ? readCount : null,
+    nothingLooked,
+    inPart,
     outOfMoney: done.outOfMoney,
     groups: done.groupsRan,
     notReached: done.notReached,

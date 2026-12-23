@@ -93,6 +93,8 @@ describe('the record of a finished review', () => {
     panel.big = {
       lines: [],
       hold: 'big_not_reached',
+      nothingLooked: false,
+      inPart: [],
       partial: 1,
       outOfMoney: true,
       groups: 3,

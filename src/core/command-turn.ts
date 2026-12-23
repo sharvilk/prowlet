@@ -102,7 +102,16 @@ export const STOPPED = -1
 /** How far back the check for an already-written history line looks. */
 const RECENT_EVENTS = 1000
 
-const FINDER_LENSES: readonly string[] = ['trace', 'correctness', 'intent', 'security', 'scrutiny']
+const FINDER_LENSES: readonly string[] = [
+  'trace',
+  'correctness',
+  'intent',
+  'security',
+  'scrutiny',
+  'lighter',
+  'skimmed',
+  'across',
+]
 
 /** Whether at least one pass that is told the notes actually ran. */
 function ranFinders(lenses: readonly { lens: string; ran: boolean }[]): boolean {

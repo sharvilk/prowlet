@@ -229,7 +229,18 @@ export type HowRead = {
   outOfMoney: boolean
   /** When a part was not read: how many files were; null when every part was. */
   partial: number | null
+  /** Nothing at all was looked at. */
+  nothingLooked: boolean
 }
+
+/** The passes of a large review, in words: the footer names them apart from the lenses. */
+const LENS_LABELS: Readonly<Record<string, string>> = {
+  lighter: 'tests and documents, lighter',
+  skimmed: 'recorded data, samples',
+  across: 'across the parts',
+}
+
+const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'
 
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
@@ -862,7 +873,9 @@ function footerFiles(input: ReadInput): string[] {
 /** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
 function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   const lenses =
-    input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
+    input.lensesRan.length === 0
+      ? 'none'
+      : input.lensesRan.map((lens) => shown(LENS_LABELS[lens] ?? lens)).join(', ')
   const all = footerFiles(input)
   const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, fit))
   const more = all.length - listed.length
@@ -920,6 +933,10 @@ const requestGoesAwayLine = (ownerLogin: string): string =>
 export const requestHeadline = (ownerLogin: string, problems: number): string =>
   `${REQUEST_HEADLINE_PREFIX}${ownerLogin}, found ${plural(problems, 'problem', 'problems')} it double-checked and requests changes.`
 
+/** "the 12 files read", and never "the 0 files read": a review may have read parts of files only. */
+const readSoFar = (files: number): string =>
+  files === 0 ? 'what was read' : `the ${plural(files, 'file', 'files')} read`
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -946,10 +963,11 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : said
     const partial = input.howRead?.partial ?? null
     // A review that did not read everything never says there is nothing blocking in the pull request.
-    const found =
-      partial === null
+    const found = input.howRead?.nothingLooked
+      ? NOTHING_LOOKED
+      : partial === null
         ? 'No blocking findings.'
-        : `Nothing blocking was found in the ${plural(partial, 'file', 'files')} read; the rest of this large pull request was not read.`
+        : `Nothing blocking was found in ${readSoFar(partial)}; the rest of this large pull request was not read.`
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]
@@ -970,10 +988,11 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   }
   if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
     const partial = input.howRead?.partial ?? null
+    if (input.howRead?.nothingLooked) return [NOTHING_LOOKED]
     return [
       partial === null
         ? 'PRowlet found no findings.'
-        : `PRowlet found no findings in the ${plural(partial, 'file', 'files')} it read; the rest of this large pull request was not read.`,
+        : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
     ]
   }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
@@ -1633,10 +1652,11 @@ function readInput(given: PublishInput): ReadInput | null {
       if (!isRecord(howRead)) return null
       const lines = stringList(howRead.lines)
       const notReached = stringList(howRead.notReached)
-      const { outOfMoney, partial } = howRead
+      const { outOfMoney, partial, nothingLooked } = howRead
       if (lines === null || notReached === null || typeof outOfMoney !== 'boolean') return null
-      if (partial !== null && !isCount(partial)) return null
-      read = { lines, notReached, outOfMoney, partial: partial as number | null }
+      if (typeof nothingLooked !== 'boolean') return null
+      if (partial !== null && partial !== 0 && !isCount(partial)) return null
+      read = { lines, notReached, outOfMoney, partial: partial as number | null, nothingLooked }
     }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)

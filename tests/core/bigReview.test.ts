@@ -83,6 +83,9 @@ describe('a big pull request', () => {
         ['intent', true],
         ['security', true],
         ['scrutiny', false],
+        ['lighter', true],
+        ['skimmed', true],
+        ['across', true],
       ].sort(([a], [b]) => String(a).localeCompare(String(b))),
     )
   })
@@ -228,7 +231,7 @@ describe('a big pull request', () => {
     const panel = panelOf(result)
     assert.deepEqual(
       calls.map((c) => passOf(c.prompt)),
-      ['diagnosis', 'skimmed', 'across'],
+      ['diagnosis', 'skimmed'],
     )
     assert.equal(panel.gate, 'PASS')
     assert.ok(panel.big?.hold)
@@ -260,7 +263,10 @@ describe('the posted review of a big pull request', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.match(body, /reviewed in parts/)
     assert.match(body, /Not reached \(1\): `web\/b\.ts`\./)
-    assert.match(body, /Not approved because: approving is left to the reviewer/)
+    assert.match(
+      body,
+      /Not approved because: this pull request is too large to read whole within the reviewer's limits/,
+    )
     assert.doesNotMatch(body, /No blocking findings|Reviewed from the diff only: none/)
     assert.match(body, /Nothing blocking was found in the 2 files read/)
     assert.equal(step.notification?.kind, 'posted')

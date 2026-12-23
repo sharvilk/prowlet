@@ -28,7 +28,18 @@ import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
 export type LensName =
-  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'followup' | 'tiebreak'
+  | 'trace'
+  | 'correctness'
+  | 'intent'
+  | 'security'
+  | 'scrutiny'
+  | 'top-up'
+  | 'followup'
+  | 'tiebreak'
+  // the passes only a large pull request has
+  | 'lighter'
+  | 'skimmed'
+  | 'across'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -201,6 +212,10 @@ export type BigRead = {
   hold: BigHold | null
   /** When a part of it was not read: the number of files that were; null when every part was. */
   partial: number | null
+  /** Nothing at all was looked at: the files are only skimmed ones, and that pass did not finish. */
+  nothingLooked: boolean
+  /** Files that were reached but not read in full: not opened, or the part's main pass did not finish. */
+  inPart: string[]
   /** A part never started because the money for the whole ran out. */
   outOfMoney: boolean
   /** The groups of code in which a pass finished. */

@@ -754,6 +754,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
             notReached: input.panel.big.notReached,
             outOfMoney: input.panel.big.outOfMoney,
             partial: input.panel.big.partial,
+            nothingLooked: input.panel.big.nothingLooked,
           },
         }),
     team:
