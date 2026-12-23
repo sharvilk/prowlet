@@ -10,6 +10,8 @@
 // Not stored, so not shown: a code excerpt for a finding; what the trace, top-up and follow-up passes found on their
 // own; why a pass other than a lens did not run; the number of lines each file changed; the attempt limit.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import type { PassName } from './budget.js'
 import { authorMarkdown } from './authorText.js'
 import { keyOfKept } from './earlierFindings.js'
@@ -54,6 +56,8 @@ export type DetailFinding = {
   severity: string
   category: string
   file: string
+  /** The diff did not change the file: it is shown labelled, with no line. */
+  outside?: OutsideDiff
   line: number | null
   endLine: number | null
   title: string
@@ -80,7 +84,7 @@ export type DetailFinding = {
   /** For a folded finding: the id of the one that was listed in its place. */
   foldedInto: string | null
   /** For a listed finding: where the findings folded into it point. */
-  alsoAt: { file: string; line: number | null }[]
+  alsoAt: { file: string; line: number | null; outside?: OutsideDiff }[]
 }
 
 export type DetailPass = {
@@ -219,6 +223,7 @@ function findingsOf(
         severity: f.severity,
         category: f.category,
         file: f.file,
+        ...outsideOf(f.outside),
         line: f.line,
         endLine: f.endLine,
         title,
@@ -346,7 +351,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     scan: readScan(record.coverage.scan),
     forAuthor:
       record.postedKind === 'nothing' || record.postedKind === 'draft'
-        ? authorMarkdown(shown, record.headSha)
+        ? authorMarkdown(shown, record.headSha, record.repo)
         : null,
   }
 }

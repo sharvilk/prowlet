@@ -549,6 +549,19 @@ describe("a group's page", () => {
     assert.match(text, /Dismiss/)
   })
 
+  it('labels a worst finding that is outside the changed files', () => {
+    const top = {
+      severity: 'major',
+      title: 'The guide is not updated',
+      file: 'docs/guide.md',
+      line: null,
+      outside: { exists: true },
+    }
+    const doc = needsDoc({ rows: [waiting(1, { group: 'blockers', top })] })
+    const view = lists.needsYouView(doc, NOW)
+    assert.match(view.map(textOf).join('|'), /Not in the changed files: docs\/guide\.md/)
+  })
+
   it('previews the row chosen, and says so when a pull request has no finding recorded', () => {
     const second = lists.groupPageView(pageDoc(), NOW, { ...lists.newListsUi(null), selected: 2 })
     const preview = flat(second).find((n) => n.tag === 'aside') as Node

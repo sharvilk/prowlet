@@ -15,6 +15,7 @@
 //        ▼
 //   answered | failed(reason) | aborted             each with the cost the runs reported, never a made-up zero
 
+import { placeWords } from './outsideDiff.js'
 import { buildAskPrompt } from './askPrompt.js'
 import { CUT_NOTE, NO_SOURCE_NOTE, writeNotes } from './askNotes.js'
 import type { AnswerNote } from './askNotes.js'
@@ -407,7 +408,11 @@ function factsOf(context: AskContext, changed: readonly string[] | null): Source
         return [
           [
             named.label,
-            { title: cleanLine(title, TITLE_MAX), file: f.file, numbered: named.numbered },
+            {
+              title: cleanLine(title, TITLE_MAX),
+              file: placeWords(f.file, f.outside),
+              numbered: named.numbered,
+            },
           ],
         ]
       }),

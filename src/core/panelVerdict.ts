@@ -43,6 +43,7 @@
 // gives no verdict. So does a finding whose text would change under the cleaning again. The findings
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
+import { outsideOf } from './outsideDiff.js'
 import { entryRequests } from './changeRequest.js'
 import type { RequestLevels } from './changeRequest.js'
 import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
@@ -260,6 +261,7 @@ function dismissedNotes(panel: PanelResult): DismissedNote[] {
   const note = (finding: PanelFinding, at: number): DismissedNote => ({
     severity: finding.severity,
     path: line(finding.path, 'a file'),
+    ...outsideOf(finding.outside),
     title: line(finding.title, 'a finding'),
     date: new Date(at).toISOString().slice(0, 10),
     security: isSecurityFinding(finding.category, finding.lens),

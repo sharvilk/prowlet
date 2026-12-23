@@ -14,6 +14,8 @@
 // gives no usable answer all leave it open. A hard failure of the pass ends the review with no record, so the earlier
 // record stays the newest. Pure code: the pass itself is in panel.ts.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
@@ -54,6 +56,8 @@ export type EarlierFinding = {
   severity: Severity
   category: Category
   path: string
+  /** The review that kept it found the file unchanged by the diff. */
+  outside?: OutsideDiff
   title: string
   body: string
   lens: LensName
@@ -204,6 +208,7 @@ export function earlierFindingsOf(
       severity,
       category,
       path: kept.file,
+      ...outsideOf(kept.outside),
       title,
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
@@ -383,6 +388,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     severity: earlier.severity,
     category: earlier.category,
     path: earlier.path,
+    ...outsideOf(earlier.outside),
     line: null,
     endLine: null,
     title: earlier.title,

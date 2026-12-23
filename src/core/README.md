@@ -6240,6 +6240,48 @@ CORS, the peer taken from the socket, a second Host header, the token file, its 
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
 (`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
+## Findings outside the diff (`outsideDiff.ts`, `plainPath.ts`)
+
+A claim in the description that the change does not carry out can only be reported by naming the file that did not
+change. Such a finding is kept beside the others.
+
+```text
+ lens answer ─► validateFindings (findings.ts)
+                  │ path in the diff ─────────────► anchored inline or general
+                  │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}
+                  │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff)
+                  ▼
+ panel.ts: locate() sets `exists` from the commit's tree, before the cross-examination and again after the earlier,
+           dismissed and set-aside findings are in (a file the diff now changes loses the mark)
+                  ▼
+ cross-examiner and refuter are told the file is unchanged, or that there is no such file
+                  ▼
+ gate and verdict count it by severity ─► record (`KeptFinding.outside`, inside the findings JSON; no column)
+                  ▼
+ labelled "Not in the changed files: <path>", never with a line, never an inline comment
+```
+
+A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
+control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
+prefix or in another case is a mistake about that file and rejects the answer. The most such findings in one answer is
+`MAX_OUTSIDE_DIFF` (3).
+
+| Reader | What it does with one |
+| --- | --- |
+| refuter | reads the named file like any other; a refutation or correction counts only if it opened the file, so one about a missing file stays blocking, unverified |
+| tie-break | the same rule: a missing file leaves the split standing at the higher severity |
+| grouping | never grouped: a group needs overlapping lines |
+| coverage, risk files | unchanged: only changed files are required or risky |
+| gate, verdict, approval, request for changes | counted by severity, kind and verdict like any other |
+| publisher | listed in the body with the label, linked when the commit has the file and the path is plain; `asCleanedFinding` refuses one that claims a line or an inline anchor |
+| record, `prowlet findings`, terminal screen, window, inbox preview, text for the author, `prowlet ask` | the label; the text for the author links like the publisher |
+| `prowlet ask` file sources | only a changed file can be cited as a line, as before |
+| dismissals, notes | by the same fingerprint (path, category, title) and the same rules |
+| follow-up review | carried until a cited fix, which needs the file opened; a missing file cannot be, so it is cleared by dismissing it or once the file exists |
+
+A record made before the mark has none, and its findings show as before. An older PRowlet ignores the field and shows
+the path with no line.
+
 ## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
 
 A review is a trace, then lenses, then a cross-examination, then a refuter, then (only when the lenses disagree about a finding) a tie-break. Every pass is one sandboxed `claude -p`
@@ -6811,6 +6853,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
+| `outsideDiff.ts` | `outsidePath`, `locate`, `placeWords`, `outsideMarkdown`, `MAX_OUTSIDE_DIFF`: the findings that name a file the diff does not change (see "Findings outside the diff") |
+| `plainPath.ts` | `isPlainPath`: whether a file name from outside can be shown or linked as it is |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), reading (`readPrompt`, the paths only), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |

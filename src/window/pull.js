@@ -96,11 +96,15 @@ const isDismissed = (finding) => finding.posted === 'dismissed'
 /** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
 const isSetAside = (finding) => finding.posted === 'set-aside'
 
+/** A finding's file, labelled when the review's diff did not change it. */
+const pathWords = (place) =>
+  place.outside === undefined ? place.file : `Not in the changed files: ${place.file}`
+
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
   if (places.length === 0) return null
-  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : p.file))
+  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : pathWords(p)))
   const last = where.length > 1 ? where.pop() : null
   return `Also found at ${last === null ? where[0] : `${where.join(', ')} and ${last}`}`
 }
@@ -115,7 +119,7 @@ export function verdictWords(finding) {
 }
 
 const lineText = (finding) => {
-  if (!Number.isInteger(finding.line)) return finding.file
+  if (!Number.isInteger(finding.line)) return pathWords(finding)
   return Number.isInteger(finding.endLine) && finding.endLine > finding.line
     ? `${finding.file}:${finding.line}-${finding.endLine}`
     : `${finding.file}:${finding.line}`
@@ -554,7 +558,7 @@ function fileGroups(findings, card) {
   for (const f of findings) {
     if (many && f.file !== file) {
       file = f.file
-      out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
+      out.push(h('p', { class: 'file-head' }, h('code', {}, pathWords(f))))
     }
     out.push(card(f, many))
   }

@@ -12,6 +12,8 @@
 // higher than the one dismissed, or a security finding the dismissed one was not, is not reached and holds as usual.
 // Undoing it (`revokedAt` set) puts both back.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
@@ -59,6 +61,8 @@ export type HoldingFinding = {
   severity: Severity
   category: Category
   path: string
+  /** The diff of that review did not change the file. */
+  outside?: OutsideDiff
   title: string
   kind: EarlierKind
   /** It is a security finding (security category or lens). */
@@ -129,6 +133,7 @@ export function holdingFindingsOf(
       severity: finding.severity,
       category: finding.category,
       path: finding.path,
+      ...outsideOf(finding.outside),
       title: finding.title,
       kind: finding.kind,
       security,

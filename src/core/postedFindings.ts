@@ -9,6 +9,8 @@
 // point ("also found at ..."), and the highest severity of the set. An unsure finding is a question. A refuted finding
 // is counted only when the review was written as a private draft, the way the owner's notice counts it.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import { foldLists, isQuestionVerdict } from './foldDuplicates.js'
 import type { Foldable, SamePair } from './foldDuplicates.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
@@ -25,7 +27,7 @@ export type PostedFinding = {
   /** For a folded finding: the id of the one that was listed. */
   foldedInto: string | null
   /** For a listed finding: where the findings folded into it point. */
-  alsoAt: { file: string; line: number | null }[]
+  alsoAt: { file: string; line: number | null; outside?: OutsideDiff }[]
 }
 
 export type PostedView = {
@@ -89,7 +91,11 @@ export function postedView(
         role,
         severity: role === 'question' ? 'question' : item.severity,
         foldedInto: null,
-        alsoAt: absorbed.map((a) => ({ file: a.kept.file, line: a.kept.line })),
+        alsoAt: absorbed.map((a) => ({
+          file: a.kept.file,
+          line: a.kept.line,
+          ...outsideOf(a.kept.outside),
+        })),
       })
     }
   }

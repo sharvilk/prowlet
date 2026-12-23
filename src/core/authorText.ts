@@ -12,6 +12,7 @@
 // rule and then written the way a posted review writes one, in a fenced block no line of it can close. A diagram the
 // rule refuses is replaced by a sentence saying one is left out.
 
+import { outsideMarkdown, placeWords } from './outsideDiff.js'
 import { SEVERITIES, diagramFits, scrubText } from './findings.js'
 import { QUESTION_LEAD, diagramBlock, inert, shown } from './publisher.js'
 import type { DetailFinding } from './pullDetail.js'
@@ -33,7 +34,10 @@ const TITLE_WITHHELD = 'A finding'
 const DIAGRAM_WITHHELD = '(A diagram is left out here.)'
 const BODY_WITHHELD = 'The explanation is not copied here: it could not be made safe to paste.'
 
-function place(f: DetailFinding): string {
+function place(f: DetailFinding, repo: string, headSha: string): string {
+  if (f.outside !== undefined) {
+    return outsideMarkdown(shown(f.file), { path: f.file, outside: f.outside }, repo, headSha)
+  }
   if (f.line === null) return shown(f.file)
   const end = f.endLine !== null && f.endLine > f.line ? `-${f.endLine}` : ''
   return shown(`${f.file}:${f.line}${end}`)
@@ -47,7 +51,7 @@ function diagramOf(diagram: string): string {
     : DIAGRAM_WITHHELD
 }
 
-function block(f: DetailFinding): string {
+function block(f: DetailFinding, repo: string, headSha: string): string {
   const question = f.posted === 'question'
   const label = question
     ? `Question (${severityWord(f.severity)})`
@@ -55,7 +59,11 @@ function block(f: DetailFinding): string {
   const also =
     f.alsoAt.length === 0
       ? ''
-      : `\n\nAlso at ${f.alsoAt.map((a) => shown(a.line === null ? a.file : `${a.file}:${a.line}`)).join(', ')}.`
+      : `\n\nAlso at ${f.alsoAt
+          .map((a) =>
+            a.line === null ? shown(placeWords(a.file, a.outside)) : shown(`${a.file}:${a.line}`),
+          )
+          .join(', ')}.`
   const body =
     f.explanation.trim() === '' ? null : (cleaned(f.explanation, 'prose') ?? BODY_WITHHELD)
   const paragraphs = [
@@ -67,7 +75,7 @@ function block(f: DetailFinding): string {
     .map((p) => `\n\n${p}`)
     .join('')
   const title = cleaned(f.title, 'line') ?? TITLE_WITHHELD
-  return `**${inert(`${label}: ${title}`)}** (${place(f)})${paragraphs}${also}`
+  return `**${inert(`${label}: ${title}`)}** (${place(f, repo, headSha)})${paragraphs}${also}`
 }
 
 /** Whether a finding is one the author would be told: written up as listed or as a question, and above a nit. */
@@ -81,14 +89,18 @@ function leadLine(headSha: string, count: number): string {
 }
 
 /** The Markdown for the author; null when no finding is one the author would be told. */
-export function authorMarkdown(findings: readonly DetailFinding[], headSha: string): string | null {
+export function authorMarkdown(
+  findings: readonly DetailFinding[],
+  headSha: string,
+  repo: string,
+): string | null {
   const own = findings.filter(forAuthor)
   if (own.length === 0) return null
   const lead = leadLine(headSha, own.length)
   const parts: string[] = [lead]
   let length = lead.length + 2
   for (const f of own) {
-    const text = block(f)
+    const text = block(f, repo, headSha)
     if (parts.length > 1 && length + text.length + 2 > AUTHOR_TEXT_CHARS) break
     parts.push(text)
     length += text.length + 2

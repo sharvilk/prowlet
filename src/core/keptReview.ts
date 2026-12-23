@@ -9,6 +9,7 @@
 // cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
 // saving one never changes what the review decided or did.
 
+import { outsideOf, placeWords } from './outsideDiff.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -53,6 +54,7 @@ function keptFinding(
     ...(noteAside === undefined ? {} : { noteAside }),
     lens: finding.lens,
     verdict: finding.verdict,
+    ...outsideOf(finding.outside),
     ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
@@ -88,7 +90,7 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
 function textOf(findings: readonly KeptFinding[]): string {
   return findings
     .map((f) => {
-      const where = f.line === null ? f.file : `${f.file}:${f.line}`
+      const where = f.line === null ? placeWords(f.file, f.outside) : `${f.file}:${f.line}`
       const note = f.kept ? '' : ' (refuted by the verifier)'
       const settled =
         f.tiebreak === undefined

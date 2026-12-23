@@ -273,8 +273,10 @@ function repoChips(doc, ui) {
   )
 }
 
-const where = (finding) =>
-  finding.line === null ? finding.file : `${finding.file}:${finding.line}`
+const where = (finding) => {
+  if (finding.line !== null) return `${finding.file}:${finding.line}`
+  return finding.outside === undefined ? finding.file : `Not in the changed files: ${finding.file}`
+}
 
 /** The line under a title: the worst finding of a draft (severity, its title and where), or the reason the item needs you. */
 function subLine(row) {

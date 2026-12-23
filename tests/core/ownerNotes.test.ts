@@ -98,14 +98,14 @@ function prompts(notes?: readonly PromptNote[]): Record<string, string> {
 const FINDERS = ['trace', 'correctness', 'intent', 'security', 'scrutiny']
 const OTHERS = ['topup', 'followup', 'cross', 'verifier', 'tiebreak']
 
-// The sha-256 of each prompt as it was before the notes existed, for the inputs above.
+// The sha-256 of each prompt with no notes, for the inputs above. A change to a prompt's own words updates it here.
 const BEFORE: Record<string, string> = {
-  trace: '0355a935939cebcf817de3d2c5cce18b8cf06c735b0c4bed1e66b748a8c97172',
-  correctness: 'fbc527c7fa3a838767047aff7a55140f005c8e90fab6fbee49cda520170eb29e',
-  intent: 'fb748dc88773537f181ff6eef9d4c872a5ed00e64ed2eee17cec03d18917f981',
-  security: 'd71d1832ce714c38ceb3f75db5b454478ddf67a7fcd13e6e6b6e48d6836ab149',
-  scrutiny: '1d26aa612a3556fd3f8d6949d1cec20f1dbfcecaaaef1b34dc2d9500f1a5daa3',
-  topup: '2407e6f9bf304175beba3f22742965084fdad0366606e37024f46712a6a18e2c',
+  trace: '412332473cb5472924a791bedce3357161aab9d8e24761a0318672c0b672f787',
+  correctness: '37daf9ab3a88343f42b61bd17153a6a3de18de331bbcf022cbb946d606211daf',
+  intent: '6e011fc95d2f41a259563db0b18011554f3894a70fe1806781b210f8a3b43d6a',
+  security: '646d5adb038a7320864a82597325d37b4c651402f86a4ee856eb6c4eafd0f3fc',
+  scrutiny: '7e4fda70a40664d4cbf9a5acb37410a71eb8f98d1b220629a5753eefe554c329',
+  topup: '250a81f3d410ffb2c123c46adec1d473b9be9ac815cd8c0704eedb175de51941',
   followup: '7ae3a29362e131f19326ede166a1006d91fd992d97f75ae003d3909e152f2b35',
   cross: '980494b43448c4eddf6ab31336e023de1b81bd03e152ef00bba87785cb36e22a',
   verifier: 'de321565f94ab63bce2f16fd08ef9a46bd43a9b29459c9c55dc0ec175899adf9',

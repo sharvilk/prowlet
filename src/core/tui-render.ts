@@ -13,6 +13,7 @@
 //   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
 //   #D8FFD8 text (what you read) · selection = text on #17702F
 
+import { placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
 import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
@@ -633,7 +634,7 @@ function findingLines(
   const entries = [
     ...findings.holding.map((f) => ({
       id: f.id,
-      what: `${f.severity}  ${f.path}  ${plainTitle(f.title)}`,
+      what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
       countsAsMinor: f.countsAsMinor,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,

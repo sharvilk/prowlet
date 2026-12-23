@@ -463,6 +463,13 @@ function forPrompt(findings: readonly Finding[]) {
     title: f.title,
     body: f.body,
     evidence: f.evidence,
+    ...(f.outside === undefined
+      ? {}
+      : {
+          file: f.outside.exists
+            ? 'not changed by this pull request'
+            : 'not changed by this pull request, and there is no such file in the checkout',
+        }),
   }))
 }
 

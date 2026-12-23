@@ -37,6 +37,7 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
+import { locate } from './outsideDiff.js'
 import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -1161,7 +1162,9 @@ async function runPasses(
     }
   }
 
+  const inCommit = new Set(treePaths.map(comparablePath))
   const work = shuffled(itemsOf(found), deps.rng)
+  for (const item of work) locate(item.finding, diff, inCommit)
   work.forEach((item, index) => {
     item.finding.id = `F${index + 1}`
   })
@@ -1234,8 +1237,8 @@ async function runPasses(
       // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
       // only applies, when the verifier read the file it names and said why. Without both it stays blocking
       // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
-      // refute everything or to lower everything. Every finding names a
-      // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
+      // refute everything or to lower everything. A finding outside the
+      // diff whose file the commit does not have, on a deleted file, or on a renamed file's old path, names a file
       // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
       const finding = item.finding
       if (verdict.outside === true) {
@@ -1396,6 +1399,15 @@ async function runPasses(
   const noteAside = [...byNotes.aside, ...byNotes.carried]
   blocking = byNotes.lists.blocking
   dropped = byNotes.lists.dropped
+  // A carried or set-aside finding stands where this diff puts it: its file may have joined or left the change.
+  for (const finding of [
+    ...blocking,
+    ...dropped,
+    ...byNotes.lists.nits,
+    ...[...setAside, ...noteAside, ...aside.raised].map((one) => one.finding),
+  ]) {
+    locate(finding, diff, inCommit)
+  }
   // A group that held only because of a set-aside finding no longer holds.
   if (setAside.length > 0 || noteAside.length > 0) {
     groups = restatusGroups(groups, { blocking, dropped })

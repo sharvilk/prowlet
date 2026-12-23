@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { authorMarkdown } from '../../src/core/authorText.js'
 import { parseDiff } from '../../src/core/diffParse.js'
+import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
+import { findingsViewOf } from '../../src/core/findingDismissals.js'
 import { validateFindings } from '../../src/core/findings.js'
-import { MAX_OUTSIDE_DIFF } from '../../src/core/outsideDiff.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { previewOf } from '../../src/core/listsView.js'
+import { MAX_OUTSIDE_DIFF, fileAddress } from '../../src/core/outsideDiff.js'
+import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
+import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
+import type { PanelResult } from '../../src/core/panelResult.js'
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { FINDING_SHAPE } from '../../src/core/prompts.js'
-import { SMALL_DIFF, rawFinding } from '../findingFixtures.js'
+import { pullDetail } from '../../src/core/pullDetail.js'
+import { asCleanedFinding } from '../../src/core/publisher.js'
+import type { WorkspacePort } from '../../src/core/runner.js'
+import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
+import { plainFile } from '../fakes.js'
+import { SMALL_DIFF, finding, rawFinding } from '../findingFixtures.js'
+import { HEAD, JOB, build } from '../publishStepRig.js'
 
 const diff = parseDiff(SMALL_DIFF)
 const source = { pass: 'reviewer' as const, lens: 'intent' }
@@ -88,3 +103,411 @@ describe('what the finders are told', () => {
     assert.doesNotMatch(FINDING_SHAPE, /A path that is not in the diff makes the whole answer/)
   })
 })
+
+const ROOT = '/tmp/prowlet-ab12'
+
+/** A pass's stream as `claude` writes it: the Reads it made, then its answer. */
+function stream(answer: unknown, reads: readonly string[]): Ran {
+  const lines: unknown[] = [{ type: 'system', subtype: 'init' }]
+  reads.forEach((path, i) => {
+    const id = `t${i}`
+    lines.push({
+      type: 'assistant',
+      message: {
+        content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: `${ROOT}/${path}` } }],
+      },
+    })
+    lines.push({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] },
+    })
+  })
+  const result = JSON.stringify(answer)
+  lines.push({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.1 })
+  return {
+    exit: { code: 0, signal: null },
+    stdout: lines.map((line) => JSON.stringify(line)).join('\n'),
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    killed: false,
+    truncated: false,
+  }
+}
+
+type Shown = { id: string; path: string; severity: string; file?: string }
+
+const shownFindings = (prompt: string): Shown[] => {
+  const found = /Findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+  return JSON.parse(found?.[2] ?? '[]') as Shown[]
+}
+
+type StandIn = {
+  intent?: unknown[]
+  correctness?: unknown[]
+  /** The refuter's verdict on every finding, and the files it opens. */
+  verdict?: string
+  opens?: string[]
+  /** The follow-up pass's answer to every earlier finding. */
+  followup?: { answer: string; cited: string; opens: string[] }
+  diff?: string
+  changed?: string[]
+  options?: Partial<PanelOptions>
+}
+
+/** A whole review with a stand-in for `claude`. The checkout holds the changed files and `docs/guide.md`. */
+async function review(spec: StandIn) {
+  const prompts: string[] = []
+  const changed = spec.changed ?? ['src/a.ts', 'src/b.ts']
+  const processes: ProcessPort = {
+    async run(_file, _args, options) {
+      const prompt = options.stdin ?? ''
+      prompts.push(prompt)
+      if (prompt.startsWith('You are checking one pull request for intent')) {
+        return stream({ findings: spec.intent ?? [] }, changed)
+      }
+      if (prompt.startsWith('You are reviewing one pull request for correctness')) {
+        return stream({ findings: spec.correctness ?? [] }, changed)
+      }
+      if (prompt.startsWith('You are reviewing one pull request for security')) {
+        return stream({ findings: [] }, changed)
+      }
+      if (prompt.startsWith('Below are numbered findings that an earlier review')) {
+        const found = /Earlier findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+        const asked = JSON.parse(found?.[2] ?? '[]') as { id: string }[]
+        const { answer = 'still', cited = '', opens = [] } = spec.followup ?? {}
+        return stream({ answers: asked.map(({ id }) => ({ id, answer, cited })) }, opens)
+      }
+      if (prompt.startsWith('Below are findings reported')) {
+        const assessments = shownFindings(prompt).map((f) => ({
+          id: f.id,
+          stance: 'agree',
+          severity: f.severity,
+          reason: '',
+        }))
+        return stream({ assessments }, [])
+      }
+      const verdicts = shownFindings(prompt).map((f) => ({
+        id: f.id,
+        verdict: spec.verdict ?? 'confirmed',
+        rests_on: 'code',
+        reason: 'looked',
+      }))
+      return stream({ verdicts }, spec.opens ?? ['src/a.ts'])
+    },
+  }
+  const files = [...new Set([...changed, 'docs/guide.md'])]
+  const workspace: WorkspacePort = {
+    checkout: async () => ({ ok: true, value: { root: ROOT } }),
+    list: async () => files.map((path) => ({ path, kind: 'file' as const })),
+    kernelHits: async () => [],
+    treePaths: async () => files,
+    fileFacts: plainFile,
+    apply: async () => {},
+    dispose: async () => {},
+  }
+  const deps: PanelDeps = {
+    processes,
+    workspace,
+    env: { HOME: '/h', PATH: '/p' },
+    programs: { find: async () => '/opt/bin/claude' },
+    claudeFile: '/opt/bin/claude',
+    rng: { next: () => 0 },
+  }
+  const request: PanelRequest = {
+    repoDir: '/repo',
+    commit: HEAD,
+    title: 'Add a divider',
+    body: 'Adds a divider and documents it.',
+    commitMessages: ['feat: add a divider'],
+    diff: spec.diff ?? SMALL_DIFF,
+    changedFiles: changed,
+  }
+  const result = await runPanel(deps, request, {
+    ...DEFAULT_PANEL_OPTIONS,
+    trace: false,
+    lensesDisagree: 'hold',
+    ...spec.options,
+  })
+  assert.ok(result.ok, JSON.stringify(result))
+  const prompted = (start: string): string => prompts.find((p) => p.startsWith(start)) ?? ''
+  return { panel: result.panel, diff: result.diff, prompted }
+}
+
+const UNCHANGED = rawFinding('f1', {
+  path: 'docs/guide.md',
+  category: 'other',
+  title: 'The guide is not updated',
+})
+const ABSENT = rawFinding('f2', {
+  path: 'docs/missing.md',
+  severity: 'minor',
+  category: 'other',
+  title: 'The new page is missing',
+})
+
+const recordOf = (panel: PanelResult): StoredReviewRecord => ({
+  ...buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 }),
+})
+
+const where = (panel: PanelResult) =>
+  [...panel.blocking, ...panel.dropped]
+    .map((f) => [f.path, f.line, f.anchor, f.outside?.exists ?? null, f.verdict])
+    .sort()
+
+describe('a whole review with a finding outside the diff', () => {
+  it('finishes, keeps the other findings and says which files the checkout has', async () => {
+    const run = await review({ intent: [UNCHANGED, ABSENT], correctness: [rawFinding('f1')] })
+    assert.deepEqual(where(run.panel), [
+      ['docs/guide.md', null, 'general', true, 'confirmed'],
+      ['docs/missing.md', null, 'general', false, 'confirmed'],
+      ['src/a.ts', 11, 'inline', null, 'confirmed'],
+    ])
+    assert.equal(run.panel.gate, 'REVISE')
+    const told = shownFindings(run.prompted('Below are numbered claims'))
+    assert.deepEqual(told.map((f) => [f.path, f.file]).sort(), [
+      ['docs/guide.md', 'not changed by this pull request'],
+      [
+        'docs/missing.md',
+        'not changed by this pull request, and there is no such file in the checkout',
+      ],
+      ['src/a.ts', undefined],
+    ])
+  })
+
+  it('is disproved like any other, and stands when the checker could not open the file', async () => {
+    const run = await review({
+      intent: [UNCHANGED, ABSENT],
+      verdict: 'refuted',
+      opens: ['docs/guide.md'],
+    })
+    assert.deepEqual(where(run.panel), [
+      ['docs/guide.md', null, 'general', true, 'refuted'],
+      ['docs/missing.md', null, 'general', false, 'unverified'],
+    ])
+    assert.deepEqual(
+      run.panel.blocking.map((f) => f.path),
+      ['docs/missing.md'],
+    )
+  })
+
+  it('holds the approval by itself, and is in the Comment with no inline comment', async () => {
+    const run = await review({ intent: [UNCHANGED] })
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { panel: run.panel, diff: run.diff },
+    })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    const posted = t.w.commented()[0]
+    assert.ok(posted)
+    assert.deepEqual(posted.comments ?? [], [])
+    const link = fileAddress('acme/api', HEAD, 'docs/guide.md')
+    assert.ok(
+      posted.body.includes(`Not in the changed files: [\`docs/guide.md\`](${link})`),
+      posted.body,
+    )
+  })
+
+  it('has no link to a file the commit does not have, and leaves the others inline', async () => {
+    const run = await review({ intent: [ABSENT], correctness: [rawFinding('f1')] })
+    const t = build({ publish: 'post', outcome: { panel: run.panel, diff: run.diff } })
+    await t.step()
+    const posted = t.w.commented()[0]
+    assert.ok(posted)
+    assert.deepEqual(
+      (posted.comments ?? []).map((c) => c.path),
+      ['src/a.ts'],
+    )
+    assert.match(posted.body, /Not in the changed files: `docs\/missing\.md`/)
+    assert.doesNotMatch(posted.body, /blob\/[0-9a-f]+\/docs/)
+  })
+
+  it('is labelled in a draft too', async () => {
+    const run = await review({ intent: [ABSENT] })
+    const t = build({ publish: 'draft', outcome: { panel: run.panel, diff: run.diff } })
+    await t.step()
+    const draft = t.w.created()[0]
+    assert.match(draft?.body ?? '', /Not in the changed files: `docs\/missing\.md`/)
+    assert.deepEqual(draft?.comments ?? [], [])
+  })
+
+  it('cannot be turned into an inline comment by a finding that claims a line', () => {
+    const outside = finding('f1', { outside: { exists: true }, anchor: 'general', line: null })
+    assert.ok(asCleanedFinding(outside))
+    for (const over of [{ anchor: 'inline' as const }, { line: 11 }, { endLine: 12 }]) {
+      assert.equal(asCleanedFinding({ ...outside, ...over }), null)
+    }
+  })
+})
+
+describe('reading the record of a finding outside the diff', () => {
+  const make = async () => {
+    const run = await review({ intent: [UNCHANGED, ABSENT] })
+    return recordOf(run.panel)
+  }
+
+  it('keeps the mark, and reads a record made before it', async () => {
+    const record = await make()
+    assert.deepEqual(record.findings.map((f) => [f.file, f.line, f.outside]).sort(), [
+      ['docs/guide.md', null, { exists: true }],
+      ['docs/missing.md', null, { exists: false }],
+    ])
+    assert.match(record.findingsText, /Not in the changed files: docs\/missing\.md/)
+    const old = {
+      ...record,
+      findings: record.findings.map((f) => {
+        const copy = { ...f }
+        delete copy.outside
+        return copy
+      }),
+    }
+    const view = findingsViewOf(old, {}, [])
+    assert.deepEqual(
+      view?.holding.map((f) => f.outside),
+      [undefined, undefined],
+    )
+  })
+
+  it('is labelled in the findings view, the inbox preview and the text for the author', async () => {
+    const record = await make()
+    assert.deepEqual(
+      findingsViewOf(record, {}, [])?.holding.map((f) => f.outside),
+      [{ exists: true }, { exists: false }],
+    )
+    assert.deepEqual(
+      previewOf(record, record.jobId).findings.map((f) => f.outside),
+      [{ exists: true }, { exists: false }],
+    )
+    const detail = pullDetail({ record: { ...record, postedKind: 'nothing' }, usage: [] })
+    assert.deepEqual(
+      detail?.findings.map((f) => f.outside),
+      [{ exists: true }, { exists: false }],
+    )
+    const text = detail?.forAuthor ?? ''
+    const link = fileAddress('acme/api', HEAD, 'docs/guide.md')
+    assert.ok(text.includes(`(Not in the changed files: [\`docs/guide.md\`](${link}))`), text)
+    assert.ok(text.includes('(Not in the changed files: `docs/missing.md`)'), text)
+    assert.equal(authorMarkdown(detail?.findings ?? [], HEAD, 'acme/api'), text)
+  })
+
+  it('shows a hostile stored path as text, with no link', () => {
+    const file = 'docs/`](https://evil.example)<!--x.md'
+    const record = {
+      ...recordStub,
+      findings: [{ ...stubFinding, file, outside: { exists: true } }],
+    }
+    const text = pullDetail({ record, usage: [] })?.forAuthor ?? ''
+    assert.doesNotMatch(text, /blob\/|<!--/)
+    assert.match(
+      text,
+      /\(Not in the changed files: `docs\/'\]\(https:\/\/evil\.example\)&lt;!--x\.md`\)/,
+    )
+  })
+})
+
+describe('the next review of a finding outside the diff', () => {
+  const first = async () => {
+    const run = await review({ intent: [UNCHANGED] })
+    return recordOf(run.panel)
+  }
+  const earlierOf = async () => {
+    return earlierFindingsOf(await first())
+  }
+  const GUIDE_DIFF = [
+    SMALL_DIFF.trimEnd(),
+    'diff --git a/docs/guide.md b/docs/guide.md',
+    '--- a/docs/guide.md',
+    '+++ b/docs/guide.md',
+    '@@ -1 +1,2 @@',
+    ' guide',
+    '+divider',
+    '',
+  ].join('\n')
+  const joined = { diff: GUIDE_DIFF, changed: ['src/a.ts', 'src/b.ts', 'docs/guide.md'] }
+
+  it('carries it, still labelled, while the diff leaves the file alone', async () => {
+    const run = await review({ options: { earlier: await earlierOf() } })
+    assert.deepEqual(where(run.panel), [['docs/guide.md', null, 'general', true, 'confirmed']])
+  })
+
+  it('is the same finding once the file joins the diff, no longer labelled', async () => {
+    const again = rawFinding('f1', {
+      path: 'docs/guide.md',
+      category: 'other',
+      title: 'The guide is not updated',
+      line: 2,
+    })
+    const earlier = await earlierOf()
+    const run = await review({ ...joined, intent: [again], options: { earlier } })
+    assert.equal(run.panel.blocking.length, 1, 'folded into one, not two')
+    assert.equal(run.panel.blocking[0]?.outside, undefined)
+    assert.equal(
+      fingerprintOf('docs/guide.md', 'other', 'The guide is not updated'),
+      earlier[0]?.key,
+    )
+  })
+
+  it('is cleared by a cited fix like any other', async () => {
+    const run = await review({
+      ...joined,
+      followup: { answer: 'fixed', cited: 'docs/guide.md:2 adds it', opens: ['docs/guide.md'] },
+      options: { earlier: await earlierOf() },
+    })
+    assert.deepEqual(where(run.panel), [])
+    assert.equal(run.panel.gate, 'PASS')
+  })
+
+  it('can be dismissed, and then holds nothing', async () => {
+    const record = await first()
+    const held = findingsViewOf(record, {}, [])?.holding[0]
+    assert.ok(held)
+    const dismissed = new Map([
+      [held.key, { at: 1, severity: held.severity, security: held.security }],
+    ])
+    const run = await review({ intent: [UNCHANGED], options: { dismissed } })
+    assert.deepEqual(run.panel.blocking, [])
+    assert.deepEqual(
+      run.panel.dismissed?.map((d) => d.finding.outside),
+      [{ exists: true }],
+    )
+  })
+})
+
+const stubFinding = {
+  id: 'F1',
+  severity: 'major',
+  category: 'other',
+  file: 'docs/a.md',
+  line: null,
+  endLine: null,
+  text: 'A title\nA body.',
+  kept: true,
+  lens: 'intent',
+  verdict: 'confirmed',
+}
+const recordStub: StoredReviewRecord = {
+  jobId: 1,
+  repo: 'acme/api',
+  number: 1,
+  headSha: HEAD,
+  baseSha: HEAD,
+  gate: 'REVISE',
+  reasons: [],
+  findingsText: '',
+  findings: [],
+  draftText: null,
+  coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  lenses: [],
+  postedKind: 'nothing',
+  reviewId: null,
+  model: null,
+  costUsd: null,
+  costPartial: false,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  createdAt: 1,
+}

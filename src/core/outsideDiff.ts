@@ -30,6 +30,31 @@ export type OutsideDiff = {
 /** What stands before the path of a finding outside the diff, wherever a person reads it. */
 export const OUTSIDE_LABEL = 'Not in the changed files:'
 
+/** A stored or copied mark read back; anything that is not plainly `exists: true` gets no link. */
+export function outsideOf(mark: unknown): { outside?: OutsideDiff } {
+  if (mark === undefined || mark === null) return {}
+  return { outside: { exists: (mark as Partial<OutsideDiff>).exists === true } }
+}
+
+/** A finding's file as plain text shows it: labelled when the diff does not change it. */
+export function placeWords(path: string, outside: unknown): string {
+  return outside === undefined ? path : `${OUTSIDE_LABEL} ${path}`
+}
+
+/**
+ * The same for Markdown, around the path as the caller shows it in a code span. It links to the file at the reviewed
+ * commit only when the commit has it and the path is plain.
+ */
+export function outsideMarkdown(
+  shownPath: string,
+  finding: { path: string; outside: OutsideDiff },
+  repo: string,
+  commit: string,
+): string {
+  const linked = finding.outside.exists === true && isPlainPath(finding.path)
+  return `${OUTSIDE_LABEL} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
+}
+
 /**
  * The path as it is kept for a finding outside the diff, or null when it cannot be one. A plain relative path inside
  * the repository only: no root, `..`, `.git`, scheme, drive or line suffix, nothing hidden or live. A changed file

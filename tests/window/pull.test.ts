@@ -1681,3 +1681,24 @@ describe('a request for changes on the page', () => {
     assert.ok(!textOf(pull.findingCard(finding())).includes(note))
   })
 })
+
+describe('a finding outside the changed files', () => {
+  it('is labelled on its card, with no line, and where another finding names it', () => {
+    const card = pull.findingCard(
+      finding({ file: 'docs/guide.md', line: null, outside: { exists: true } }),
+    )
+    const where = nodesOf([card], (n) => n.attrs['class'] === 'where')
+    assert.deepEqual(where.map(textOf), ['Not in the changed files: docs/guide.md'])
+    const other = pull.findingCard(
+      finding({ alsoAt: [{ file: 'docs/guide.md', line: null, outside: { exists: false } }] }),
+    )
+    assert.match(textOf(other), /Also found at Not in the changed files: docs\/guide\.md/)
+  })
+
+  it('shows a hostile path as text only', () => {
+    const file = 'docs/<img src=x onerror=alert(1)>.md'
+    const card = pull.findingCard(finding({ file, line: null, outside: { exists: true } }))
+    assert.match(textOf(card), /Not in the changed files: docs\/<img/)
+    assert.equal(nodesOf([card], (n) => n.tag === 'img' || n.tag === 'a').length, 0)
+  })
+})

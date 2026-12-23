@@ -24,6 +24,8 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideMarkdown, outsideOf, placeWords } from './outsideDiff.js'
 import {
   AGAIN_LINE,
   APPROVED_HEADLINE,
@@ -101,6 +103,13 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
   }
   for (const n of [f.line, f.endLine]) {
     if (n !== null && !isCount(n)) return null
+  }
+  // A finding outside the diff that claims a line or an anchor is not one the validator made: it could become an
+  // inline comment.
+  if (f.outside !== undefined) {
+    if (!isRecord(f.outside) || f.anchor !== 'general' || f.line !== null || f.endLine !== null) {
+      return null
+    }
   }
   const copy = Object.freeze(f) as unknown as CleanedFinding
   vouched.add(copy)
@@ -198,6 +207,7 @@ export type Since = {
 export type DismissedNote = {
   severity: Severity
   path: string
+  outside?: OutsideDiff
   title: string
   date: string
   security: boolean
@@ -566,7 +576,14 @@ export function inert(text: string): string {
   return text.replace(/<!--/g, '&lt;!--')
 }
 
-function place(finding: CleanedFinding): string {
+/** The commit a review's links point at. */
+type Reviewed = { repo: string; head: string }
+
+function place(finding: CleanedFinding, at: Reviewed): string {
+  if (finding.outside !== undefined) {
+    const { path, outside } = finding
+    return outsideMarkdown(shown(path), { path, outside }, at.repo, at.head)
+  }
   if (finding.line === null) return shown(finding.path)
   const end =
     finding.endLine !== null && finding.endLine > finding.line ? `-${finding.endLine}` : ''
@@ -615,7 +632,7 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
  * named when they are three or fewer. It is built here, from `shown`, because a code span cannot be part of a
  * cleaned body.
  */
-function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | null {
+function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewed): string | null {
   const members =
     folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
   const places: string[] = []
@@ -629,7 +646,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
         (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
     )
   for (const member of ordered) {
-    const text = place(member)
+    const text = place(member, at)
     if (places.includes(text)) continue
     places.push(text)
     files.push(shown(member.path))
@@ -649,7 +666,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
 }
 
 /** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
-type Detail = { folded: Folded | undefined; diagrams: boolean }
+type Detail = { folded: Folded | undefined; diagrams: boolean; at: Reviewed }
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
 export function diagramBlock(diagram: string): string {
@@ -662,7 +679,7 @@ export function diagramBlock(diagram: string): string {
  * diagram when it has one and diagrams are shown.
  */
 function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
-  const also = alsoShows(finding, detail.folded)
+  const also = alsoShows(finding, detail.folded, detail.at)
   const diagram = detail.diagrams && isText(finding.diagram) ? finding.diagram : null
   return [
     `${lead}${inert(finding.body)}`,
@@ -674,9 +691,15 @@ function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
 const bodyOf = (finding: CleanedFinding, kind: Kind, detail: Detail): string =>
   textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', detail)
 
+const reviewedOf = (input: ReadInput): Reviewed => ({
+  repo: input.job.repo,
+  head: input.reviewedHead,
+})
+
 const detailOf = (input: ReadInput): Detail => ({
   folded: input.findings.folded,
   diagrams: input.diagrams,
+  at: reviewedOf(input),
 })
 
 /** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
@@ -720,7 +743,7 @@ function firstSentence(body: string): string {
 
 /** What a compact nit shows after its heading: its first sentence (`short` only), then the sentence naming folded places. */
 function nitText(input: ReadInput, finding: CleanedFinding): string[] {
-  const also = alsoShows(finding, input.findings.folded)
+  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
   return [
     ...(input.nitDetail === 'title' ? [] : [inert(firstSentence(finding.body))]),
     ...(also === null ? [] : [also]),
@@ -763,11 +786,11 @@ const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
  */
 function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
   const title = finding.title.replace(/\s+/g, ' ').trim()
-  const head = `- ${place(finding)} ${title}`
+  const head = `- ${place(finding, reviewedOf(input))} ${title}`
   if (input.nitDetail === 'full') {
     return full ? `${head}\n\n${indent(bodyOf(finding, 'finding', detailOf(input)))}` : head
   }
-  const also = alsoShows(finding, input.findings.folded)
+  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
   if (input.nitDetail === 'title') {
     return also === null ? head : `${head}${ENDS_SENTENCE.test(title) ? '' : '.'} ${also}`
   }
@@ -777,7 +800,7 @@ function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): stri
 
 function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
   if (foldedNit(input, finding)) return nitLine(input, finding, full)
-  const head = `- ${place(finding)} ${heading(finding, kind)}`
+  const head = `- ${place(finding, reviewedOf(input))} ${heading(finding, kind)}`
   if (compactNit(input, finding)) {
     const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
     return [first, ...(rest.length === 0 ? [] : [indent(rest.join('\n\n'))])].join('\n\n')
@@ -997,7 +1020,7 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
   const reached = dismissed.filter((entry) => entry.raised === undefined)
   const raised = dismissed.filter((entry) => entry.raised !== undefined)
   const listing = (entry: DismissedNote): string =>
-    `- ${entry.severity}, ${shown(entry.path)}: ${shown(entry.title)}`
+    `- ${entry.severity}, ${shown(placeWords(entry.path, entry.outside))}: ${shown(entry.title)}`
   if (raised.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
@@ -1399,6 +1422,7 @@ function readDismissed(
     notes.push({
       severity,
       path: entry.path,
+      ...outsideOf(entry.outside),
       title: entry.title,
       date: entry.date,
       security: entry.security,
