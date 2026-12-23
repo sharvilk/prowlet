@@ -426,9 +426,10 @@ evidence: only code the pass has read clears a finding.
 
 One problem is checked once. Findings the earlier review marked as the same problem are one earlier finding, whatever
 their titles, and one that spans several files is fixed only when every one of those files was opened. The pass is also
-shown the new review's findings, and when it says an earlier one still there has the same cause as one of them, the two
-are posted as one and count once towards the minors an approval allows, at the higher severity and with any security
-weight either had.
+shown the new review's findings, and when it says an earlier one still there has the same cause as one of them, in the
+same file, the two are posted as one and count once towards the minors an approval allows, at the higher severity and
+with any security weight either had. A new finding takes in one earlier finding at most; any other keeps its own entry.
+With `fold_duplicates = false`, linked findings are listed and counted apart.
 
 A file counts as opened only when the pass read it; finding text in it by search does not count. When the pass answers
 "fixed" for a file it did not open, it is asked once more, for those findings alone, within the same budget. If that

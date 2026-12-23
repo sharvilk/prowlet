@@ -17,7 +17,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   log` count the "fixed" answers that stood and the ones thrown away.
 - A follow-up review counts one problem once. Findings an earlier review marked as the same problem stay one, and a new
   finding that repeats an earlier one in new words is posted with it as a single entry, so it no longer adds to the
-  minors that stand between a pull request and an approval.
+  minors that stand between a pull request and an approval. A new finding takes in one earlier finding at most. With
+  `fold_duplicates = false`, linked findings are listed and counted apart.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

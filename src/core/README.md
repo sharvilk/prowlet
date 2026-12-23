@@ -6812,12 +6812,13 @@ says outright that the pull request's text is never evidence of a fix.
 **One problem, one entry (`joinLinkedEarlier`).** The stored findings the record links (`sameAs`, either way, through
 a chain) are joined by the rules posting folds by (`linkedSets`): a question never joins a finding that stands and a
 refuted finding never joins two sets. A chain may run through a finding that is not listed (a plain nit, a dismissed
-one). The entry shows the highest severity, the firmest kind, the heaviest lens and the claim tag of its `parts`, and is
-asked about once, with the other parts listed under `also` (10 at most). A `fixed` must stand for every part: each file
-it names opened, or deleted by the diff. An open entry is carried as one finding per part, the others linked to the
+one). The entry shows the highest severity and the firmest kind of its `parts`, and is asked about once, with the path
+and title of every other part listed under `also`. A `fixed` must stand for every part: each file it names opened, or
+deleted by the diff. An open entry is carried as one finding per part, the others linked to the
 first (`sameAs`), so the next record keeps every title, file and fingerprint, the posted review folds them into one, and
-a request for changes or a dismissal that rests on any of them still finds it. Every part takes the entry's security or
-intent lens and claim tag.
+a request for changes or a dismissal that rests on any of them still finds it. No part is rewritten: each keeps its own
+severity, lens, claim tag and verdict, so a request for changes judges each as it is, and the posted entry weighs as the
+heaviest of them.
 
 The join comes after the owner's dismissals and notes, which act finding by finding: a joined problem is gone only when
 every part of it is set aside, and what is left stays joined. `prowlet findings`, the window and `dismiss-finding` read
@@ -6826,12 +6827,17 @@ shown beside it). `entries` carry `alsoKeys`, the other parts' fingerprints, whi
 changes read as they read `key`.
 
 **The same problem as a new finding.** The pass is shown the new findings above a nit (50 at most: id, path, title,
-body, as untrusted data), which is why findings are numbered before it. `same_as` on an answer of still is followed only
-after the refuter, the dismissals and the notes, and only when the named finding is still in `blocking` (`linkEarlier`);
-otherwise the earlier finding keeps its own entry. An unknown id is ignored, `fixed` with `same_as` counts as still,
-and an entry that is a question is never linked. The new finding takes the highest severity of what folds into it, any
-security or intent lens and the claim tag. The cross-examiner and the refuter are shown nothing of the earlier findings.
-The fold itself is the publisher's, so with `fold_duplicates = false` the two are listed separately.
+body, as untrusted data), which is why findings are numbered before it. The bodies under `also` and of the new findings
+share 60,000 characters, the most severe first; the rest are shown by path and title, and the prompt says so. `same_as`
+on an answer of still is followed only after the refuter, the dismissals and the notes (`linkEarlier`), and only when the
+named finding is still in `blocking` and is in a file the earlier finding names (a renamed file is the same file). A new
+finding takes in one earlier finding at most: the most severe that names it, or the one it repeats word for word. Every
+other link does nothing and that finding keeps its own entry, so a pass that calls many findings the same as one cannot
+make them count as one. An id the pass was not shown is ignored, `fixed` with the id of a new finding counts as still,
+and an entry that is a question is never linked. A link changes neither finding: the posted entry, its count and a
+request for changes take the heaviest of the two as they do for any fold. The cross-examiner and the refuter are shown
+nothing of the earlier findings. The fold itself is the publisher's, so with `fold_duplicates = false` linked findings
+are listed and counted apart.
 
 **A second try.** A `fixed` with a citation, for a file the pass did not open (and could: the checkout holds it), runs
 the pass once more for those entries only, with the files to open named. It is skipped when the total budget is spent,
@@ -6840,7 +6846,7 @@ so the finding stays open, and the lens record still says the check ran.
 
 **What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the
 `review done` history line: `answeredFixed`, `accepted`, `noFileOpened`, `nothingCited` (nothing cited, or no file it
-had opened), `contradicted` (also said `same_as`) and `askedAgain`. Counts only. A record without the field reads as
+had opened), `contradicted` (also named a new finding in `same_as`) and `askedAgain`. Counts only. A record without the field reads as
 before.
 
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
