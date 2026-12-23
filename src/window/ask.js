@@ -179,7 +179,8 @@ export function askRefusal(status, body) {
   if (status === 409)
     return {
       signedOut: false,
-      say: `A question about this pull request is already being answered. Send yours when it ends.${kept}`,
+      // one for each pull request and one for each window, so it may be about another pull request
+      say: `A question is already being answered: one about this pull request, or one you asked in this window about another. Send yours when it ends.${kept}`,
     }
   if (status === 429)
     return {

@@ -661,7 +661,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Pending | the stage in words, a counter, Cancel; Send is off |
 | Failed | the reply's `failure_sentence` (timed out, usage limit, restarted and the rest), Ask again |
 | Cancelled | "Cancelled.", Ask again |
-| `409` on send | "A question about this pull request is already being answered. ..." and the running question |
+| `409` on send | that a question is already being answered (this pull request's, or this window's about another), and the running question if it is this one's |
 | `422` allow-list / no review | one sentence each; the question stays |
 | `429` (the daily limit, `asks_per_day`) | that the limit is reached and where it is set; nothing is retried |
 | `404`, `400`, `413`, `500`, no answer | one sentence each; the question stays |

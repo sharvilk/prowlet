@@ -11,6 +11,7 @@ type Step = (name: string, body: () => Promise<void>) => Promise<void>
 type Register = (
   name: string,
   run: (ctx: { page: Page; server: Server }, step: Step) => Promise<void>,
+  expectNetworkErrors?: boolean,
 ) => void
 
 const INPUT = '#ask-input'
@@ -196,6 +197,46 @@ export function askFlows(flow: Register): void {
       },
     )
   })
+
+  // the refused question and the failed reads are logged by the browser, on purpose
+  flow(
+    'ask: refused and unreadable',
+    async ({ page, server }, step) => {
+      await page.viewport(1280)
+      await step('a second question from one window is refused and stays typed', async () => {
+        await openAsk(page, 102)
+        await send(page, 'Once more, wait forever')
+        await waitLog(page, 'Claude is reading')
+        await openAsk(page, 104)
+        await send(page, 'And this one?')
+        await page.waitFor(
+          "document.querySelector('.ask-status').innerText.includes('already being answered')",
+          'the refusal',
+        )
+        assert.equal(await value(page), 'And this one?')
+        assert.equal(await page.count('.ask-turn'), 0)
+      })
+      await step('a read that fails stops the poll with Retry, which picks it up', async () => {
+        await openAsk(page, 102)
+        await waitLog(page, 'Claude is reading')
+        server.failWith(500)
+        await page.waitFor('document.querySelector(\'[data-key="ask-retry"]\') !== null', 'Retry')
+        assert.ok((await page.text('.ask-status')).includes('Could not read the conversation'))
+        server.failWith(null)
+        await page.click('[data-key="ask-retry"]')
+        await page.waitFor(
+          'document.querySelector(\'[data-key="ask-retry"]\') === null',
+          'no Retry',
+        )
+        await page.click('[data-key="ask-cancel"]')
+        await page.waitFor(
+          'document.querySelector(\'[data-key="ask-cancel"]\') === null',
+          'the end',
+        )
+      })
+    },
+    true,
+  )
 
   flow('ask: hostile, earlier, widths', async ({ page, server }, step) => {
     const now = Date.now()
