@@ -274,8 +274,8 @@ Asking for a review of the same commit again (`prowlet review`) starts with thos
 money (a sign-out, no network, the Mac asleep) mean Claude stopped answering. If nothing was read by then, or if no part
 finishes at all, the review fails and is tried again, with nothing posted. If something was read, no more parts are
 started: the pass across and the checks still run, and what was read is posted, saying that Claude stopped answering
-part way and naming the files not reached. It is never approved. A usage limit, a stop and a new commit end the review
-as they end any other.
+part way and naming the files not reached. It is never approved. A usage limit or a new commit in the middle is handled
+as in any other review.
 
 **Approval.** Only when every file that is not skimmed was opened, every changed line was in some prompt, every pass of
 every part, the trace, the pass across and the checks finished, and every ordinary approval rule holds. Otherwise it is
