@@ -245,6 +245,56 @@ describe('a later review of a commit that matched', () => {
     assert.equal(t.w.approved().length, 1)
   })
 
+  it('a draft that was never sent holds the commit as a posted review does', async () => {
+    const pending = earlier(HEAD).map((r) => ({ ...r, state: 'PENDING' }))
+    const t = again(pending, { asked: 0 })
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 0)
+    assert.equal(step.scanHeld, true)
+  })
+
+  const PLACES = { total: 1, signals: [{ source: 'body' as const, code: 'ignore-prior', line: 2 }] }
+
+  it('the stored record holds it where GitHub shows nothing: no approval, and the places are said again', async () => {
+    const t = again([])
+    t.input.earlierScan = () => PLACES
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 0)
+    assert.ok(commentOf(t).includes('- the description, line 2'), commentOf(t))
+    assert.deepEqual(step.scan, PLACES)
+    assert.equal(step.scanHeld, true)
+  })
+
+  it('a standing request for changes is not taken back on a commit that was held', async () => {
+    const key = STANDING.findingKeys[0] ?? ''
+    const fixed = outcomeOf({
+      earlier: {
+        entries: [
+          {
+            key,
+            title: 't',
+            path: 'p',
+            severity: 'major',
+            status: 'fixed',
+            cited: 'src/a.ts:1',
+          },
+        ],
+      },
+    })
+    const asks = { requestChanges: true, requestRow: STANDING, asked: 1, outcome: fixed }
+    const onGithub = again(earlier(HEAD), asks)
+    await onGithub.step()
+    assert.deepEqual(onGithub.cleared, [])
+    const inRecord = again([], asks)
+    inRecord.input.earlierScan = () => PLACES
+    await inRecord.step()
+    assert.deepEqual(inRecord.cleared, [])
+    // with neither, this very review takes it back
+    const neither = again([], asks)
+    await neither.step()
+    assert.equal(neither.cleared.length, 1)
+  })
+
   it('a review of somebody else saying the same changes nothing', async () => {
     const theirs = earlier(HEAD).map((r) => ({ ...r, user: { login: 'someone' } }))
     const t = again(theirs)

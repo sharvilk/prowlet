@@ -9,6 +9,7 @@
 // cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
 // saving one never changes what the review decided or did.
 
+import { readScan } from './stopCard.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -23,6 +24,7 @@ import type {
   NewOutcome,
   NewReviewRecord,
   PostedKind,
+  StoredReviewRecord,
 } from './watch-ports.js'
 import type { ReviewJob } from './watch-types.js'
 
@@ -253,4 +255,14 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     cacheWriteTokens: totals.cacheWriteTokens,
     createdAt: input.now,
   }
+}
+
+/** Where the scan hit in a stored review of this commit, or null when no record of the commit says it matched. */
+export function scanHeldAt(records: readonly StoredReviewRecord[], head: string): ScanStops | null {
+  for (const record of records) {
+    if (record.headSha.toLowerCase() !== head.toLowerCase()) continue
+    const scan = readScan(record.coverage.scan)
+    if (scan !== null) return scan
+  }
+  return null
 }

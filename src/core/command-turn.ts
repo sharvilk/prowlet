@@ -67,7 +67,7 @@ import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
-import { buildReviewRecord } from './keptReview.js'
+import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
@@ -1110,6 +1110,7 @@ export async function claimAndReview(
       job,
       panel: record.panel,
       diff: record.diff,
+      earlierScan: () => scanHeldAt(store.listReviewRecords(target.repo, job.number), job.headSha),
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       foldDuplicates: config.publishing.foldDuplicates,

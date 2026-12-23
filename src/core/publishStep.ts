@@ -227,6 +227,8 @@ export type PublishStepInput = {
   panel: PanelResult
   /** The unified diff the panel read: the changed files and the pre-trust scan are made from it. */
   diff: string
+  /** Where the scan hit in an earlier review of this commit, as its stored record keeps it; null or absent when none did. */
+  earlierScan?: () => ScanStops | null
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
@@ -751,12 +753,14 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ? { ...decided, summary: COMMITS_UNREAD_SUMMARY }
       : decided
   const matched = scanVerdict(preTrust) === 'matched'
+  // the commit stays held when an earlier review of it matched, whatever its text reads now
+  const before = matched ? null : (input.earlierScan?.() ?? null)
   const places =
     matched || (decision.kind === 'needs-you' && decision.reason === 'pretrust_hit')
       ? locateSignals(input.diff, preTrust.signals)
-      : null
+      : before
   return {
-    decision,
+    decision: before === null ? decision : heldByScan(decision, verdict.verdict),
     findings: verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
     notOpened: verdict.notRead,
@@ -773,7 +777,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
     ...(places === null ? {} : { scan: places }),
-    ...(matched ? { scanHold: { places } } : {}),
+    ...(matched || before !== null ? { scanHold: { places } } : {}),
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
@@ -1102,6 +1106,16 @@ async function takeBackRequest(
     if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
       return false
     }
+    // nor on a commit that a review already on the pull request says the scan matched
+    if (input.state.login === null) return false
+    const seen = await findViewerReviews(
+      input.http,
+      repo,
+      job.number,
+      input.state.login,
+      job.headSha,
+    )
+    if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
     const done =
       (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
       'cleared'

@@ -81,6 +81,8 @@ type Harness = {
   failOpen(error: Error | null): void
   locks: { acquired: number; released: number }
   reviewed: string[]
+  /** What was written to GitHub. */
+  writer: ReturnType<typeof fakeWriter>
   /** The budget each `clearCheck` was asked for, in order. */
   checkBudgets: (number | null)[]
   /** The model each `clearCheck` was asked for, in order. */
@@ -239,6 +241,7 @@ function harness(
     clock,
     gh,
     reviewed,
+    writer: writerDouble,
     checkBudgets,
     checkModels,
     pins,
@@ -2399,6 +2402,49 @@ describe('prowlet run --once', () => {
       const { out } = await h.run('run', '--once')
       assert.match(out, /moved during the review and is back in the queue\n$/)
       assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a commit the stored review says the scan matched stays held, whatever GitHub shows of it', async () => {
+      const h = harness()
+      enqueue(1)
+      const first = store.claimNext(T0 + 1)!
+      store.finish(first.id, 'done', T0 + 2, 0, false)
+      store.saveReviewRecord({
+        jobId: first.id,
+        repo: 'acme/api',
+        number: 1,
+        headSha: sha(0xa1),
+        baseSha: sha(0xb1),
+        gate: 'PASS',
+        reasons: [],
+        findingsText: '',
+        findings: [],
+        draftText: null,
+        coverage: {
+          readInFull: [],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+          scan: { total: 1, signals: [{ source: 'body', code: 'ignore-prior' }] },
+        },
+        lenses: [],
+        postedKind: 'comment',
+        reviewId: 11,
+        model: null,
+        costUsd: null,
+        costPartial: false,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        createdAt: T0 + 2,
+      })
+      store.requestReview('acme/api', 1, T0 + 3)
+      h.setReviewer(() => Promise.resolve(okResult(0)))
+      await h.run('run', '--once')
+      assert.match(h.writer.created()[0]?.body ?? '', /does not approve this commit/)
+      // the new record keeps the places, so a third look is held too
+      assert.equal(store.getLatestReviewRecord('acme/api', 1)?.coverage.scan?.total, 1)
     })
 
     it('a review that failed and waits in the queue is carried too', async () => {
