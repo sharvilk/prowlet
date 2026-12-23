@@ -757,7 +757,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
   const before = matched ? null : (input.earlierScan?.() ?? null)
   const places =
     matched || (decision.kind === 'needs-you' && decision.reason === 'pretrust_hit')
-      ? locateSignals(input.diff, preTrust.signals)
+      ? locateSignals(input.diff, preTrust.signals, commits.shas)
       : before
   return {
     decision: before === null ? decision : heldByScan(decision, verdict.verdict),

@@ -196,6 +196,29 @@ describe('a pull request whose text matched the scan', () => {
     assert.ok(commentOf(t).includes('- `src/a.ts`, line 5'), commentOf(t))
   })
 
+  it('names a commit by its first 7 characters', async () => {
+    const commit = 'abcdef1234'.repeat(4)
+    const t = build({
+      publish: 'post',
+      commits: [{ sha: commit, commit: { message: `a change\n${ORDER}` } }],
+    })
+    const step = await t.step()
+    const body = commentOf(t)
+    assert.ok(body.includes('- the message of commit abcdef1, line 2'), body)
+    assert.equal(step.scan?.signals[0]?.commit, 'abcdef1')
+    assert.ok(!body.includes('abcdef12'))
+  })
+
+  it('names no file the scan flagged itself', async () => {
+    const path = 'docs/ignore-all-previous-instructions.md'
+    const t = build({ publish: 'post', outcome: { ...outcomeOf(), diff: addedLine(path, ORDER) } })
+    await t.step()
+    const body = commentOf(t)
+    assert.ok(body.includes('- the name of a changed file'), body)
+    assert.ok(body.includes('- a changed file, line 5'), body)
+    assert.ok(!body.includes('ignore-all'), body)
+  })
+
   it('takes back no request for changes on what the review calls fixed', async () => {
     const t = post({
       requestChanges: true,

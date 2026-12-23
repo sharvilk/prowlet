@@ -139,6 +139,8 @@ export async function readPullDetails(
 
 export type CommitRead = {
   messages: string[]
+  /** Each message's commit, where GitHub named it (an empty string where it did not); absent for messages read from the clone. */
+  shas?: string[]
   /** True only when every message was read and their number equals the pull request's own commit count. */
   complete: boolean
 }
@@ -155,6 +157,7 @@ export async function readCommitMessages(
   sleep?: Sleep,
 ): Promise<CommitRead> {
   const messages: string[] = []
+  const shas: string[] = []
   for (let page = 1; page <= COMMIT_PAGES; page++) {
     const got = await getBody(
       http,
@@ -167,11 +170,13 @@ export async function readCommitMessages(
       const message = (isRecord(entry) ? optionalRecord(entry, 'commit') : null)?.['message']
       if (typeof message !== 'string') return { messages, complete: false }
       messages.push(message)
+      const sha = isRecord(entry) ? entry['sha'] : undefined
+      shas.push(typeof sha === 'string' ? sha : '')
     }
     if (body.length < PAGE_SIZE) break
   }
   const kept = messages.slice(0, GITHUB_COMMIT_LIST_MAX)
-  return { messages: kept, complete: expected !== null && kept.length === expected }
+  return { messages: kept, shas, complete: expected !== null && kept.length === expected }
 }
 
 /**

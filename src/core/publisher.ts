@@ -972,7 +972,7 @@ function scanPlace(stop: ScanStop, all: readonly ScanStop[]): string {
     case 'body':
       return `the description${line}`
     case 'commit':
-      return `a commit message${line}`
+      return `${stop.commit === undefined ? 'a commit message' : `the message of commit ${stop.commit}`}${line}`
     case 'file-name':
       return 'the name of a changed file'
     case 'added-line': {

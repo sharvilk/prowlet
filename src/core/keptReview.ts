@@ -119,6 +119,7 @@ function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
       signals: scan.signals.map((s) => ({
         source: s.source,
         code: s.code,
+        ...(s.commit === undefined ? {} : { commit: s.commit }),
         ...(s.path === undefined ? {} : { path: cleanForRecord(s.path) }),
         ...(s.line === undefined ? {} : { line: s.line }),
         ...(s.cp === undefined ? {} : { cp: s.cp }),
