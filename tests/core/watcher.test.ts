@@ -805,6 +805,51 @@ describe('team requests', () => {
   })
 })
 
+describe('a large pull request in the queue', () => {
+  const BAR = { minLines: 3000, minFiles: 100 }
+  /** #40 is large and asked first; #41, ordinary, a minute later. Both have stood still. */
+  async function two(sizes: { 40: object; 41: object }) {
+    const e = env(config({ watch: { allow: 'all' } }))
+    await watchOnce(e.deps)
+    for (const [n, at] of [
+      [40, 1],
+      [41, 2],
+    ] as const) {
+      e.gh.on(`/repos/acme/api/pulls/${n}`, () =>
+        json(200, { ...(pullJson({ number: n }) as object), ...sizes[n] }),
+      )
+      e.notify.etag = `W/"v${n}"`
+      e.notify.threads = [threadJson({ number: n })]
+      e.clock.set(T0 + at * MIN)
+      await watchOnce(e.deps)
+    }
+    e.clock.set(T0 + 20 * MIN)
+    return e
+  }
+  const large = { changed_files: 969, additions: 30_000, deletions: 8 }
+  const small = { changed_files: 2, additions: 10, deletions: 1 }
+  const claim = async (e: Awaited<ReturnType<typeof two>>) =>
+    (await claimReviewJob({ ...e.deps, big: BAR }))?.number
+
+  it('waits while an ordinary review is waiting, and is claimed when none is', async () => {
+    const e = await two({ 40: large, 41: small })
+    assert.equal(await claim(e), 41)
+    assert.equal(store.listJobs(['queued']).length, 1)
+    assert.equal(await claim(e), 40)
+  })
+
+  it('takes its turn after six hours', async () => {
+    const e = await two({ 40: large, 41: small })
+    e.clock.set(T0 + 7 * 60 * MIN)
+    assert.equal(await claim(e), 40)
+  })
+
+  it('keeps its order among large ones', async () => {
+    const e = await two({ 40: large, 41: large })
+    assert.equal(await claim(e), 40)
+  })
+})
+
 describe('handing a job to the engine', () => {
   async function queueOne(
     e: Env & { notify: { etag: string; threads: unknown[] } },

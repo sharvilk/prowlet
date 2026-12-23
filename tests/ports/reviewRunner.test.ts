@@ -18,6 +18,7 @@ import type { ProcessPort, ProgramFinder, Ran } from '../../src/core/ports.js'
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { LIMITS_UNTIL_SET, NO_LIMITS } from '../../src/core/limits.js'
 import type { Limits } from '../../src/core/limits.js'
+import type { PanelOptions } from '../../src/core/panel.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
 import { DEFAULT_LIMITS as SCAN } from '../../src/core/pretrust.js'
 import type { GithubHttp } from '../../src/core/watch-ports.js'
@@ -31,6 +32,7 @@ import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { git, scratch } from '../hostileFixture.js'
 import { pullJson } from '../fixtures/github.js'
+import { HEAD, build } from '../publishStepRig.js'
 
 let dir = ''
 before(async () => {
@@ -2336,5 +2338,62 @@ describe('the repository’s own instruction files, read from the default branch
     const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     assert.equal(result.panel.repoMemory, undefined)
+  })
+})
+
+describe('a pull request shaped like a large recording of tests', () => {
+  const lines = (n: number, row: (i: number) => string): string =>
+    `${Array.from({ length: n }, (_, i) => row(i)).join('\n')}\n`
+  /** 969 files: 917 of recorded data (invented names) and 52 of test code, past every size an ordinary review stops at. */
+  const head = (): Record<string, string> =>
+    Object.fromEntries([
+      ...Array.from({ length: 917 }, (_, f): [string, string] => [
+        `tests/fixtures/orders/order-${f}.json`,
+        lines(27, (i) => `{"row":${i},"note":"${'z'.repeat(180)}"}`),
+      ]),
+      ...Array.from({ length: 52 }, (_, f): [string, string] => [
+        `tests/orders/order-${f}.test.ts`,
+        lines(94, (i) => `it('case ${i}', () => assert.ok(true))`),
+      ]),
+    ])
+  const big: PanelOptions = {
+    ...DEFAULT_PANEL_OPTIONS,
+    totalBudgetUsd: 5,
+    big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
+  }
+
+  it('ends in a posted review inside its limit, where without the parts it is too big', async () => {
+    const w = await world('recorded', false, { head: head() })
+    const without = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(!without.ok)
+    assert.equal(without.failure.kind, 'too-big')
+
+    const result = await w.runner()(w.job(), big)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.ok(result.diff.length > SCAN.diffChars)
+    assert.equal(result.panel.big?.incomplete, false)
+    assert.deepEqual(result.panel.big?.notReached, [])
+    assert.ok(result.panel.costUsd <= 30)
+    assert.match(
+      result.panel.big!.lines[0]!,
+      /1 file read in full in 1 group, 52 tests and documents read lightly, and 917 files/,
+    )
+
+    const t = build({
+      publish: 'post',
+      outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'posted', JSON.stringify(step))
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('reviewed in parts'), body)
+    assert.ok(body.length < 65_536)
+  })
+
+  it('still stops at the owner’s own max_diff_chars', async () => {
+    const w = await world('recorded-owner', false, { head: head() })
+    const result = await w.runner({ limits: { ...NO_LIMITS, maxDiffChars: 500_000 } })(w.job(), big)
+    assert.ok(!result.ok)
+    assert.match(result.failure.detail, /your max_diff_chars is 500000/)
   })
 })

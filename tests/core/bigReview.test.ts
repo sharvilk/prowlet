@@ -7,6 +7,7 @@ import type { PanelResult } from '../../src/core/panelResult.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
 import { BIG_OPTIONS, passOf, review } from '../bigRig.js'
 import type { Answer } from '../bigRig.js'
+import { HEAD, build } from '../publishStepRig.js'
 
 const TWO_GROUPS: [string, number][] = [
   ['api/a.ts', 1600],
@@ -213,5 +214,29 @@ describe('a big pull request', () => {
     const { calls, result } = await review([[hostile, 3000]])
     assert.ok(result.ok)
     assert.match(calls[0]!.prompt, /````\n\[\{"path":"src\/```/)
+  })
+})
+
+describe('the posted review of a big pull request', () => {
+  it('says how it was read, names what was not reached, and does not approve it', async () => {
+    const { result } = await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) =>
+      pass !== 'diagnosis' && pass !== 'across' && /\+\+\+ b\/web\/b\.ts/.test(prompt)
+        ? { reads: [], over: { timedOut: true } }
+        : planned(pass),
+    )
+    assert.ok(result.ok)
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'posted', JSON.stringify(step))
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.match(body, /reviewed in parts/)
+    assert.match(body, /Not reached \(1\): `web\/b\.ts`\./)
+    assert.match(body, /Not approved because: approving is left to the reviewer/)
+    assert.equal(step.notification?.kind, 'posted')
+    assert.doesNotMatch(body, /Reviewed from the diff only: [^\n]*web\/b\.ts/)
   })
 })
