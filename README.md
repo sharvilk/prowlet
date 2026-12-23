@@ -242,13 +242,6 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
 ## What it posts
 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
-- A teammate who reviews first does not stop it. When you are asked through a team and one of its members reviews while
-  PRowlet is reading, GitHub takes the team off the requested reviewers. PRowlet still posts, approves or requests changes
-  as it would have, behind every gate, because your request was used up and nobody took it back. It reads the pull
-  request's timeline to tell the two apart, only when you are no longer listed. Your request does not stand, and the
-  review stays a private draft, when you or your team were removed since you were last asked, when you reviewed by hand
-  since, or when the timeline cannot be read whole (PRowlet reads five pages of 100 events). A teammate who reviews
-  before PRowlet has started on the pull request still takes it out of the queue.
 - On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead (or, where the repository's own entry also says `request_changes = true`, a request for changes when a confirmed finding reaches the level that sets, described below; or, where it says `approve = true`, an approval, described below): findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, except by your own click on **Post as a Comment review** in the window (below), and a needs-you pull request (a fork, hidden text, and the rest) still gets only a private draft and a notice. A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and repository settings, AI review instructions, migrations, secrets, infrastructure, access policies (IAM, RBAC, OPA, Cedar and Sentinel files that say who may do what, found by path or by an IAM, Kubernetes RBAC, GCP binding or Azure role shape in the changed lines; Markdown, TSV and test files beside them are ordinary; a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path no rule matches, a policy written in program code and one kept as an escaped JSON string are not caught), and files that run code by themselves: editor tasks, dev containers, direnv and build scripts) is reviewed and posted like any other, but PRowlet never approves it: where it would have approved, the short Comment says approving is left to the reviewer, and you are told which kind of file it touched. A pull request that adds an invisible character to a line of code (a byte order mark typed into a test's string, say) is reviewed and posted too: PRowlet shows its model the character in the diff as a visible mark such as `<U+FEFF>` (tag characters, apart from the England, Scotland and Wales flag emoji, and the variation selectors 17 to 256, which can spell a hidden text, still send the pull request to you with nothing posted), the review says in which file and line each one is (the first five, then how many more), and PRowlet never approves it, in any approval mode, and never requests changes on it (the review is a Comment). A pull request that changes a file that is neither source nor docs is posted too, and may be approved when nothing else holds. `sensitive_files = "hold"` and `unusual_files = "hold"` in a repository's entry hand such pull requests to you instead, always, with a draft when the review has findings.
 - Redacted text with markers, not a hand-over. Before anything is posted, text that looks like a secret or a home-folder path is replaced by a `REDACTED-...` marker, so the value never leaves your Mac. A review where that happened still posts (or drafts) and may be approved when every other gate passes; the Comment ends with one neutral line saying some text was replaced, only when a marker shows in the text it posts (the line names no kind and no count; each marker in the text shows its own kind, such as `REDACTED-github-token`), and your notice says how many values and which kinds. Quoted values that are plainly placeholders (a lone word such as `fake-token-for-tests`, a `${PLACEHOLDER}`, a date) are not treated as secrets; a value that mixes such a word with a digit or punctuation is.
 - Short findings. A title is one line and a body is at most three short sentences; every nit of a posted review is one line (its place and title, and the places a folded nit also shows at) in a single closed `<details>` section at the end of the body, never an inline comment, so the author opens it only if they want (`[publishing] fold_nits = false` posts nits as inline comments and an open list instead; `[publishing] nit_detail = "short"` adds the first sentence of each nit's body and `"full"` the whole body; the default is `"title"`, a change from the first sentence it used to show), and a finding where a flow, an ordering or a race is clearer as a picture carries a small plain-text diagram in a fenced block (`[publishing] diagrams = false` leaves it out). Your private draft always has the whole text.
@@ -458,8 +451,8 @@ A finding you dismissed on that pull request (see [Dismissing a finding](#dismis
 
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
 second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
-approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
-you made counts instead). A finding the second look does not repeat is not cleared by that: it stays unless the check
+approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and that does not
+matter). A finding the second look does not repeat is not cleared by that: it stays unless the check
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
@@ -514,9 +507,9 @@ review of the new head, whatever the earlier outcome was.
         ▼  yes
  one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
         │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
-        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
-        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
-        │   that review and you are not a requested reviewer now)
+        │   private draft is still pending on GitHub; never once you or your team were taken off the requested
+        │   reviewers by hand; after a Comment or an approval not when nothing shows you asked for that review
+        │   and you are not a requested reviewer now)
         ▼
  the review checks the earlier findings (above), then the gate and the approval mode decide:
    every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
@@ -529,16 +522,26 @@ head moves more often than every `quiet_minutes` is not re-reviewed until it set
 PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
 head's own first sight.
 
-A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
-was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
-review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
-are still on the list, so the follow-up needs your request when it publishes (a teammate's review that uses up your
-team's request does not take it away): if you remove yourself while it waits, the
-review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
-needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
-Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
-Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
-yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+**A review that has begun is finished.** Once PRowlet starts a review you were asked for, it posts it, approves or
+requests changes as usual, whatever happens to the request while it reads: a teammate reviews first, someone takes your
+team off, someone takes you off, or you review the pull request yourself. Every other gate still applies (pause,
+`publish`, the skip lists, closed or merged, a moved head, checks, another reviewer's request for changes).
+
+**Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members
+reviews, and records no removal; a removal by hand it does record. When you are no longer listed and a new commit
+arrives, PRowlet reads the pull request's timeline: if you, or your team, were removed by hand since you were last asked,
+no follow-up is queued, and one still waiting is dropped. A request used up by a review does not count as a removal, and
+asking you again starts the follow-ups again. When the timeline cannot be read whole (PRowlet reads five pages of 100
+events), a follow-up after a Comment or an approval is queued as before; after a draft or a needs-you without a review of
+yours it waits for the next pass. A follow-up of a request for changes of PRowlet's own is made either way, because only a
+later review can take the request back. A teammate who reviews before PRowlet has started on a pull request still takes it
+out of the queue.
+
+A follow-up after a Comment or an approval, while you are off the list, is queued only when the review it follows was
+requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet review`)
+and no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or Approve), no
+follow-up is queued. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limit: a follow-up that was
 queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
 push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
 from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the

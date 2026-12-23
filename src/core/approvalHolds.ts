@@ -666,7 +666,6 @@ export async function reDecideHold(
       repositoryId: pull.repositoryId,
       closed: false,
     },
-    requested: true,
     viewerLogin: watcher.login,
     ownRequestStands: own.stands,
     ownRequestIds: own.ids,

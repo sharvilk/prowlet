@@ -61,7 +61,12 @@ import type {
 import type { Limits } from './limits.js'
 import { adoptLostRequests, stepRequest } from './requestPass.js'
 import { asciiLower } from './marker.js'
-import { findViewerReviews, listReviews, ownerHasNotReviewedSince } from './publishFacts.js'
+import {
+  findViewerReviews,
+  listReviews,
+  ownerHasNotReviewedSince,
+  requestRemovedByHand,
+} from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import type { PostSettings } from './watch-scope.js'
@@ -248,7 +253,9 @@ const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last re
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
 const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
 const REMOVED_LINE =
-  'the head moved after a needs-you, but you are no longer a requested reviewer and did not review it: no re-review is queued'
+  'the head moved after a needs-you, but you were taken off the requested reviewers: no re-review is queued until you are asked again'
+const REMOVED_AFTER_LINE =
+  'the head moved after PRowlet spoke, but you were taken off the requested reviewers: no follow-up is queued until you are asked again'
 const UNPROVEN_LINE =
   'the head moved after PRowlet spoke, but you are not a requested reviewer now and nothing shows the review was yours to ask for, or you reviewed it yourself since: no follow-up is queued'
 const NO_LOGIN_LINE = 'head moves: the signed-in login is not known yet, so the pass waited'
@@ -335,6 +342,12 @@ function stillAsked(c: PullContext): boolean {
   return stillRequested(c.pull, { login: c.login, teamIds: c.deps.store.getState().teamIds }, true)
 }
 
+/** Whether the owner was taken off by hand; null when the timeline cannot say. Read only when it decides something. */
+function removedByHand(c: PullContext): Promise<boolean | null> {
+  const owner = { login: c.login, teamIds: c.deps.store.getState().teamIds }
+  return requestRemovedByHand(c.deps.http, c.repo, c.number, owner)
+}
+
 /**
  * Whether a re-review after a needs-you or draft record is held back or dropped. One reviews read serves both rules
  * (a draft record always has a review id, so it takes the draft path):
@@ -342,8 +355,9 @@ function stillAsked(c: PullContext): boolean {
  * - hold: the record came with a private draft and PRowlet's own pending review is still on the pull request
  *   (GitHub would refuse a second one, so a re-review would be paid for and not posted), or the reviews could
  *   not be read. Tried again next pass.
- * - stop: the owner is no longer a requested reviewer and never submitted a review of the pull request, so
- *   someone took them off it. Nothing is queued for this head; no later pass reads again for it.
+ * - stop: the owner is no longer a requested reviewer and was taken off by hand (`removedByHand`). Nothing is
+ *   queued for this head; no later pass reads again for it. When the timeline cannot say, nothing is queued unless
+ *   the owner submitted a review of the pull request, and the next pass reads again.
  *
  * A pull request that still asks for the owner needs no read unless the record came with a draft.
  */
@@ -370,8 +384,15 @@ async function reReviewAllowed(
     c.waiting.count++
     return false
   }
-  if (asked || found.submitted) return true
-  if (!c.deps.dry) logOnce(c, head, REMOVED_LINE)
+  if (asked) return true
+  const removed = await removedByHand(c)
+  if (removed === false) return true
+  if (removed === true) {
+    if (!c.deps.dry) logOnce(c, head, REMOVED_LINE)
+    return false
+  }
+  if (found.submitted) return true
+  c.unread.push(`${c.repo}#${c.number}`)
   return false
 }
 
@@ -419,7 +440,7 @@ async function queueReReview(
   const spent =
     record.kind === 'posted' || record.kind === 'approved' || earlier?.requestSpent === true
   if ((c.onNewCommits || own !== undefined) && spent && !stillAsked(c)) {
-    // without a stand-in the review could not post: it would be paid for for nothing
+    // without that proof nothing says the owner asked for this pull request
     const standsIn = proven
       ? await ownerHasNotReviewedSince(c.deps.http, repo, number, c.login, pull.headSha)
       : false
@@ -429,6 +450,17 @@ async function queueReReview(
     }
     if (!standsIn) {
       if (!c.deps.dry) logOnce(c, head, UNPROVEN_LINE, ':unproven')
+      return
+    }
+  }
+  // After a Comment or an approval the owner is off the list either way, so only the timeline tells a request that was
+  // used up from one taken back by hand. A timeline that cannot say leaves the follow-up queued. A request for changes
+  // of PRowlet's own is followed whatever it says: only a later review can take it back.
+  const posted = record.kind === 'posted' || record.kind === 'approved'
+  if (posted && own === undefined && !stillAsked(c)) {
+    if (c.deps.memory?.removed?.has(`${repo}#${number}@${head}`) === true) return
+    if ((await removedByHand(c)) === true) {
+      if (!c.deps.dry) logOnce(c, head, REMOVED_AFTER_LINE)
       return
     }
   }

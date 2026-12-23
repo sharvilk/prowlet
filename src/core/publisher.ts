@@ -130,7 +130,7 @@ export type PublishFindings = {
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
-export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'not_requested' | 'unreadable'
+export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'unreadable'
 
 /**
  * Why a request for changes that was decided went out as the Comment it would have been. The first five are the
@@ -477,8 +477,6 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
     'The repository no longer posts reviews, so the review stays a private draft for you to send.',
   skipped:
     'The pull request or its author is now on a skip list, so the review stays a private draft for you to send.',
-  not_requested:
-    'You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.',
   unreadable:
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }

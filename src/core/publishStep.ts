@@ -17,8 +17,8 @@
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
 //                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
 //                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
-//                            lists, still requested, or the request used up by another person's review) ─► one
-//                            createCommentReview, or a draft when the look says no
+//                            lists) ─► one createCommentReview, or a draft when the look says no. Whether the owner
+//                            is still a requested reviewer is not asked: a review that began is finished and posted
 //                   approve: the same checks, then the approval's own last look (every approval gate over facts read
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
 //                            above goes out instead, and a Comment held back by the pull request's state alone, or
@@ -108,14 +108,11 @@ import {
   listReviews,
   listAllReviews,
   lookAllReviews,
-  ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
   readPullDetails,
-  requestUsedByAnother,
 } from './publishFacts.js'
 import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
-import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
 import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
@@ -1105,16 +1102,13 @@ type Look =
       /** null when the owner's switch could not be read: an approval takes that for "off", a Comment does not need it. */
       ownerSwitch: boolean | null
       settings: PostSettings
-      requested: boolean
-      /** The owner's own request stands behind this review although GitHub does not list them: see `standsInFor`. */
-      standsIn: boolean
     }
 
 /**
  * Reads what both last looks need, once: PRowlet is not paused (an unreadable switch is not an answer), the
- * configuration (read again), the owner's switch and whether the owner is still a requested reviewer.
+ * configuration (read again) and the owner's switch.
  */
-async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> {
+async function readLook(input: PublishStepInput): Promise<Look> {
   let paused: boolean
   try {
     paused = input.pausedNow()
@@ -1129,39 +1123,10 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
   } catch {
     // an unreadable switch is off for an approval
   }
-  const owner = { login: input.state.login, teamIds: input.state.teamIds }
-  // a team counts as the owner's request only when the owner's teams can be listed
-  const requested = stillRequested(live, owner, true)
-  const standsIn = requested ? false : await standsInFor(input, input.state.login)
-  return { readable: true, paused, ownerSwitch, settings, requested, standsIn }
+  return { readable: true, paused, ownerSwitch, settings }
 }
 
-/**
- * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again;
- * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list, and nothing
- * of theirs came after PRowlet's last review of theirs (a review they wrote by hand since ends that, as does a history
- * that cannot be read); or somebody else's review used the request up (`requestUsedByAnother`). The timeline is read
- * only when neither of the first two holds.
- */
-async function standsInFor(input: PublishStepInput, owner: string): Promise<boolean> {
-  const { job } = input
-  if (job.asked > 0) return true
-  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  if (
-    job.followUp === true &&
-    (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
-  ) {
-    return true
-  }
-  const teamIds = input.state.teamIds
-  return requestUsedByAnother(input.http, repo, job.number, { login: owner, teamIds }, input.sleep)
-}
-
-/**
- * The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still
- * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
- * requested reviewers once they have reviewed, so being off the list does not hold it back.
- */
+/** The Comment's last look over what was read: still posting, not paused, no skip label or author now. */
 function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
@@ -1169,7 +1134,7 @@ function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
     return 'skipped'
   }
-  return look.requested || look.standsIn ? null : 'not_requested'
+  return null
 }
 
 /**
@@ -1231,10 +1196,6 @@ export async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      // A review the owner asked for again is asked for by that very request, and a follow-up to a review the owner had
-      // asked for stands on that earlier request while they have not reviewed since: GitHub drops the owner from the
-      // requested reviewers once they have reviewed, so being off the list does not hold the approval back.
-      requested: look.requested || look.standsIn,
       viewerLogin: input.state.login,
       ownRequestStands: own.stands,
       ownRequestIds: own.ids,
@@ -1257,7 +1218,7 @@ export async function approvalLook(
 
 /**
  * The request's last look over the same read: the Comment's own look first (an unreadable read, the pause, the setting,
- * the skip lists, the owner still asked), then the owner's switch, the repository's own entry (read again), a request
+ * the skip lists), then the owner's switch, the repository's own entry (read again), a request
  * of PRowlet's own that stands or could not be taken back, the repository's identity, and what the owner set aside
  * since the review began. Anything that cannot be read is a no, and a no sends the review out as the Comment it would
  * have been. The pull request's open state, draft state and head are the publisher's own checks, made just before this.
@@ -1768,9 +1729,9 @@ async function liveEffect(
     }
     // Both last looks share one read of the pause, the configuration and the request.
     let looked: Promise<Look> | undefined
-    const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
+    const look = (): Promise<Look> => (looked ??= readLook(input))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live)
+      commentLook(await look(), live)
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
     // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
@@ -1816,7 +1777,7 @@ async function liveEffect(
         decision,
         writer: input.writer(),
         requestWriter: requestWriter(),
-        beforeRequest: async (live) => requestLook(input, p, await look(live), live),
+        beforeRequest: async (live) => requestLook(input, p, await look(), live),
         logRequest: (keys) =>
           Promise.resolve().then(() => requests.log({ repositoryId, findingKeys: keys })),
         beforeSubmit: beforeSubmitLook,
@@ -1852,7 +1813,7 @@ async function liveEffect(
         ...shared,
         decision,
         writer: input.writer(),
-        beforeApprove: async (live) => approvalLook(input, p, await look(live), live),
+        beforeApprove: async (live) => approvalLook(input, p, await look(), live),
         logApproval: async () => input.approval.logApproval(),
         beforeSubmit: beforeSubmitLook,
         lookUpPosted,

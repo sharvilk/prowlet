@@ -6,7 +6,7 @@
 //   /pulls/N/commits ────► readCommitMessages   at most 250 messages; a failed read or a count that does not match says it is incomplete
 //   /pulls/N (again) ────► readLivePull         the fresh read the publisher checks before it writes
 //   /pulls/N/reviews ────► findPendingReview    the viewer's own pending review that carries this head's marker
-//   /issues/N/timeline ──► requestUsedByAnother whether another person's review used up the owner's request
+//   /issues/N/timeline ──► requestRemovedByHand whether the owner's request was taken back by hand
 
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
@@ -485,7 +485,6 @@ async function readTimeline(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
-  sleep?: Sleep,
 ): Promise<Record<string, unknown>[] | null> {
   const { owner, name } = splitRepoKey(repo)
   const events: Record<string, unknown>[] = []
@@ -493,7 +492,6 @@ async function readTimeline(
     const got = await getBody(
       http,
       `/repos/${owner}/${name}/issues/${number}/timeline?per_page=${PAGE_SIZE}&page=${page}`,
-      sleep,
     )
     if (!got.ok || !Array.isArray(got.body)) return null
     const body = got.body as unknown[]
@@ -517,57 +515,36 @@ function namedBy(event: Record<string, unknown>): { login: string } | { teamId: 
 }
 
 /**
- * Whether the owner's request was used up by somebody else's review: a team of theirs was asked, another person
- * reviewed after that, and since the newest request for them neither was it removed by hand nor did they review by
- * hand. GitHub takes a team off the requested reviewers when one of its members reviews, and records no removal. A
- * timeline that cannot be read whole answers no.
+ * Whether the owner, or a team of theirs, was taken off the requested reviewers by hand since the newest request for
+ * them: GitHub records such a removal, and records none when a review uses a request up. Null when the timeline could
+ * not be read whole, holds a removal that names nobody, or holds a team's removal while the owner's teams are unknown.
  */
-export async function requestUsedByAnother(
+export async function requestRemovedByHand(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
   owner: { login: string; teamIds: readonly number[] | null },
-  sleep?: Sleep,
-): Promise<boolean> {
-  const events = await readTimeline(http, repo, number, sleep)
-  if (events === null) return false
-  const login = asciiLower(owner.login)
-  let teamAsked = false
-  let usedUp = false
-  let ended = false
+): Promise<boolean | null> {
+  const events = await readTimeline(http, repo, number)
+  if (events === null) return null
+  let removed = false
   for (const event of events) {
     const kind = event['event']
-    if (kind === 'review_requested' || kind === 'review_request_removed') {
-      const who = namedBy(event)
-      if (who === null) {
-        // a removal that names nobody may be the owner's
-        if (kind === 'review_request_removed') return false
-        continue
-      }
-      const theirs =
-        'login' in who
-          ? asciiLower(who.login) === login
-          : owner.teamIds?.includes(who.teamId) === true
-      if (!theirs) continue
-      if (kind === 'review_request_removed') ended = true
-      else {
-        teamAsked = 'teamId' in who
-        usedUp = false
-        ended = false
-      }
-    } else if (kind === 'reviewed') {
-      const by = optionalRecord(event, 'user')?.['login']
-      const state = event['state']
-      if (typeof by !== 'string' || typeof state !== 'string') return false
-      if (state.toLowerCase() === 'pending') continue
-      if (asciiLower(by) !== login) usedUp = true
-      else {
-        const body = typeof event['body'] === 'string' ? event['body'] : ''
-        if (readMarker(body, by, owner.login) === null) ended = true
-      }
+    if (kind !== 'review_requested' && kind !== 'review_request_removed') continue
+    const who = namedBy(event)
+    if (who === null) {
+      if (kind === 'review_request_removed') return null
+      continue
     }
+    // with teams that cannot be listed, nothing says whether a team taken off was the owner's
+    if ('teamId' in who && owner.teamIds === null && kind === 'review_request_removed') return null
+    const theirs =
+      'login' in who
+        ? asciiLower(who.login) === asciiLower(owner.login)
+        : owner.teamIds?.includes(who.teamId) === true
+    if (theirs) removed = kind === 'review_request_removed'
   }
-  return teamAsked && usedUp && !ended
+  return removed
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

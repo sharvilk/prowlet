@@ -104,8 +104,9 @@ request, for example an organisation's single sign-on rule; GitHub's own words a
 
 A re-review job (queued by the head-move pass, below) is checked again at claim by the same gate, but two refusals do not
 apply to it: `not_requested` and `teams_unreadable`, because GitHub removes the owner from the requested reviewers once
-they have reviewed. Every other refusal still applies to it: the allow-list, closed, draft, their own pull request, a bot,
-the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
+they have reviewed. The exception is a waiting follow-up whose owner was taken off by hand, which is dropped as
+`not_requested` (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
+own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
 was requested too. Where the gate refuses, the reason is kept (`pr_checks.reason`) so a queue listing can say why.
@@ -2015,7 +2016,6 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
    5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
    6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
-   7    owner still requested         not_requested             approval is held by the reviewer's settings            you are no longer a requested reviewer
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
@@ -2267,10 +2267,9 @@ what held it back lifted, one `createApprovalReview` pinned to the reviewed head
 request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
 asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
 `paused`), `config.toml` read again still says `publish = "post"` for the repository, neither the pull request's labels
-nor its author are on the skip lists, and the owner is still a requested reviewer, directly or through one of their teams
-(the same check the head-move pass uses, except that a team counts only when the owner's teams can be listed), or
-their request still stands behind the review although GitHub no longer lists them (`standsInFor`, below). If the answer is a
-reason (`paused`, `setting_changed`, `skipped`, `not_requested`, `unreadable`), nothing is posted and the same review is
+nor its author are on the skip lists. It does not ask whether the owner is still a requested reviewer: the claim checked
+that, and a review that began is finished and posted whatever became of the request. If the answer is a
+reason (`paused`, `setting_changed`, `skipped`, `unreadable`), nothing is posted and the same review is
 made as a private draft with the drafted footer (`kept_as_draft`; the owner is told with a needs-you notice that says
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
@@ -2661,7 +2660,7 @@ review's own line plus fixed words and the policy's reason code, for example
 `would tell you there were no findings` and `would stay silent`; a Comment decision records a dry `posted` row and `would post a Comment review (findings)`; an approve decision records a dry `approved` row and `would approve (clean_pass_opted_in)`, and a dry run writes no approval record and builds no writer.
 
 **The last look for an approval** (`approvalLook` in `publishStep.ts`) is the Comment's last look and more, and both run over one read (`readLook`): right before the write the step reads
-the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) and whether the owner is still requested, once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
+the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
 requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch, whose request for changes stands), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
 holds the approval back. A change in any of them sends the review out as a Comment (reason named) or, when the Comment's own look says no too, as a private draft; a moved
 head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now, and the branch the pull request targets must still be the one it was reviewed against.
@@ -2756,7 +2755,7 @@ GitHub is put into one):
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
 | the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
-| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, the owner is no longer a requested reviewer, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, `You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
+| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
 | a Comment was decided and an earlier Comment for this head is already on the pull request (a crash lost the record of it) | nothing is written; the review found is recorded as posted | a `posted` notification |
 | a Comment was decided and the owner's reviews cannot be read first | nothing is written; a `needs_you` notice, no review id | `PRowlet could not check the pull request's pending reviews, so it needs your own review.` |
 | a Comment was decided and GitHub refused it, or the answer was lost and the review is not among the owner's | a `needs_you` notice and a `needs_you` outcome with no review id | `The review could not be written, so it needs your own review.` |
@@ -2866,7 +2865,7 @@ else reads as off or unknown. A request is not an approval, so a sensitive file,
 ### The last look (`requestLook`)
 
 Right before the call, over one read of the pause, the configuration and the owner's request that the Comment's own look
-shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists, the owner still asked), the
+shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists), the
 owner's switch, the entry's own `request_changes` and `publish`, a live ledger row, a stuck request in the repository, a request the owner dismissed by hand, the
 repository's id, the review's own dismissals and notes, the owner's dismissals as they are now, and the levels as they are
 now; first of all, the plan's hidden characters. Any `no`, and anything that cannot be read, is a reason; the review goes out as the Comment it would have been and the
@@ -2874,7 +2873,7 @@ owner's notice says why.
 
 | Reason | Meaning | The owner is told |
 | --- | --- | --- |
-| `unreadable`, `paused`, `setting_changed`, `skipped`, `not_requested` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
+| `unreadable`, `paused`, `setting_changed`, `skipped` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
 | `owner_switch_off` | `prowlet request-changes off` since the review began | `Not requested because: requests for changes are turned off (`prowlet request-changes on` turns them back on).` |
 | `not_opted_in` | the entry no longer asks, or no longer posts | `... requesting changes is not turned on for this repository.` |
 | `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... what you set aside, or the levels, changed while the review ran.` |
@@ -3338,60 +3337,46 @@ withdrawn in the pass that sees the move, not after the quiet period (the table 
   `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
   list, so the follow-up is queued with 0.
 
-`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
-(`publishStep.ts`, read once into the `Look`, and only when GitHub no longer lists the owner) is `asked > 0`, or `followUp`
-while the owner's own history allows it, or a request another person's review used up (below), and it replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
-Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
-`ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
-latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
-so a review the owner wrote by hand afterwards, of any kind, ends the stand-in. A review list that cannot be read ends it
-too. Without the stand-in the review is a private draft, as for an unrequested review. A follow-up after a draft or a
-needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
-job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
-a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
+`request_spent` and `owner_requested` decide what may be queued, never what may be published: a review that began is
+posted whether or not GitHub still lists the owner. A follow-up after a Comment or an approval, with the owner off the
+list, is queued only while the job it follows proves the request and the owner's latest submitted review is PRowlet's own
+(`ownerHasNotReviewedSince`, `publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use).
 
-**A request used up by another person's review** (`requestUsedByAnother`, `publishFacts.ts`). GitHub takes a team off the
-requested reviewers as soon as one of its members reviews, and its timeline records no removal. A removal by hand is
-recorded. The publish step reads the timeline, so the two can be told apart, and only when the two rules above did not
-already answer.
+**Taken off by hand** (`requestRemovedByHand`, `publishFacts.ts`). GitHub takes a team off the requested reviewers as soon
+as one of its members reviews, and its timeline records no removal; a removal by hand is recorded.
 
 ```text
- /issues/N/timeline   five pages of 100 at most, oldest first, read once per step
-        │
-        │  review_requested (a team of theirs, or the owner)      ─► the newest request; what came before is forgotten
-        │  review_request_removed (the owner, or a team of theirs) ─► does not stand
-        │  reviewed, by someone else                              ─► the request may have been used up
-        │  reviewed, by the owner, without a PRowlet marker       ─► does not stand
+ /issues/N/timeline   five pages of 100 at most, oldest first, read only when the owner is off the list
+        │  review_requested (a team of theirs, or the owner)        ─► not removed
+        │  review_request_removed (the owner, or a team of theirs)  ─► removed
         ▼
- stands only when the newest request is a team's, another person reviewed after it, and nothing ended it
+ removed │ not removed │ cannot say (a failed or sixth page, a Link header that cannot be followed, an entry that is
+         │             │             not an object, a removal that names nobody, a team's removal while the
+         │             │             owner's teams cannot be listed)
 ```
 
-It does not stand either when the owner's teams cannot be listed, or when the timeline cannot be read whole: a failed
-page, a sixth page, a `Link` header that cannot be followed, an entry that is not an object, a `reviewed` event with no
-author or state, or a removal that names nobody. Then the review is a private draft, as for any request that is gone. A
-direct request is used up only by the owner's own review, so it never stands this way. The claim is unchanged: a job whose
-request is used up before the review starts is dropped there. A follow-up after a posted review needs no new rule, since
-its job carries `request_spent`.
+| Where it is read | removed | cannot say |
+| --- | --- | --- |
+| a head moved after a Comment or an approval | no follow-up, said once in the history | queued, as before |
+| a head moved after a needs-you or a draft | no re-review, said once | queued only if the owner reviewed it; else counted unread and read again next pass |
+| the claim of a waiting follow-up | dropped, as `not_requested` | it runs |
 
-A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
-publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never
-stands in for the owner.
+A request for changes of PRowlet's own is followed whatever the timeline says, and a review the owner asked for
+(`asked > 0` or promoted) is never dropped for it. A team whose members are assigned automatically is recorded as removed
+when another member is assigned, and counts as removed here.
 
-Known limit: the stand-in is refused only for a hand review. If after PRowlet's Comment the author asks the owner for a
-review again and the owner removes themselves without reviewing, nothing in the reviews shows it, and a later push brings a
-follow-up that may approve on the original request. GitHub records the removal as a `review_request_removed` event on the
-pull request's issue events, but reading it needs a route PRowlet does not read today, so it is not checked.
+Queueing is refused for a hand review (above) and for a removal by hand (the table above).
 
 Known limit: when a follow-up was queued and then refused (the pull request went draft or got a skip label before it ran)
 and the refusal is lifted without a push, no new follow-up comes back, because any job for a head stops a new one. The
 owner asks with `prowlet review` in that case. It is not fixed: queueing again for a head that already has a job would
 break the rule that a head is reviewed once.
 
-**No follow-up that cannot post.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
-request does not list the owner now and there is no stand-in: the job the record came from proves the request
+**No follow-up nothing asked for.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
+request does not list the owner now and nothing shows the review was asked for: the job the record came from proves the request
 (`ownerRequested` or asked again), its request was spent (the record is `posted` or `approved`, or the earlier job's
 `request_spent` is carried), and the owner has no review of their own after PRowlet's latest (one read of the reviews, only
-then). A paid review would end `not_requested`. It writes one history line per pull request and head ("... nothing shows
+then). It writes one history line per pull request and head ("... nothing shows
 the review was yours to ask for, or you reviewed it yourself since ..."); a dry run writes nothing, and a review list that
 cannot be read counts the pull request as unchecked. With the setting off the re-review after an approval is queued as it was before.
 
@@ -3401,8 +3386,7 @@ need the owner on the requested list: it ends only when the owner's latest revie
 reviewed by hand since.
 
 **Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
-(`tests/core/scheduling.test.ts`). A follow-up that cannot post is paid for and kept as a private draft, not posted; the
-checks above keep most of them from being queued. Besides the pull request read, a pass reads the pull request's reviews
+(`tests/core/scheduling.test.ts`). Besides the pull request read, a pass reads the pull request's reviews
 every pass while a draft is pending (the draft holds the follow-up) and once per follow-up the owner's request is needed
 for; each re-review decision scans the job table (a database read, not GitHub). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
 N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals

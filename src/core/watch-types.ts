@@ -384,12 +384,6 @@ export type ReviewJob = {
   via: RequestedVia
   /** How many times the owner asked for this head to be reviewed again; the review's Comment carries it in its marker. */
   asked: number
-  /**
-   * A re-review of a pull request whose earlier review the owner had asked for (GitHub's request or `prowlet review`),
-   * so it counts as requested for the review's Comment and approval although GitHub has dropped the owner from the
-   * requested reviewers. Absent means false.
-   */
-  followUp?: boolean
   /** The owner asked for this review (`prowlet review`, or asked again). Such a review is never stopped for a moved head. Absent means false. */
   ownerAsked?: boolean
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */

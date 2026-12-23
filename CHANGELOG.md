@@ -12,9 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- A teammate who reviews first no longer leaves the finished review as a private draft. When your team's request is used
-  up by another person's review while PRowlet is reading, the review goes out as it would have. A request taken off by
-  hand, or a review you wrote yourself since, still keeps it private.
+- A review PRowlet has started is always finished and posted. A teammate reviewing first, or you or your team being
+  taken off the requested reviewers while it reads, no longer leaves it as a private draft. Once you or your team are
+  taken off by hand, new commits bring no follow-up until you are asked again; a request used up by a review does not
+  count as that.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

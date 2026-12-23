@@ -244,15 +244,12 @@ describe('when a request is not made', () => {
     assert.deepEqual([started.w.changed(), started.w.commented(), started.order], [[], [], []])
   })
 
-  it('a skip label or a skipped author set meanwhile, or the owner no longer asked: a draft, never a request', async () => {
+  it('a skip label or a skipped author set meanwhile: a draft, never a request', async () => {
     for (const over of [{ skipLabelsLater: ['wip'] }, { skipAuthorsLater: ['sam-author'] }]) {
       const t = build({ ...ASKS, pull: { head: HEAD, labels: ['wip'] }, ...over })
       await t.step()
       assert.deepEqual(t.w.changed(), [])
     }
-    const gone = build({ ...ASKS, after: { head: HEAD, users: [] } })
-    await gone.step()
-    assert.deepEqual([gone.w.changed(), gone.order], [[], []])
   })
 
   it('its own pull request is silent, the pull request closed or moved writes nothing, and none of them logs a row', async () => {

@@ -25,7 +25,6 @@ export const NOW = 5_000_000
 export const PULL = '/repos/acme/api/pulls/1$'
 export const COMMITS = '/repos/acme/api/pulls/1/commits'
 export const REVIEWS = '/repos/acme/api/pulls/1/reviews'
-export const TIMELINE = '/repos/acme/api/issues/1/timeline'
 
 export const WORKFLOW_DIFF = [
   'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
@@ -87,10 +86,6 @@ export type Setup = {
   orphanLookLink?: string
   /** The reviews list from the second read after the write on (the second lookup, after a wait); default what `reviewsLater` says. */
   reviewsFinally?: unknown
-  /** The pull request's timeline, 100 events a page; a number is a status. Absent: nothing was asked of anybody. */
-  timeline?: readonly unknown[] | number | 'throws' | 'junk'
-  /** A `Link` header on every page of the timeline. */
-  timelineLink?: string
   /** The pull request's own commit count; default the number of messages given (1 when none). */
   commitCount?: number | null
   /** Answers given, in order, to the first reads of the pull request (a status, or 'throws') before it answers normally. */
@@ -105,8 +100,6 @@ export type Setup = {
   jobTitle?: string
   /** How many times the owner asked for this head to be reviewed again; default 0. */
   asked?: number
-  /** The job is a follow-up to a review the owner had asked for: it counts as requested although GitHub does not list them. */
-  followUp?: boolean
   login?: string | null
   teamIds?: number[] | null
   paused?: boolean
@@ -307,15 +300,6 @@ export function build(over: Setup = {}) {
     const link = before === 2 && nth === 1 ? over.orphanLookLink : undefined
     return json(200, listed ?? [], link === undefined ? undefined : { link })
   })
-  gh.on(TIMELINE, (path) => {
-    const all = over.timeline ?? []
-    if (all === 'throws') throw new Error('boom')
-    if (all === 'junk') return json(200, { nothing: 'useful' })
-    if (typeof all === 'number') return json(all, { message: 'x' })
-    const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1)
-    const link = over.timelineLink
-    return json(200, all.slice((page - 1) * 100, page * 100), link === undefined ? {} : { link })
-  })
   const input: PublishStepInput = {
     footerFiles: over.footerFiles ?? null,
     foldDuplicates: over.foldDuplicates ?? true,
@@ -326,7 +310,6 @@ export function build(over: Setup = {}) {
       ...JOB,
       via: over.via ?? 'user',
       asked: over.asked ?? 0,
-      ...(over.followUp === true ? { followUp: true } : {}),
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),

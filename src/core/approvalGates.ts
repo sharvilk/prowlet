@@ -66,7 +66,6 @@ export const NOT_APPROVED_WHY = [
   'not_posting',
   'paused',
   'skipped',
-  'not_requested',
   'label',
   'lens',
   'unread',
@@ -100,7 +99,6 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   not_posting: 'this repository leaves private drafts, so PRowlet does not approve there',
   paused: 'PRowlet is paused',
   skipped: 'the pull request or its author is on a skip list',
-  not_requested: 'you are no longer a requested reviewer',
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
@@ -158,7 +156,6 @@ export const NOT_APPROVED_VOICE: Readonly<
   not_posting: 'settings',
   paused: 'settings',
   skipped: 'settings',
-  not_requested: 'settings',
   stale_rule: 'settings',
   request_standing: 'author',
   others_changes_requested: 'left_to_reviewer',
@@ -194,8 +191,6 @@ export type ApprovalGateFacts = {
   paused: boolean
   /** A skip label or skipped author is on the pull request now. */
   skipped: boolean
-  /** The owner is still a requested reviewer. */
-  requested: boolean
   /** The pull request carries `no-ai-approve`. */
   labelBlocks: boolean
   /** The intent lens ran in the review. */
@@ -269,7 +264,6 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   const local = localApprovalBlock(f)
   if (local !== null) return local
   if (f.skipped) return 'skipped'
-  if (!f.requested) return 'not_requested'
   const change = changeApprovalBlock(f)
   if (change !== null) return change
   if (f.closed) return 'closed'
@@ -323,8 +317,6 @@ export type ApprovalFactsInput = {
   ownRequestStands?: boolean
   /** The review ids of PRowlet's own requests on the pull request (the ledger's). Absent means none. */
   ownRequestIds?: readonly number[]
-  /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
-  requested?: boolean
   reviewedHead: string
   reviewedBaseRef: string
   intentRan: boolean
@@ -351,7 +343,6 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     posting: i.settings.publish === 'post',
     paused: i.paused,
     skipped: onSkipList(i.settings, i.pull),
-    requested: i.requested ?? true,
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,

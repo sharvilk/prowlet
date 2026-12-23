@@ -36,6 +36,7 @@ import { decisionFingerprint, needsCheck } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import { resolveRepo, scopeOf, scopesOf, watchesNothing } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
+import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
 import type {
   PendingCheck,
@@ -694,6 +695,21 @@ function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): vo
   )
 }
 
+/**
+ * Whether the owner was taken off a waiting follow-up's pull request by hand. A review the owner asked for themselves,
+ * and the follow-up of a request for changes that stands, are never dropped for it; a timeline that cannot be read
+ * leaves the job to run.
+ */
+async function removedWhileWaiting(
+  deps: WatchDeps,
+  job: QueuedJob,
+  viewer: Viewer,
+): Promise<boolean> {
+  if (job.promoted || job.asked > 0) return false
+  if (deps.store.liveChangeRequest(job.repo, job.number) !== null) return false
+  return (await requestRemovedByHand(deps.http, job.repo, job.number, viewer)) === true
+}
+
 /** The job's handout, or null when it was retired because it is no longer to be reviewed. */
 async function prepareClaimed(
   deps: WatchDeps,
@@ -721,12 +737,22 @@ async function prepareClaimed(
     const verdict = pull === null ? null : gate(pull, viewer, config)
     // A re-review is queued after GitHub dropped the owner from the requested reviewers, so those
     // two refusals (and only those) do not apply to it.
-    const refusal: SkipReason | null =
+    let refusal: SkipReason | null =
       pull === null
         ? 'not_found'
         : verdict !== null && !verdict.ok && !(job.rereview && REREVIEW_PASSES.has(verdict.reason))
           ? verdict.reason
           : null
+    // A queued follow-up is dropped too when the owner was taken off by hand while it waited.
+    if (
+      refusal === null &&
+      verdict !== null &&
+      !verdict.ok &&
+      (verdict.reason === 'not_requested' || verdict.reason === 'teams_unreadable') &&
+      (await removedWhileWaiting(deps, job, viewer))
+    ) {
+      refusal = verdict.reason
+    }
     if (pull === null || refusal !== null) {
       const previous = store.getCheck(job.repo, job.number)
       const saved = store.saveCheck(
@@ -867,7 +893,6 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     author: job.author,
     via: job.via,
     asked: job.asked,
-    followUp: job.rereview && job.ownerRequested && job.requestSpent,
     // A saved-again row (a refusal lifted, a head that came back) keeps its ask count but may not be promoted.
     ownerAsked: job.promoted || job.asked > 0,
     defaultBranch,

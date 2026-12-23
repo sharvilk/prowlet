@@ -30,7 +30,7 @@ import { credentialArgs, gitReviewRunner } from '../../src/ports/reviewRunner.js
 import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { git, scratch } from '../hostileFixture.js'
-import { TEAM_CORE, pullJson } from '../fixtures/github.js'
+import { pullJson } from '../fixtures/github.js'
 import { publishStep } from '../../src/core/publishStep.js'
 import { PULL, build } from '../publishStepRig.js'
 import type { Setup as PublishSetup } from '../publishStepRig.js'
@@ -2366,16 +2366,8 @@ describe('from the real git clone and the stand-in claude to what GitHub is aske
     return { ...t, step }
   }
 
-  it('posts the Comment when a teammate’s review used up the team’s request', async () => {
-    const t = await carried('e2e-used-request', {
-      setup: {
-        via: 'team',
-        timeline: [
-          { event: 'review_requested', requested_team: { id: TEAM_CORE } },
-          { event: 'reviewed', user: { login: 'team-mate' }, state: 'approved', body: '' },
-        ],
-      },
-    })
+  it('posts the Comment although the team is gone from the pull request when the review ends', async () => {
+    const t = await carried('e2e-request-gone', { setup: { via: 'team' } })
     assert.equal(t.w.commented().length, 1, t.step.note)
     assert.equal(t.step.notification?.kind, 'posted')
   })

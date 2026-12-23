@@ -432,14 +432,13 @@ describe('the last look before the Comment is posted changes after the decision'
       assert.equal((await t.step()).notification?.kind, 'posted')
     })
 
-    it('removed (asked of someone else only, or of a team the owner is not on): kept as a draft', async () => {
+    it('no longer listed by the time it ends: still posts', async () => {
       for (const pull of [
         { users: ['someone-else'] },
         { users: [], teams: [TEAM_OTHER] },
         { users: [] },
       ]) {
-        const t = asked(pull)
-        assertKeptAsDraft(t, await t.step(), NOT_POSTED_SUMMARIES.not_requested)
+        assert.equal((await asked(pull).step()).notification?.kind, 'posted')
       }
     })
   })
