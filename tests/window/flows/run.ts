@@ -81,6 +81,8 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
 }
 const title = (text: string): string =>
   `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+/** A pull request's own page is drawn, whichever one: a list's first rows depend on what earlier flows left in it. */
+const ON_A_PULL = "!!document.querySelector('#screen [role=tablist]')"
 /** Nothing on the screen is wider than the window or runs out of its row. */
 const fits = async (page: Page): Promise<void> => {
   const wide = await page.eval<string[]>(
@@ -3854,10 +3856,7 @@ flow(
         // whichever pull request is there: other flows leave rows of their own in the Backlog
         await page.eval(`document.querySelectorAll('#screen .lrow a[href^="#/pull/"]')[40].click()`)
         await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
-        await page.waitFor(
-          "!!document.querySelector('#screen [role=tablist]')",
-          'the pull request page',
-        )
+        await page.waitFor(ON_A_PULL, 'the pull request page')
         await sleep(300)
         await page.eval('history.back()')
         await page.waitFor(title('Backlog'), 'the Backlog again')
@@ -3952,7 +3951,7 @@ flow(
         `[...document.querySelectorAll('#screen a.repo, #screen .lrow a[href^="#/pull/"]')].find((a) => a.getBoundingClientRect().top > 200).click()`,
       )
       await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
-      await page.waitFor(title('Backlog entry number'), 'the pull request page')
+      await page.waitFor(ON_A_PULL, 'the pull request page')
       await sleep(300)
       await page.eval('history.back()')
       await page.waitFor(title('Backlog'), 'the Backlog again')
