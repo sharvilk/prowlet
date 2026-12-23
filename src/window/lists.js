@@ -1067,8 +1067,7 @@ function authorSection(group, at, now, ui) {
       ? h(
           'p',
           { class: 'panel-text quiet agroup-more' },
-          `${number(group.count - group.rows.length)} more not shown: see `,
-          h('a', { href: LIST_HREF.needs, 'data-key': `more-${at}` }, 'Needs you'),
+          `${number(group.count - group.rows.length)} more, shown as the ones above are dealt with.`,
         )
       : null,
   )

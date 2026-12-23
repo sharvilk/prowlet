@@ -113,7 +113,7 @@ describe('the People screen', () => {
     assert.equal(byClass(lists.peopleView(doc, NOW), 'lgroup-name').length, 100)
   })
 
-  it('says how many of a group are not shown, with a link, and says so once for the page', () => {
+  it('says how many of a group are left out and when they show, and says why once for the page', () => {
     const doc = peopleDoc({
       total: 9,
       authors: [
@@ -125,12 +125,14 @@ describe('the People screen', () => {
     assert.deepEqual(byClass(view, 'grp-n').map(textOf), ['7', '2'])
     const left = byClass(view, 'agroup-more')
     assert.deepEqual(left.map(textOf), [
-      '5 more not shown: see Needs you',
-      '2 more not shown: see Needs you',
+      '5 more, shown as the ones above are dealt with.',
+      '2 more, shown as the ones above are dealt with.',
     ])
-    assert.ok(flat(left).some((n) => n.attrs['href'] === '#/needs-you'))
     assert.equal(words(view).split('have waited longest').length, 2)
-    assert.doesNotMatch(words(lists.peopleView(peopleDoc(), NOW)), /not shown|waited longest/)
+    assert.doesNotMatch(
+      words(lists.peopleView(peopleDoc(), NOW)),
+      /as the ones above|waited longest/,
+    )
   })
 
   it('says when older items were not looked at, and what to do when nothing waits', () => {
