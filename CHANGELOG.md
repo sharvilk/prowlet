@@ -25,7 +25,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   "0 reviewing, 1 interrupted". "Next in line" and the Backlog name every reason no review is starting.
 - A confirmation or the command palette closes when you go to another screen or the session ends, so nothing is sent
   from a screen you have left. The signed-out screen lets you copy `prowlet open`.
-- Going back from a pull request lands where you were in the list. "46 more in this group" on Home is a link to them.
+- A stopped service is told with one command everywhere, `prowlet service install`, with a button that copies it, and a
+  review it cut off reads "Interrupted" on the pull request page and in the lists too.
+- Back and Forward land where you were in a list; a click opens it at the top. "46 more in this group" on Home is a link to them.
 - The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
   the safety scan). An empty Backlog no longer claims reviews that never happened.
 

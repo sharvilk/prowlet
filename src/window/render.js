@@ -83,7 +83,8 @@ export function toDom(doc, node) {
     if (name === 'type' && text !== 'button') continue
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
-    if (name === 'data-copy' && !['link', 'findings', 'command'].includes(text)) continue
+    if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
+      continue
     if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
@@ -301,10 +302,23 @@ function stillHead(review) {
     : ''
 }
 
+// Whether the service runs, as the page last heard. A stopped service reviews nothing, whatever a record still says.
+let serviceRunning = true
+
+/** Keeps whether the service runs; true when that changed, so what is drawn must be drawn again. */
+export function setServiceRunning(running) {
+  if (typeof running !== 'boolean' || running === serviceRunning) return false
+  serviceRunning = running
+  return true
+}
+
+/** The words for a review said to be under way: themselves while the service runs, "Interrupted" once it has stopped. */
+export const runningWords = (words, running = serviceRunning) => (running ? words : 'Interrupted')
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
-  if (review.state === 'reviewing') return 'Reviewing now'
+  if (review.state === 'reviewing') return runningWords('Reviewing now')
   if (review.state === 'queued') {
     const held =
       review.held === 'paused'
@@ -324,7 +338,7 @@ export function reviewWords(review) {
 /** The same, for a pull request that already has a result: its next review is "again". */
 export function againWords(review) {
   if (review === null || review === undefined || typeof review !== 'object') return null
-  if (review.state === 'reviewing') return 'Reviewing again'
+  if (review.state === 'reviewing') return runningWords('Reviewing again')
   if (review.state !== 'queued') return null
   const held =
     review.held === 'paused'
@@ -1087,7 +1101,7 @@ export function stateLine(health) {
   if (!health.service.running)
     return {
       word: 'Stopped',
-      note: "PRowlet isn't running. Start it from the terminal with: prowlet start",
+      note: `PRowlet isn't running. ${START_SERVICE}`,
       class: 'stopped',
     }
   if (health.paused !== null)
@@ -1667,7 +1681,7 @@ export function statusBarView(health, fresh = null) {
       ? seg(
           'Interrupted: the service stopped while a review was running',
           'sb-seg sb-warn',
-          'Start the service again; the review runs again.',
+          `${START_SERVICE} The review runs again.`,
         )
       : null,
     health.lastFailure === null || health.lastFailure === undefined
@@ -1840,20 +1854,34 @@ export function mascot(name) {
 /** The command that gives a signed-out window a new link. */
 export const OPEN_COMMAND = 'prowlet open'
 
+/** The command that starts a stopped service: it installs the background service, and loads one installed but not loaded. */
+export const SERVICE_COMMAND = 'prowlet service install'
+
+/** What every sentence about a stopped service says to do. */
+export const START_SERVICE = `Run ${SERVICE_COMMAND} in a terminal.`
+
+/** The commands a button can copy, by the value of its `data-copy`. */
+export const COMMANDS = { command: OPEN_COMMAND, service: SERVICE_COMMAND }
+
+/** A button that copies one of `COMMANDS`. */
+export const commandButton = (kind) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': kind === 'command' ? 'copy-command' : `copy-${kind}`,
+      'data-copy': kind,
+    },
+    'Copy command',
+  )
+
 /** The screen of a window whose session ended: what to do, with the command to copy. */
 export function signedOutView() {
   return [
     ...messageView('Open PRowlet again', 'This window needs a new link. Run this in a terminal:'),
     h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
-    h(
-      'p',
-      {},
-      h(
-        'button',
-        { type: 'button', class: 'btn small', 'data-key': 'copy-command', 'data-copy': 'command' },
-        'Copy command',
-      ),
-    ),
+    h('p', {}, commandButton('command')),
   ]
 }
 
@@ -1866,8 +1894,8 @@ export const nothingShown = (last, hash) => last === null || last.hash !== hash
  */
 export function cannotReadView(title, answered) {
   const why = answered
-    ? 'PRowlet answered with an error, so this screen could not be read. If it stays, the terminal shows prowlet status.'
-    : 'PRowlet could not be reached, so this screen could not be read. It may have stopped; the terminal shows prowlet status.'
+    ? 'PRowlet answered with an error, so this screen could not be read. If this stays, run prowlet status in the terminal.'
+    : 'PRowlet could not be reached, so this screen could not be read. It may have stopped; run prowlet status in the terminal.'
   return [
     ...messageView(`Cannot read ${title}`, `${why} It tries again on its own.`),
     h(
@@ -1886,9 +1914,13 @@ export function newScrollMemory() {
   const kept = new Map()
   return {
     leave: (hash, top) => kept.set(hash, top),
-    back: (hash) => kept.get(hash) ?? 0,
+    // an entry of the history the page has been on before is reached by Back or Forward; a click makes a new one
+    arrive: (hash, state) => (state?.seen === true ? (kept.get(hash) ?? 0) : 0),
   }
 }
+
+/** What the page writes on a history entry it has shown. */
+export const SEEN_ENTRY = Object.freeze({ seen: true })
 
 /** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
 export function messageView(title, text) {
@@ -2205,8 +2237,8 @@ export function answeredBadly(error) {
 export function refreshFailed(state, now, { manual, answered = false } = {}) {
   const first = state.failedSince === null
   const words = answered
-    ? 'PRowlet answered with an error. Try Refresh again; if it stays, the terminal shows prowlet status.'
-    : 'Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.'
+    ? 'PRowlet answered with an error. Try Refresh again. If this stays, run prowlet status in the terminal.'
+    : 'Could not reach PRowlet. It may have stopped; run prowlet status in the terminal.'
   return {
     state: {
       ...state,

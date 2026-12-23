@@ -23,6 +23,9 @@ import {
   pullActions,
   rememberButton,
   reviewWords,
+  commandButton,
+  runningWords,
+  START_SERVICE,
   shownKind,
   timeNode,
 } from './render.js'
@@ -45,7 +48,9 @@ const outcomeWords = (o, doc) =>
 const jobWord = (j, doc) =>
   j.state === 'done' && doc.story?.notRun === true && j.headSha === doc.story.head
     ? 'No review ran'
-    : (JOB_WORDS[j.state] ?? 'Unknown')
+    : j.state === 'reviewing'
+      ? runningWords(JOB_WORDS.reviewing)
+      : (JOB_WORDS[j.state] ?? 'Unknown')
 const JOB_WORDS = {
   queued: 'Waiting in the queue',
   backlog: 'In the backlog',
@@ -1128,13 +1133,31 @@ function headerWord(doc, now) {
   return `${ended === 'merged' ? 'Merged' : 'Closed'}${when === '' ? '' : ` (seen ${when})`}`
 }
 
+/**
+ * Where the review stands and what happens next: the story's words, except that a stopped service interrupts a review
+ * the record still calls running, and that asking again after a stop with a fixed cause says what the dialog says.
+ */
+function stateOf(doc) {
+  const state = doc.story?.state ?? null
+  if (state === null) return null
+  const reviewing = (doc.review?.state ?? doc.jobs[0]?.state) === 'reviewing'
+  if (reviewing && runningWords(state.label) !== state.label)
+    return {
+      label: runningWords(state.label),
+      next: `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`,
+      stopped: true,
+    }
+  return { ...state, next: doc.story.sameStop ?? state.next }
+}
+
 /** The tag under the title: where the review stands in words, with what happens next; else the review in progress. */
 function stateTag(doc) {
-  const state = doc.story?.state ?? null
+  const state = stateOf(doc)
   if (state !== null) {
     return [
       h('span', { class: 'tag t-neu review-now' }, state.label),
       h('span', { class: 'state-next quiet' }, ` ${state.next}`),
+      ...(state.stopped === true ? [' ', commandButton('service')] : []),
     ]
   }
   const words = reviewWords(doc.review)
@@ -1173,7 +1196,14 @@ export function pullView(doc, now, tab = 'detail') {
           : kindTag(n.kind, n.counts),
       ),
   ])
-  const stateLine = split ? `${doc.story.state.label}. ${doc.story.state.next}` : null
+  const state = split ? stateOf(doc) : null
+  const stateLine =
+    state === null
+      ? null
+      : [
+          `${state.label}. ${state.next}`,
+          ...(state.stopped === true ? [' ', commandButton('service')] : []),
+        ]
   return [
     h(
       'div',

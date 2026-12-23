@@ -52,7 +52,9 @@ import {
   newScrollMemory,
   nextTab,
   nothingShown,
-  OPEN_COMMAND,
+  COMMANDS,
+  SEEN_ENTRY,
+  setServiceRunning,
   signedOutView,
   openTab,
   owlState,
@@ -503,8 +505,9 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     tab = tabAfterLoad(last, hash, tab)
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
-    // a change of zone moves every time on the page and the status bar
-    if (setShownZone(inbox?.health?.zone ?? data?.zone)) {
+    // a change of zone moves every time on the page and the status bar; a service that stopped or started, its words
+    const stoppedOrStarted = setServiceRunning(inbox?.health?.service.running)
+    if (setShownZone(inbox?.health?.zone ?? data?.zone) || stoppedOrStarted) {
       shown = null
       frameShown = null
     }
@@ -562,7 +565,8 @@ async function tick() {
     poll = step.poll
     reread = step.reread
     health = body.health
-    if (setShownZone(body.health.zone)) {
+    const stoppedOrStarted = setServiceRunning(body.health.service?.running)
+    if (setShownZone(body.health.zone) || stoppedOrStarted) {
       shown = null
       frameShown = null
     }
@@ -592,7 +596,9 @@ async function navigate() {
   closeOverlays()
   if (drawnHash !== null) scrolls.leave(drawnHash, screen.scrollTop)
   drawnHash = null
-  restore = scrolls.back(location.hash)
+  // only Back and Forward bring a screen back where it was left; a click opens it at the top
+  restore = scrolls.arrive(location.hash, history.state)
+  history.replaceState(SEEN_ENTRY, '')
   shown = null
   last = null
   noteDraft = ''
@@ -838,14 +844,15 @@ function changeActivity(change) {
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
-  if (button.dataset.copy === 'command') {
+  const command = COMMANDS[button.dataset.copy]
+  if (command !== undefined) {
     const clipboard = window.navigator.clipboard
     const result = await copyLink(
-      OPEN_COMMAND,
+      command,
       clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
     )
     showNotice(
-      result.copied ? result.say : `Could not copy. Select ${OPEN_COMMAND} above and copy it.`,
+      result.copied ? result.say : `Could not copy. Type ${command} in a terminal.`,
       result.copied ? COPIED_LIFETIME_MS : null,
     )
     return

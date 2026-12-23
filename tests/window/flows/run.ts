@@ -3149,7 +3149,18 @@ flow(
       // the job PRowlet was stopped in has no running time; only the queued rows below say how long ago
       assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
       await screenSays('Next in line. PRowlet is not running.')
+      await screenSays('Run prowlet service install in a terminal')
+      assert.doesNotMatch(await page.text('#screen'), /prowlet start/)
       await page.shot('truth-stopped-home')
+      await page.click('button[data-key="copy-service"]')
+      await page.waitFor(
+        "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+        'the answer of the copy button',
+      )
+      await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+      await screenSays('Interrupted')
+      assert.doesNotMatch(await page.text('#screen'), /reviewing now/i)
+      await page.shot('truth-stopped-pull')
       await go(page, '#/backlog', title('Backlog'))
       await screenSays('nothing starts until')
       server.stopService(false)
@@ -3221,6 +3232,7 @@ flow(
       await page.waitFor(title('Cannot read Home'), 'the cannot-read screen on first load')
       assert.match(await banner(), /answered with an error/)
       assert.doesNotMatch(await banner(), /figures/)
+      await screenSays('If this stays, run prowlet status in the terminal.')
       assert.doesNotMatch(await page.text('#screen'), /Loading/)
       await page.shot('truth-first-load-error')
       server.failWith(null)
@@ -3250,6 +3262,27 @@ flow(
       assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 1500)
     })
 
+    await step('a click opens a list at the top, though it was left further down', async () => {
+      await fresh()
+      await go(page, '#/backlog', title('Backlog'))
+      await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
+      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.click('a[data-key="nav-home"]')
+      await page.waitFor(title('Home'), 'Home')
+      await page.eval(`document.querySelector('a[href="#/backlog"]').click()`)
+      await page.waitFor(title('Backlog'), 'the Backlog again')
+      await sleep(300)
+      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 0)
+      // and Back then Forward bring back where each was
+      await page.eval("document.getElementById('screen').scrollTop = 700")
+      await page.eval('history.back()')
+      await page.waitFor(title('Home'), 'Home by Back')
+      await page.eval('history.forward()')
+      await page.waitFor(title('Backlog'), 'the Backlog by Forward')
+      await sleep(300)
+      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 700)
+    })
+
     await step('a dialog or the palette closes when the address changes', async () => {
       await fresh()
       await go(page, '#/', title('Home'))
@@ -3272,6 +3305,8 @@ flow(
         const n = 1510
         tooBig(n, 'Rewrite every module')
         await go(page, `#/pull/acme/api/${n}`, title('Rewrite every module'))
+        await screenSays('expect the same stop')
+        assert.doesNotMatch(await page.text('#screen'), /tries it again/)
         await page.click('button[data-key="review-pull"]')
         await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
         assert.match(await page.text('#confirm'), /expect the same stop, unless/)

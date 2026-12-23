@@ -737,7 +737,7 @@ describe('the screens', () => {
     )
     const stopped = text({ health: { ...health, service: { running: false, pid: null } } })
     assert.match(stopped, /PRowlet is not running\./)
-    assert.match(stopped, /prowlet start/)
+    assert.match(stopped, /prowlet service install/)
     assert.match(stopped, /Nothing needs you right now\./)
     const paused = text({
       health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },

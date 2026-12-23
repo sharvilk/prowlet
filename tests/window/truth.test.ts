@@ -18,7 +18,15 @@ type Render = {
   signedOutView(): Node[]
   toDom(doc: unknown, node: Node): unknown
   nothingShown(last: { hash: string } | null, hash: string): boolean
-  newScrollMemory(): { leave(hash: string, top: number): void; back(hash: string): number }
+  newScrollMemory(): {
+    leave(hash: string, top: number): void
+    arrive(hash: string, state: unknown): number
+  }
+  setServiceRunning(running: unknown): boolean
+  reviewWords(review: unknown): string | null
+  againWords(review: unknown): string | null
+  pullView(doc: unknown, now: number): Node[]
+  homeAlert(inbox: unknown): Node
   statusBarView(health: Health): Node[]
   confirmView(action: unknown, doc: unknown): { text: string }
   bannerText(state: Record<string, unknown>, zone?: string): string | null
@@ -45,6 +53,7 @@ before(async () => {
     import(pathToFileURL(join(FOLDER, name)).href) as Promise<object>
   render = {
     ...(await load('render.js')),
+    ...(await load('pull.js')),
     ...(await load('home.js')),
     ...(await load('lists.js')),
   } as Render
@@ -170,11 +179,62 @@ describe('the signed-out screen', () => {
 })
 
 describe('where a list was left', () => {
-  it('is kept by address, and is the top for one never left', () => {
+  it('is restored on an entry gone back to, and not on one a click made', () => {
     const memory = render.newScrollMemory()
     memory.leave('#/backlog', 1500)
-    assert.equal(memory.back('#/backlog'), 1500)
-    assert.equal(memory.back('#/usage'), 0)
+    assert.equal(memory.arrive('#/backlog', { seen: true }), 1500)
+    assert.equal(memory.arrive('#/backlog', null), 0)
+    assert.equal(memory.arrive('#/usage', { seen: true }), 0)
+  })
+})
+
+describe('a review under way when the service stops', () => {
+  const doc = {
+    repo: 'acme/api',
+    number: 7,
+    title: 'Add a theme',
+    jobs: [{ id: 1, state: 'reviewing', headSha: 'a'.repeat(40), at: '2026-12-07T12:00:00.000Z' }],
+    outcomes: [],
+    notifications: [],
+    activity: [],
+    review: { state: 'reviewing' },
+    story: {
+      state: { label: 'Reviewing now', next: 'It takes a few minutes.' },
+      sameStop: null as string | null,
+    },
+  }
+
+  it('is interrupted everywhere it was said to be running', () => {
+    assert.equal(render.reviewWords({ state: 'reviewing' }), 'Reviewing now')
+    assert.equal(render.setServiceRunning(false), true)
+    assert.equal(render.reviewWords({ state: 'reviewing' }), 'Interrupted')
+    assert.equal(render.againWords({ state: 'reviewing' }), 'Interrupted')
+    const page = words(render.pullView(doc, 0))
+    assert.match(page, /Interrupted.*prowlet service install.*Copy command/)
+    assert.doesNotMatch(page, /Reviewing now/)
+    assert.equal(render.setServiceRunning(true), true)
+    assert.match(words(render.pullView(doc, 0)), /Reviewing now/)
+  })
+
+  it('says beside the pull request what the dialog says about asking again', () => {
+    const failed = {
+      ...doc,
+      jobs: [{ ...doc.jobs[0], state: 'failed' }],
+      review: null,
+      story: {
+        state: { label: 'The review failed', next: 'Review again tries it again.' },
+        sameStop: 'Expect the same stop, unless it changed.',
+      },
+    }
+    const page = words(render.pullView(failed, 0))
+    assert.match(page, /Expect the same stop/)
+    assert.doesNotMatch(page, /tries it again/)
+  })
+
+  it('is told with the one command, and a button that copies it', () => {
+    const alert = render.homeAlert({ health: health(stopped) })
+    assert.match(textOf(alert), /Run prowlet service install in a terminal\./)
+    assert.equal(find([alert], (n) => n.attrs['data-copy'] === 'service').length, 1)
   })
 })
 

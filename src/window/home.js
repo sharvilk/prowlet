@@ -6,6 +6,9 @@ import {
   absoluteTime,
   actionButton,
   clockTime,
+  commandButton,
+  runningWords,
+  START_SERVICE,
   againTag,
   compact,
   dollars,
@@ -222,8 +225,8 @@ export function homeAlert(inbox) {
   const usage = () => alertLink('#/usage', 'Open Usage', 'alert-usage')
   if (!health.service.running) {
     title = 'PRowlet is not running.'
-    text = 'Nothing is being found or reviewed. Start it from the terminal with: prowlet start'
-    actions = [activity()]
+    text = `Nothing is being found or reviewed. ${START_SERVICE}`
+    actions = [commandButton('service'), activity()]
   } else if (health.adminSwitchedOff) {
     title = 'Claude is switched off for this account.'
     text = 'An administrator switched it off, so each review fails until it is switched back on.'
@@ -539,7 +542,7 @@ function reviewingPanel(inbox, now) {
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'now-h' },
-    h('h2', { id: 'now-h', class: 'ph' }, cut ? 'Interrupted' : 'Reviewing now'),
+    h('h2', { id: 'now-h', class: 'ph' }, runningWords('Reviewing now', !cut)),
     running.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
       : h(
@@ -561,7 +564,7 @@ function reviewingPanel(inbox, now) {
           'p',
           { class: 'panel-text quiet' },
           cut
-            ? 'PRowlet stopped during this review. Start it with prowlet start and the review runs again.'
+            ? `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
             : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
         ),
     home.next.length === 0

@@ -350,7 +350,7 @@ describe('the one alert', () => {
   it('names each hold in plain words, with what and why', () => {
     assert.match(
       textOf(alert({ service: { running: false, pid: null } })),
-      /PRowlet is not running\..*prowlet start/,
+      /PRowlet is not running\..*prowlet service install/,
     )
     assert.match(textOf(alert({ adminSwitchedOff: true })), /switched off.*administrator/)
     assert.match(
@@ -395,7 +395,8 @@ describe('the one alert', () => {
         const ok =
           a.attrs['href'] === '#/activity' ||
           a.attrs['href'] === '#/usage' ||
-          (a.tag === 'button' && a.attrs['data-action'] === 'resume')
+          (a.tag === 'button' &&
+            (a.attrs['data-action'] === 'resume' || a.attrs['data-copy'] === 'service'))
         assert.ok(ok, JSON.stringify(a.attrs))
       }
     }

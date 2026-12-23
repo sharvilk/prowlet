@@ -177,12 +177,13 @@ The page says nothing it cannot back up, and no click leads nowhere.
 | An address cannot be read and the screen on the page is another address's (a first load, or a click on a side link, tab or pull request while the service is down or answering with errors) | draws "Cannot read <title>" with why, what to do and a **Retry** button (`cannotReadView`), with that address's title and current side link; it also retries by itself at the next full read |
 | The same address cannot be read again | the screen stays, under the banner |
 | The banner, when nothing was ever read | does not say "The figures shown are the last it gave" |
-| The service stopped | Home heads its panel "Interrupted" with no running time, and the status bar says "0 reviewing, 1 interrupted" |
+| The service stopped | Home heads its panel "Interrupted" with no running time, the status bar says "0 reviewing, 1 interrupted", and the pull request page and list row tags say "Interrupted" for a review still recorded as running (`runningWords`) |
+| What to do about a stopped service | every sentence says "Run prowlet service install in a terminal." (`SERVICE_COMMAND`; it installs the service, or loads one installed but not loaded), and Home's alert and the pull request page have a **Copy command** button |
 | Any hold on reviews (stopped, switched off, failing in a row, usage limit, paused, rate limit) | "Next in line" and the Backlog's intro name it in the same words (`holdWords`) |
 | The address changes, or the session ends, with the confirmation or the palette open | the dialog closes and nothing is sent |
 | The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
-| Going back to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page) |
-| Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan) | the pull request page's confirmation says to expect the same stop, unless something changes (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
+| Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown |
+| Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan) | the pull request page's header and confirmation say to expect the same stop, unless something changes (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
 
 ## Staying live
 
@@ -271,7 +272,7 @@ data: a figure the records cannot give is not drawn.
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
 limit, background checks held for GitHub requests, then growth: over the last three hours at least 6 requests arrived,
 at least twice as many as reviews run, and something is queued. Each says what and why in plain words and has at
-most two actions that exist: Resume (only while paused), Open Usage, Open Activity. With nothing off there is no alert.
+most two actions that exist: Resume (only while paused), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no alert.
 Pause stays in the top bar.
 
 **Lists.** Five buttons (a toggle group, `aria-pressed`) with the true counts of the last 24 hours (Needs you is the
