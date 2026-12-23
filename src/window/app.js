@@ -285,7 +285,8 @@ function show(nodes, { moveFocus }) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined) {
     const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
-    again?.focus()
+    // a button that redraws itself away (Show all) hands focus to the heading, not to the page's body
+    ;(again ?? document.getElementById('title'))?.focus()
     placeField(again, place)
   }
 }

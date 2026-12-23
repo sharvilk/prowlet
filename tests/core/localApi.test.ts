@@ -65,6 +65,7 @@ import {
   settingsDocument,
   usageView,
 } from '../../src/core/views.js'
+import { botsDocument } from '../../src/core/listsView.js'
 import { formatLock } from '../../src/core/lockfile.js'
 import type { LockPort } from '../../src/core/lockfile.js'
 import type { ProcessPort, Ran, TokenRead } from '../../src/core/ports.js'
@@ -1921,6 +1922,91 @@ describe('the People and Bots lists', () => {
       ],
     )
     assert.equal((await get(r, '/api/lists/people/sam')).status, 404)
+  })
+
+  it('keeps at most 500 rows of 1,000 long ones, the longest waiting, with true counts', async () => {
+    const r = rig()
+    // quotes cost two characters each in the reply
+    const long = '"'.repeat(5000)
+    for (let n = 1; n <= 1000; n++) {
+      written(2000 + n, `author-${n % 3}-${'x'.repeat(100)}`)
+      sent({ number: 2000 + n, title: long, summary: long, createdAt: T0 - n * MIN }, T0 - n * MIN)
+    }
+    const reply = await get(r, '/api/lists/people')
+    assert.equal(reply.status, 200)
+    assert.ok(reply.body.length < MAX_RESPONSE_CHARS, String(reply.body.length))
+    const doc = JSON.parse(reply.body) as {
+      total: number
+      authors: { count: number; rows: { number: number }[] }[]
+    }
+    assert.equal(doc.total, 1000)
+    assert.equal(
+      doc.authors.reduce((sum, a) => sum + a.count, 0),
+      1000,
+    )
+    const numbers = doc.authors.flatMap((a) => a.rows.map((x) => x.number)).sort((a, b) => a - b)
+    assert.equal(numbers.length, 500)
+    assert.equal(numbers[0], 2501, 'the newest half is left out')
+  })
+
+  it('lists a bot request found by either route, read in the past 14 days, and no other check', async () => {
+    const r = rig()
+    const edge = T0 - 14 * 24 * HOUR
+    bot(711, edge, '2026-12-01T00:00:00Z')
+    bot(712, edge - 1, '2026-12-01T00:00:00Z')
+    // asked by a notification alone: it has a request time and no search time
+    store.recordPending(
+      [
+        {
+          repo: 'acme/api',
+          number: 713,
+          source: 'notification',
+          listed: false,
+          requestAt: '2026-12-01T00:00:00Z',
+          eventAt: null,
+          seenUpdatedAt: null,
+        },
+      ],
+      T0 - HOUR,
+    )
+    bot(713, T0 - HOUR, null)
+    const other = (
+      number: number,
+      verdict: 'accepted' | 'skipped',
+      reason: 'bot_author' | 'draft',
+    ): void => {
+      store.saveCheck({
+        repo: 'acme/api',
+        number,
+        seenUpdatedAt: '2026-12-01T00:00:00Z',
+        verdict,
+        reason,
+        baseline: false,
+        checkedAt: T0,
+        fingerprint: null,
+        detail: null,
+      })
+    }
+    other(714, 'accepted', 'bot_author')
+    other(715, 'skipped', 'draft')
+    const doc = JSON.parse((await get(r, '/api/lists/bots')).body) as {
+      total: number
+      days: number
+      rows: { number: number }[]
+    }
+    assert.equal(doc.days, 14)
+    assert.equal(doc.total, 2)
+    assert.deepEqual(
+      doc.rows.map((x) => x.number),
+      [713, 711],
+    )
+    const one = store.listSkippedRequests('bot_author', edge, 1)
+    assert.equal(one.total, 2)
+    assert.deepEqual(
+      one.rows.map((x) => x.number),
+      [713],
+    )
+    assert.equal(botsDocument(one, T0).truncated, true)
   })
 
   it('lists the pull requests from bots that asked for your review, newest first', async () => {

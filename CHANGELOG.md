@@ -15,7 +15,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - In the window, **People** lists the pull requests that need you grouped by who wrote them, the author with the most
   waiting first, with a chip to show one author. Its sidebar row counts the pull requests, as Needs you does.
 - In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
-  review, each with its link and when PRowlet last read it. Both replace the "comes in a later version" page.
+  review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

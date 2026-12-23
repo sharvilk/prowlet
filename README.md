@@ -1259,7 +1259,8 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   the oldest read behind it is), Merged, Withdrawn and Kept from approval.
 - **People** and **Bots**: People is what needs you, grouped by who wrote it, the author with the most waiting first.
   Bots is the pull requests from bots that asked for your review: PRowlet does not review them, so review them on GitHub.
-  It goes by what PRowlet last read, so one may have been merged or closed since.
+  It lists those PRowlet last read in the past 14 days, so one may have been merged or closed since. People lists at
+  most 500 pull requests, the longest waiting first; the counts are of all of them.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.

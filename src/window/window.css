@@ -3496,6 +3496,11 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
 
+.agroup-more {
+  margin: 0;
+  border-top: 1px solid var(--line-row);
+}
+
 /* Bots: the pull request, why it was left alone, and when it was last read. */
 .lrow.botrow {
   grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) 48px;

@@ -1063,6 +1063,14 @@ function authorSection(group, at, now, ui) {
       { class: 'lrows', 'aria-label': name },
       group.rows.map((r) => waitingRow(r, now, ui, true)),
     ),
+    group.count > group.rows.length
+      ? h(
+          'p',
+          { class: 'panel-text quiet agroup-more' },
+          `${number(group.count - group.rows.length)} more not shown: see `,
+          h('a', { href: LIST_HREF.needs, 'data-key': `more-${at}` }, 'Needs you'),
+        )
+      : null,
   )
 }
 
@@ -1088,6 +1096,7 @@ export function peopleView(doc, now, ui = newListsUi(null)) {
   const chosen = doc.authors.find((a) => a.author !== null && a.author === ui.author)
   const groups = chosen === undefined ? doc.authors : [chosen]
   const total = chosen === undefined ? doc.total : chosen.count
+  const listed = doc.authors.reduce((sum, a) => sum + a.rows.length, 0)
   return compact([
     heading('People', `${number(total)}${doc.truncated ? '+' : ''}`, 'amber'),
     chosen === undefined
@@ -1126,6 +1135,13 @@ export function peopleView(doc, now, ui = newListsUi(null)) {
               '.',
             ),
             authorChips(doc, ui),
+            listed < doc.total
+              ? h(
+                  'p',
+                  { class: 'panel-text quiet' },
+                  `Only the ${number(listed)} that have waited longest are listed. The counts are of all of them.`,
+                )
+              : null,
             h(
               'section',
               { class: 'panel lpanel', 'aria-label': 'Pull requests by author' },
@@ -1178,6 +1194,7 @@ function botRow(row, now) {
 
 /** The Bots screen from `/api/lists/bots`: the pull requests from bots that asked for your review. */
 export function botsView(doc, now) {
+  const days = `the past ${plural(doc.days, 'day', 'days')}`
   return [
     heading('Bots', number(doc.total), 'grey'),
     h(
@@ -1186,14 +1203,14 @@ export function botsView(doc, now) {
       h(
         'p',
         { class: 'lintro' },
-        'Pull requests from bots that asked for your review. PRowlet does not review these.',
+        `Pull requests from bots that asked for your review and that PRowlet last read in ${days}. Some may be merged or closed by now. PRowlet does not review these.`,
       ),
       doc.total === 0
         ? [
             h(
               'p',
               { class: 'panel-text quiet' },
-              'No pull request from a bot has asked for your review, as far as PRowlet has kept. One that does is listed here; review it on GitHub.',
+              `No pull request from a bot in the repositories PRowlet watches has asked for your review in ${days}. One that does is listed here; review it on GitHub.`,
             ),
           ]
         : [
@@ -1212,11 +1229,6 @@ export function botsView(doc, now) {
                     `Showing the newest ${number(doc.rows.length)} of ${number(doc.total)}.`,
                   )
                 : null,
-            ),
-            h(
-              'p',
-              { class: 'panel-text quiet' },
-              'Newest first, by when PRowlet last read each one. It reads one again only when GitHub reports something new on it, so some may be merged or closed by now.',
             ),
           ],
     ),

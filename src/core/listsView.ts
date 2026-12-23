@@ -39,8 +39,15 @@ export const GROUP_PAGE_ROWS = 50
 export const FINISHED_ROWS = 200
 /** The most rows the Backlog list carries; the total counts every pull request waiting there. */
 export const BACKLOG_ROWS = 200
-/** The most rows the Bots list carries; the total counts every one still kept. */
+/** The most rows the Bots list carries; the total counts every one inside its days. */
 export const BOT_ROWS = 200
+/**
+ * How long a bot's pull request stays listed after PRowlet last read it. A merged or closed one is rarely read again,
+ * and its check is never removed, so without this it would be listed for ever.
+ */
+export const BOT_DAYS = 14
+/** The most rows the People list carries in all, the longest waiting first, so the reply stays under its size limit. */
+export const PEOPLE_ROWS = 500
 /** The most findings a preview lists; the rest are counted. */
 export const PREVIEW_FINDINGS = 8
 /** The most repositories a chip row names. */
@@ -279,15 +286,18 @@ export type PeopleDocument = {
   truncated: boolean
   /** Every waiting item. */
   total: number
-  /** Most waiting first, then the oldest item first; the items with no recorded author come last. */
+  /**
+   * Most waiting first, then the oldest item first; the items with no recorded author come last. `count` is every
+   * waiting item of the author; `rows` holds those among the `PEOPLE_ROWS` longest waiting of all, so it can be shorter.
+   */
   authors: { author: string | null; count: number; rows: ListRow[] }[]
 }
 
 type Written = { author: string | null; entry: Entry }
 
 /**
- * Everything waiting on the owner, by who wrote the pull request. Every row is carried (the inbox itself bounds them),
- * so an author's group is always whole; a record is read only for a draft, the one kind of row that shows a finding.
+ * Everything waiting on the owner, by who wrote the pull request. A record is read only for a draft that is carried,
+ * the one kind of row that shows a finding.
  */
 export function peopleDocument(
   items: readonly InboxItem[],
@@ -295,13 +305,13 @@ export function peopleDocument(
   deps: ListDeps,
   now: number,
 ): PeopleDocument {
-  const written: Written[] = entriesOf(items)
-    .sort(oldestFirst)
-    .map((entry) => {
-      const { repo, number } = entry.item
-      const author = repo !== null && number !== null ? deps.authorOf(repo, number) : null
-      return { author: author === '' ? null : author, entry }
-    })
+  const waiting = entriesOf(items).sort(oldestFirst)
+  const carried = new Set(waiting.slice(0, PEOPLE_ROWS))
+  const written: Written[] = waiting.map((entry) => {
+    const { repo, number } = entry.item
+    const author = repo !== null && number !== null ? deps.authorOf(repo, number) : null
+    return { author: author === '' ? null : author, entry }
+  })
   const groups = new Map<string | null, Entry[]>()
   for (const { author, entry } of written) {
     const group = groups.get(author)
@@ -322,10 +332,12 @@ export function peopleDocument(
     authors: ordered.map(([author, entries]) => ({
       author,
       count: entries.length,
-      rows: entries.map((e) => {
-        const record = e.item.kind === 'draft_ready' ? recordFor(e.item, deps) : null
-        return { ...rowOf(e, { ...deps, authorOf: () => author }, record) }
-      }),
+      rows: entries
+        .filter((e) => carried.has(e))
+        .map((e) => {
+          const record = e.item.kind === 'draft_ready' ? recordFor(e.item, deps) : null
+          return rowOf(e, { ...deps, authorOf: () => author }, record)
+        }),
     })),
   }
 }
@@ -333,13 +345,18 @@ export function peopleDocument(
 export type BotsDocument = {
   version: typeof LISTS_VERSION
   generatedAt: string
-  /** Every pull request from a bot that asked for the owner's review and is still kept. */
+  /** How far back the list goes, by when PRowlet last read a pull request. */
+  days: number
+  /** Every pull request from a bot that asked for the owner's review and was read in those days. */
   total: number
-  /** More are kept than `rows` carries. */
+  /** There are more than `rows` carries. */
   truncated: boolean
   /** Newest read first, at most `BOT_ROWS`. */
   rows: { repo: string; number: number; why: string; at: string }[]
 }
+
+/** The oldest read time the Bots list still shows. */
+export const botsSince = (now: number): number => now - BOT_DAYS * 24 * 60 * 60_000
 
 /** The pull requests left alone because a bot opened them: only their name and when they were read are kept. */
 export function botsDocument(
@@ -349,6 +366,7 @@ export function botsDocument(
   return {
     version: LISTS_VERSION,
     generatedAt: iso(now),
+    days: BOT_DAYS,
     total: skipped.total,
     truncated: skipped.total > skipped.rows.length,
     rows: skipped.rows.map((r) => ({

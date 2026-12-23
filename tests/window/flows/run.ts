@@ -3063,7 +3063,7 @@ flow('bots', async ({ page, server }, step) => {
     await page.clickText('#side-lists a', 'Bots')
     await page.waitFor(title('Bots'), 'the Bots screen')
     assert.equal(await hash(page), '#/bots')
-    await has(page, 'No pull request from a bot has asked for your review')
+    await has(page, 'No pull request from a bot in the repositories PRowlet watches')
   })
   await step('lists the pull requests from bots with their links', async () => {
     const now = Date.now()
@@ -3124,6 +3124,12 @@ flow('people', async ({ page, server }, step) => {
     assert.deepEqual(await groups(), ['sam-r'])
     await page.click('button[data-key="show-all"]')
     assert.ok((await groups()).length > 1)
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/needs-you', title('Needs you'))
+    await page.click('button[data-key="chip-repo:acme/web"]')
+    await page.click('button[data-key="show-all"]')
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/people', title('People'))
   })
   await step('a row menu dismisses its pull request after asking', async () => {
     const rows = (): Promise<number> => page.count('#screen .agroup li.lrow')
@@ -3226,6 +3232,7 @@ flow('people', async ({ page, server }, step) => {
       'document.getElementById("screen").innerText.includes("only the newest 1000")',
       'the cut notice',
     )
+    await has(page, 'Only the 500 that have waited longest are listed')
     await fits(page)
   })
   await step('nothing waiting says so, and leads to Bots', async () => {

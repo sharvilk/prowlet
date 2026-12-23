@@ -73,6 +73,7 @@ import type { WatchState } from './watch-types.js'
 import {
   BOT_ROWS,
   botsDocument,
+  botsSince,
   peopleDocument,
   backlogDocument,
   FINISHED_LISTS,
@@ -875,7 +876,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     if (name === 'bots') {
       if (group !== undefined) return answer(404, NOT_FOUND)
-      return json(botsDocument(store.listSkippedRequests('bot_author', BOT_ROWS), now))
+      const skipped = store.listSkippedRequests('bot_author', botsSince(now), BOT_ROWS)
+      return json(botsDocument(skipped, now))
     }
     if (group !== undefined || !isFinishedName(name)) return answer(404, NOT_FOUND)
     const since = now - HOME_WINDOW_MS

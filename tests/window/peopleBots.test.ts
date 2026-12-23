@@ -113,6 +113,26 @@ describe('the People screen', () => {
     assert.equal(byClass(lists.peopleView(doc, NOW), 'lgroup-name').length, 100)
   })
 
+  it('says how many of a group are not shown, with a link, and says so once for the page', () => {
+    const doc = peopleDoc({
+      total: 9,
+      authors: [
+        { ...group('sam-r', [3, 1]), count: 7 },
+        { author: 'kai-m', count: 2, rows: [] },
+      ],
+    })
+    const view = lists.peopleView(doc, NOW)
+    assert.deepEqual(byClass(view, 'grp-n').map(textOf), ['7', '2'])
+    const left = byClass(view, 'agroup-more')
+    assert.deepEqual(left.map(textOf), [
+      '5 more not shown: see Needs you',
+      '2 more not shown: see Needs you',
+    ])
+    assert.ok(flat(left).some((n) => n.attrs['href'] === '#/needs-you'))
+    assert.equal(words(view).split('have waited longest').length, 2)
+    assert.doesNotMatch(words(lists.peopleView(peopleDoc(), NOW)), /not shown|waited longest/)
+  })
+
   it('says when older items were not looked at, and what to do when nothing waits', () => {
     const cut = words(lists.peopleView(peopleDoc({ truncated: true }), NOW))
     assert.match(cut, /4\+/)
@@ -126,6 +146,7 @@ describe('the People screen', () => {
 const botsDoc = (over: Record<string, unknown> = {}) => ({
   version: 1,
   generatedAt: ago(0),
+  days: 14,
   total: 2,
   truncated: false,
   rows: [
@@ -141,6 +162,8 @@ describe('the Bots screen', () => {
     assert.equal(byClass(view, 'lrow').length, 2)
     const text = words(view)
     assert.match(text, /PRowlet does not review these/)
+    assert.match(text, /last read in the past 14 days\. Some may be merged or closed by now/)
+    assert.doesNotMatch(text, /Newest first/)
     assert.match(text, /a bot opened it/)
     assert.deepEqual(
       flat(view)
@@ -155,7 +178,7 @@ describe('the Bots screen', () => {
     assert.match(words(lists.botsView(botsDoc({ total: 450, truncated: true }), NOW)), /2 of 450/)
     assert.match(
       words(lists.botsView(botsDoc({ total: 0, rows: [] }), NOW)),
-      /No pull request from a bot has asked for your review/,
+      /No pull request from a bot in the repositories PRowlet watches has asked for your review/,
     )
   })
 })
