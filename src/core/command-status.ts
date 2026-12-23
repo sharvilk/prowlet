@@ -13,7 +13,7 @@
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
 //   usage        today 3 attempts · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
 //   asks today   2, $0.31 | 0 | 2, cost not reported | 3, $0.31 (1 did not report its cost)   (chat questions that ran today, failed ones included; never part of the `usage` row)
-//   ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml   (only while none of the four is set; once one is, the `limits` row lists it)
+//   ask limits   none set; asks_per_day, ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml   (only while none of the five is set; once one is, the `limits` row lists it)
 //   last review  12 min ago, a dry run: nothing was posted     (only after a review; "dry run" only when it was)
 //   notify       2 notifications not sent yet; `prowlet start` sends them     (only when some are waiting)
 //   notify       the webhook has not taken 3 notifications since …; check its settings   (only while a channel is failing)
@@ -170,6 +170,7 @@ async function report({ config, store, context }: State): Promise<number> {
     row('asks today', describeAsks(asksIn(store.listAskUsage(), { kind: 'today' }, zone, now))),
   )
   if (
+    config.limits.asksPerDay === null &&
     config.limits.askDiffChars === null &&
     config.limits.askConversationEntries === null &&
     config.limits.askCommentChars === null &&
@@ -178,7 +179,7 @@ async function report({ config, store, context }: State): Promise<number> {
     lines.push(
       row(
         'ask limits',
-        'none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+        'none set; asks_per_day, ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
       ),
     )
   }

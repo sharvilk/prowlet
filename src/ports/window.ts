@@ -244,6 +244,14 @@ export function requestListener(
     handle(describe(request))
       .catch((): LocalApiResponse => ({ status: 500, body: FAILED }))
       .then((answer) => send(response, answer))
+      // An answer that cannot be written (a status that is no status) must not end the process.
+      .catch(() => {
+        try {
+          send(response, { status: 500, body: FAILED })
+        } catch {
+          request.socket.destroy()
+        }
+      })
       .finally(() => clearTimeout(timer))
   }
 }

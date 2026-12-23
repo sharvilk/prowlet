@@ -3,6 +3,7 @@
 // service's worker (askWorker.ts) takes the `asked` row.
 //
 //   question ─► repository allowed? ─► a review record? ─► (the caller's own `ready` check) ─► clean ─► one row
+//                                                              (not past `asks_per_day` of the local day) ┘
 
 import { cleanQuestion } from './askRun.js'
 import type { TurnAskedFrom } from './chatTurns.js'
@@ -10,6 +11,7 @@ import type { ProwletConfig } from './config.js'
 import type { Clock } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
+import { nextLocalTime, startOfLocalDay } from './zonedTime.js'
 
 export const NOT_REVIEWED =
   'PRowlet has not reviewed this pull request yet, so there is nothing to answer from'
@@ -24,6 +26,8 @@ export type Enqueued =
   | { kind: 'empty' }
   /** The pull request already has a question that is waiting or being answered. */
   | { kind: 'busy' }
+  /** The local day already holds `asks_per_day` questions; `resetsAt` is when the next day starts. */
+  | { kind: 'day_limit'; limit: number; resetsAt: number }
 
 export async function enqueueAsk(
   deps: { config: ProwletConfig; store: WatchStore; clock: Clock },
@@ -42,13 +46,23 @@ export async function enqueueAsk(
   const text = cleanQuestion(question).trim()
   if (text === '') return { kind: 'empty' }
   const askedAt = clock.now()
-  const id = store.enqueueTurn({
+  const turn = {
     repo: ref.repo,
     number: ref.number,
     headSha: record.headSha,
     question: text,
     askedFrom,
     askedAt,
-  })
+  }
+  const limit = config.limits.asksPerDay
+  const zone = config.schedule.timeZone
+  const id =
+    limit === null
+      ? store.enqueueTurn(turn)
+      : store.enqueueTurnWithin(turn, { max: limit, since: startOfLocalDay(askedAt, zone) })
+  if (id === 'day_full') {
+    const resetsAt = nextLocalTime(askedAt, zone, { hour: 0, minute: 0 })
+    return { kind: 'day_limit', limit: limit as number, resetsAt }
+  }
   return id === null ? { kind: 'busy' } : { kind: 'asked', id, askedAt }
 }

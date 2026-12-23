@@ -441,6 +441,7 @@ CREATE UNIQUE INDEX chat_turns_one_pending ON chat_turns (repo, number) WHERE st
 | Method | What it does |
 | --- | --- |
 | `enqueueTurn(turn)` | One transaction: makes the pull request's `pull_retention` row when it has none, then one `INSERT` of an `asked` turn. Returns the new id. When the index refuses the insert (a turn is already `asked` or `running` for that pull request) it returns `null` and stores nothing, not even the retention row. Any other database error is thrown. |
+| `enqueueTurnWithin(turn, { max, since })` | `enqueueTurn` under a daily limit: in the same transaction it first counts the turns asked at `since` or later (any pull request, any state) and returns `'day_full'`, storing nothing, when there are already `max`. A `max` that is not a positive whole number is a `StoreError`. |
 | `claimNextTurn()` | A plain read first: `null` at once when no turn is `asked`, so the worker's look every two seconds takes no write lock and never waits on another process that holds one. Otherwise one transaction: the oldest `asked` turn (lowest id) becomes `running` at stage `gathering` and is returned. |
 | `setTurnStage(id, stage)` | Updates the stage only `WHERE state = 'running'`; returns whether a row changed. |
 | `finishTurn(id, outcome, now)` | One `UPDATE ... WHERE id = ? AND state = 'running' RETURNING state`. A cancel request always wins, without a second call: when the turn's `cancel_requested` is 1 the row ends `cancelled` whatever the worker brings, with `answer`, `sources`, `cannot_tell`, `failure` and `notes` set to null, while the model, cost, token figures, duration and redaction count are kept so the spend is still counted. Otherwise it writes the outcome's end state (`answered` or `failed`) with all its fields. Always clears the stage and sets `answered_at`. Returns the state the turn now holds, or `null` (nothing written) when the turn was not running, so a turn already `cancelled` or finished is never overwritten. |
@@ -465,7 +466,8 @@ PRowlet ... update PRowlet"). Nothing here raises an alert: the `chat_turns` tab
 
 The settings that bound a question (`ask_stream`, `ask_model`, `ask_budget_usd`, `ask_scope`, `asks_per_day`,
 `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars`, `ask_minutes`) are read by `config.toml`'s reader and
-shown by `prowlet status` and `prowlet doctor`; the store takes the timeout as an argument and reads none of them
+shown by `prowlet status` and `prowlet doctor`; the store takes the timeout and the daily limit as arguments and reads
+none of them
 (`core/README.md`, "Chat settings").
 
 `pull_retention(repo, number, closed_at, checked_at)` has a row for every pull request with a record or a question

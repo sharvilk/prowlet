@@ -17,6 +17,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
   questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding
   goes to it on the Detail tab; a file opens at the reviewed commit on GitHub, and a comment opens there too.
 
+### Changed
+
+- `[limits] asks_per_day` now does what it says. Once that many questions about pull requests have been asked in a local
+  day, from `prowlet ask` or the window, cancelled and failed ones included, the next is refused until the day turns.
+  Unset or 0 is still no limit. `prowlet status` names it among the optional ask limits.
+
+### Fixed
+
+- Any program on this computer could stop the service with one malformed request to the window's address; a web page
+  could not; the installed service (launchd, or systemd) started it again.
+- A secret pasted into a question is now removed even when a carriage return splits it.
+
 ## [0.1.0-beta.17] - 2026-12-22
 
 ### Changed

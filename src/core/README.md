@@ -3673,7 +3673,8 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
-| `askEnqueue.ts`, `askView.ts` | `enqueueAsk` is the storing half of a question (allow-list, review record, cleaning, the one row), used by `prowlet ask` and the window's ask; `askView.ts` turns a stored row into the `--json` record, the local API's turn and the failure's sentence. |
+| `askWindows.ts` | Which window has a question that has not ended, followed through each renewal of its cookie (see "Asking from the window"). |
+| `askEnqueue.ts`, `askView.ts` | `enqueueAsk` is the storing half of a question (allow-list, review record, cleaning, the one row), used by `prowlet ask` and the window's ask, and where `asks_per_day` is enforced (the store counts and inserts in one transaction); `askView.ts` turns a stored row into the `--json` record, the local API's turn and the failure's sentence. |
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
@@ -3810,8 +3811,9 @@ a `[github] account` that is not text or not a GitHub login (1 to 39 letters, di
 ### Chat settings
 
 Nine keys bound a chat question about a pull request. `prowlet ask` and the service's chat worker use `ask_model`,
-`ask_budget_usd`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` and `ask_minutes`; `asks_per_day`,
-`ask_stream` and `ask_scope = "whole_tree"` are read, checked and shown and nothing reads them yet. No key changes what a
+`ask_budget_usd`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` and `ask_minutes`; `enqueueAsk`, which
+stores a question from either door, enforces `asks_per_day`; `ask_stream` and `ask_scope = "whole_tree"` are read, checked
+and shown and nothing reads them yet. No key changes what a
 review does. Here "ask" is a chat question; it has
 nothing to do with asking for a review again. Each key sits in the table of the setting it resembles, so it travels
 through the structure that table already fills:
@@ -3830,7 +3832,7 @@ through the structure that table already fills:
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
-| `[limits] asks_per_day` | questions asked a local day; `0` is no limit | no limit |
+| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | no limit |
 | `[limits] ask_diff_chars` | diff characters put in the prompt; `0` is no limit | no limit |
 | `[limits] ask_conversation_entries` | conversation entries read; `0` is no limit | no limit |
 | `[limits] ask_comment_chars` | characters of one comment in the prompt; `0` is no limit | no limit |
@@ -4135,7 +4137,11 @@ only when there is one, so a write lock held by another process never stalls the
     ▼
  the background service running (its own process holds the lock), on this version? ─ no ─► refused, exit 1, no row
     ▼
- question cleaned (hidden characters, secrets, carriage returns) ─► enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
+ question cleaned (hidden characters, carriage returns, then secrets)
+    ▼
+ `asks_per_day` set and already used up today? ─ yes ─► refused, exit 1, no row
+    ▼
+ enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
     ▼
  wait: read the row every second, up to ask_minutes + 1 minute
     ├─ answered ─► print the answer, its sources and its figures        exit 0
@@ -4180,7 +4186,8 @@ column, or a stored value that does not read as known notes, shows none. A usage
 | the service started on an older version than this command | `the background service is an older version (<its>; this command is <this>); run prowlet restart` | 1 |
 | the service started on another or newer version | `the background service is version <its> and this command is version <this>; run prowlet restart` | 1 |
 | the service recorded a version that is not a version | `the background service recorded a version PRowlet cannot read; run prowlet restart` | 1 |
-| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` | 1 |
+| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` |
+| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 20 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
 | the question failed | the reason's sentence from the failures table above (a code this version does not know: `PRowlet could not answer; ask again.`); with `--json` the record is on stdout as well | 1 |
 | the question was cancelled in another place | `cancelled` | 1 |
 | the question's row is gone while the command waits | `the question is no longer in the state database` | 1 |
@@ -4220,8 +4227,8 @@ only records, for every exit code.
 **The read bound.** One question reads GitHub with GET requests only, at most 21: the pull request once, and at most five
 pages of 100 of each of the check runs, the conversation comments, the line comments and the reviews. A list that goes past
 five pages is read as far as that and the answer says it is partial. There is no setting for this bound and no spending cap
-by default. Four settings are optional, unset by default, and bound a question further when the owner sets them:
-`[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
+by default. Five settings are optional, unset by default, and bound questions further when the owner sets them:
+`[limits] asks_per_day`, `[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
 `prowlet status` says so while none of them is set, and lists the ones that are in its `limits` row.
 
 **Cost lines.** `prowlet status` has an `asks today` row and `prowlet usage` an `asks: N, $X` line (only when a question ran in
@@ -4233,7 +4240,7 @@ service ended while it ran has a duration and is counted. A question counts on t
 (`today`), in the last n days, or in all time. These figures are never added into a review attempt's totals.
 
 **Not built yet.** `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the changed files, a
-streamed answer (`ask_stream`) and `asks_per_day` are later changes, and the window's Ask tab (its routes exist, see
+streamed answer (`ask_stream`) is a later change, and the window's Ask tab (its routes exist, see
 "Asking from the window") and the terminal UI's ask line do not exist. A real run of this against a small pull request with a real
 `claude` has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
@@ -5819,24 +5826,34 @@ request").
    │ the store knows the pull request                                                              404
    │ this window has no question pending                                                           409
    ▼ WindowActions.ask ─► enqueueAsk: allow-list 422 ─ a review record 422 ─ cleaned, not empty 400
+   │                                  ─ under `asks_per_day` today 429
    │                                  ─ one pending question per pull request (a unique index) 409
    ▼
  one chat_turns row, `asked`, asked_from `window` ─► 202 {"turn": 17} ─► the worker is woken
                                                                               │ one question at a time, oldest first
  GET  /api/ask/...?before=<id>  ◄── the row: asked ─► running ─► answered | failed | cancelled
- POST /api/ask/.../cancel  {}   ──► asked: `cancelled` at once; running: flagged, stopped within about 2 seconds
+ POST /api/ask/.../cancel  {} or {"turn"} ──► asked: `cancelled` at once; running: flagged, stopped within about 2 seconds
 ```
 
 - **The question is data.** It is the only free text a request carries that goes to a model. Hidden and control
-  characters are taken out (line feeds and tabs stay), carriage returns and secrets too, before it is stored. It is
+  characters are taken out (line feeds and tabs stay), carriage returns too, and then secrets, before it is stored. It is
   written to `chat_turns.question` and put in the prompt, and is never read as a repository, a number, a path, a command
   or a setting: the pull request comes from the path and must be in the store.
 - **4,000 characters** are counted as code points. In UTF-8 they are at most 16,000 bytes, which is why this one route
   reads 16 KiB. A client that writes characters as `\uXXXX` escapes can pass 16 KiB sooner and gets `413`.
 - **One at a time.** A pull request has at most one question `asked` or `running`, from any door. A window has at most one
   too: a window is its session cookie, followed through each renewal, and two tabs of one browser are one window. That
-  second rule is kept in memory, so a restart of the service forgets it. The worker answers one question at a time; the
-  others wait in the order asked.
+  second rule is kept in memory (`askWindows.ts`), so a restart of the service forgets it. The worker answers one
+  question at a time; the others wait in the order asked.
+- **What is kept, and for how long.** Only a window with a question that has not ended has an entry: its cookie value,
+  and each value it is renewed to. Ended questions and expired cookies are removed at the next question or renewal from
+  any window. While a question is held, a renewal gives the value made for that window under a minute ago, if there is
+  one, so a question gains at most one cookie a minute however often an old cookie is sent again. A window with no
+  question has no entry and gets a new value at each renewal. The rules that end a session are
+  unchanged; a value given again was issued under a minute earlier, so it expires that much sooner than a new one would.
+- **The daily limit.** With `[limits] asks_per_day` set, a question is refused (`429`) once that many were stored since
+  the local day began, whatever became of them. Questions leave the database only with a pull request closed for
+  `[rereview] keep_review_days` (at least a day) or with `prowlet reset`, which starts the count again.
 - **It does not queue behind the other actions,** and it never waits for the answer.
 - **Not checked here:** the usage limit (the worker fails the question as `usage_limit` with the reset time and starts no
   process), whether the pull request is closed or its head has moved (it is still answered, about the reviewed commit),
@@ -5844,8 +5861,8 @@ request").
 
 | Request | Success | What it says when it refuses (each body is fixed) |
 | --- | --- | --- |
-| `POST /api/ask/<owner>/<repo>/<number>` | `202 {"turn": <id>}` | `400 {"error":"bad request"}`: another shape, a question that is empty, too long or only hidden characters; `404 {"error":"not found"}`: a path that is not plain, or a pull request not in the store; `409 {"error":"an ask is already running"}`; `413 {"error":"request too large"}`; `422 {"error":"this repository is not on the allow-list"}`; `422` with `PRowlet has not reviewed this pull request yet, so there is nothing to answer from`; `500 {"error":"the service could not answer"}`: the settings or the state database could not be read |
-| `POST /api/ask/<owner>/<repo>/<number>/cancel` | `200 {"ok":true}` | `400`: a body other than `{}`; `404`: as above, or no question of the pull request is waiting or running; `413` over 1 KiB; `500` as above |
+| `POST /api/ask/<owner>/<repo>/<number>` | `202 {"turn": <id>}` | `400 {"error":"bad request"}`: another shape, a question that is empty, too long or only hidden characters; `404 {"error":"not found"}`: a path that is not plain, or a pull request not in the store; `409 {"error":"an ask is already running"}`; `413 {"error":"request too large"}`; `429 {"error":"the daily question limit is reached"}`; `422 {"error":"this repository is not on the allow-list"}`; `422` with `PRowlet has not reviewed this pull request yet, so there is nothing to answer from`; `500 {"error":"the service could not answer"}`: the settings or the state database could not be read |
+| `POST /api/ask/<owner>/<repo>/<number>/cancel` | `200 {"ok":true}` | The body is `{}` (the pending question) or `{"turn": <id>}` (only that one). `400`: any other body, or a `turn` that is not a positive safe integer; `404`: as above, or no question of the pull request is waiting or running, or the pending one is not `turn`; `413` over 1 KiB; `500` as above |
 | `GET /api/ask/<owner>/<repo>/<number>?before=<id>` | `200 {"turns", "running", "truncated", "before"}` | `400`: `before` is not one turn id of digits (`^[1-9][0-9]{0,15}$`, a safe integer); `404`: a path that is not plain. A pull request with no questions has an empty list |
 
 `turns` holds the newest 12 (older than `before` when given), the newest last, fewer when the page's JSON would pass
@@ -5945,7 +5962,7 @@ $ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: pr
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); a finding's dismissal or undo and adding a note read up to 8 KiB, a question up to 16 KiB (`MAX_ASK_BODY_BYTES`) (`MAX_FINDING_BODY_BYTES`), the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); a finding's dismissal or undo and adding a note read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), a question up to 16 KiB (`MAX_ASK_BODY_BYTES`): the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |

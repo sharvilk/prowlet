@@ -663,7 +663,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Cancelled | "Cancelled.", Ask again |
 | `409` on send | "A question about this pull request is already being answered. ..." and the running question |
 | `422` allow-list / no review | one sentence each; the question stays |
-| `429` | the service's own sentence; nothing is retried |
+| `429` (the daily limit, `asks_per_day`) | that the limit is reached and where it is set; nothing is retried |
 | `404`, `400`, `413`, `500`, no answer | one sentence each; the question stays |
 | `404` on Cancel | "There is nothing to cancel: that question has already ended." |
 | A read fails | "Could not read the conversation from PRowlet." and Retry; the poll stops until then |

@@ -165,6 +165,12 @@ export const askAgainDraft = (draft, question) =>
 
 const PLAIN = 200
 
+/** A reply's `error` as a sentence: a capital first and a full stop. */
+const sentence = (error) => {
+  const text = error.slice(0, PLAIN)
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`
+}
+
 /** A refusal of the question, in words a person can act on. `status` 0 is no answer at all. */
 export function askRefusal(status, body) {
   const error = typeof body?.error === 'string' ? body.error : ''
@@ -175,7 +181,11 @@ export function askRefusal(status, body) {
       signedOut: false,
       say: `A question about this pull request is already being answered. Send yours when it ends.${kept}`,
     }
-  if (status === 429 && error !== '') return { signedOut: false, say: error.slice(0, PLAIN) }
+  if (status === 429)
+    return {
+      signedOut: false,
+      say: `${sentence(error === '' ? 'the daily question limit is reached' : error)} Ask again tomorrow, or raise asks_per_day in config.toml.${kept}`,
+    }
   if (status === 422 && error.includes('allow-list'))
     return {
       signedOut: false,

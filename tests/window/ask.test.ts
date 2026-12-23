@@ -176,9 +176,9 @@ describe('a refused question', () => {
       ),
       /has not reviewed this pull request yet/,
     )
-    assert.equal(
-      say(429, 'You have asked 20 questions today, your limit.'),
-      'You have asked 20 questions today, your limit.',
+    assert.match(
+      say(429, 'the daily question limit is reached'),
+      /^The daily question limit is reached\. Ask again tomorrow, .*still in the box\.$/,
     )
     assert.match(say(404, 'not found'), /does not know this pull request/)
     assert.match(say(400, 'bad request'), /could not take that question/)

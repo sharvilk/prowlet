@@ -39,10 +39,11 @@
 //   POST /api/memory/remove    { id }                 exactly this key, a note id `m-` and 8 hex digits. Runs `prowlet memory remove`.
 //   POST /api/ask/:o/:r/:n  { question }     the same guards, and only then a body of up to 16 KiB with exactly this key, a text
 //                                    of 1 to 4,000 characters; the pull request must be in the store (else 404). One
-//                                    question at a time for each pull request and each window (else 409). It stores the
+//                                    question at a time for each pull request and each window (else 409), and at most
+//                                    `[limits] asks_per_day` a local day when set (else 429). It stores the
 //                                    question and wakes the service's worker: `202 { turn }`, never the answer.
-//   POST /api/ask/:o/:r/:n/cancel    the same guards and a body of `{}`; cancels the pull request's pending question
-//                                    (404 when none is pending)
+//   POST /api/ask/:o/:r/:n/cancel    the same guards and a body of `{}` or `{ turn }`; cancels the pull request's pending
+//                                    question, only that turn when one is named (404 when it is not pending)
 //   GET  /api/ask/:o/:r/:n?before=<id>   the pull request's newest 12 questions, the newest last
 //   GET  /api/memory                 the repositories that have notes, and each one's count
 //   GET  /api/memory/:o/:r           that repository's notes with the figures `prowlet memory` prints, the entries set aside,
@@ -63,6 +64,7 @@
 
 import { NOT_REVIEWED } from './askEnqueue.js'
 import { apiTurn } from './askView.js'
+import { AskWindows } from './askWindows.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
@@ -388,7 +390,7 @@ export type ActionResult = { exit: number; message: string }
 /** What came of a question: the turn it was stored as, or why none was. */
 export type AskActionResult =
   | { kind: 'asked'; turn: number }
-  | { kind: 'busy' | 'not_allowed' | 'not_reviewed' | 'empty' | 'failed' }
+  | { kind: 'busy' | 'day_limit' | 'not_allowed' | 'not_reviewed' | 'empty' | 'failed' }
 
 /** What a cancel did; `failed` when the state database could not be used. */
 export type CancelAskResult = CancelResult | 'failed'
@@ -433,8 +435,8 @@ export type WindowActions = {
   removeNote(id: string): Promise<ActionResult>
   /** Stores the question as `prowlet ask` does and wakes the service's worker; never waits for the answer. */
   ask(repo: string, number: number, question: string): Promise<AskActionResult>
-  /** Cancels the pull request's waiting or running question, as Ctrl-C on `prowlet ask` cancels its own. */
-  cancelAsk(repo: string, number: number): Promise<CancelAskResult>
+  /** Cancels the pull request's waiting or running question, as Ctrl-C on `prowlet ask` cancels its own; with `turn`, only that one. */
+  cancelAsk(repo: string, number: number, turn?: number): Promise<CancelAskResult>
 }
 
 export type LocalApiDeps = {
@@ -468,6 +470,8 @@ export type LocalApiDeps = {
   /** Carries out the actions the window may ask for. */
   actions: WindowActions
   clock: Clock
+  /** Which windows have a question pending; a test passes its own to see what is held. */
+  askWindows?: AskWindows
   /** Told of each refusal; the service logs it. */
   refused(kind: RefusalKind): void
   /** Told of each code the moment it is spent or found expired (never of an unknown code), with the token in force; the service removes that code's launcher file. Must not throw. */
@@ -482,6 +486,7 @@ const TOO_MANY_CODES = '{"error":"too many codes waiting"}'
 const TOO_LARGE = '{"error":"request too large"}'
 const FAILED = '{"error":"the service could not answer"}'
 const ASK_BUSY = '{"error":"an ask is already running"}'
+const ASK_DAY_LIMIT = '{"error":"the daily question limit is reached"}'
 const ASK_NOT_ALLOWED = '{"error":"this repository is not on the allow-list"}'
 const ASK_NOT_REVIEWED = JSON.stringify({ error: NOT_REVIEWED })
 const CANCELLED = '{"ok":true}'
@@ -1226,23 +1231,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return turn
   }
 
-  // The windows that hold a session, told apart by their cookie. A cookie is renewed while its window is in use, so a
-  // window is followed through every value it has held. Kept in memory: a restart forgets it, and the rule of one
-  // question for each pull request still holds.
-  const windows = new Map<string, { window: number; issuedAt: number }>()
-  let windowsSeen = 0
-  const windowOf = (cookie: string, issuedAt: number, now: number): number => {
-    const held = windows.get(cookie)
-    if (held !== undefined) return held.window
-    for (const [value, old] of windows) {
-      if (now - old.issuedAt >= SESSION_TTL_MS) windows.delete(value)
-    }
-    windowsSeen += 1
-    windows.set(cookie, { window: windowsSeen, issuedAt })
-    return windowsSeen
-  }
-  /** Each window's question that has not ended: its turn id, or `asking` while it is being stored. */
-  const pendingAsks = new Map<number, number | 'asking'>()
+  const asks = deps.askWindows ?? new AskWindows()
+  const forgetEndedAsks = (now: number): void =>
+    asks.prune(now, SESSION_TTL_MS, () => deps.read().store.listPendingTurns())
 
   /** The pull request a path names, as the store keys it; null when the path is not a plain one. */
   const pullOf = (match: RegExpExecArray): { repo: string; number: number } | null => {
@@ -1278,31 +1269,27 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (!knownPull(store, pull.repo, pull.number)) return answer(404, NOT_FOUND)
     const cookie = sessionCookie(request.cookie) as string
     const now = deps.clock.now()
-    const window = windowOf(cookie, Number(SESSION_VALUE.exec(cookie)?.[1]), now)
-    const held = pendingAsks.get(window)
-    if (
-      held === 'asking' ||
-      (held !== undefined && store.listPendingTurns().some((turn) => turn.id === held))
-    ) {
-      return answer(409, ASK_BUSY)
-    }
-    // Marked before the first wait, so two requests of one window cannot both pass.
-    pendingAsks.set(window, 'asking')
+    forgetEndedAsks(now)
+    if (asks.has(cookie)) return answer(409, ASK_BUSY)
+    // Held before the first wait, so two requests of one window cannot both pass.
+    const asking = asks.start(cookie, Number(SESSION_VALUE.exec(cookie)?.[1]))
     let result: AskActionResult
     try {
       result = await deps.actions.ask(pull.repo, pull.number, question)
     } catch (error) {
-      pendingAsks.delete(window)
+      asks.drop(asking)
       throw error
     }
     if (result.kind === 'asked') {
-      pendingAsks.set(window, result.turn)
+      asking.turn = result.turn
       return answer(202, JSON.stringify({ turn: result.turn }))
     }
-    pendingAsks.delete(window)
+    asks.drop(asking)
     switch (result.kind) {
       case 'busy':
         return answer(409, ASK_BUSY)
+      case 'day_limit':
+        return answer(429, ASK_DAY_LIMIT)
       case 'not_allowed':
         return answer(422, ASK_NOT_ALLOWED)
       case 'not_reviewed':
@@ -1323,9 +1310,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (pull === null) return answer(404, NOT_FOUND)
     const body = await readJson(request)
     if (isAnswer(body)) return body
-    if (Object.keys(body).length > 0) return answer(400, BAD_REQUEST)
+    const { turn, ...rest } = body
+    if (
+      Object.keys(rest).length > 0 ||
+      (turn !== undefined && !(Number.isSafeInteger(turn) && (turn as number) > 0))
+    ) {
+      return answer(400, BAD_REQUEST)
+    }
     if (!knownPull(deps.read().store, pull.repo, pull.number)) return answer(404, NOT_FOUND)
-    const result = await deps.actions.cancelAsk(pull.repo, pull.number)
+    const result = await deps.actions.cancelAsk(pull.repo, pull.number, turn as number | undefined)
     if (result === 'failed') return answer(500, FAILED)
     return result === 'nothing_pending' ? answer(404, NOT_FOUND) : answer(200, CANCELLED)
   }
@@ -1544,11 +1537,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
               : await read(path)
       // A window in use renews its cookie; the browser stores it without any script.
       if (now - issuedAt <= SESSION_SLIDE_MS) return result
-      const renewed = mintSession(key, now)
-      windows.set(renewed, {
-        window: windowOf(cookie as string, issuedAt, now),
-        issuedAt: now,
-      })
+      try {
+        forgetEndedAsks(now)
+      } catch {
+        // The answer is already made; what is held is looked at again next time.
+      }
+      const renewed = asks.renew(cookie as string, now, () => mintSession(key, now))
       return { ...result, setCookie: sessionHeader(renewed) }
     } catch {
       return answer(500, FAILED)
